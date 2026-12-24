@@ -49,6 +49,10 @@ public:
     void deleteSelection();
     void duplicateSelection();
     void muteSelection();
+    void nudge (double milliseconds);
+
+    /** Where the selected clips are, to the sample. */
+    juce::String describeSelection() const;
     void glueSelection();
     void zoom (double factor, int aroundX);
     void zoomToFit();
@@ -69,7 +73,7 @@ public:
     void itemDropped (const SourceDetails&) override;
 
 private:
-    enum class Drag { none, seek, range, move, trimStart, trimEnd, fadeIn, fadeOut, point, take, marquee, sectionNew, sectionMove, sectionStart, sectionEnd };
+    enum class Drag { none, seek, range, move, trimStart, trimEnd, fadeIn, fadeOut, slip, point, take, marquee, sectionNew, sectionMove, sectionStart, sectionEnd };
 
     struct Hit
     {
@@ -86,7 +90,7 @@ private:
     void updateScrollBars();
 
     double toTime (int x) const                 { return scrollSeconds + (x - headerWidth) / pixelsPerSecond; }
-    int toX (double seconds) const              { return headerWidth + juce::roundToInt (juce::jlimit (-1.0e8, 1.0e8, (seconds - scrollSeconds) * pixelsPerSecond)); }
+    int toX (double seconds) const              { return headerWidth + juce::roundToInt (juce::jlimit (-2.0e4, 4.0e4, (seconds - scrollSeconds) * pixelsPerSecond)); } // far outside is far enough, drawing cannot handle millions of pixels
     int trackAt (int y) const;
     int getRowY (int row) const                 { return rulerHeight + rowTops[juce::jmin ((size_t) row, rowTops.size() - 1)] - scrollY; } // a new track may not have its row yet
     int getRowHeight (int row) const            { return getRowY (row + 1) - getRowY (row); }
@@ -115,6 +119,8 @@ private:
 
     void paintRuler (juce::Graphics&);
     void paintClip (juce::Graphics&, const Clip&, juce::Rectangle<int>);
+    bool paintSamples (juce::Graphics&, const Clip&, juce::Rectangle<int> area, double from, double to); // false: not close enough
+    void addFade (juce::Path&, const Clip&, bool atStart, juce::Rectangle<int> area) const;     // the line, as far as it can be seen
     void paintCrossfade (juce::Graphics&, const Clip& left, const Clip& right, int row);
     void paintWave (juce::Graphics&, const Clip&, juce::Rectangle<int> area, juce::Rectangle<int> visible);
     void paintTakes (juce::Graphics&, const Track&, int row);
@@ -160,6 +166,15 @@ private:
     juce::int64 selectedTrack = 0, selectedClip = 0;         // the one that was clicked last
     std::set<juce::int64> selection;                         // with selectedClip. May hold clips that are gone
     Song::Clips clipboard, dragClips;
+
+    struct
+    {
+        juce::String path;
+        double from = 0.0, to = 0.0, rate = 0.0;            // seconds in the file
+        juce::int64 first = 0;
+        juce::AudioBuffer<float> samples;
+    } closeUp;                                               // what the waveform looks like at the last place zoomed into
+
     juce::Rectangle<int> marquee;                            // on screen
     std::pair<double, int> marqueeStart;                     // time and height in the whole song
     std::set<juce::int64> marqueeKept;                       // was selected before

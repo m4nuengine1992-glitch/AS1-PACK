@@ -198,6 +198,53 @@ void ArrangeView::selectAllClips()
     selectClips (std::move (all));
 }
 
+void ArrangeView::nudge (double milliseconds)
+{
+    if (selection.empty() || session.isRecording())
+        return;
+
+    session.edit ([&] (Song& s)
+    {
+        const auto clips = s.copyClips (selection);
+        s.moveClips (clips, juce::jmax (0.0, clips.start + milliseconds * 0.001), 0);
+        s.updateCrossfades (selection);
+    }, "nudge" + juce::String (selectedClip));
+}
+
+juce::String ArrangeView::describeSelection() const
+{
+    const auto& song = session.getSong();
+    const auto clips = song.copyClips (selection);
+
+    if (clips.isEmpty())
+        return {};
+
+    const auto number = [] (double value, int digits) { return juce::String (value, digits).replaceCharacter ('.', ','); };
+    const double rate = engine.getSampleRate();
+    juce::String text;
+
+    if (selection.size() > 1)
+        text << selection.size() << " Clips  |  ";
+
+    text << "Start " << number (clips.start, 4) << " s = Sample " << (juce::int64) std::llround (clips.start * rate) << utf8 ("  |  Länge ") << number (clips.length, 4) << " s";
+
+    // While something is being moved: how far
+    if (drag == Drag::move || drag == Drag::slip)
+    {
+        double moved = clips.start - dragClips.start;
+
+        if (drag == Drag::slip)
+            for (const auto& row : clips.rows)
+                for (const auto& clip : row.clips)
+                    if (clip.id == selectedClip)
+                        moved = clip.fileStart + clips.start - dragOriginal.fileStart;
+
+        text << "  |  " << (moved > 0.0 ? "+" : "") << number (moved * 1000.0, 2) << " ms";
+    }
+
+    return text;
+}
+
 bool ArrangeView::copySelection()
 {
     auto copy = session.getSong().copyClips (selection);
@@ -242,7 +289,7 @@ bool ArrangeView::paste()
 void ArrangeView::updateScrollBars()
 {
     const auto lanes = getLanes();
-    const double visible = juce::jmax (1.0, lanes.getWidth() / pixelsPerSecond);
+    const double visible = juce::jmax (1.0, (double) lanes.getWidth()) / pixelsPerSecond;
     const double total = juce::jmax (session.getSong().getLength() + visible * 0.5, scrollSeconds + visible, visible);
     horizontal.setRangeLimits (0.0, total, juce::dontSendNotification);
     horizontal.setCurrentRange (scrollSeconds, visible, juce::dontSendNotification);
@@ -355,6 +402,10 @@ void ArrangeView::update()
 double ArrangeView::getGrid() const
 {
     const double beat = session.getSong().getBeatLength(), bar = session.getSong().getBarLength();
+
+    for (const double step : { beat / 16.0, beat / 8.0 })
+        if (step * pixelsPerSecond >= 40.0)
+            return step;
 
     for (const double step : { beat / 4.0, beat / 2.0, beat })
         if (step * pixelsPerSecond >= 14.0)
@@ -471,6 +522,7 @@ void ArrangeView::mouseMove (const juce::MouseEvent& e)
         case Drag::sectionMove:
         case Drag::sectionStart:
         case Drag::sectionEnd:
+        case Drag::slip:
         case Drag::move:
         default:                setMouseCursor (juce::MouseCursor::NormalCursor); break;
     }
@@ -595,7 +647,7 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
     else
         dragOriginal = *song.findClip (hit.clipID);
 
-    drag = hit.action;
+    drag = hit.action == Drag::move && e.mods.isShiftDown() ? Drag::slip : hit.action;
     dragClips = song.copyClips (selection);
 }
 
@@ -917,8 +969,7 @@ void ArrangeView::showClipMenu()
     });
 
     menu.addSeparator();
-    const auto& all = session.getSong();
-    const auto chosen = all.copyClips (selection);
+    const auto chosen = session.getSong().copyClips (selection);
     const bool hasAudio = std::any_of (chosen.rows.begin(), chosen.rows.end(), [] (const auto& row) { return ! row.clips.empty(); });
     const bool hasSeveral = std::any_of (chosen.rows.begin(), chosen.rows.end(), [] (const auto& row) { return row.clips.size() + row.noteClips.size() > 1; });
     const auto isMuted = [] (const auto& clip) { return clip.muted; };
@@ -1134,6 +1185,14 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
     const double shortest = 0.01;
     const bool fading = drag == Drag::fadeIn || drag == Drag::fadeOut;
 
+    // Up and down bends the line. The first bit does nothing, so it stays as it is while only the length changes.
+    const auto bend = [&] (float curve)
+    {
+        const int distance = -e.getDistanceFromDragStartY();
+        const int beyond = distance > 12 ? distance - 12 : distance < -12 ? distance + 12 : 0;
+        return juce::jlimit (-1.0f, 1.0f, curve + (float) juce::roundToInt ((float) beyond / 5.0f) * 0.1f);
+    };
+
     switch (drag)
     {
         case Drag::trimStart:
@@ -1152,14 +1211,20 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
 
             break;
 
+        case Drag::slip:
+            changed.fileStart = juce::jlimit (dragOriginal.end - dragOriginal.fileLength, dragOriginal.start, dragOriginal.fileStart + delta);
+            break;
+
         case Drag::fadeIn:
             changed.autoFadeIn = false;
             changed.fadeIn = juce::jlimit (0.0, changed.getLength() - changed.fadeOut, time - changed.start);
+            changed.fadeInCurve = bend (dragOriginal.fadeInCurve);
             break;
 
         case Drag::fadeOut:
             changed.autoFadeOut = false;
             changed.fadeOut = juce::jlimit (0.0, changed.getLength() - changed.fadeIn, changed.end - time);
+            changed.fadeOutCurve = bend (dragOriginal.fadeOutCurve);
             break;
 
         case Drag::none:
@@ -1251,7 +1316,9 @@ void ArrangeView::dragPattern (const juce::MouseEvent& e)
     const double beat = session.getSong().getBeatLength(), delta = (toTime (e.x) - dragTime) / beat, shortest = 0.25;
     const auto snapped = [&] (double beats) { return snap (beats * beat, e.mods) / beat; };
 
-    if (drag == Drag::trimStart)
+    if (drag == Drag::slip)
+        changed.contentStart = before.contentStart + snapped (delta);
+    else if (drag == Drag::trimStart)
         changed.start = juce::jlimit (0.0, before.end - shortest, snapped (before.start + delta));
     else
         changed.end = juce::jmax (before.start + shortest, snapped (before.end + delta));
@@ -1310,7 +1377,7 @@ void ArrangeView::zoom (double factor, int aroundX)
 {
     aroundX = juce::jmax (headerWidth, aroundX);
     const double fixed = toTime (aroundX);
-    pixelsPerSecond = juce::jlimit (0.5, 20000.0, pixelsPerSecond * factor);
+    pixelsPerSecond = juce::jlimit (0.5, 1.0e6, pixelsPerSecond * factor);
     scrollSeconds = juce::jmax (0.0, fixed - (aroundX - headerWidth) / pixelsPerSecond);
     updateScrollBars();
     playheadX = getPlayheadX();
@@ -1471,6 +1538,66 @@ juce::AudioThumbnail& ArrangeView::getThumbnail (const juce::File& file)
     return *thumbnail;
 }
 
+bool ArrangeView::paintSamples (juce::Graphics& g, const Clip& clip, juce::Rectangle<int> area, double from, double to)
+{
+    if (pixelsPerSecond * clip.stretch < 20000.0) // there are more samples than pixels anyway
+        return false;
+
+    const auto path = clip.file.getFullPathName();
+    const auto range = std::minmax ({ clip.toFileTime (from), clip.toFileTime (to) });
+
+    if (closeUp.path != path || range.first < closeUp.from || range.second > closeUp.to)
+    {
+        // A bit more than needed, so scrolling does not read the file for every pixel.
+        const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (clip.file));
+
+        if (reader == nullptr || reader->sampleRate <= 0.0)
+            return false;
+
+        const double margin = range.second - range.first;
+        const auto first = (juce::int64) std::floor ((range.first - margin) * reader->sampleRate) - 2;
+        const int count = (int) std::ceil (3.0 * margin * reader->sampleRate) + 5;
+        closeUp.samples.setSize (2, count);
+        reader->read (&closeUp.samples, 0, count, first, true, true);
+        closeUp.path = path;
+        closeUp.rate = reader->sampleRate;
+        closeUp.first = first;
+        closeUp.from = range.first - margin;
+        closeUp.to = range.second + margin;
+    }
+
+    const double perSample = pixelsPerSecond * clip.stretch / closeUp.rate;
+
+    if (perSample < 1.0)
+        return false;
+
+    const float gain = juce::Decibels::decibelsToGain (clip.gain), middle = (float) area.getCentreY(), height = (float) area.getHeight() * 0.5f;
+    const auto first = juce::jmax ((juce::int64) std::floor (range.first * closeUp.rate) - 1, closeUp.first);
+    const auto last = juce::jmin ((juce::int64) std::ceil (range.second * closeUp.rate) + 1, closeUp.first + closeUp.samples.getNumSamples() - 1);
+    juce::Path line;
+
+    for (auto i = first; i <= last; ++i)
+    {
+        const double fileTime = (double) i / closeUp.rate * clip.stretch;
+        const double time = clip.reversed ? clip.fileStart + clip.fileLength - fileTime : clip.fileStart + fileTime;
+        const auto x = (float) (headerWidth + (time - scrollSeconds) * pixelsPerSecond);
+        const float value = juce::jlimit (-1.0f, 1.0f, gain * closeUp.samples.getSample (0, (int) (i - closeUp.first)));
+        const float y = middle - value * height;
+
+        if (i == first)
+            line.startNewSubPath (x, y);
+        else
+            line.lineTo (x, y);
+
+        if (perSample >= 7.0)
+            g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f).withCentre ({ x, y }));
+    }
+
+    g.fillRect ((float) area.getX(), middle, (float) area.getWidth(), 0.5f);
+    g.strokePath (line, juce::PathStrokeType (1.3f));
+    return true;
+}
+
 void ArrangeView::paintWave (juce::Graphics& g, const Clip& clip, juce::Rectangle<int> area, juce::Rectangle<int> visible)
 {
     auto& thumbnail = getThumbnail (clip.file);
@@ -1482,6 +1609,9 @@ void ArrangeView::paintWave (juce::Graphics& g, const Clip& clip, juce::Rectangl
     const int x = toX (from);
     const juce::Rectangle<int> part (x, area.getY(), juce::jmax (1, toX (to) - x), area.getHeight());
     const float zoom = juce::Decibels::decibelsToGain (clip.gain);
+
+    if (paintSamples (g, clip, part, from, to))
+        return;
 
     if (! clip.reversed)
     {
@@ -1537,15 +1667,25 @@ void ArrangeView::paintTakes (juce::Graphics& g, const Track& track, int row)
     }
 }
 
-/** The line of a fade, from the place where it is at full level to the place where it is silent. */
-static void addFade (juce::Path& path, float loudX, float silentX, float top, float bottom, float curve)
+void ArrangeView::addFade (juce::Path& path, const Clip& clip, bool atStart, juce::Rectangle<int> area) const
 {
-    const int steps = juce::exactlyEqual (curve, 0.0f) ? 1 : juce::jlimit (2, 40, (int) std::abs (loudX - silentX) / 3);
+    const double length = atStart ? clip.fadeIn : clip.fadeOut;
+    const auto lanes = getLanes();
+    const int from = juce::jmax (lanes.getX() - 4, toX (atStart ? clip.start : clip.end - length)), to = juce::jmin (lanes.getRight() + 4, toX (atStart ? clip.start + length : clip.end));
+    const float curve = atStart ? clip.fadeInCurve : clip.fadeOutCurve;
 
-    for (int i = steps - 1; i >= 0; --i)
+    for (int x = from; length > 0.0 && from < to; x = juce::jmin (to, x + 3))
     {
-        const float proportion = (float) i / (float) steps;
-        path.lineTo (silentX + (loudX - silentX) * proportion, bottom - Clip::getFadeGain (proportion, curve) * (bottom - top));
+        const double time = toTime (x), done = (atStart ? time - clip.start : clip.end - time) / length;
+        const float y = (float) area.getBottom() - Clip::getFadeGain ((float) done, curve) * (float) area.getHeight();
+
+        if (x == from)
+            path.startNewSubPath ((float) x, y);
+        else
+            path.lineTo ((float) x, y);
+
+        if (x == to)
+            break;
     }
 }
 
@@ -1565,17 +1705,14 @@ void ArrangeView::paintCrossfade (juce::Graphics& g, const Clip& left, const Cli
     paintWave (g, left, bounds.withTrimmedBottom (1), visible);
     paintWave (g, right, bounds.withTrimmedBottom (1), visible);
 
-    const auto area = bounds.toFloat().reduced (0.5f);
     juce::Path lines;
-    lines.startNewSubPath ((float) toX (left.end - left.fadeOut), area.getY());
-    addFade (lines, (float) toX (left.end - left.fadeOut), area.getRight(), area.getY(), area.getBottom(), left.fadeOutCurve);
-    lines.startNewSubPath ((float) toX (right.start + right.fadeIn), area.getY());
-    addFade (lines, (float) toX (right.start + right.fadeIn), area.getX(), area.getY(), area.getBottom(), right.fadeInCurve);
+    addFade (lines, left, false, bounds);
+    addFade (lines, right, true, bounds);
     g.setColour (Colours::text);
     g.strokePath (lines, juce::PathStrokeType (1.5f));
     g.setColour (Colours::line);
-    g.drawVerticalLine (bounds.getX(), area.getY(), area.getBottom());
-    g.drawVerticalLine (bounds.getRight() - 1, area.getY(), area.getBottom());
+    g.drawVerticalLine (bounds.getX(), (float) bounds.getY(), (float) bounds.getBottom());
+    g.drawVerticalLine (bounds.getRight() - 1, (float) bounds.getY(), (float) bounds.getBottom());
 }
 
 void ArrangeView::paintClip (juce::Graphics& g, const Clip& clip, juce::Rectangle<int> bounds)
@@ -1596,22 +1733,25 @@ void ArrangeView::paintClip (juce::Graphics& g, const Clip& clip, juce::Rectangl
     auto& thumbnail = getThumbnail (clip.file);
 
     // Fades, with a handle at the top corners
-    const float top = (float) bounds.getY(), bottom = (float) bounds.getBottom();
+    const float top = (float) bounds.getY();
     const float left = (float) bounds.getX(), right = (float) bounds.getRight();
     const float inX = (float) toX (clip.start + clip.fadeIn), outX = (float) toX (clip.end - clip.fadeOut);
-    juce::Path shade;
-    shade.startNewSubPath (left, bottom);
-    shade.lineTo (left, top);
-    shade.lineTo (inX, top);
-    addFade (shade, inX, left, top, bottom, clip.fadeInCurve);
-    shade.closeSubPath();
-    shade.startNewSubPath (right, bottom);
-    shade.lineTo (right, top);
-    shade.lineTo (outX, top);
-    addFade (shade, outX, right, top, bottom, clip.fadeOutCurve);
-    shade.closeSubPath();
-    g.setColour (Colours::lane.withAlpha (0.65f));
-    g.fillPath (shade);
+
+    for (const bool atStart : { true, false })
+    {
+        juce::Path shade;
+        addFade (shade, clip, atStart, bounds);
+
+        if (shade.isEmpty())
+            continue;
+
+        const auto extent = shade.getBounds();
+        shade.lineTo (extent.getRight(), top);
+        shade.lineTo (extent.getX(), top);
+        shade.closeSubPath();
+        g.setColour (Colours::lane.withAlpha (0.65f));
+        g.fillPath (shade);
+    }
 
     const bool missing = ! thumbnail.isFullyLoaded() ? false : thumbnail.getTotalLength() <= 0.0;
     const int nameX = juce::jmax (bounds.getX(), getLanes().getX()) + 14;
@@ -1749,6 +1889,31 @@ void ArrangeView::paintRuler (juce::Graphics& g)
         g.fillRect (x, sectionHeight, 1, rulerHeight - sectionHeight);
         g.setColour (Colours::dim);
         g.drawText (juce::String (i * barsPerStep + 1), x + 4, sectionHeight + 2, 60, 16, juce::Justification::centredLeft);
+    }
+
+    // Closer than a bar the time in between helps more.
+    if (step * pixelsPerSecond < 1500.0)
+        return;
+
+    double fine = 1.0;
+
+    for (int i = 0; fine * pixelsPerSecond > (i % 3 == 0 ? 220.0 : 275.0) && fine > 2.0e-5; ++i) // 0.5, 0.2, 0.1 and so on
+        fine *= i % 3 == 1 ? 0.4 : 0.5;
+
+    const int digits = juce::jmax (0, (int) std::ceil (-std::log10 (fine) - 1.0e-6));
+    g.setFont (juce::FontOptions (11.0f));
+
+    for (auto i = (juce::int64) std::ceil (scrollSeconds / fine); toX ((double) i * fine) < ruler.getRight(); ++i)
+    {
+        const int x = toX ((double) i * fine);
+        g.setColour (Colours::line);
+        g.fillRect (x, sectionHeight + 16, 1, 5);
+        g.setColour (Colours::dim);
+
+        if (const double inBar = std::fmod ((double) i * fine, song.getBarLength()); inBar * pixelsPerSecond < 30.0) // the bar has its number there
+            continue;
+
+        g.drawText (juce::String ((double) i * fine, digits).replaceCharacter ('.', ',') + " s", x + 3, sectionHeight + 4, 90, 14, juce::Justification::centredLeft);
     }
 }
 

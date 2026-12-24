@@ -261,9 +261,10 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     volume.onDragStart = volume.onDragEnd = [this] { session.finishGesture(); };
     volume.onValueChange = [this] { session.edit ([this] (Song& song) { song.master.volume = (float) volume.getValue(); }, "master"); };
     volumeLabel.setText ("Master", juce::dontSendNotification);
+    clipLabel.setJustificationType (juce::Justification::centredRight);
     timeLabel.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 22.0f, juce::Font::plain));
 
-    for (auto* component : std::initializer_list<juce::Component*> { &tempo, &tempoLabel, &metre, &volume, &volumeLabel, &timeLabel, &statusLabel, &arrange, &instrumentPanel, &patternEditor })
+    for (auto* component : std::initializer_list<juce::Component*> { &tempo, &tempoLabel, &metre, &volume, &volumeLabel, &timeLabel, &statusLabel, &clipLabel, &arrange, &instrumentPanel, &patternEditor })
         addAndMakeVisible (component);
 
     addChildComponent (mixer);
@@ -945,6 +946,7 @@ void MainComponent::timerCallback()
 
     playButton.setButtonText (engine.isPlaying() ? "Stopp" : "Play");
     timeLabel.setText (formatTime (position) + "  " + formatBars (position, session.getSong()), juce::dontSendNotification);
+    clipLabel.setText (arrange.describeSelection(), juce::dontSendNotification);
     statusLabel.setText (library.isSearching() ? "Suche Plugins, " + library.getSearchStatus() : describeDevice(), juce::dontSendNotification);
     engine.collectTrackPeaks();
     arrange.update();
@@ -1004,7 +1006,9 @@ void MainComponent::resized()
     place (redoButton, 44);
 
     area.removeFromTop (8);
-    statusLabel.setBounds (area.removeFromBottom (22));
+    auto info = area.removeFromBottom (22);
+    clipLabel.setBounds (info.removeFromRight (juce::jmin (470, info.getWidth() / 2)));
+    statusLabel.setBounds (info);
     area.removeFromBottom (4);
 
     auto bottom = area.removeFromBottom (28);
@@ -1379,6 +1383,15 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
             arrange.paste();
 
         return true;
+    }
+
+    for (const auto& [code, direction] : std::initializer_list<std::pair<int, double>> { { juce::KeyPress::leftKey, -1.0 }, { juce::KeyPress::rightKey, 1.0 } })
+    {
+        using Mods = juce::ModifierKeys;
+
+        if (key == juce::KeyPress (code, Mods::altModifier, 0))                         { arrange.nudge (direction); return true; }
+        if (key == juce::KeyPress (code, Mods::altModifier | Mods::shiftModifier, 0))   { arrange.nudge (direction * 10.0); return true; }
+        if (key == juce::KeyPress (code, Mods::commandModifier, 0))                     { arrange.nudge (direction * 1000.0 / engine.getSampleRate()); return true; }
     }
 
     if (ctrl ('m'))                             { arrange.muteSelection(); return true; }

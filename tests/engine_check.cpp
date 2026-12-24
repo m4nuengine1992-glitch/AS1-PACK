@@ -1512,7 +1512,7 @@ static void checkClipTools (const juce::File& folder)
         const auto out = play (rate * 2);
         float worst = 0.0f;
 
-        for (int i = 0; i < rate * 3 / 4; ++i)
+        for (int i = rate / 1000; i < rate * 3 / 4 - rate * 3 / 1000; ++i) // the cut edges have their tiny fades
             worst = juce::jmax (worst, std::abs (out.getSample (0, rate / 2 + i) - plain.getSample (0, rate * 5 / 4 - 1 - i)));
 
         check (worst < 1.0e-6f && juce::exactlyEqual (out.getMagnitude (0, rate / 2), 0.0f) && juce::exactlyEqual (out.getMagnitude (rate * 5 / 4, rate / 2), 0.0f), "Rueckwaerts spielt dasselbe Stueck an derselben Stelle");
@@ -1540,6 +1540,31 @@ static void checkClipTools (const juce::File& folder)
     check (session.glue (ids).failed(), "Ein Clip allein laesst sich nicht kleben");
     session.undo();
     check (session.getSong().tracks[0].clips.size() == 2, "Kleben laesst sich zuruecknehmen");
+
+    // A cut in the middle of a wave must not click, and one that goes on must not be heard at all.
+    {
+        PlaybackEngine cutter;
+        cutter.prepare (rate);
+        Song s;
+        s.addTrack ("Spur");
+        const auto low = makeSine (50.0, rate, rate * 2);
+        Clip whole;
+        whole.id = 5000;
+        whole.file = writeWav (folder, "tief.wav", low, rate);
+        whole.fileLength = whole.end = 2.0;
+        s.tracks[0].clips.push_back (whole);
+        const auto uncut = renderSong (s, rate * 2);
+        const auto right = s.splitClip (5000, 0.505); // at the top of the wave
+        check (juce::exactlyEqual (maxDifference (renderSong (s, rate * 2), 0, uncut, 0, rate * 2), 0.0f), "Ein Schnitt, der weiterlaeuft, ist nicht zu hoeren");
+        s.removeClip (5000);
+        const auto cut = renderSong (s, rate * 2);
+        float jump = 0.0f;
+
+        for (int i = 1; i < rate; ++i)
+            jump = juce::jmax (jump, std::abs (cut.getSample (0, i) - cut.getSample (0, i - 1)));
+
+        check (jump < 0.05f && cut.getMagnitude (rate, 4800) > 0.3f && s.findClip (right) != nullptr, "Ein Schnitt mitten in der Welle knackt nicht");
+    }
 
     // Notes, with repetitions and a cut edge
     session.edit ([&] (Song& s)

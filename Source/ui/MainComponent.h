@@ -92,7 +92,7 @@ private:
     juce::Slider tempo { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
     juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::ComboBox metre;
-    juce::Label timeLabel, tempoLabel, volumeLabel, statusLabel;
+    juce::Label timeLabel, tempoLabel, volumeLabel, statusLabel, clipLabel;
     ArrangeView arrange { session, engine };
     InstrumentPanel instrumentPanel;
     PatternEditor patternEditor { session, engine };

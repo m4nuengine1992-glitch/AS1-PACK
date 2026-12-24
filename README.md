@@ -42,6 +42,8 @@ Clip-Werkzeuge (Rechtsklick auf einen Clip oder eine Auswahl): stumm, Lautstärk
 
 Crossfades: Schiebst du einen Audio-Clip in den nächsten, blenden beide ineinander. Ziehst du sie wieder auseinander, ist die Blende weg. Rechtsklick, `Überlappungen überblenden` schaltet das für das Projekt ab. Wo zwei Takes aneinanderstoßen, blendet die DAW von selbst.
 
+Präzision: Mit Strg+Mausrad geht der Zoom bis auf einzelne Samples. Umschalt und Ziehen im Clip schiebt nur den Inhalt, die Kanten bleiben. Alt+Pfeil links/rechts schiebt um 1 ms, mit Umschalt um 10 ms, Strg+Pfeil um ein Sample. Fades: waagerecht ziehen ändert die Länge, senkrecht die Form. Schnitte mitten in der Welle knacken nicht, die DAW blendet dort unhörbar kurz. Unten rechts steht, wo der Clip genau liegt.
+
 Maus: Clip ziehen verschiebt ihn (auch auf andere Spuren), am Rand ziehen kürzt ihn, die Punkte oben in den Ecken sind die Fades. Alt schaltet das Raster kurz aus. Im Lineal: links klicken springt, rechts ziehen setzt den Bereich für Loop und Punch.
 
 ### Beats

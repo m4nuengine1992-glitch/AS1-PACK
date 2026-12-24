@@ -235,6 +235,24 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
                            juce::Decibels::decibelsToGain (clip.gain, -100.0f), clip.reversed ? toFrame (clip.fileLength / clip.stretch) : 0 };
             end = juce::jmax (end, c.end);
 
+            // Where a clip was cut, the wave may stand anywhere. A tiny fade keeps that from clicking, unless the sound goes on
+            // in the next clip. The start and the end of a file are left as they are.
+            const auto goesOn = [&] (bool atStart)
+            {
+                return std::any_of (song.tracks[i].clips.begin(), song.tracks[i].clips.end(), [&] (const auto& other)
+                {
+                    return ! other.muted && other.hasSameSource (clip) && juce::exactlyEqual (other.pitch, clip.pitch) && juce::exactlyEqual (other.gain, clip.gain)
+                            && std::abs (atStart ? other.end - clip.start : other.start - clip.end) < 1.0e-6
+                            && juce::exactlyEqual (atStart ? other.fadeOut : other.fadeIn, 0.0);
+                });
+            };
+
+            if (c.fadeIn == 0 && c.start > c.fileStart && ! goesOn (true))
+                c.fadeIn = juce::jmin (toFrame (0.001), (c.end - c.start) / 4);
+
+            if (c.fadeOut == 0 && clip.end < clip.fileStart + clip.fileLength - 1.0e-6 && ! goesOn (false))
+                c.fadeOut = juce::jmin (toFrame (0.003), (c.end - c.start) / 4);
+
             if (clip.muted || (c.end <= startSong && ! looping))
                 continue;
 
