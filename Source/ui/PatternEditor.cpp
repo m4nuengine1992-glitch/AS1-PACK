@@ -452,7 +452,7 @@ void PianoGrid::paint (juce::Graphics& g)
             const juce::Rectangle<int> key (0, row.getY(), keyWidth - 2, rowHeight);
             const int pad = pitch - Instrument::firstPadNote;
             const bool named = drums && juce::isPositiveAndBelow (pad, (int) track->instrument.pads.size());
-            g.setColour (soundingPitch == pitch ? Colours::amber : drums ? Colours::panel : black ? juce::Colour (0xff101214) : Colours::wave);
+            g.setColour (soundingPitch == pitch ? Colours::accent : drums ? Colours::panel : black ? juce::Colour (0xff101214) : Colours::wave);
             g.fillRect (key.withTrimmedBottom (1));
 
             if (named || (! drums && pitch % 12 == 0))

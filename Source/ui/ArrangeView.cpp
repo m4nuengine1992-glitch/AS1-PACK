@@ -833,7 +833,7 @@ void ArrangeView::paintRuler (juce::Graphics& g)
 
     if (song.punchOut > song.punchIn)
     {
-        g.setColour ((song.punch ? Colours::red : Colours::amber).withAlpha (song.punch || song.loop ? 0.75f : 0.2f));
+        g.setColour ((song.punch ? Colours::red : Colours::accent).withAlpha (song.punch || song.loop ? 0.75f : 0.2f));
         g.fillRect (juce::Rectangle<int>::leftTopRightBottom (toX (song.punchIn), rulerHeight - 9, toX (song.punchOut), rulerHeight));
     }
 

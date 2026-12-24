@@ -517,7 +517,7 @@ void InstrumentPanel::paint (juce::Graphics& g)
         g.setColour (Colours::lane.withAlpha (0.7f));
         g.fillRect (juce::Rectangle<int>::leftTopRightBottom (waveArea.getX(), waveArea.getY(), from, waveArea.getBottom()));
         g.fillRect (juce::Rectangle<int>::leftTopRightBottom (to, waveArea.getY(), waveArea.getRight(), waveArea.getBottom()));
-        g.setColour (Colours::amber);
+        g.setColour (Colours::accent);
         g.fillRect (from, waveArea.getY(), 2, waveArea.getHeight());
         g.fillRect (to - 2, waveArea.getY(), 2, waveArea.getHeight());
     }
