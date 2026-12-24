@@ -1,0 +1,90 @@
+cmake_minimum_required(VERSION 3.22)
+
+project(M4NUDAW VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# One self-contained .exe: no separate Visual C++ runtime needed on the target PC.
+if(MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    add_compile_options(/utf-8)
+endif()
+
+option(M4NU_BUILD_APP "Build the DAW application" ON)
+option(M4NU_ENABLE_ASIO "Use the ASIO headers bundled with JUCE (Windows only)" ON)
+
+# JUCE: a local checkout wins, otherwise the pinned release is downloaded.
+set(M4NU_JUCE_DIR "" CACHE PATH "Path to a JUCE source tree")
+if(M4NU_JUCE_DIR STREQUAL "" AND DEFINED ENV{JUCE_DIR})
+    set(M4NU_JUCE_DIR "$ENV{JUCE_DIR}")
+endif()
+if(M4NU_JUCE_DIR STREQUAL "" AND EXISTS "C:/safe/Juce/JUCE/CMakeLists.txt")
+    set(M4NU_JUCE_DIR "C:/safe/Juce/JUCE")
+endif()
+
+if(NOT M4NU_JUCE_DIR STREQUAL "")
+    message(STATUS "Using JUCE from ${M4NU_JUCE_DIR}")
+    add_subdirectory("${M4NU_JUCE_DIR}" "${CMAKE_BINARY_DIR}/juce" EXCLUDE_FROM_ALL)
+else()
+    include(FetchContent)
+    FetchContent_Declare(juce
+        URL https://codeload.github.com/juce-framework/JUCE/tar.gz/ae9ad0d7bc5f7a96d11c69b23c1560132aadb99a # 9.0.7
+        URL_HASH SHA256=3c9aff1431b167a504db8d1723a535eb6a8179058505eaa619f6043a715a3235)
+    FetchContent_MakeAvailable(juce)
+endif()
+
+set(M4NU_ENGINE_SOURCES
+    Source/engine/PlaybackEngine.cpp
+    Source/engine/PlaybackEngine.h
+    Source/engine/PlaybackStream.cpp
+    Source/engine/PlaybackStream.h
+    Source/engine/Resampler.cpp
+    Source/engine/Resampler.h)
+
+if(M4NU_BUILD_APP)
+    juce_add_gui_app(M4NUDAW
+        COMPANY_NAME "M4NU"
+        PRODUCT_NAME "M4NU DAW"
+        NEEDS_WEB_BROWSER FALSE
+        NEEDS_CURL FALSE)
+
+    target_sources(M4NUDAW PRIVATE
+        ${M4NU_ENGINE_SOURCES}
+        Source/Main.cpp
+        Source/engine/DeviceOutput.cpp
+        Source/engine/DeviceOutput.h
+        Source/ui/MainComponent.cpp
+        Source/ui/MainComponent.h
+        Source/ui/WaveformView.cpp
+        Source/ui/WaveformView.h)
+    target_include_directories(M4NUDAW PRIVATE Source)
+
+    target_compile_definitions(M4NUDAW PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        $<$<AND:$<PLATFORM_ID:Windows>,$<BOOL:${M4NU_ENABLE_ASIO}>>:JUCE_ASIO=1>
+        JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:M4NUDAW,JUCE_PRODUCT_NAME>"
+        JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:M4NUDAW,JUCE_VERSION>")
+
+    target_link_libraries(M4NUDAW PRIVATE
+        juce::juce_audio_utils
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags)
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    juce_add_console_app(daw_engine_check PRODUCT_NAME "daw_engine_check")
+    target_sources(daw_engine_check PRIVATE ${M4NU_ENGINE_SOURCES} tests/engine_check.cpp)
+    target_include_directories(daw_engine_check PRIVATE Source)
+    target_compile_definitions(daw_engine_check PRIVATE
+        JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
+    target_link_libraries(daw_engine_check PRIVATE
+        juce::juce_audio_formats
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags)
+    add_test(NAME DAW.Engine COMMAND daw_engine_check)
+    set_tests_properties(DAW.Engine PROPERTIES TIMEOUT 120)
+endif()
