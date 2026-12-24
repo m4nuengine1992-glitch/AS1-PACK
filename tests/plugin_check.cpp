@@ -222,7 +222,7 @@ int main()
         check (actionOf (Key ('s', 0, 's')) == "split" && actionOf (Key ('S', shift, 'S')) == "-" && actionOf (Key ('s', ctrl, 19)) == "save" && actionOf (Key ('S', ctrl | shift, 19)) == "keepVersion"
                 && actionOf (Key ('r')) == "record" && actionOf (Key ('r', ctrl, 0)) == "record" && actionOf (Key (Key::spaceKey, 0, ' ')) == "play", "Tasten: gross, klein, mit und ohne Strg");
         check (keys.label ("Speichern", Action::save) == "Speichern (Strg+S)" && keys.label ("Punch", Action::punch) == "Punch" && Shortcuts::describe (Key (Key::deleteKey, ctrl | shift, 0)) == "Strg+Umschalt+Entf" && Shortcuts::describe (Key ('z', ctrl, 0)) == "Strg+Z", "Tasten: deutsch beschriftet");
-        check (! keys.add (Action::punch, Key ('p', 0, 'p')) && actionOf (Key ('P')) == "punch", "Tasten: neue Taste");
+        check (! keys.add (Action::punch, Key ('h', 0, 'h')) && actionOf (Key ('H')) == "punch", "Tasten: neue Taste");
         const auto before = keys.add (Action::punch, Key ('s', ctrl, 0));
         check (before && *before == Action::save && actionOf (Key ('s', ctrl, 0)) == "punch" && keys.getEntry (Action::save).keys.empty(), "Tasten: eine vergebene wechselt den Besitzer");
         keys.clear (Action::loop);
@@ -239,9 +239,9 @@ int main()
         other.fromXml (foreign.get());
         check (other.getEntry (Action::punch).keys.size() == 2 && other.getEntry (Action::zoomToFit).keys.empty() && other.getEntry (Action::play).keys.empty() && other.find (Key ('A')) == nullptr, "Tasten: eigene Wahl geht vor, Unsinn faellt weg");
         keys.reset (Action::save);
-        check (actionOf (Key ('s', ctrl, 0)) == "save" && actionOf (Key ('p')) == "punch" && ! keys.isChanged (Action::save), "Tasten: eine zuruecksetzen");
+        check (actionOf (Key ('s', ctrl, 0)) == "save" && actionOf (Key ('h')) == "punch" && ! keys.isChanged (Action::save), "Tasten: eine zuruecksetzen");
         keys.resetAll();
-        check (actionOf (Key ('p')) == "-" && keys.toXml()->getNumChildElements() == 0, "Tasten: alle zuruecksetzen");
+        check (actionOf (Key ('h')) == "-" && keys.toXml()->getNumChildElements() == 0, "Tasten: alle zuruecksetzen");
     }
 
     std::cout << (failures == 0 ? "ALLES OK" : juce::String (failures) + " FEHLER") << std::endl;

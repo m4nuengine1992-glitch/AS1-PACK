@@ -88,6 +88,9 @@ private:
 
     void togglePlay();
     void toggleRecord();
+    bool hasMicrophone();       // says so if not
+    void punchAgain();
+    void showRunUpMenu();
     void stopRecording();
     void seekToStart();
 
@@ -111,6 +114,20 @@ private:
     DeviceIO output { engine };
     Session session;
 
+    struct AgainButton final : juce::TextButton
+    {
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (e.mods.isPopupMenu())
+                onMenu();
+            else
+                TextButton::mouseDown (e);
+        }
+
+        std::function<void()> onMenu;
+    };
+
+    AgainButton againButton;
     juce::TextButton fileButton, startButton, playButton, recordButton, undoButton, redoButton,
                      metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, mixerButton, browserButton, snapButton, monitorButton, addTrackButton, deviceButton;
     juce::Slider tempo { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };

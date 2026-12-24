@@ -49,6 +49,14 @@ public:
         preferredTrack if that is one of them. Then the loop keeps running. */
     juce::Result startRecording (double startSeconds, bool countIn, juce::int64 preferredTrack = 0);
 
+    /** Records again from where it went wrong: keeps what there is of the take, goes back to the bar of the slip and further by
+        runUpBars, plays that and records from the last pause before it. During the run-up it goes back one more bar each time.
+        If nothing is playing, it goes in at the playhead. */
+    juce::Result punchAgain (int runUpBars);
+
+    /** The quietest moment on the armed tracks nearest to a time, so that no word gets cut. */
+    double findPause (double around, double within) const;
+
     /** Ends the recording and puts the takes on their tracks. The result carries warnings. */
     juce::Result stopRecording();
 
@@ -157,6 +165,10 @@ public:
 private:
     void replaceSong (Song, bool resetHistory);
     void addPlayedNotes (bool finishHeldNotes);
+    void thawArmedTracks();
+
+    /** From recordFrom to recordTo. */
+    juce::Result recordAudio (double playFrom, double countInEnd);
     juce::File getAudioFolder() const;
     static juce::File getAudioFolderFor (const juce::File& projectFile);
     juce::File getVersionFolder() const;
@@ -171,7 +183,7 @@ private:
 
     PlaybackEngine& engine;
     const juce::File scratchFolder;
-    juce::AudioFormatManager formats;
+    mutable juce::AudioFormatManager formats;
     Song song;
     std::vector<Song> past, future;
     juce::String lastMergeKey;

@@ -16,6 +16,7 @@ Nötig: Visual Studio 2022 (Desktopentwicklung mit C++) und CMake 3.22 oder neue
 | --- | --- |
 | Leertaste | Play / Stopp |
 | R | Aufnahme an / aus (auf alle Spuren mit rotem R) |
+| P | Nochmal: verhaspelte Stelle neu aufnehmen |
 | Strg+L | Loop an / aus |
 | Pos1 | Zum Anfang |
 | S | Clip am Abspielkopf teilen (nur auf Audiospuren, sonst über das Rechtsklick-Menü) |
@@ -31,6 +32,8 @@ Nötig: Visual Studio 2022 (Desktopentwicklung mit C++) und CMake 3.22 oder neue
 | Strg+Mausrad / Umschalt+Mausrad | Zoom / seitlich scrollen |
 
 Takes: Jede Aufnahme bleibt erhalten, auch wenn du drüber aufnimmst. Mit Loop an wird jeder Durchgang ein eigener Take. Der Knopf T an der Spur klappt sie auf: über ein Stück wischen nimmt genau das Stück, Doppelklick nimmt den ganzen Take, Rechtsklick benennt um oder löscht.
+
+Nochmal: Verhaspelt? P (oder der Knopf `Nochmal` unten) hält das Bisherige als Take fest, geht zum Takt des Hängers zurück, spielt zwei Takte Vorlauf mit deiner Stimme und nimmt dann neu auf. Der Einstieg rutscht in die nächste Sprechpause, damit kein Wort zerschnitten wird. Im Vorlauf nochmal P geht einen Takt weiter zurück. Aus dem Stand steigt P am Abspielkopf ein, beim Anhören am Takt, den du gerade gehört hast. Mit Punch gilt der markierte Bereich, mit Loop beginnt der Loop von vorn. Rechtsklick auf den Knopf stellt den Vorlauf auf 1, 2 oder 4 Takte.
 
 Songaufbau: Im Streifen über dem Lineal ziehen macht einen Teil (Intro, Part, Hook). Den Block ziehen schiebt den ganzen Teil auf allen Spuren an eine andere Stelle, mit Strg wird es eine Kopie. An den Rändern ziehen ändert nur die Markierung. Rechtsklick: Kopie, Loop, leerer Platz, umbenennen, löschen.
 

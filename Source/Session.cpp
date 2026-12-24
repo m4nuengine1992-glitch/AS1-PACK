@@ -394,7 +394,7 @@ juce::Result Session::repair (const juce::File& original, const std::function<bo
 }
 
 //==============================================================================
-juce::Result Session::startRecording (double startSeconds, bool countIn, juce::int64 preferredTrack)
+void Session::thawArmedTracks()
 {
     // What is about to be recorded has to be heard through the real plugins.
     std::set<juce::int64> frozen;
@@ -405,7 +405,11 @@ juce::Result Session::startRecording (double startSeconds, bool countIn, juce::i
 
     if (! frozen.empty())
         thaw (frozen);
+}
 
+juce::Result Session::startRecording (double startSeconds, bool countIn, juce::int64 preferredTrack)
+{
+    thawArmedTracks();
     const Track* liveTarget = nullptr;
 
     for (const auto& track : song.tracks)
@@ -465,6 +469,121 @@ juce::Result Session::startRecording (double startSeconds, bool countIn, juce::i
         countInEnd = startSeconds;
     }
 
+    return recordAudio (playFrom, countInEnd);
+}
+
+juce::Result Session::punchAgain (int runUpBars)
+{
+    if (noteTrack != 0 || std::none_of (song.tracks.begin(), song.tracks.end(), [] (const auto& t) { return t.armed && ! t.isInstrument(); }))
+        return juce::Result::fail (utf8 ("Nochmal geht nur mit Aufnahmen vom Mikrofon. Klick bei der Spur, auf die du aufnehmen willst, auf R."));
+
+    const double position = juce::jmax (0.0, engine.getPositionSeconds());
+    const auto getBarStart = [this] (double time) { return song.toSeconds (song.getBar (song.toBeats (juce::jmax (0.0, time))).start); };
+    const bool listening = engine.isPlaying();
+    juce::String warnings;
+    double from = position;
+
+    if (engine.isRecording())
+    {
+        const double start = recordFrom;
+
+        if (const auto result = stopRecording(); result.failed())
+            warnings = result.getErrorMessage();
+
+        if (recordsLoop)
+        {
+            // Every pass is another try anyway.
+            const auto result = startRecording (start, true);
+            return result.failed() || warnings.isEmpty() ? result : juce::Result::fail (warnings);
+        }
+
+        if (position <= start)
+            from = start > 0.0 ? findPause (getBarStart (start - 60.0 / song.bpm), 0.25) : 0.0;
+        else
+            from = juce::jmax (start, findPause (getBarStart (position - 60.0 / song.bpm), 0.25)); // it takes a moment to notice and to hit the key
+    }
+    else
+    {
+        engine.stop();
+        recordTo = openEnd;
+
+        if (song.punch && song.punchOut > song.punchIn)
+        {
+            from = song.punchIn;
+            recordTo = song.punchOut;
+        }
+        else
+            from = findPause (listening ? getBarStart (position - 60.0 / song.bpm) : position, 0.25);
+    }
+
+    thawArmedTracks();
+    recordsLoop = false;
+    recordFrom = from;
+    const double playFrom = from + song.getBarsLength (from, -juce::jmax (1, runUpBars));
+
+    // Before the song there is nothing to hear but the clicks.
+    const auto result = recordAudio (playFrom, playFrom < 0.0 ? juce::jmin (from, 60.0 / song.bpm * 0.01) : -openEnd);
+    return result.failed() || warnings.isEmpty() ? result : juce::Result::fail (warnings);
+}
+
+double Session::findPause (double around, double within) const
+{
+    constexpr double window = 0.06, step = 0.01;
+    const int steps = (int) std::floor (within / step);
+    std::vector<float> levels ((size_t) (2 * steps + 1), 0.0f);
+
+    for (const auto& track : song.tracks)
+    {
+        if (! track.armed || track.isInstrument())
+            continue;
+
+        for (const auto& clip : track.clips)
+        {
+            if (clip.muted || clip.end <= around - within - window || clip.start >= around + within + window)
+                continue;
+
+            const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (clip.file));
+
+            if (reader == nullptr || reader->sampleRate <= 0.0)
+                continue;
+
+            for (int i = -steps; i <= steps; ++i)
+            {
+                const double time = around + i * step;
+                const double begin = juce::jmax (clip.start, time - window * 0.5), end = juce::jmin (clip.end, time + window * 0.5);
+
+                if (end <= begin)
+                    continue;
+
+                const double a = clip.toFileTime (begin), b = clip.toFileTime (end);
+                const auto first = (juce::int64) (juce::jmax (0.0, juce::jmin (a, b)) * reader->sampleRate);
+                const int count = (int) juce::jlimit ((juce::int64) 0, (juce::int64) 48000, (juce::int64) (std::abs (b - a) * reader->sampleRate));
+
+                if (count == 0)
+                    continue;
+
+                juce::AudioBuffer<float> sound (juce::jmin (2, (int) reader->numChannels), count);
+                reader->read (&sound, 0, count, first, true, true);
+
+                for (int channel = 0; channel < sound.getNumChannels(); ++channel)
+                    levels[(size_t) (i + steps)] = juce::jmax (levels[(size_t) (i + steps)], sound.getRMSLevel (channel, 0, count) * clip.getGainAt (time));
+            }
+        }
+    }
+
+    const auto [quietest, loudest] = std::minmax_element (levels.begin(), levels.end());
+    const float quiet = juce::jmax (*quietest * 1.5f, *loudest * 0.05f);
+    int best = -1;
+
+    for (int i = 0; i < (int) levels.size(); ++i)
+        if (levels[(size_t) i] <= quiet && (best < 0 || std::abs (i - steps) < std::abs (best - steps)))
+            best = i;
+
+    return juce::jmax (0.0, best < 0 ? around : around + (best - steps) * step);
+}
+
+juce::Result Session::recordAudio (double playFrom, double countInEnd)
+{
     std::vector<Recording::Input> inputs;
     auto playing = song;
     const auto stamp = juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S");

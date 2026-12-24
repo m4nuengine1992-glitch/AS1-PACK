@@ -256,6 +256,8 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     setUp (startButton, "|<", "", [this] { seekToStart(); });
     setUp (playButton, "Play", "", [this] { togglePlay(); });
     setUp (recordButton, "Aufnahme", "", [this] { toggleRecord(); });
+    setUp (againButton, "Nochmal", "", [this] { punchAgain(); });
+    againButton.onMenu = [this] { showRunUpMenu(); };
     setUp (undoButton, "Zurück", "", [this] { session.undo(); });
     setUp (redoButton, "Vor", "", [this] { session.redo(); });
     setUp (addTrackButton, "+ Spur", "Neue Spur: Audio, Drums, Synth, Sampler, Plugin, Gruppe oder Effekt", [this] { showTrackMenu(); });
@@ -321,6 +323,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     for (const auto& [button, action, text] : std::initializer_list<std::tuple<juce::TextButton*, Action, const char*>> {
              { &startButton, Action::toStart, "Zum Anfang" },    { &playButton, Action::play, "Play / Stopp" },
              { &recordButton, Action::record, "Auf alle Spuren mit R aufnehmen" },
+             { &againButton, Action::again, "Verhaspelt? Geht zum Takt davor zurück, spielt ihn an und nimmt ab der Pause neu auf. Im Vorlauf nochmal: ein Takt weiter zurück. Der alte Take bleibt. Rechtsklick: Vorlauf" },
              { &undoButton, Action::undo, "Rückgängig" },        { &redoButton, Action::redo, "Wiederholen" } })
         Shortcuts::get().setTip (*button, utf8 (text), action);
 
@@ -1067,15 +1070,8 @@ void MainComponent::toggleRecord()
         return;
     }
 
-    const auto& tracks = session.getSong().tracks;
-    const bool needsMicrophone = std::any_of (tracks.begin(), tracks.end(), [] (const auto& t) { return t.armed && ! t.isInstrument(); });
-
-    if (needsMicrophone && getInputNames().isEmpty())
-    {
-        showProblem (utf8 ("Kein Mikrofon aktiv. Wähl es unter Audiogerät als Eingang aus.\n\n"
-                           "Taucht es dort nicht auf: Windows-Einstellungen, Datenschutz, Mikrofon, Zugriff für Desktop-Apps erlauben."));
+    if (! hasMicrophone())
         return;
-    }
 
     // Straight from playback there is no time for a count-in.
     const bool countIn = countInButton.getToggleState() && ! engine.isPlaying();
@@ -1084,6 +1080,43 @@ void MainComponent::toggleRecord()
         showProblem (result.getErrorMessage());
     else
         recordingRate = engine.getSampleRate();
+}
+
+bool MainComponent::hasMicrophone()
+{
+    const auto& tracks = session.getSong().tracks;
+
+    if (std::none_of (tracks.begin(), tracks.end(), [] (const auto& t) { return t.armed && ! t.isInstrument(); }) || ! getInputNames().isEmpty())
+        return true;
+
+    showProblem (utf8 ("Kein Mikrofon aktiv. Wähl es unter Audiogerät als Eingang aus.\n\n"
+                       "Taucht es dort nicht auf: Windows-Einstellungen, Datenschutz, Mikrofon, Zugriff für Desktop-Apps erlauben."));
+    return false;
+}
+
+void MainComponent::punchAgain()
+{
+    if (! hasMicrophone())
+        return;
+
+    const auto result = session.punchAgain (settings.getIntValue ("runUpBars", 2));
+
+    if (session.isRecording())
+        recordingRate = engine.getSampleRate();
+
+    if (result.failed())
+        showProblem (result.getErrorMessage());
+}
+
+void MainComponent::showRunUpMenu()
+{
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Vorlauf bei Nochmal");
+
+    for (const int bars : { 1, 2, 4 })
+        menu.addItem (juce::String (bars) + (bars == 1 ? " Takt" : " Takte"), true, settings.getIntValue ("runUpBars", 2) == bars, [this, bars] { settings.setValue ("runUpBars", bars); });
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (againButton).withDeletionCheck (*this));
 }
 
 void MainComponent::stopRecording()
@@ -1282,6 +1315,8 @@ void MainComponent::resized()
     browserButton.setBounds (bottom.removeFromLeft (70));
     bottom.removeFromLeft (8);
     monitorButton.setBounds (bottom.removeFromLeft (80));
+    bottom.removeFromLeft (5);
+    againButton.setBounds (bottom.removeFromLeft (76));
     bottom.removeFromLeft (16);
     volumeLabel.setBounds (bottom.removeFromLeft (60));
     volume.setBounds (bottom.removeFromLeft (230));
@@ -1710,6 +1745,7 @@ bool MainComponent::perform (Action action)
     {
         case Action::play:              togglePlay(); break;
         case Action::record:            toggleRecord(); break;
+        case Action::again:             punchAgain(); break;
         case Action::toStart:           seekToStart(); break;
         case Action::loop:              toggleLoop(); break;
         case Action::punch:             click (punchButton); break;

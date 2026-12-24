@@ -519,6 +519,91 @@ static void checkRecording (const juce::File& folder)
     check (session.startRecording (0.0, false).failed(), "Ohne scharfe Spur keine Aufnahme");
 }
 
+static void checkPunchAgain (const juce::File& folder)
+{
+    // 120 BPM: one bar is 2 seconds. A voice with a pause a little before the third bar.
+    const int latency = 700, rate = 48000;
+    PlaybackEngine engine;
+    Session session (engine, folder.getChildFile ("Nochmal"));
+    engine.prepare (rate, latency);
+    Loopback device (engine, latency);
+    device.wired = false;
+    auto voice = makeNoise (1, rate * 12, 61);
+    voice.clear ((int) (3.75 * rate), (int) (0.15 * rate));
+    session.edit ([] (Song& s) { s.setTempo (120.0); });
+
+    const auto waitUntilReady = [&]
+    {
+        while (! engine.isReady())
+        {
+            device.run (64);
+            juce::Thread::sleep (1);
+        }
+
+        juce::Thread::sleep (50);
+    };
+    const auto runTo = [&] (double seconds)
+    {
+        const int now = (int) std::llround (engine.getPositionSeconds() * rate);
+        return device.run ((int) (seconds * rate) - now, &voice, now);
+    };
+    const auto track = [&]() -> const Track& { return session.getSong().tracks[1]; };
+
+    check (session.startRecording (0.0, false).wasOk(), "Nochmal: erste Aufnahme laeuft");
+    waitUntilReady();
+    runTo (4.9);        // slipped in the third bar
+    check (session.punchAgain (1).wasOk() && engine.isRecording(), "Nochmal nimmt sofort wieder auf");
+    const double from = session.getRecordStart();
+    check (from > 3.77 && from < 3.88, "Der Einstieg liegt in der Pause vor dem Takt");
+    check (track().clips.size() == 1 && track().clips[0].end > 4.8, "Der verhaspelte Take ist gesichert");
+    waitUntilReady();
+    check (engine.getPositionSeconds() > from - 2.01 && engine.getPositionSeconds() < from - 1.5, "Ein Takt Vorlauf");
+    const auto heard = runTo (4.5);
+    check (heard.getMagnitude (0, rate) > 0.1f && juce::exactlyEqual (heard.getMagnitude (heard.getNumSamples() - 12000, 12000), 0.0f), "Im Vorlauf laeuft der alte Take, danach nicht mehr");
+    runTo (7.0);
+    check (session.stopRecording().wasOk() && track().takes.size() == 2, "Beide Takes sind da");
+
+    if (track().clips.size() == 2)
+    {
+        auto clips = track().clips;
+        std::sort (clips.begin(), clips.end(), [] (const auto& x, const auto& y) { return x.start < y.start; });
+        const auto take = readWav (clips[1].file);
+        const int start = (int) std::llround (clips[1].start * rate), offset = (int) std::llround ((clips[1].start - clips[1].fileStart) * rate);
+        check (juce::exactlyEqual (clips[1].start, from) && clips[0].end < from + 0.011 && juce::exactlyEqual (maxDifference (take, offset, voice, start, rate, 0), 0.0f),
+               "Der neue Take sitzt samplegenau an der Nahtstelle");
+    }
+    else
+        check (false, "Alter und neuer Take liegen hintereinander");
+
+    // Again during the run-up: one bar further back each time, never before the start.
+    engine.seek (5.0);
+    check (session.punchAgain (2).wasOk(), "Nochmal aus dem Stand");
+    const double first = session.getRecordStart();
+    waitUntilReady();
+    check (std::abs (first - 5.0) <= 0.25 && session.punchAgain (2).wasOk() && session.getRecordStart() < first - 0.5, "Im Vorlauf nochmal geht weiter zurueck");
+
+    for (int i = 0; i < 4; ++i)
+    {
+        waitUntilReady();
+        session.punchAgain (2);
+    }
+
+    check (engine.isRecording() && juce::exactlyEqual (session.getRecordStart(), 0.0), "Vor dem Anfang ist Schluss");
+    waitUntilReady();
+    check (engine.getPositionSeconds() < -3.0, "Auch am Anfang gibt es Vorlauf");
+    session.stopRecording();
+    check (track().takes.size() == 2 && track().clips.size() == 2, "Abgebrochene Vorlaeufe hinterlassen nichts");
+
+    session.edit ([] (Song& s) { s.punch = true; s.punchIn = 2.0; s.punchOut = 3.0; });
+    check (session.punchAgain (1).wasOk() && juce::exactlyEqual (session.getRecordStart(), 2.0) && juce::exactlyEqual (session.getRecordEnd(), 3.0), "Mit Punch gilt der Bereich");
+    waitUntilReady();
+    runTo (2.8);
+    check (session.punchAgain (1).wasOk() && juce::exactlyEqual (session.getRecordStart(), 2.0) && juce::exactlyEqual (session.getRecordEnd(), 3.0), "Auch beim zweiten Versuch");
+    session.stopRecording();
+    session.edit ([] (Song& s) { for (auto& t : s.tracks) t.armed = false; });
+    check (session.punchAgain (1).failed() && ! engine.isRecording(), "Ohne scharfe Spur kein Nochmal");
+}
+
 static void checkTakes (const juce::File& folder)
 {
     const int latency = 700, rate = 48000;
@@ -3838,6 +3923,7 @@ int main()
     checkClips (folder);
     checkResampling (folder);
     checkRecording (folder);
+    checkPunchAgain (folder);
     checkTakes (folder);
     checkSongParts (folder);
     checkClipboard();
