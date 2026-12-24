@@ -546,12 +546,12 @@ static void checkTakes (const juce::File& folder)
 
     {
         const auto& track = session.getSong().tracks[1];
-        check (track.takes.size() == 4 && track.takes[0].name == "Take 1" && track.takes[0].clip.file.getFileName() == "old.wav", "Jeder Durchgang ist ein Take, das Alte auch");
+        check (track.takes.size() == 4 && track.takes[0].name == "Take 1" && track.takes[0].clips[0].file.getFileName() == "old.wav", "Jeder Durchgang ist ein Take, das Alte auch");
         bool exact = track.takes.size() == 4;
 
         for (size_t i = 1; exact && i < 4; ++i)
         {
-            const auto& clip = track.takes[i].clip;
+            const auto& clip = track.takes[i].clips[0];
             const auto take = readWav (clip.file);
             const int offset = (int) std::llround ((clip.start - clip.fileStart) * rate);
             exact = juce::exactlyEqual (clip.start, 0.5) && std::abs (clip.end - 1.0) < 1.0e-9
@@ -560,7 +560,7 @@ static void checkTakes (const juce::File& folder)
 
         check (exact, "Alle Durchgaenge sitzen samplegenau");
         const auto playing = std::find_if (track.clips.begin(), track.clips.end(), [] (const auto& c) { return juce::exactlyEqual (c.start, 0.5); });
-        check (track.clips.size() == 3 && playing != track.clips.end() && track.takes.size() == 4 && track.takes[3].isPlayedBy (*playing), "Der letzte ganze Durchgang spielt");
+        check (track.clips.size() == 3 && playing != track.clips.end() && track.takes.size() == 4 && track.takes[3].findSource (*playing) != nullptr, "Der letzte ganze Durchgang spielt");
     }
 
     // Putting one line together from several takes
@@ -573,7 +573,7 @@ static void checkTakes (const juce::File& folder)
         for (const auto& clip : track.clips)
             if (time >= clip.start && time < clip.end)
                 for (size_t i = 0; i < track.takes.size(); ++i)
-                    if (track.takes[i].isPlayedBy (clip))
+                    if (track.takes[i].findSource (clip) != nullptr)
                         found = found < 0 ? (int) i : 99;
 
         return found;
@@ -596,8 +596,110 @@ static void checkTakes (const juce::File& folder)
     check (other.open (project).wasOk() && other.getSong().tracks[1].takes.size() == 4, "Takes stehen im Projekt");
 
     if (const auto& loaded = other.getSong().tracks[1].takes; loaded.size() == 4)
-        check (loaded[2].name == "Take 3" && loaded[2].clip.file.existsAsFile() && loaded[2].clip.file.isAChildOf (folder.getChildFile ("Takeprojekt Audio"))
-                 && juce::exactlyEqual (loaded[2].clip.fileStart, saved[2].clip.fileStart), "Und ihre Dateien liegen im Projektordner");
+        check (loaded[2].name == "Take 3" && loaded[2].clips[0].file.existsAsFile() && loaded[2].clips[0].file.isAChildOf (folder.getChildFile ("Takeprojekt Audio"))
+                 && juce::exactlyEqual (loaded[2].clips[0].fileStart, saved[2].clips[0].fileStart), "Und ihre Dateien liegen im Projektordner");
+}
+
+static void checkSongParts (const juce::File& folder)
+{
+    // 120 BPM: one bar is 2 seconds. Every bar of the audio is a different one, so it can be told where it went.
+    const int rate = 48000, bar = rate * 2;
+    const auto audio = makeNoise (1, bar * 6, 71);
+    PlaybackEngine engine;
+    engine.prepare (rate);
+    Session session (engine, folder.getChildFile ("Teile"));
+    const auto file = writeWav (folder, "teile.wav", audio, rate);
+    session.importAudio (file, session.getSong().tracks[0].id, 0.0);
+    juce::int64 intro = 0, part = 0, hook = 0;
+    session.edit ([&] (Song& s)
+    {
+        intro = s.addSection ("Intro", 0.0, 4.0);
+        part = s.addSection ("Part", 4.0, 12.0);
+        hook = s.addSection ("Hook", 12.0, 16.0);
+        auto& drums = s.addTrack ("Drums");
+        drums.instrument.type = Instrument::Type::drums;
+        auto& pattern = s.addPattern (drums, 0.0, 24.0, 0.0);
+        pattern.patternLength = 4.0;
+        pattern.notes.push_back ({});
+        s.tracks[0].volumeCurve.points = { { 0.0, -12.0f }, { 6.0, -12.0f }, { 6.0, 0.0f }, { 8.0, 0.0f }, { 8.0, -12.0f } }; // up in the hook
+        s.tracks[1].addTake (s.tracks[0].clips[0], s.nextID);
+        s.tracks[1].useTake (0, 0.0, 100.0, s.nextID);
+    });
+    const auto original = session.getSong();
+
+    // Which bar of the file plays at this bar of the song? -1: none
+    const auto barAt = [&] (const std::vector<Clip>& clips, int songBar)
+    {
+        int found = -1;
+
+        for (const auto& clip : clips)
+            if (songBar * 2.0 + 1.0 > clip.start && songBar * 2.0 + 1.0 < clip.end)
+                found = found < 0 ? (int) std::floor ((songBar * 2.0 + 1.0 - clip.fileStart) / 2.0) : 99;
+
+        return found;
+    };
+    const auto order = [&] (const std::vector<Clip>& clips)
+    {
+        juce::String result;
+
+        for (int i = 0; i < 9; ++i)
+            result << (barAt (clips, i) < 0 ? juce::String ("-") : juce::String (barAt (clips, i)));
+
+        return result;
+    };
+    const auto names = [&]
+    {
+        juce::String result;
+
+        for (const auto& section : session.getSong().sections)
+            result << section.name[0] << juce::String (section.start / 4.0) << "-" << juce::String (section.end / 4.0) << " ";
+
+        return result.trim();
+    };
+
+    session.edit ([&] (Song& s) { s.moveSection (hook, 4.0); });
+    const auto& song = session.getSong();
+    check (order (song.tracks[0].clips) == "031245---" && names() == "I0-1 H1-2 P2-4", "Hook vor den Part gezogen: Audio und Teile wandern mit");
+    check (order (song.tracks[1].clips) == "031245---" && song.tracks[1].takes.size() == 1 && song.tracks[1].takes[0].isPlayedBy (song.tracks[1].clips)
+             && order (song.tracks[1].takes[0].clips) == "031245---", "Takes wandern mit");
+    const auto& curve = song.tracks[0].volumeCurve;
+    check (curve.getValue (1.0, 9.0f) < -11.9f && curve.getValue (2.1, 9.0f) > -0.1f && curve.getValue (3.9, 9.0f) > -0.1f && curve.getValue (4.1, 9.0f) < -11.9f
+             && curve.getValue (7.0, 9.0f) < -11.9f, "Automation wandert mit");
+    double notes = 0.0;
+
+    for (const auto& clip : song.tracks[2].noteClips)
+        notes += clip.getLength();
+
+    check (std::abs (notes - 24.0) < 1.0e-6 && std::abs (song.getLength() - 12.0) < 1.0e-6, "Kein Takt geht verloren");
+
+    // The audience hears bar 3 of the file at bar 1 of the song, sample by sample.
+    session.edit ([] (Song& s) { s.tracks[0].volumeCurve.points.clear(); s.tracks[1].mute = s.tracks[2].mute = true; });
+    engine.seek (0.0);
+    waitUntilReady (engine);
+    engine.play();
+    const auto out = capture (engine, bar * 3);
+    engine.stop();
+    check (juce::exactlyEqual (maxDifference (out, bar + 200, audio, bar * 3 + 200, bar - 400, 0), 0.0f), "Und klingt auf das Sample genau am neuen Platz");
+
+    session.edit ([&] (Song& s) { s.moveSection (hook, 16.0); });
+    check (order (song.tracks[0].clips) == "012345---" && song.tracks[0].clips.size() == 1 && song.tracks[1].takes[0].clips.size() == 1
+             && names() == "I0-1 P1-3 H3-4", "Zurueck geschoben, und alle Schnitte sind verheilt");
+
+    juce::int64 copy = 0;
+    session.edit ([&] (Song& s) { copy = s.copySection (hook, 4.0); });
+    check (order (song.tracks[0].clips) == "0312345--" && names() == "I0-1 H1-2 P2-4 H4-5" && copy != 0 && copy != hook, "Teil kopieren");
+    session.edit ([&] (Song& s) { s.removeSection (copy, true); });
+    check (order (song.tracks[0].clips) == "012345---" && names() == "I0-1 P1-3 H3-4" && song.tracks[0].clips.size() == 1, "Teil mit Inhalt loeschen, der Rest rueckt auf");
+    session.edit ([&] (Song& s) { s.insertTime (4.0, 8.0); });
+    check (order (song.tracks[0].clips) == "0--12345-" && names() == "I0-1 P3-5 H5-6", "Leerer Platz");
+    session.undo();
+    session.edit ([&] (Song& s) { s.setSection ({ part, "Part", 4.0, 14.0 }); s.removeSection (intro, false); });
+    check (order (song.tracks[0].clips) == "012345---" && names() == "P1-3.5 H3.5-4", "Marken aendern laesst die Musik liegen");
+
+    const auto xml = song.toXml (folder);
+    Song loaded;
+    Song::fromXml (*xml, folder, loaded);
+    check (loaded.sections.size() == 2 && loaded.sections[1].name == "Hook" && juce::exactlyEqual (loaded.sections[1].start, 14.0), "Teile stehen im Projekt");
 }
 
 static void checkMetronome()
@@ -2022,6 +2124,7 @@ int main()
     checkResampling (folder);
     checkRecording (folder);
     checkTakes (folder);
+    checkSongParts (folder);
     checkMetronome();
     checkProject (folder);
     checkCompressedImport (folder);

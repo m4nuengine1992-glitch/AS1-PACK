@@ -227,17 +227,17 @@ void TrackHeader::editTakes (const std::function<void (Track&, Song&)>& change)
     });
 }
 
-void TrackHeader::useTake (int index)
+void TrackHeader::useTake (int index, double from, double to)
 {
     if (! session.isRecording())
-        editTakes ([index] (Track& t, Song& s)
+        editTakes ([=] (Track& t, Song& s)
         {
             if (juce::isPositiveAndBelow (index, (int) t.takes.size()))
-                t.useTake ((size_t) index, 0.0, 1.0e9, s.nextID);
+                t.useTake ((size_t) index, from, to, s.nextID);
         });
 }
 
-void TrackHeader::showTakeMenu (int index)
+void TrackHeader::showTakeMenu (int index, juce::int64 pieceID)
 {
     const auto* track = session.getSong().findTrack (trackID);
 
@@ -261,7 +261,18 @@ void TrackHeader::showTakeMenu (int index)
         takeName.showEditor();
     });
     menu.addSeparator();
-    menu.addItem (utf8 ("Aus der Liste löschen"), [this, index]
+
+    if (pieceID != 0 && track->takes[(size_t) index].clips.size() > 1)
+        menu.addItem (utf8 ("Nur diese Aufnahme löschen"), [this, index, pieceID]
+        {
+            editTakes ([=] (Track& t, Song&)
+            {
+                if (index < (int) t.takes.size())
+                    std::erase_if (t.takes[(size_t) index].clips, [pieceID] (const auto& piece) { return piece.id == pieceID; });
+            });
+        });
+
+    menu.addItem (utf8 ("Ganzen Take löschen"), [this, index]
     {
         editTakes ([index] (Track& t, Song&)
         {
@@ -273,10 +284,7 @@ void TrackHeader::showTakeMenu (int index)
     {
         editTakes ([] (Track& t, Song&)
         {
-            std::erase_if (t.takes, [&t] (const auto& take)
-            {
-                return std::none_of (t.clips.begin(), t.clips.end(), [&take] (const auto& clip) { return take.isPlayedBy (clip); });
-            });
+            std::erase_if (t.takes, [&t] (const auto& take) { return ! take.isPlayedBy (t.clips); });
         });
     });
     menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
@@ -366,7 +374,7 @@ void TrackHeader::paint (juce::Graphics& g)
     {
         const auto& take = track->takes[(size_t) i];
         const auto area = getTakeArea (i);
-        const bool plays = std::any_of (track->clips.begin(), track->clips.end(), [&take] (const auto& clip) { return take.isPlayedBy (clip); });
+        const bool plays = take.isPlayedBy (track->clips);
         g.setColour (Colours::line);
         g.fillRect (area.withHeight (1));
         g.setColour (plays ? Colours::text : Colours::dim);

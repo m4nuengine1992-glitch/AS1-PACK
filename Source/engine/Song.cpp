@@ -51,58 +51,85 @@ void Track::eraseRange (double from, double to, juce::int64& nextID)
     clips = std::move (kept);
 }
 
+const Clip* Take::findSource (const Clip& played) const noexcept
+{
+    for (const auto& clip : clips)
+        if (clip.file == played.file && std::abs (clip.fileStart - played.fileStart) < 1.0e-9 && played.end > clip.start && played.start < clip.end)
+            return &clip;
+
+    return nullptr;
+}
+
+bool Take::isPlayedBy (const std::vector<Clip>& played) const noexcept
+{
+    return std::any_of (played.begin(), played.end(), [this] (const auto& clip) { return findSource (clip) != nullptr; });
+}
+
 size_t Track::addTake (Clip clip, juce::int64& nextID)
 {
     clip.id = nextID++;
+    size_t index = takes.size();
+
+    while (index > 0 && std::none_of (takes[index - 1].clips.begin(), takes[index - 1].clips.end(), [&] (const auto& c) { return c.end > clip.start && c.start < clip.end; }))
+        --index;
+
+    if (index < takes.size())
+    {
+        takes[index].clips.push_back (clip);
+        return index;
+    }
+
     juce::String title;
 
     for (int number = (int) takes.size() + 1; title.isEmpty(); ++number)
         if (const auto wanted = "Take " + juce::String (number); std::none_of (takes.begin(), takes.end(), [&] (const auto& t) { return t.name == wanted; }))
             title = wanted;
 
-    takes.push_back ({ title, clip });
-    return takes.size() - 1;
+    takes.push_back ({ title, { clip } });
+    return index;
 }
 
 void Track::useTake (size_t index, double from, double to, juce::int64& nextID)
 {
-    const auto take = takes[index];
-    auto piece = take.clip;
-    piece.id = nextID++;
-    piece.start = juce::jmax (from, take.clip.start);
-    piece.end = juce::jmin (to, take.clip.end);
-    piece.fadeIn = piece.fadeOut = Song::shortFade;
-
-    if (piece.getLength() < 0.01)
-        return;
-
-    eraseRange (piece.start, piece.end, nextID);
-
-    // Next to the same take there is no cut to hear, so there should be none.
-    std::erase_if (clips, [&] (const auto& clip)
+    for (const auto& source : takes[index].clips)
     {
-        if (! take.isPlayedBy (clip))
+        auto piece = source;
+        piece.id = nextID++;
+        piece.start = juce::jmax (from, source.start);
+        piece.end = juce::jmin (to, source.end);
+        piece.fadeIn = piece.fadeOut = Song::shortFade;
+
+        if (piece.getLength() < 0.01)
+            continue;
+
+        eraseRange (piece.start, piece.end, nextID);
+
+        // Next to the same take there is no cut to hear, so there should be none.
+        std::erase_if (clips, [&] (const auto& clip)
+        {
+            if (clip.file != source.file || std::abs (clip.fileStart - source.fileStart) > 1.0e-9)
+                return false;
+
+            if (std::abs (clip.end - piece.start) < 1.0e-6)
+            {
+                piece.start = clip.start;
+                piece.fadeIn = clip.fadeIn;
+                return true;
+            }
+
+            if (std::abs (clip.start - piece.end) < 1.0e-6)
+            {
+                piece.end = clip.end;
+                piece.fadeOut = clip.fadeOut;
+                return true;
+            }
+
             return false;
+        });
 
-        if (std::abs (clip.end - piece.start) < 1.0e-6)
-        {
-            piece.start = clip.start;
-            piece.fadeIn = clip.fadeIn;
-            return true;
-        }
-
-        if (std::abs (clip.start - piece.end) < 1.0e-6)
-        {
-            piece.end = clip.end;
-            piece.fadeOut = clip.fadeOut;
-            return true;
-        }
-
-        return false;
-    });
-
-    piece.constrain();
-    clips.push_back (piece);
+        piece.constrain();
+        clips.push_back (piece);
+    }
 }
 
 void Track::addRecording (const std::vector<Clip>& passes, size_t passToPlay, juce::int64& nextID)
@@ -111,7 +138,7 @@ void Track::addRecording (const std::vector<Clip>& passes, size_t passToPlay, ju
 
     for (const auto& clip : std::vector<Clip> (clips))
         if (clip.end > played.start && clip.start < played.end
-             && std::none_of (takes.begin(), takes.end(), [&] (const auto& take) { return take.isPlayedBy (clip); }))
+             && std::none_of (takes.begin(), takes.end(), [&] (const auto& take) { return take.findSource (clip) != nullptr; }))
             addTake (clip, nextID);
 
     size_t index = 0;
@@ -410,7 +437,8 @@ void Song::forEachFile (const std::function<void (juce::File&)>& visit)
             visit (clip.file);
 
         for (auto& take : track.takes)
-            visit (take.clip.file);
+            for (auto& clip : take.clips)
+                visit (clip.file);
 
         for (auto& pad : track.instrument.pads)
             if (pad.file != juce::File())
@@ -783,6 +811,14 @@ std::unique_ptr<juce::XmlElement> Song::toXml (const juce::File& projectFolder) 
     xml->setAttribute ("punchIn", exact (punchIn));
     xml->setAttribute ("punchOut", exact (punchOut));
 
+    for (const auto& section : sections)
+    {
+        auto* s = xml->createNewChildElement ("SECTION");
+        s->setAttribute ("name", section.name);
+        s->setAttribute ("start", exact (section.start));
+        s->setAttribute ("end", exact (section.end));
+    }
+
     writeChannel (*xml->createNewChildElement ("MASTER"), master, tracks);
 
     for (const auto& track : tracks)
@@ -802,7 +838,9 @@ std::unique_ptr<juce::XmlElement> Song::toXml (const juce::File& projectFolder) 
         {
             auto* c = t->createNewChildElement ("TAKE");
             c->setAttribute ("name", take.name);
-            writeClip (*c, take.clip, projectFolder);
+
+            for (const auto& clip : take.clips)
+                writeClip (*c->createNewChildElement ("CLIP"), clip, projectFolder);
         }
 
         writeInstrument (*t, track.instrument, projectFolder);
@@ -863,6 +901,10 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
     song.punchIn = number (xml, "punchIn", 0.0, 0.0, longest);
     song.punchOut = number (xml, "punchOut", 0.0, 0.0, longest);
 
+    for (const auto* s : xml.getChildWithTagNameIterator ("SECTION"))
+        if (const double from = number (*s, "start", 0.0, 0.0, longest), to = number (*s, "end", 0.0, 0.0, longest); to > from)
+            song.addSection (s->getStringAttribute ("name"), from, to);
+
     for (const auto* t : xml.getChildWithTagNameIterator ("TRACK"))
     {
         auto& track = song.addTrack (t->getStringAttribute ("name"));
@@ -879,8 +921,19 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
                 track.clips.push_back (clip);
 
         for (const auto* c : t->getChildWithTagNameIterator ("TAKE"))
-            if (const auto clip = readClip (*c, projectFolder, song.nextID); clip.getLength() > 0.0)
-                track.takes.push_back ({ c->getStringAttribute ("name"), clip });
+        {
+            Take take { c->getStringAttribute ("name"), {} };
+
+            if (const auto clip = readClip (*c, projectFolder, song.nextID); clip.getLength() > 0.0) // 0.8.0
+                take.clips.push_back (clip);
+
+            for (const auto* piece : c->getChildWithTagNameIterator ("CLIP"))
+                if (const auto clip = readClip (*piece, projectFolder, song.nextID); clip.getLength() > 0.0)
+                    take.clips.push_back (clip);
+
+            if (! take.clips.empty())
+                track.takes.push_back (std::move (take));
+        }
 
         track.instrument = readInstrument (*t, projectFolder);
 

@@ -14,6 +14,17 @@ ArrangeView::ArrangeView (Session& s, PlaybackEngine& e)  : session (s), engine 
         addAndMakeVisible (bar);
     }
 
+    sectionName.setColour (juce::Label::textColourId, Colours::text);
+    sectionName.setJustificationType (juce::Justification::centredLeft);
+    sectionName.onEditorHide = [this]
+    {
+        sectionName.setVisible (false);
+
+        if (const auto id = std::exchange (renamedSection, 0); id != 0)
+            nameSection (id, sectionName.getText().trim());
+    };
+    addChildComponent (sectionName);
+
     session.addChangeListener (this);
     rebuild();
 }
@@ -342,8 +353,26 @@ ArrangeView::Hit ArrangeView::hitTestClip (juce::Point<int> point) const
     return {};
 }
 
+const Clip* ArrangeView::findPiece (int row, int take, double time) const
+{
+    if (const auto& tracks = session.getSong().tracks; juce::isPositiveAndBelow (row, (int) tracks.size()) && juce::isPositiveAndBelow (take, (int) tracks[(size_t) row].takes.size()))
+        for (const auto& piece : tracks[(size_t) row].takes[(size_t) take].clips)
+            if (time >= piece.start && time < piece.end)
+                return &piece;
+
+    return nullptr;
+}
+
 void ArrangeView::mouseMove (const juce::MouseEvent& e)
 {
+    if (e.y < sectionHeight && e.x >= headerWidth)
+    {
+        const auto action = hitTestSection (e.x).action;
+        setMouseCursor (action == Drag::sectionStart || action == Drag::sectionEnd ? juce::MouseCursor::LeftRightResizeCursor
+                      : action == Drag::sectionMove ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+        return;
+    }
+
     if (takeAt (e.getPosition()) >= 0)
     {
         setMouseCursor (juce::MouseCursor::IBeamCursor);
@@ -367,6 +396,10 @@ void ArrangeView::mouseMove (const juce::MouseEvent& e)
         case Drag::range:
         case Drag::point:
         case Drag::take:
+        case Drag::sectionNew:
+        case Drag::sectionMove:
+        case Drag::sectionStart:
+        case Drag::sectionEnd:
         case Drag::move:
         default:                setMouseCursor (juce::MouseCursor::NormalCursor); break;
     }
@@ -381,6 +414,12 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
         return;
 
     dragTime = toTime (e.x);
+
+    if (e.y < sectionHeight)
+    {
+        startSection (e);
+        return;
+    }
 
     if (e.y < rulerHeight)
     {
@@ -402,7 +441,8 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
 
         if (e.mods.isPopupMenu())
         {
-            headers[(size_t) dragTrack]->showTakeMenu (take);
+            const auto* piece = findPiece (dragTrack, take, dragTime);
+            headers[(size_t) dragTrack]->showTakeMenu (take, piece != nullptr ? piece->id : 0);
             return;
         }
 
@@ -448,12 +488,22 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
 
 void ArrangeView::mouseDoubleClick (const juce::MouseEvent& e)
 {
+    if (e.y < sectionHeight)
+    {
+        if (const auto hit = hitTestSection (e.x); hit.clipID != 0 && ! session.isRecording())
+            renameSection (hit.clipID);
+
+        return;
+    }
+
     const auto& song = session.getSong();
     const int index = trackAt (e.y);
 
     if (const int take = takeAt (e.getPosition()); take >= 0)
     {
-        headers[(size_t) index]->useTake (take);
+        if (const auto* piece = findPiece (index, take, toTime (e.x)))
+            headers[(size_t) index]->useTake (take, piece->start, piece->end);
+
         return;
     }
 
@@ -807,6 +857,14 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
 
     const double time = toTime (e.x);
 
+    if (drag >= Drag::sectionNew)
+    {
+        if (e.getDistanceFromDragStart() >= 3)
+            dragSection (e);
+
+        return;
+    }
+
     if (drag == Drag::seek)
     {
         engine.seek (juce::jmax (0.0, snap (time, e.mods)));
@@ -878,6 +936,10 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
         case Drag::range:
         case Drag::point:
         case Drag::take:
+        case Drag::sectionNew:
+        case Drag::sectionMove:
+        case Drag::sectionStart:
+        case Drag::sectionEnd:
         default:
             return;
     }
@@ -945,10 +1007,13 @@ void ArrangeView::dragPattern (const juce::MouseEvent& e)
     }, "clip" + juce::String (changed.id));
 }
 
-void ArrangeView::mouseUp (const juce::MouseEvent&)
+void ArrangeView::mouseUp (const juce::MouseEvent& e)
 {
     const auto action = std::exchange (drag, Drag::none);
     const bool moved = action == Drag::move;
+
+    if (action >= Drag::sectionNew)
+        dropSection (action, e);
 
     if (action == Drag::take)
     {
@@ -1130,7 +1195,7 @@ void ArrangeView::paintTakes (juce::Graphics& g, const Track& track, int row)
     {
         const auto& take = track.takes[(size_t) i];
         const auto lane = getLanes().withY (getRowY (row) + trackHeight + i * takeHeight).withHeight (takeHeight);
-        const auto paintPart = [&] (double from, double to, juce::Colour fill, juce::Colour wave)
+        const auto paintPart = [&] (const Clip& source, double from, double to, juce::Colour fill, juce::Colour wave)
         {
             const auto part = juce::Rectangle<int>::leftTopRightBottom (toX (from), lane.getY() + 1, juce::jmax (toX (from) + 1, toX (to)), lane.getBottom() - 1);
             const auto visible = part.getIntersection (getLanes()).getIntersection (g.getClipBounds());
@@ -1143,21 +1208,25 @@ void ArrangeView::paintTakes (juce::Graphics& g, const Track& track, int row)
             g.setColour (fill);
             g.fillRect (part);
             g.setColour (wave);
-            paintWave (g, take.clip, part.reduced (0, 2), visible);
+            paintWave (g, source, part.reduced (0, 2), visible);
         };
 
         g.setColour (Colours::line);
         g.fillRect (lane.withHeight (1));
-        paintPart (take.clip.start, take.clip.end, Colours::panel, Colours::outline);
 
-        // What is heard of it is bright.
-        for (const auto& clip : track.clips)
-            if (take.isPlayedBy (clip) && clip.end > take.clip.start && clip.start < take.clip.end)
-                paintPart (juce::jmax (clip.start, take.clip.start), juce::jmin (clip.end, take.clip.end), Colours::clip, Colours::wave);
+        for (const auto& source : take.clips)
+        {
+            paintPart (source, source.start, source.end, Colours::panel, Colours::outline);
 
-        if (drag == Drag::take && row == dragTrack && i == dragIndex && ! swiped.isEmpty())
-            if (const auto part = swiped.getIntersectionWith ({ take.clip.start, take.clip.end }); ! part.isEmpty())
-                paintPart (part.getStart(), part.getEnd(), Colours::clipSelected, Colours::text);
+            // What is heard of it is bright.
+            for (const auto& clip : track.clips)
+                if (take.findSource (clip) == &source)
+                    paintPart (source, juce::jmax (clip.start, source.start), juce::jmin (clip.end, source.end), Colours::clip, Colours::wave);
+
+            if (drag == Drag::take && row == dragTrack && i == dragIndex && ! swiped.isEmpty())
+                if (const auto part = swiped.getIntersectionWith ({ source.start, source.end }); ! part.isEmpty())
+                    paintPart (source, part.getStart(), part.getEnd(), Colours::clipSelected, Colours::text);
+        }
     }
 }
 
@@ -1275,7 +1344,7 @@ void ArrangeView::paintPattern (juce::Graphics& g, const Track& track, const Not
 
 void ArrangeView::paintRuler (juce::Graphics& g)
 {
-    const auto ruler = getLocalBounds().withHeight (rulerHeight).withTrimmedLeft (headerWidth).withTrimmedRight (barSize);
+    const auto ruler = getLocalBounds().withHeight (rulerHeight).withTrimmedTop (sectionHeight).withTrimmedLeft (headerWidth).withTrimmedRight (barSize);
     const juce::Graphics::ScopedSaveState state (g);
     g.reduceClipRegion (ruler);
     g.setColour (Colours::panel);
@@ -1304,9 +1373,9 @@ void ArrangeView::paintRuler (juce::Graphics& g)
     {
         const int x = toX (i * step);
         g.setColour (Colours::line.brighter (0.3f));
-        g.fillRect (x, 0, 1, rulerHeight);
+        g.fillRect (x, sectionHeight, 1, rulerHeight - sectionHeight);
         g.setColour (Colours::dim);
-        g.drawText (juce::String (i * barsPerStep + 1), x + 4, 2, 60, 16, juce::Justification::centredLeft);
+        g.drawText (juce::String (i * barsPerStep + 1), x + 4, sectionHeight + 2, 60, 16, juce::Justification::centredLeft);
     }
 }
 
@@ -1314,6 +1383,7 @@ void ArrangeView::paint (juce::Graphics& g)
 {
     g.fillAll (Colours::background);
     paintRuler (g);
+    paintSections (g);
 
     const auto lanes = getLanes();
     const auto& song = session.getSong();
@@ -1389,8 +1459,9 @@ void ArrangeView::paintOverChildren (juce::Graphics& g)
         return;
 
     g.setColour (session.isRecording() ? Colours::red : Colours::text);
-    g.fillRect (playheadX, 0, 1, getHeight() - barSize);
+    g.fillRect (playheadX, sectionHeight, 1, getHeight() - barSize - sectionHeight);
     juce::Path marker;
-    marker.addTriangle ((float) playheadX - 5.0f, 0.0f, (float) playheadX + 6.0f, 0.0f, (float) playheadX + 0.5f, 8.0f);
+    const auto top = (float) sectionHeight;
+    marker.addTriangle ((float) playheadX - 5.0f, top, (float) playheadX + 6.0f, top, (float) playheadX + 0.5f, top + 8.0f);
     g.fillPath (marker);
 }

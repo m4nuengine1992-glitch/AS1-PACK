@@ -29,6 +29,8 @@ Nötig: Visual Studio 2022 (Desktopentwicklung mit C++) und CMake 3.22 oder neue
 
 Takes: Jede Aufnahme bleibt erhalten, auch wenn du drüber aufnimmst. Mit Loop an wird jeder Durchgang ein eigener Take. Der Knopf T an der Spur klappt sie auf: über ein Stück wischen nimmt genau das Stück, Doppelklick nimmt den ganzen Take, Rechtsklick benennt um oder löscht.
 
+Songaufbau: Im Streifen über dem Lineal ziehen macht einen Teil (Intro, Part, Hook). Den Block ziehen schiebt den ganzen Teil auf allen Spuren an eine andere Stelle, mit Strg wird es eine Kopie. An den Rändern ziehen ändert nur die Markierung. Rechtsklick: Kopie, Loop, leerer Platz, umbenennen, löschen.
+
 Maus: Clip ziehen verschiebt ihn (auch auf andere Spuren), am Rand ziehen kürzt ihn, die Punkte oben in den Ecken sind die Fades. Alt schaltet das Raster kurz aus. Im Lineal: links klicken springt, rechts ziehen setzt den Bereich für Loop und Punch.
 
 ### Beats

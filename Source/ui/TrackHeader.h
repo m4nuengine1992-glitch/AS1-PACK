@@ -45,9 +45,9 @@ public:
     void setTakesShown (bool shown)             { takes.setToggleState (shown, juce::dontSendNotification); }
     void updateMeters();
 
-    /** Lets the whole take play. */
-    void useTake (int index);
-    void showTakeMenu (int index);
+    /** Lets a take play, all of it or only in a time range. */
+    void useTake (int index, double from = 0.0, double to = 1.0e9);
+    void showTakeMenu (int index, juce::int64 pieceID = 0);
 
     void paint (juce::Graphics&) override;
     void resized() override;

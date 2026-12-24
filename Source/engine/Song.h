@@ -26,14 +26,15 @@ struct Clip
     bool operator== (const Clip&) const = default;
 };
 
-/** One recording, kept whole whatever happens to the clips that play. Where clip says it was sung. */
+/** A lane of recordings, kept whole whatever happens to the clips that play. They never overlap and lie where they were sung. */
 struct Take
 {
     juce::String name;
-    Clip clip;
+    std::vector<Clip> clips;
 
-    /** True if this clip plays the take, at the place where it was sung. */
-    bool isPlayedBy (const Clip& other) const noexcept  { return other.file == clip.file && juce::exactlyEqual (other.fileStart, clip.fileStart); }
+    /** The recording this clip plays, if it plays it at the place where it was sung. */
+    const Clip* findSource (const Clip&) const noexcept;
+    bool isPlayedBy (const std::vector<Clip>&) const noexcept;
 
     bool operator== (const Take&) const = default;
 };
@@ -105,6 +106,16 @@ struct CurveID
     bool operator== (const CurveID&) const = default;
 };
 
+/** A part of the song with a name, like a verse. In beats. */
+struct Section
+{
+    juce::int64 id = 0;
+    juce::String name;
+    double start = 0.0, end = 0.0;
+
+    bool operator== (const Section&) const = default;
+};
+
 struct Track
 {
     /** Tracks feed the master or a group, groups the master. Effect tracks get their signal from sends. */
@@ -143,7 +154,7 @@ struct Track
     /** Removes everything in a time range, cutting clips that reach into it. */
     void eraseRange (double from, double to, juce::int64& nextID);
 
-    /** Keeps a recording. Returns the number it got in takes. */
+    /** Keeps a recording, below everything else that was sung there. Returns its number in takes. */
     size_t addTake (Clip, juce::int64& nextID);
 
     /** Lets a take play in a time range instead of what was there. */
@@ -167,6 +178,7 @@ struct Song
     double bpm = 120.0;
     int beatsPerBar = 4;
     int scaleRoot = 0, scale = 0;           // what the piano roll holds notes to, see NoteTools::getScales()
+    std::vector<Section> sections;          // in order, without overlaps
     bool punch = false, loop = false;
     double punchIn = 0.0, punchOut = 0.0;   // the marked range, used by punch and loop
     juce::int64 nextID = 1;
@@ -199,6 +211,37 @@ struct Song
     /** Changes the tempo. The marked range keeps its bars, audio clips keep their seconds. */
     void setTempo (double newBpm);
 
+    /** Everything on the timeline between two beats, on all tracks. */
+    struct Part
+    {
+        struct Channel
+        {
+            std::vector<Clip> clips;
+            std::vector<std::vector<Clip>> takes;
+            std::vector<NoteClip> noteClips;
+            std::vector<Curve> curves;
+        };
+
+        double length = 0.0;
+        std::vector<Channel> channels;
+    };
+
+    Part copyPart (double fromBeat, double toBeat) const;
+    void insertPart (const Part&, double atBeat);           // what comes later moves back
+    void insertTime (double atBeat, double beats);
+    void removeTime (double fromBeat, double toBeat);       // what comes later moves up
+
+    Section* findSection (juce::int64 sectionID) noexcept;
+    juce::int64 addSection (const juce::String& name, double fromBeat, double toBeat);
+
+    /** Changes or adds a section. Others make room, the music stays where it is. */
+    void setSection (const Section&);
+
+    /** These move the music along. */
+    juce::int64 copySection (juce::int64 sectionID, double toBeat);
+    void moveSection (juce::int64 sectionID, double toBeat);
+    void removeSection (juce::int64 sectionID, bool withContent);
+
     /** Every audio file the song needs, clips and instruments. */
     void forEachFile (const std::function<void (juce::File&)>&);
 
@@ -223,6 +266,10 @@ struct Song
     /** Files are stored relative to the project folder where possible. */
     std::unique_ptr<juce::XmlElement> toXml (const juce::File& projectFolder) const;
     static juce::Result fromXml (const juce::XmlElement&, const juce::File& projectFolder, Song& result);
+
+private:
+    void cutAt (double beat);
+    void healCuts();
 };
 
 /** The instrument as part of a project or on its own. Paths are relative to the folder if the file is inside. */

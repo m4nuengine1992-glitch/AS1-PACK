@@ -59,7 +59,7 @@ public:
     void itemDropped (const SourceDetails&) override;
 
 private:
-    enum class Drag { none, seek, range, move, trimStart, trimEnd, fadeIn, fadeOut, point, take };
+    enum class Drag { none, seek, range, move, trimStart, trimEnd, fadeIn, fadeOut, point, take, sectionNew, sectionMove, sectionStart, sectionEnd };
 
     struct Hit
     {
@@ -67,7 +67,8 @@ private:
         Drag action = Drag::none;
     };
 
-    static constexpr int headerWidth = 250, rulerHeight = 30, trackHeight = TrackHeader::mainHeight, takeHeight = TrackHeader::takeHeight, barSize = 12;
+    static constexpr int headerWidth = 250, sectionHeight = 22, rulerHeight = sectionHeight + 30, // the ruler is below the sections
+                          trackHeight = TrackHeader::mainHeight, takeHeight = TrackHeader::takeHeight, barSize = 12;
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void scrollBarMoved (juce::ScrollBar*, double) override;
@@ -82,6 +83,20 @@ private:
 
     /** The take under the mouse, as its number in the track's list. -1: none. */
     int takeAt (juce::Point<int>) const;
+    const Clip* findPiece (int row, int take, double time) const;
+
+    // The parts of the song, in the strip at the top
+    Hit hitTestSection (int x) const;
+    double snapToBar (double seconds, const juce::ModifierKeys&) const;
+    double findSectionTarget (int x) const;
+    void startSection (const juce::MouseEvent&);
+    void dragSection (const juce::MouseEvent&);
+    void dropSection (Drag, const juce::MouseEvent&);
+    void showSectionMenu (juce::int64 sectionID);
+    void renameSection (juce::int64 sectionID);
+    void nameSection (juce::int64 sectionID, const juce::String&);
+    void editSections (const std::function<void (Song&)>&);
+    void paintSections (juce::Graphics&);
     juce::Rectangle<int> getLanes() const;
     juce::Rectangle<int> getClipBounds (double start, double end, int trackIndex) const;
     double getGrid() const;
@@ -134,6 +149,12 @@ private:
     double dragTime = 0.0;
     int dragTrack = 0, dragIndex = -1;
     juce::Range<double> swiped;                              // over a take
+
+    Section draggedSection;                                  // as it would be now
+    double sectionTarget = 0.0;                              // where it would go, in beats
+    bool copiesSection = false;
+    juce::Label sectionName;                                 // only there while it is being edited
+    juce::int64 renamedSection = 0;
     bool pointIsNew = false;
     Curve dragCurve;
 
