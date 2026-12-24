@@ -145,7 +145,7 @@ void MainComponent::openVersion (const Session::Version& version, bool asNewProj
 juce::PopupMenu MainComponent::makeVersionMenu()
 {
     juce::PopupMenu menu;
-    menu.addItem ("Stand festhalten... (Strg+Umschalt+S)", [this] { keepVersion(); });
+    menu.addItem (Shortcuts::get().label ("Stand festhalten...", Action::keepVersion), [this] { keepVersion(); });
     const auto versions = session.getVersions();
 
     if (! versions.empty())

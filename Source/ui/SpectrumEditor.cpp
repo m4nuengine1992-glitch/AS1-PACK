@@ -1,4 +1,5 @@
 #include "SpectrumEditor.h"
+#include "Shortcuts.h"
 
 #include <juce_dsp/juce_dsp.h>
 
@@ -47,8 +48,10 @@ SpectrumEditor::SpectrumEditor (Session& s, PlaybackEngine& e) : session (s), en
     {
         repair ([r = region] (auto& audio, double rate) { AudioRepair::change (audio, rate, r, -6.0f); return juce::String ("6 dB leiser"); }, {});
     });
-    setUp (erase, utf8 ("Das markierte Rechteck ganz rausnehmen (Entf)"), [this] { eraseSelection(); });
-    setUp (close, utf8 ("Schließen (N)"), [this] { if (onClose) onClose(); });
+    setUp (erase, {}, [this] { eraseSelection(); });
+    Shortcuts::get().setTip (erase, "Das markierte Rechteck ganz rausnehmen", Action::remove);
+    setUp (close, {}, [this] { if (onClose) onClose(); });
+    Shortcuts::get().setTip (close, utf8 ("Schließen"), Action::spectrum);
 
     info.setColour (juce::Label::textColourId, Colours::dim);
     info.setFont (juce::FontOptions (13.0f));

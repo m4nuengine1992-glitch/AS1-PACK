@@ -93,6 +93,10 @@ Reglerbewegungen in Plugin-Fenstern gehören nicht zum Undo der DAW, werden aber
 
 Einmal pro Minute wird das Projekt nebenbei gesichert. Nach einem Absturz fragt die DAW beim Start, ob sie die Sicherung zurückholen soll.
 
+### Tastenkürzel
+
+F1 oder `Datei`, `Tastenkürzel...` zeigt alle Kürzel auf einen Blick, mit Suche. Klick auf eine Taste und die neue drücken, x nimmt sie weg, `Standard` holt die alte zurück. Gehört die Taste schon zu etwas anderem, wechselt sie den Besitzer, und unten steht, wem sie jetzt fehlt. Menüs und Tooltips nennen immer die Taste, die gerade gilt. Auch Punch, Metronom, Spur stumm, solo, scharf, einfrieren und einiges mehr können eine Taste bekommen. Pfeil hoch und runter wechseln die Spur, + und - zoomen.
+
 ### Projektstände, Vorlagen, Presets
 
 - `Datei`, `Projektstände`: Strg+Umschalt+S legt den jetzigen Stand unter einem Namen beiseite, das Projekt läuft normal weiter. Ein Klick bringt ihn zurück. Was dabei gerade offen war, wird vorher selbst als Stand abgelegt. Oder ein Stand wird ein neues Projekt.
@@ -113,7 +117,7 @@ Einmal pro Minute wird das Projekt nebenbei gesichert. Nach einem Absturz fragt 
   - `PlaybackEngine`: tauscht Streams, Metronom, Mithören. `Recording`: schreibt Aufnahmen. `Exporter`: Mix, Stems und eingefrorene Spuren. `Mp3Writer`: MP3 über Windows.
 - `Source/Session`: das offene Projekt mit Undo, Import, Aufnahme, Speichern. `SessionFiles`: Projektstände, Vorlagen und Presets.
 - `Source/PluginLibrary`: sucht VST3-Plugins, jedes in einem eigenen Prozess, damit ein kaputtes nichts mitreißt. `Source/BackupKeeper`: die Sicherung nebenbei.
-- `Source/ui/`: Oberfläche.
+- `Source/ui/`: Oberfläche. `Shortcuts`: welche Taste was macht.
 - `plugins/`: Hall und Delay. V0K4LZ und Master Channel sind bewusst nicht dabei, sie bleiben Einzel-Plugins. Dazu freie Plugins anderer, alle unter MIT-Lizenz, die Lizenztexte stehen in `Lizenzen.txt` und müssen beim Weitergeben dabei sein: `airwindows/` (Chris Johnson, Paul Walker), `mda/` (Paul Kellett, M.I. Hollemans), `signalsmith/` (Geraint Luff, steckt im Dämon).
 - `tests/engine_check.cpp`: prüft Kern und Projektverwaltung ohne Audiogerät. `tests/plugin_check.cpp`: prüft die eingebauten Plugins. `tools/check-plugins.ps1` lädt alle installierten VST3 einzeln und schreibt auf, welche nicht gehen.
 

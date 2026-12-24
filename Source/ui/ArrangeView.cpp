@@ -1,4 +1,5 @@
 #include "ArrangeView.h"
+#include "Shortcuts.h"
 
 ArrangeView::ArrangeView (Session& s, PlaybackEngine& e)  : session (s), engine (e)
 {
@@ -35,12 +36,12 @@ ArrangeView::ArrangeView (Session& s, PlaybackEngine& e)  : session (s), engine 
     };
     addChildComponent (tempoInput);
 
-    tempoButton.setTooltip (utf8 ("Tempospur (T): Tempo- und Taktwechsel. Strg und ziehen im Lineal biegt eine Taktlinie auf deine Aufnahme."));
+    Shortcuts::get().setTip (tempoButton, utf8 ("Tempo- und Taktwechsel. Strg und ziehen im Lineal biegt eine Taktlinie auf deine Aufnahme"), Action::tempo);
     tempoButton.setWantsKeyboardFocus (false);
     tempoButton.onClick = [this] { showTempo (! showsTempo()); };
     addAndMakeVisible (tempoButton);
 
-    flowButton.setTooltip (utf8 ("Legt den Takt unter eine Stimme, die ohne Klick aufgenommen ist (G)"));
+    Shortcuts::get().setTip (flowButton, utf8 ("Legt den Takt unter eine Stimme, die ohne Klick aufgenommen ist"), Action::flow);
     flowButton.setWantsKeyboardFocus (false);
     flowButton.onClick = [this] { if (onFlow) onFlow(); };
     addAndMakeVisible (flowButton);
@@ -1055,8 +1056,8 @@ void ArrangeView::paintCurve (juce::Graphics& g, int row)
 void ArrangeView::showPasteMenu()
 {
     juce::PopupMenu menu;
-    menu.addItem (utf8 ("Einfügen (Strg+V)"), ! clipboard.isEmpty(), false, [this] { paste(); });
-    menu.addItem (utf8 ("Alle Clips auswählen (Strg+A)"), [this] { selectAllClips(); });
+    menu.addItem (Shortcuts::get().label (utf8 ("Einfügen"), Action::paste), ! clipboard.isEmpty(), false, [this] { paste(); });
+    menu.addItem (Shortcuts::get().label (utf8 ("Alle Clips auswählen"), Action::selectAll), [this] { selectAllClips(); });
     menu.addItem (utf8 ("Überlappungen überblenden"), true, session.getSong().autoCrossfade, [this]
     {
         session.edit ([] (Song& s) { s.autoCrossfade = ! s.autoCrossfade; });
@@ -1067,14 +1068,14 @@ void ArrangeView::showPasteMenu()
 void ArrangeView::showClipMenu()
 {
     juce::PopupMenu menu;
-    menu.addItem ("Kopieren (Strg+C)", [this] { copySelection(); });
-    menu.addItem ("Ausschneiden (Strg+X)", [this] { cutSelection(); });
-    menu.addItem (utf8 ("Am Abspielkopf einfügen (Strg+V)"), ! clipboard.isEmpty(), false, [this] { paste(); });
+    menu.addItem (Shortcuts::get().label ("Kopieren", Action::copy), [this] { copySelection(); });
+    menu.addItem (Shortcuts::get().label ("Ausschneiden", Action::cut), [this] { cutSelection(); });
+    menu.addItem (Shortcuts::get().label (utf8 ("Am Abspielkopf einfügen"), Action::paste), ! clipboard.isEmpty(), false, [this] { paste(); });
     menu.addSeparator();
-    menu.addItem ("Am Abspielkopf teilen (S)", [this] { splitAtPlayhead(); });
-    menu.addItem ("Verdoppeln (Strg+D)", [this] { duplicateSelection(); });
+    menu.addItem (Shortcuts::get().label ("Am Abspielkopf teilen", Action::split), [this] { splitAtPlayhead(); });
+    menu.addItem (Shortcuts::get().label ("Verdoppeln", Action::duplicate), [this] { duplicateSelection(); });
     menu.addItem ("4x hintereinander", [this] { repeatSelection (3); });
-    menu.addItem (utf8 ("Löschen (Entf)"), [this] { deleteSelection(); });
+    menu.addItem (Shortcuts::get().label (utf8 ("Löschen"), Action::remove), [this] { deleteSelection(); });
     menu.addItem (utf8 ("Überlappungen überblenden"), true, session.getSong().autoCrossfade, [this]
     {
         session.edit ([] (Song& s) { s.autoCrossfade = ! s.autoCrossfade; });
@@ -1086,8 +1087,8 @@ void ArrangeView::showClipMenu()
     const bool hasSeveral = std::any_of (chosen.rows.begin(), chosen.rows.end(), [] (const auto& row) { return row.clips.size() + row.noteClips.size() > 1; });
     const auto isMuted = [] (const auto& clip) { return clip.muted; };
     const bool muted = std::all_of (chosen.rows.begin(), chosen.rows.end(), [&] (const auto& row) { return std::all_of (row.clips.begin(), row.clips.end(), isMuted) && std::all_of (row.noteClips.begin(), row.noteClips.end(), isMuted); });
-    menu.addItem ("Stumm (Strg+M)", true, muted, [this] { muteSelection(); });
-    menu.addItem ("Zusammenkleben (Strg+J)", hasSeveral, false, [this] { glueSelection(); });
+    menu.addItem (Shortcuts::get().label ("Stumm", Action::mute), true, muted, [this] { muteSelection(); });
+    menu.addItem (Shortcuts::get().label ("Zusammenkleben", Action::glue), hasSeveral, false, [this] { glueSelection(); });
 
     if (hasAudio)
     {
@@ -1101,11 +1102,11 @@ void ArrangeView::showClipMenu()
             });
 
         menu.addSubMenu (utf8 ("Lautstärke"), gains);
-        menu.addItem (utf8 ("Lautstärkelinie zeigen (V)"), true, gainLines, [this] { showGainLines (! gainLines); });
+        menu.addItem (Shortcuts::get().label (utf8 ("Lautstärkelinie zeigen"), Action::gainLines), true, gainLines, [this] { showGainLines (! gainLines); });
         const bool hasLine = std::any_of (chosen.rows.begin(), chosen.rows.end(), [] (const auto& row) { return std::any_of (row.clips.begin(), row.clips.end(), [] (const auto& clip) { return ! clip.gainCurve.isEmpty(); }); });
         menu.addItem (utf8 ("Lautstärkelinie zurücksetzen"), hasLine, false, [this] { editSelectedAudio ([] (Clip& c) { c.gainCurve = {}; }); });
-        menu.addItem ("Normalisieren auf -1 dB", [this] { session.normalise (selection); });
-        menu.addItem (utf8 ("Rückwärts"), true, only != nullptr && only->reversed, [this] { editSelectedAudio ([] (Clip& c) { c.reverse(); }); });
+        menu.addItem (Shortcuts::get().label ("Normalisieren auf -1 dB", Action::normalise), [this] { normaliseSelection(); });
+        menu.addItem (Shortcuts::get().label (utf8 ("Rückwärts"), Action::reverse), true, only != nullptr && only->reversed, [this] { reverseSelection(); });
         addTimingItems (menu, chosen);
     }
 
@@ -1541,6 +1542,32 @@ void ArrangeView::zoomToFit()
         zoom (getLanes().getWidth() * 0.96 / length / pixelsPerSecond, headerWidth);
     }
 }
+
+void ArrangeView::zoomAtPlayhead (double factor)
+{
+    // In the middle, if the playhead is out of sight
+    const auto lanes = getLanes();
+    const int x = getPlayheadX();
+    zoom (factor, x >= headerWidth && x < lanes.getRight() ? x : lanes.getCentreX());
+}
+
+void ArrangeView::selectNeighbour (int direction)
+{
+    std::vector<juce::int64> visible;
+
+    for (const auto& track : session.getSong().tracks)
+        if (! session.getSong().isFolded (track))
+            visible.push_back (track.id);
+
+    if (visible.empty())
+        return;
+
+    const auto it = std::find (visible.begin(), visible.end(), selectedTrack);
+    select (visible[(size_t) juce::jlimit (0, (int) visible.size() - 1, it == visible.end() ? 0 : (int) (it - visible.begin()) + direction)], 0);
+}
+
+void ArrangeView::normaliseSelection()      { session.normalise (selection); }
+void ArrangeView::reverseSelection()        { editSelectedAudio ([] (Clip& c) { c.reverse(); }); }
 
 //==============================================================================
 void ArrangeView::splitAtPlayhead()

@@ -1,6 +1,7 @@
 // Timing inside the audio clips of the ArrangeView: moving words, following another track, phase.
 
 #include "ArrangeView.h"
+#include "Shortcuts.h"
 
 namespace
 {
@@ -214,8 +215,8 @@ void ArrangeView::paintTiming (juce::Graphics& g, const Clip& clip, juce::Rectan
 void ArrangeView::addTimingItems (juce::PopupMenu& menu, const Song::Clips& chosen)
 {
     menu.addSeparator();
-    menu.addItem ("Spektrogramm und Reparatur (N)", selection.size() == 1, false, [this] { if (onSpectrum) onSpectrum(); });
-    menu.addItem ("Timing zeigen (B)", true, timing, [this] { showTiming (! timing); });
+    menu.addItem (Shortcuts::get().label ("Spektrogramm und Reparatur", Action::spectrum), selection.size() == 1, false, [this] { if (onSpectrum) onSpectrum(); });
+    menu.addItem (Shortcuts::get().label ("Timing zeigen", Action::timing), true, timing, [this] { showTiming (! timing); });
 
     juce::PopupMenu grids;
 

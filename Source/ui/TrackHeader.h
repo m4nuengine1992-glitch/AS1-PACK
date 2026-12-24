@@ -4,6 +4,12 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
+/** Scrolls with the mouse only. The arrows and Home are shortcuts. */
+struct MouseViewport final : public juce::Viewport
+{
+    bool keyPressed (const juce::KeyPress&) override    { return false; }
+};
+
 inline juce::String utf8 (const char* text)     { return juce::String::fromUTF8 (text); }
 
 // Gunmetal like the V0K4LZ faceplate. Controls are steel, without any colour. Only notes have one, between

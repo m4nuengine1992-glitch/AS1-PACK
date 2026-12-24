@@ -483,7 +483,7 @@ private:
     juce::Slider pan { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
     juce::TextButton mute { "M" }, solo { "S" }, automation { "A" }, output, addPlugin { "+ Plugin" }, addSend { "+ Send" };
     juce::Component list;
-    juce::Viewport scroller;
+    MouseViewport scroller;
     std::vector<std::unique_ptr<InsertRow>> inserts;
     std::vector<std::unique_ptr<SendRow>> sends;
     LevelMeter meter;

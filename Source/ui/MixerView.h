@@ -31,7 +31,7 @@ private:
     PlaybackEngine& engine;
     PluginRack& rack;
     juce::Component strip;
-    juce::Viewport viewport;
+    MouseViewport viewport;
     std::vector<std::unique_ptr<Channel>> channels;     // like the tracks
     std::unique_ptr<Channel> master;                    // always in sight on the right
     juce::int64 selected = 0;

@@ -8,6 +8,7 @@
 #include "SpectrumEditor.h"
 #include "ExportPanel.h"
 #include "FlowPanel.h"
+#include "Shortcuts.h"
 #include "engine/DeviceIO.h"
 #include "engine/Exporter.h"
 
@@ -80,6 +81,8 @@ private:
     void save (bool askForName, std::function<void()> afterwards = {});
     void freezeTracks (const std::set<juce::int64>& trackIDs);
     void showExport();
+    void showShortcuts();
+    bool perform (Action);
     void chooseExport (const ExportPanel::Choice&);
     void startExport (const ExportPanel::Choice&, const juce::File&);
 
@@ -138,6 +141,7 @@ private:
     juce::MidiDeviceListConnection midiConnection;
     juce::TooltipWindow tooltips { this };
 
+    juce::Component::SafePointer<juce::DialogWindow> shortcutWindow;
     double recordingRate = 0.0;
     int lastDeviceXRuns = 0, deviceXRuns = 0;
     std::unique_ptr<juce::FileChooser> chooser;

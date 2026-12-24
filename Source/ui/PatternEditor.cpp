@@ -1374,13 +1374,10 @@ bool PatternEditor::handleKey (const juce::KeyPress& key)
     if (! isVisible() || ! roll.isVisible())
         return false;
 
-    if (key == juce::KeyPress::deleteKey)       return roll.deleteSelection();
     if (key == juce::KeyPress::upKey)           return roll.transposeSelection (1);
     if (key == juce::KeyPress::downKey)         return roll.transposeSelection (-1);
     if (key == juce::KeyPress (juce::KeyPress::upKey, juce::ModifierKeys::shiftModifier, 0))    return roll.transposeSelection (12);
     if (key == juce::KeyPress (juce::KeyPress::downKey, juce::ModifierKeys::shiftModifier, 0))  return roll.transposeSelection (-12);
-    if (key == juce::KeyPress ('a', juce::ModifierKeys::commandModifier, 0))                    return roll.selectAll();
-    if (key == juce::KeyPress ('d', juce::ModifierKeys::commandModifier, 0))                    return roll.duplicateSelection();
 
     return false;
 }
@@ -1396,6 +1393,9 @@ bool PatternEditor::copyNotes (bool andDelete)
     return true;
 }
 
+bool PatternEditor::deleteNotes()       { return isVisible() && roll.isVisible() && roll.deleteSelection(); }
+bool PatternEditor::selectAllNotes()    { return isVisible() && roll.isVisible() && roll.selectAll(); }
+bool PatternEditor::duplicateNotes()    { return isVisible() && roll.isVisible() && roll.duplicateSelection(); }
 bool PatternEditor::pasteNotes()        { return isVisible() && roll.isVisible() && roll.paste(); }
 
 void PatternEditor::paint (juce::Graphics& g)

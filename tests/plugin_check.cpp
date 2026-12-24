@@ -1,6 +1,7 @@
 // Runs the effects on board without a window: sound, settings, latency and load.
 
 #include "BuiltInPlugins.h"
+#include "ui/Shortcuts.h"
 
 #include <cmath>
 #include <iostream>
@@ -198,6 +199,49 @@ int main()
         }
 
         check (std::abs (crossings / 2.0 - 220.0) < 3.0, juce::String::fromUTF8 ("Dämon: 440 Hz eine Oktave tiefer sind ") + juce::String (crossings / 2.0, 1) + " Hz");
+    }
+
+    // Keys
+    {
+        using Key = juce::KeyPress;
+        constexpr int ctrl = juce::ModifierKeys::commandModifier, shift = juce::ModifierKeys::shiftModifier;
+        Shortcuts keys;
+        std::set<juce::String> ids, used;
+        bool unique = true;
+
+        for (const auto& e : keys.getEntries())
+        {
+            unique = unique && ids.insert (e.id).second;
+
+            for (const auto& key : e.keys)
+                unique = unique && used.insert (Shortcuts::describe (key)).second;
+        }
+
+        const auto actionOf = [&] (const Key& key) { const auto* e = keys.find (key); return e != nullptr ? juce::String (e->id) : juce::String ("-"); };
+        check (unique, "Tasten: jede nur einmal vergeben");
+        check (actionOf (Key ('s', 0, 's')) == "split" && actionOf (Key ('S', shift, 'S')) == "-" && actionOf (Key ('s', ctrl, 19)) == "save" && actionOf (Key ('S', ctrl | shift, 19)) == "keepVersion"
+                && actionOf (Key ('r')) == "record" && actionOf (Key ('r', ctrl, 0)) == "record" && actionOf (Key (Key::spaceKey, 0, ' ')) == "play", "Tasten: gross, klein, mit und ohne Strg");
+        check (keys.label ("Speichern", Action::save) == "Speichern (Strg+S)" && keys.label ("Punch", Action::punch) == "Punch" && Shortcuts::describe (Key (Key::deleteKey, ctrl | shift, 0)) == "Strg+Umschalt+Entf" && Shortcuts::describe (Key ('z', ctrl, 0)) == "Strg+Z", "Tasten: deutsch beschriftet");
+        check (! keys.add (Action::punch, Key ('p', 0, 'p')) && actionOf (Key ('P')) == "punch", "Tasten: neue Taste");
+        const auto before = keys.add (Action::punch, Key ('s', ctrl, 0));
+        check (before && *before == Action::save && actionOf (Key ('s', ctrl, 0)) == "punch" && keys.getEntry (Action::save).keys.empty(), "Tasten: eine vergebene wechselt den Besitzer");
+        keys.clear (Action::loop);
+        const auto xml = keys.toXml();
+        Shortcuts other;
+        other.fromXml (xml.get());
+        bool same = true;
+
+        for (const auto& e : keys.getEntries())
+            same = same && e.keys == other.getEntry (e.action).keys;
+
+        check (same && xml->getNumChildElements() == 3, "Tasten: gesichert wird, was anders ist, und es kommt so wieder");
+        const auto foreign = juce::parseXML ("<KEYS><ACTION id=\"punch\" keys=\"70:0 quatsch 32:0\"/><ACTION id=\"gibtsnicht\" keys=\"65:0\"/></KEYS>");
+        other.fromXml (foreign.get());
+        check (other.getEntry (Action::punch).keys.size() == 2 && other.getEntry (Action::zoomToFit).keys.empty() && other.getEntry (Action::play).keys.empty() && other.find (Key ('A')) == nullptr, "Tasten: eigene Wahl geht vor, Unsinn faellt weg");
+        keys.reset (Action::save);
+        check (actionOf (Key ('s', ctrl, 0)) == "save" && actionOf (Key ('p')) == "punch" && ! keys.isChanged (Action::save), "Tasten: eine zuruecksetzen");
+        keys.resetAll();
+        check (actionOf (Key ('p')) == "-" && keys.toXml()->getNumChildElements() == 0, "Tasten: alle zuruecksetzen");
     }
 
     std::cout << (failures == 0 ? "ALLES OK" : juce::String (failures) + " FEHLER") << std::endl;

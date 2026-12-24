@@ -155,6 +155,9 @@ public:
 
     /** Keys that belong to the notes while some are selected. */
     bool handleKey (const juce::KeyPress&);
+    bool deleteNotes();
+    bool selectAllNotes();
+    bool duplicateNotes();
     void clearNoteSelection()       { roll.setSelection ({}); }
 
     /** For the notes. False if the keys are meant for something else. */

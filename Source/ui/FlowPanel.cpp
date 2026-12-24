@@ -1,4 +1,5 @@
 #include "FlowPanel.h"
+#include "Shortcuts.h"
 
 FlowPanel::FlowPanel (Session& s, PlaybackEngine& e) : session (s), engine (e)
 {
@@ -18,7 +19,8 @@ FlowPanel::FlowPanel (Session& s, PlaybackEngine& e) : session (s), engine (e)
     setUp (twiceButton, "Doppelt so viele Schläge", [this] { change ([this] { beats = FlowGrid::twice (beats, session.getSong().beatsPerBar); }); });
     setUp (earlierButton, "Der Takt fängt einen Schlag früher an", [this] { change ([this] { beats.first = (beats.first + 1) % session.getSong().beatsPerBar; }); });
     setUp (laterButton, "Der Takt fängt einen Schlag später an", [this] { change ([this] { const int size = session.getSong().beatsPerBar; beats.first = (beats.first + size - 1) % size; }); });
-    setUp (close, "Schließen (G)", [this] { if (onClose) onClose(); });
+    setUp (close, "", [this] { if (onClose) onClose(); });
+    Shortcuts::get().setTip (close, utf8 ("Schließen"), Action::flow);
 
     follow.setRange (0.0, 1.0, 0.01);
     follow.setValue (0.8, juce::dontSendNotification);

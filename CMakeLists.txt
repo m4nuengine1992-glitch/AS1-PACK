@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.25.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.26.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -136,6 +136,8 @@ if(M4NU_BUILD_APP)
     Source/ui/FlowPanel.h
     Source/ui/ExportPanel.cpp
     Source/ui/ExportPanel.h
+    Source/ui/Shortcuts.cpp
+    Source/ui/Shortcuts.h
         Source/ui/SpectrumEditor.h
         Source/ui/PatternEditor.h
         Source/ui/PluginRack.cpp
@@ -178,7 +180,7 @@ if(BUILD_TESTING)
 
     if(M4NU_BUILD_APP)
         juce_add_console_app(daw_plugin_check PRODUCT_NAME "daw_plugin_check")
-        target_sources(daw_plugin_check PRIVATE ${M4NU_PLUGIN_SOURCES} tests/plugin_check.cpp)
+        target_sources(daw_plugin_check PRIVATE ${M4NU_PLUGIN_SOURCES} Source/ui/Shortcuts.cpp Source/ui/Shortcuts.h tests/plugin_check.cpp)
         target_include_directories(daw_plugin_check PRIVATE Source plugins plugins/shims plugins/signalsmith)
         target_compile_definitions(daw_plugin_check PRIVATE
             JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)

@@ -56,6 +56,10 @@ public:
     void duplicateSelection();
     void muteSelection();
     void nudge (double milliseconds);
+    void normaliseSelection();
+    void reverseSelection();
+    void selectNeighbour (int direction);           // the track above (-1) or below (1)
+    void zoomAtPlayhead (double factor);
 
     /** The volume line inside audio clips, to be bent with the mouse. */
     void showGainLines (bool);

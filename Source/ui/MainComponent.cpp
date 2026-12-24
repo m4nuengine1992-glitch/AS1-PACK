@@ -213,6 +213,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
       browser (session, engine, settings, getDefaultFolder().getChildFile ("Sounds")),
       backups (session, getDataFolder().getChildFile ("Sicherungen"))
 {
+    Shortcuts::get().fromXml (settings.getXmlValue ("shortcuts").get());
     logStart (juce::String ("Version ") + JUCE_APPLICATION_VERSION_STRING + (sizeof (void*) == 8 ? ", 64 Bit" : ", 32 Bit"));
     typedNotes.fill (-1);
     auto& look = getLookAndFeel();
@@ -252,11 +253,11 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     };
 
     setUp (fileButton, "Datei", "", [this] { showFileMenu(); });
-    setUp (startButton, "|<", "Zum Anfang (Pos1)", [this] { seekToStart(); });
-    setUp (playButton, "Play", "Play / Stopp (Leertaste)", [this] { togglePlay(); });
-    setUp (recordButton, "Aufnahme", "Auf alle Spuren mit R aufnehmen (R)", [this] { toggleRecord(); });
-    setUp (undoButton, "Zurück", "Rückgängig (Strg+Z)", [this] { session.undo(); });
-    setUp (redoButton, "Vor", "Wiederholen (Strg+Y)", [this] { session.redo(); });
+    setUp (startButton, "|<", "", [this] { seekToStart(); });
+    setUp (playButton, "Play", "", [this] { togglePlay(); });
+    setUp (recordButton, "Aufnahme", "", [this] { toggleRecord(); });
+    setUp (undoButton, "Zurück", "", [this] { session.undo(); });
+    setUp (redoButton, "Vor", "", [this] { session.redo(); });
     setUp (addTrackButton, "+ Spur", "Neue Spur: Audio, Drums, Synth, Sampler, Plugin, Gruppe oder Effekt", [this] { showTrackMenu(); });
     setUp (deviceButton, "Audiogerät", "Mikrofon, Lautsprecher, Latenz", [this] { showDeviceSettings(); });
 
@@ -288,7 +289,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
 
         updateDock();
     });
-    setUp (mixerButton, "Mixer", "Plugins, Sends, Gruppen und Pegel aller Spuren (F9)", [this]
+    setUp (mixerButton, "Mixer", "Plugins, Sends, Gruppen und Pegel aller Spuren", [this]
     {
         dockButton.setToggleState (! mixerButton.getToggleState(), juce::dontSendNotification);
         settings.setValue ("dock", dockButton.getToggleState());
@@ -297,12 +298,12 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     });
     mixerButton.setClickingTogglesState (true);
     mixerButton.setToggleState (settings.getBoolValue ("mixer") && ! dockButton.getToggleState(), juce::dontSendNotification);
-    setUpToggle (browserButton, "Browser", "Samples, Kits und Sounds suchen, vorhören und in den Song ziehen (F8)", "browserOpen", false, [this] (bool on)
+    setUpToggle (browserButton, "Browser", "Samples, Kits und Sounds suchen, vorhören und in den Song ziehen", "browserOpen", false, [this] (bool on)
     {
         browser.setVisible (on);
         resized();
     });
-    setUp (loopButton, "Loop", "Bereich endlos wiederholen (Strg+L). Bereich: im Lineal mit rechter Maustaste ziehen, sonst zählt der gewählte Clip", [this] { toggleLoop(); });
+    setUp (loopButton, "Loop", "Bereich endlos wiederholen. Bereich: im Lineal mit rechter Maustaste ziehen, sonst zählt der gewählte Clip", [this] { toggleLoop(); });
 
     // Never remembered: through loudspeakers it would howl right at startup.
     setUp (monitorButton, "Mithören", "Eingang scharfer Spuren mithören. Nur mit Kopfhörern!", [this] { engine.setMonitoring (monitorButton.getToggleState()); });
@@ -315,6 +316,20 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         else
             session.edit ([] (Song& song) { song.punch = ! song.punch; song.loop = false; });
     });
+
+    // With the key they have at the moment
+    for (const auto& [button, action, text] : std::initializer_list<std::tuple<juce::TextButton*, Action, const char*>> {
+             { &startButton, Action::toStart, "Zum Anfang" },    { &playButton, Action::play, "Play / Stopp" },
+             { &recordButton, Action::record, "Auf alle Spuren mit R aufnehmen" },
+             { &undoButton, Action::undo, "Rückgängig" },        { &redoButton, Action::redo, "Wiederholen" } })
+        Shortcuts::get().setTip (*button, utf8 (text), action);
+
+    for (const auto& [button, action] : std::initializer_list<std::pair<juce::TextButton*, Action>> {
+             { &mixerButton, Action::mixer }, { &browserButton, Action::browser }, { &loopButton, Action::loop }, { &punchButton, Action::punch }, { &metronomeButton, Action::metronome },
+             { &countInButton, Action::countIn }, { &snapButton, Action::snap }, { &monitorButton, Action::monitor }, { &dockButton, Action::editor } })
+        Shortcuts::get().setTip (*button, button->getTooltip(), action);
+
+    Shortcuts::get().onChange = [this] { settings.setValue ("shortcuts", Shortcuts::get().toXml().get()); };
 
     for (auto* button : { &punchButton, &recordButton })
     {
@@ -518,6 +533,7 @@ void MainComponent::openAudioDevice()
 MainComponent::~MainComponent()
 {
     stopTimer();
+    Shortcuts::get().onChange = nullptr;
     midiConnection.reset();
     devices.removeMidiInputDeviceCallback ({}, this);
     exporter.reset();
@@ -597,17 +613,18 @@ void MainComponent::launchChooser (int chooserFlags, std::function<void (const j
 
 void MainComponent::showFileMenu()
 {
+    const auto& keys = Shortcuts::get();
     juce::PopupMenu menu;
-    menu.addItem ("Neues Projekt", [this] { whenSafeToLeave ([this] { startNewProject(); }); });
+    menu.addItem (keys.label ("Neues Projekt", Action::newProject), [this] { whenSafeToLeave ([this] { startNewProject(); }); });
     menu.addSubMenu ("Neues Projekt aus Vorlage", makeTemplateMenu());
-    menu.addItem (utf8 ("Projekt öffnen... (Strg+O)"), [this] { chooseProject(); });
+    menu.addItem (keys.label (utf8 ("Projekt öffnen..."), Action::open), [this] { chooseProject(); });
     menu.addSeparator();
-    menu.addItem ("Speichern (Strg+S)", [this] { save (false); });
-    menu.addItem ("Speichern unter...", [this] { save (true); });
+    menu.addItem (keys.label ("Speichern", Action::save), [this] { save (false); });
+    menu.addItem (keys.label ("Speichern unter...", Action::saveAs), [this] { save (true); });
     menu.addSubMenu (utf8 ("Projektstände"), makeVersionMenu());
     menu.addSeparator();
-    menu.addItem ("Audio oder MIDI importieren... (Strg+I)", [this] { chooseImport (false); });
-    menu.addItem ("Exportieren... (Strg+E)", [this] { showExport(); });
+    menu.addItem (keys.label ("Audio oder MIDI importieren...", Action::import), [this] { chooseImport (false); });
+    menu.addItem (keys.label ("Exportieren...", Action::exportAudio), [this] { showExport(); });
     menu.addItem ("Noten als MIDI speichern...", [this] { chooseMidiTarget (0); });
     menu.addSeparator();
     const bool shows = settings.getBoolValue ("showInstalledPlugins");
@@ -616,6 +633,7 @@ void MainComponent::showFileMenu()
         settings.setValue ("showInstalledPlugins", ! shows);
         rack.setShowsInstalled (! shows);
     });
+    menu.addItem (keys.label (utf8 ("Tastenkürzel..."), Action::shortcuts), [this] { showShortcuts(); });
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (fileButton).withDeletionCheck (*this));
 }
 
@@ -879,6 +897,24 @@ void MainComponent::showExport()
     options.useNativeTitleBar = true;
     options.resizable = false;
     options.launchAsync();
+}
+
+void MainComponent::showShortcuts()
+{
+    if (shortcutWindow != nullptr)
+    {
+        shortcutWindow->toFront (true);
+        return;
+    }
+
+    juce::DialogWindow::LaunchOptions options;
+    options.dialogTitle = utf8 ("Tastenkürzel");
+    options.dialogBackgroundColour = Colours::background;
+    options.content.setOwned (new ShortcutPanel());
+    options.componentToCentreAround = this;
+    options.useNativeTitleBar = true;
+    options.resizable = false;
+    shortcutWindow = options.launchAsync();
 }
 
 void MainComponent::chooseExport (const ExportPanel::Choice& choice)
@@ -1629,8 +1665,6 @@ bool MainComponent::keyStateChanged (bool)
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
-    const auto ctrl = [&key] (char c) { return key == juce::KeyPress (c, juce::ModifierKeys::commandModifier, 0); };
-
     if (flow.handleKey (key))
         return true;
 
@@ -1650,69 +1684,110 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         }
     }
 
-    if (key == juce::KeyPress::spaceKey)        { togglePlay(); return true; }
-    if (key == juce::KeyPress ('r') || ctrl ('r'))            { toggleRecord(); return true; } // R alone is a pad on drum tracks
-
-    if (key == juce::KeyPress::F8Key)            { browserButton.triggerClick(); return true; }
-    if (key == juce::KeyPress::F9Key)            { mixerButton.triggerClick(); return true; }
+    const auto* shortcut = Shortcuts::get().find (key);
 
     if (session.isRecording())
-        return false;
+        return shortcut != nullptr && shortcut->whileRecording && perform (shortcut->action);
 
-    if (patternEditor.isVisible() && patternEditor.handleKey (key))
-        return true;
+    // The arrows move notes, as long as some are selected.
+    return (patternEditor.isVisible() && patternEditor.handleKey (key)) || (shortcut != nullptr && perform (shortcut->action));
+}
 
-    if (ctrl ('l'))                             { toggleLoop(); return true; }
-    if (key == juce::KeyPress::homeKey)         { seekToStart(); return true; }
-    if (key == juce::KeyPress ('s'))            { arrange.splitAtPlayhead(); return true; }
-    if (key == juce::KeyPress::deleteKey && spectrum.isVisible() && spectrum.eraseSelection()) return true;
-    if (key == juce::KeyPress::deleteKey)       { arrange.deleteSelection(); return true; }
-    if (ctrl ('c') || ctrl ('x'))
+/** Returns false if the key may mean something to somebody else. */
+bool MainComponent::perform (Action action)
+{
+    const auto click = [] (juce::Button& button) { if (button.isEnabled()) button.triggerClick(); };
+    const auto editTrack = [this] (const std::function<void (Track&)>& change)
     {
-        const bool cut = ctrl ('x');
+        session.edit ([&] (Song& song)
+        {
+            if (auto* track = song.findTrack (arrange.getSelectedTrack()))
+                change (*track);
+        });
+    };
 
-        if (patternEditor.copyNotes (cut))
-            notesCopied = true;
-        else if (cut ? arrange.cutSelection() : arrange.copySelection())
-            notesCopied = false;
+    switch (action)
+    {
+        case Action::play:              togglePlay(); break;
+        case Action::record:            toggleRecord(); break;
+        case Action::toStart:           seekToStart(); break;
+        case Action::loop:              toggleLoop(); break;
+        case Action::punch:             click (punchButton); break;
+        case Action::metronome:         click (metronomeButton); break;
+        case Action::countIn:           click (countInButton); break;
+        case Action::monitor:           click (monitorButton); break;
 
-        return true;
+        case Action::undo:              session.undo(); break;
+        case Action::redo:              session.redo(); break;
+        case Action::copy:
+        case Action::cut:
+            if (patternEditor.copyNotes (action == Action::cut))
+                notesCopied = true;
+            else if (action == Action::cut ? arrange.cutSelection() : arrange.copySelection())
+                notesCopied = false;
+            break;
+        case Action::paste:
+            if (! notesCopied || ! patternEditor.pasteNotes())
+                arrange.paste();
+            break;
+        case Action::selectAll:         if (! patternEditor.selectAllNotes()) arrange.selectAllClips(); break;
+        case Action::duplicate:         if (! patternEditor.duplicateNotes()) arrange.duplicateSelection(); break;
+        case Action::remove:
+            if (! patternEditor.deleteNotes() && ! (spectrum.isVisible() && spectrum.eraseSelection()))
+                arrange.deleteSelection();
+            break;
+        case Action::split:             arrange.splitAtPlayhead(); break;
+        case Action::mute:              arrange.muteSelection(); break;
+        case Action::glue:              arrange.glueSelection(); break;
+        case Action::normalise:         arrange.normaliseSelection(); break;
+        case Action::reverse:           arrange.reverseSelection(); break;
+        case Action::earlier:           arrange.nudge (-1.0); break;
+        case Action::later:             arrange.nudge (1.0); break;
+        case Action::muchEarlier:       arrange.nudge (-10.0); break;
+        case Action::muchLater:         arrange.nudge (10.0); break;
+        case Action::sampleEarlier:     arrange.nudge (-1000.0 / engine.getSampleRate()); break;
+        case Action::sampleLater:       arrange.nudge (1000.0 / engine.getSampleRate()); break;
+
+        case Action::trackUp:           arrange.selectNeighbour (-1); break;
+        case Action::trackDown:         arrange.selectNeighbour (1); break;
+        case Action::addTrack:          showTrackMenu(); break;
+        case Action::trackMute:         editTrack ([] (Track& t) { t.mute = ! t.mute; }); break;
+        case Action::trackSolo:         editTrack ([] (Track& t) { t.solo = ! t.solo; }); break;
+        case Action::trackArm:          editTrack ([] (Track& t) { t.armed = ! t.isBus() && ! t.armed; }); break;
+        case Action::duplicateTrack:
+            if (const auto made = session.duplicateTrack (arrange.getSelectedTrack()); made != 0)
+                arrange.select (made, 0);
+            break;
+        case Action::freezeTrack:
+            if (const auto* track = session.getSong().findTrack (arrange.getSelectedTrack()); track != nullptr && track->isFrozen())
+                session.thaw ({ track->id });
+            else if (track != nullptr && ! track->isBus() && ! (track->clips.empty() && track->noteClips.empty()))
+                freezeTracks ({ track->id });
+            break;
+
+        case Action::zoomIn:            arrange.zoomAtPlayhead (1.5); break;
+        case Action::zoomOut:           arrange.zoomAtPlayhead (1.0 / 1.5); break;
+        case Action::zoomToFit:         arrange.zoomToFit(); break;
+        case Action::snap:              click (snapButton); break;
+        case Action::gainLines:         arrange.showGainLines (! arrange.showsGainLines()); break;
+        case Action::timing:            arrange.showTiming (! arrange.showsTiming()); break;
+        case Action::spectrum:          showSpectrum (! showsSpectrum); break;
+        case Action::tempo:             arrange.showTempo (! arrange.showsTempo()); break;
+        case Action::flow:              showFlow (! flow.isVisible()); break;
+        case Action::editor:            click (dockButton); break;
+        case Action::mixer:             click (mixerButton); break;
+        case Action::browser:           click (browserButton); break;
+        case Action::typing:            click (typingButton); break;
+
+        case Action::newProject:        whenSafeToLeave ([this] { startNewProject(); }); break;
+        case Action::open:              chooseProject(); break;
+        case Action::save:              save (false); break;
+        case Action::saveAs:            save (true); break;
+        case Action::keepVersion:       keepVersion(); break;
+        case Action::import:            chooseImport (false); break;
+        case Action::exportAudio:       showExport(); break;
+        case Action::shortcuts:         showShortcuts(); break;
     }
 
-    if (ctrl ('v'))
-    {
-        if (! notesCopied || ! patternEditor.pasteNotes())
-            arrange.paste();
-
-        return true;
-    }
-
-    for (const auto& [code, direction] : std::initializer_list<std::pair<int, double>> { { juce::KeyPress::leftKey, -1.0 }, { juce::KeyPress::rightKey, 1.0 } })
-    {
-        using Mods = juce::ModifierKeys;
-
-        if (key == juce::KeyPress (code, Mods::altModifier, 0))                         { arrange.nudge (direction); return true; }
-        if (key == juce::KeyPress (code, Mods::altModifier | Mods::shiftModifier, 0))   { arrange.nudge (direction * 10.0); return true; }
-        if (key == juce::KeyPress (code, Mods::commandModifier, 0))                     { arrange.nudge (direction * 1000.0 / engine.getSampleRate()); return true; }
-    }
-
-    if (ctrl ('m'))                             { arrange.muteSelection(); return true; }
-    if (ctrl ('j'))                             { arrange.glueSelection(); return true; }
-    if (ctrl ('a'))                             { arrange.selectAllClips(); return true; }
-    if (ctrl ('d'))                             { arrange.duplicateSelection(); return true; }
-    if (ctrl ('z'))                             { session.undo(); return true; }
-    if (ctrl ('y'))                             { session.redo(); return true; }
-    if (ctrl ('s'))                             { save (false); return true; }
-    if (key == juce::KeyPress ('s', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0)) { keepVersion(); return true; }
-    if (ctrl ('o'))                             { chooseProject(); return true; }
-    if (ctrl ('e'))                             { showExport(); return true; }
-    if (ctrl ('i'))                             { chooseImport (false); return true; }
-    if (key == juce::KeyPress ('v'))            { arrange.showGainLines (! arrange.showsGainLines()); return true; }
-    if (key == juce::KeyPress ('n'))            { showSpectrum (! showsSpectrum); return true; }
-    if (key == juce::KeyPress ('b'))            { arrange.showTiming (! arrange.showsTiming()); return true; }
-    if (key == juce::KeyPress ('g'))            { showFlow (! flow.isVisible()); return true; }
-    if (key == juce::KeyPress ('t'))            { arrange.showTempo (! arrange.showsTempo()); return true; }
-    if (key == juce::KeyPress ('f'))            { arrange.zoomToFit(); return true; }
-
-    return false;
+    return true;
 }
