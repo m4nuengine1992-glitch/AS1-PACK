@@ -402,24 +402,29 @@ Sample SampleStore::load (const juce::File& file, double rate)
     if (auto existing = entry.lock())
         return existing;
 
+    const auto result = read (file, rate, maxSeconds);
+    entry = result;
+    return result;
+}
+
+Sample SampleStore::read (const juce::File& file, double rate, double limit)
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
     const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
 
     if (reader == nullptr || reader->sampleRate <= 0.0 || reader->numChannels == 0 || reader->lengthInSamples <= 0)
         return nullptr;
 
     // Samples live in memory, so there has to be a limit. Five minutes are 115 MB.
-    const auto sourceFrames = (int) juce::jmin (reader->lengthInSamples, (juce::int64) (reader->sampleRate * SampleStore::maxSeconds));
+    const auto sourceFrames = (int) juce::jmin (reader->lengthInSamples, (juce::int64) (reader->sampleRate * limit));
     const Resampler resampler (reader->sampleRate, rate);
     const int half = resampler.isPassThrough() ? 0 : resampler.getHalfWidth() + 1;
     juce::AudioBuffer<float> source (2, sourceFrames + 2 * half);
     reader->read (&source, 0, source.getNumSamples(), -half, true, true);
 
     if (resampler.isPassThrough())
-    {
-        auto result = std::make_shared<const juce::AudioBuffer<float>> (std::move (source));
-        entry = result;
-        return result;
-    }
+        return std::make_shared<const juce::AudioBuffer<float>> (std::move (source));
 
     auto converted = std::make_shared<juce::AudioBuffer<float>> (2, (int) resampler.toOutputLength (sourceFrames));
 
@@ -431,7 +436,6 @@ Sample SampleStore::load (const juce::File& file, double rate)
         converted->setSample (1, i, right);
     }
 
-    entry = converted;
     return converted;
 }
 

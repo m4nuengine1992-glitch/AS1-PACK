@@ -99,6 +99,67 @@ void PlaybackEngine::collectLiveSounds()
         // Not busy means the audio thread has let go of the old pointer, unless a voice still counts.
         return sound.get() != live.load() && ! audioBusy.load() && sound->voices.load() == 0;
     });
+    std::erase_if (previews, [this] (const auto& p) { return p.get() != previewWanted.load() && ! audioBusy.load() && p.get() != previewPlaying.load(); });
+}
+
+void PlaybackEngine::playPreview (Sample sample, float volumeDb)
+{
+    if (sample == nullptr || sample->getNumChannels() < 2)
+    {
+        previewWanted = nullptr;
+    }
+    else
+    {
+        auto next = std::make_unique<Preview>();
+        next->sample = std::move (sample);
+        next->gain = juce::Decibels::decibelsToGain (volumeDb);
+        previews.push_back (std::move (next));
+        previewWanted = previews.back().get();
+    }
+
+    collectLiveSounds();
+}
+
+void PlaybackEngine::addPreview (float* left, float* right, int numFrames) noexcept
+{
+    for (int done = 0; done < numFrames;)
+    {
+        auto* wanted = previewWanted.load();
+        auto* current = previewPlaying.load();
+
+        if (current == nullptr)
+        {
+            if (wanted == nullptr || wanted->position >= wanted->sample->getNumSamples())
+                return;
+
+            previewPlaying = current = wanted;
+        }
+
+        // The old one fades out before the next one starts.
+        const bool fading = current != wanted;
+        const int remaining = current->sample->getNumSamples() - current->position;
+        const int count = juce::jmin (numFrames - done, remaining, fading ? juce::jmax (1, (int) std::ceil (current->level * fadeFrames)) : remaining);
+        const float* in[] { current->sample->getReadPointer (0, current->position), current->sample->getReadPointer (1, current->position) };
+
+        for (int i = 0; i < count; ++i)
+        {
+            const float gain = current->gain * current->level;
+            left[done + i] += in[0][i] * gain;
+            right[done + i] += in[1][i] * gain;
+
+            if (fading)
+                current->level = juce::jmax (0.0f, current->level - 1.0f / (float) fadeFrames);
+        }
+
+        current->position += count;
+        done += count;
+
+        if (current->position >= current->sample->getNumSamples() || (fading && current->level <= 0.0f))
+        {
+            current->position = current->sample->getNumSamples();
+            previewPlaying = nullptr;
+        }
+    }
 }
 
 void PlaybackEngine::handleMidi (const juce::MidiMessage& message)
@@ -785,6 +846,7 @@ void PlaybackEngine::processBlock (const float* const* inputs, int numInputs, in
         done += count;
     }
 
+    addPreview (left, right, numFrames);
     float* outputs[] { left, right };
 
     for (size_t channel = 0; channel < 2; ++channel)

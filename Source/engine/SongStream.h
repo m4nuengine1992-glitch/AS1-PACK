@@ -40,6 +40,40 @@ struct NoteEvent
 /** All notes of a track in playing order. */
 std::vector<NoteEvent> collectNotes (const Track&, double bpm, double rate);
 
+/** Plays notes on one of the own instruments, from any place in the song on. Not for the audio thread. */
+class NotePlayer
+{
+public:
+    NotePlayer (const PlayableInstrument&, std::vector<NoteEvent>);
+
+    /** Frame where the last note has died away. */
+    juce::int64 getEnd() const noexcept     { return end; }
+
+    /** Goes to this place. Notes that sound there already are played silently up to it, so the result is the same as having played through. */
+    void seek (juce::int64 frame);
+
+    /** Goes back to the start of a loop. What still sounds may ring out. */
+    void loopTo (juce::int64 frame);
+
+    /** Adds to left/right. from has to follow the last call. */
+    void render (juce::int64 from, float* left, float* right, int numFrames);
+
+private:
+    struct ActiveVoice
+    {
+        Voice voice;
+        std::vector<std::pair<juce::int64, int>> keys; // held: song frame of the note-off, pitch
+    };
+
+    void setNextEvent (juce::int64 frame);
+
+    const PlayableInstrument& instrument;
+    std::vector<NoteEvent> events;
+    size_t nextEvent = 0;
+    juce::int64 end = 0;
+    std::vector<ActiveVoice> voices;
+};
+
 /** One uninterrupted run through the song, starting at a fixed position.
 
     The disk thread decodes, resamples and fades every track ahead into its own ring buffer,
@@ -116,7 +150,6 @@ private:
 
     void render (TrackStream&, juce::int64 position, int numFrames);
     void renderClips (TrackStream&, juce::int64 songFrame, int offset, int numFrames);
-    void renderNotes (TrackStream&, juce::int64 songFrame, int offset, int numFrames);
     void decode (const ClipSource&, juce::int64 fileFrame, int numFrames);
 
     const double rate;

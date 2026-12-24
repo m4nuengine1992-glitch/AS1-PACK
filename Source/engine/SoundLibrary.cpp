@@ -1,0 +1,261 @@
+#include "SoundLibrary.h"
+#include "SongStream.h"
+
+#include <algorithm>
+#include <cmath>
+
+juce::String NamedSound::getKey() const
+{
+    return file != juce::File() ? "own:" + file.getFileName() : juce::String (getKind()) + ":" + name;
+}
+
+const char* NamedSound::getKind() const
+{
+    switch (instrument.type)
+    {
+        case Instrument::Type::drums:   return "Kit";
+        case Instrument::Type::sampler: return "Sampler";
+        case Instrument::Type::synth:   return "Synth";
+        case Instrument::Type::none:
+        case Instrument::Type::plugin:  break;
+    }
+
+    return "";
+}
+
+//==============================================================================
+std::vector<NamedSound> SoundLibrary::getSounds() const
+{
+    std::vector<NamedSound> sounds;
+
+    for (const auto& file : folder.findChildFiles (juce::File::findFiles, false, juce::String ("*") + extension))
+        if (NamedSound sound; load (file, sound).wasOk())
+            sounds.push_back (std::move (sound));
+
+    std::sort (sounds.begin(), sounds.end(), [] (const auto& a, const auto& b) { return a.name.compareNatural (b.name) < 0; });
+
+    for (int kit = 0; kit < Instrument::numKits; ++kit)
+        sounds.push_back ({ Instrument::getKitName (kit), Instrument::makeDrums (kit), {} });
+
+    for (const auto& [name, patch] : SynthPatch::getPresets())
+    {
+        Instrument instrument;
+        instrument.type = Instrument::Type::synth;
+        instrument.synth = patch;
+        sounds.push_back ({ juce::String::fromUTF8 (name), instrument, {} });
+    }
+
+    return sounds;
+}
+
+juce::Result SoundLibrary::save (const juce::String& name, const Instrument& instrument, NamedSound& saved) const
+{
+    const auto fileName = juce::File::createLegalFileName (name.trim());
+
+    if (fileName.isEmpty())
+        return juce::Result::fail (juce::String::fromUTF8 ("Der Sound braucht einen Namen."));
+
+    if (const auto made = folder.createDirectory(); made.failed())
+        return made;
+
+    saved = { name.trim(), instrument, folder.getChildFile (fileName + extension).getNonexistentSibling() };
+
+    if (saved.file.getFileNameWithoutExtension() != fileName)
+        saved.name = saved.file.getFileNameWithoutExtension();
+
+    juce::XmlElement xml ("M4NUSOUND");
+    xml.setAttribute ("version", 1);
+    xml.setAttribute ("name", saved.name);
+    writeInstrument (xml, instrument, {});
+    return xml.writeTo (saved.file) ? juce::Result::ok() : juce::Result::fail ("Speichern ging nicht: " + saved.file.getFullPathName());
+}
+
+juce::Result SoundLibrary::load (const juce::File& file, NamedSound& sound)
+{
+    const auto xml = juce::parseXML (file);
+
+    if (xml == nullptr || ! xml->hasTagName ("M4NUSOUND"))
+        return juce::Result::fail ("Kein Sound: " + file.getFileName());
+
+    sound = { xml->getStringAttribute ("name", file.getFileNameWithoutExtension()), readInstrument (*xml, {}), file };
+    return *sound.getKind() != 0 ? juce::Result::ok() : juce::Result::fail ("Kein Sound: " + file.getFileName());
+}
+
+Sample SoundLibrary::makePreview (const Instrument& instrument, double rate)
+{
+    struct Hit { double start, end; int pitch; float velocity; };
+    std::vector<Hit> hits;
+    constexpr double step = 60.0 / 140.0 / 2.0; // an eighth at 140 BPM
+    double length = 9.0 * step;
+
+    if (instrument.type == Instrument::Type::drums)
+    {
+        const auto order = instrument.getPadOrder();
+        const auto pad = [&] (int slot) { return Instrument::firstPadNote + order[(size_t) slot]; };
+
+        for (int i = 0; i < 8; ++i)
+            hits.push_back ({ i * step, i * step + 0.1, pad (8), i % 2 == 0 ? 0.7f : 0.45f });
+
+        for (const int i : { 0, 3, 5 })
+            hits.push_back ({ i * step, i * step + 0.1, pad (0), 0.9f });
+
+        hits.push_back ({ 4 * step, 4 * step + 0.1, pad (4), 0.9f });
+        hits.push_back ({ 0.0, 0.1, pad (1), 0.6f });
+    }
+    else if (instrument.type == Instrument::Type::sampler)
+    {
+        const int root = instrument.sampler.root;
+        hits = { { 0.0, 2.5 * step, root, 0.8f }, { 3 * step, 5 * step, root + 3, 0.8f }, { 6 * step, 9 * step, root - 2, 0.8f } };
+        length += 0.5;
+    }
+    else if (instrument.synth.mono >= 0.5f || instrument.synth.glide > 0.0f)
+    {
+        // Overlapping, so a glide can be heard
+        const int root = instrument.synth.sustain <= 0.0f || instrument.synth.cutoff < 1000.0f ? 33 : 57;
+        hits = { { 0.0, 4.5 * step, root, 0.8f }, { 4 * step, 6.5 * step, root + 12, 0.8f }, { 6 * step, 9 * step, root + 3, 0.8f } };
+        length += 0.4;
+    }
+    else
+    {
+        hits = { { 0.0, 7 * step, 45, 0.7f }, { step, 7 * step, 57, 0.7f }, { 2 * step, 7 * step, 60, 0.7f }, { 3 * step, 7 * step, 64, 0.7f }, { 4 * step, 7 * step, 68, 0.7f } };
+        length += 0.6;
+    }
+
+    // Through the same code as a track, so it sounds the same.
+    Track track;
+    track.instrument = instrument;
+    NoteClip clip;
+    clip.end = clip.patternLength = length;
+
+    for (const auto& hit : hits)
+    {
+        Note note;
+        note.start = hit.start;
+        note.length = hit.end - hit.start;
+        note.pitch = hit.pitch;
+        note.velocity = hit.velocity;
+        clip.notes.push_back (note);
+    }
+
+    track.noteClips.push_back (clip);
+    const PlayableInstrument playable (instrument, rate, 140.0);
+    auto buffer = std::make_shared<juce::AudioBuffer<float>> (2, juce::jmax (1, (int) (length * rate)));
+    buffer->clear();
+    NotePlayer player (playable, collectNotes (track, 60.0, rate)); // at 60 BPM a beat is a second
+    player.seek (0);
+    player.render (0, buffer->getWritePointer (0), buffer->getWritePointer (1), buffer->getNumSamples());
+
+    if (const float peak = buffer->getMagnitude (0, buffer->getNumSamples()); peak > 0.9f)
+        buffer->applyGain (0.9f / peak); // no mixer behind it to turn it down
+
+    for (int c = 0; c < 2; ++c)
+        buffer->applyGainRamp (c, buffer->getNumSamples() * 9 / 10, buffer->getNumSamples() / 10, 1.0f, 0.0f);
+
+    return buffer;
+}
+
+//==============================================================================
+bool SampleIndex::isSample (const juce::File& file)     { return file.hasFileExtension ("wav;aif;aiff;flac;ogg;mp3;wma;m4a;aac"); }
+bool SampleIndex::isMidi (const juce::File& file)       { return file.hasFileExtension ("mid;midi"); }
+
+void SampleIndex::scan (const std::vector<juce::File>& folders)
+{
+    stopThread (10000);
+    {
+        const std::lock_guard guard (lock);
+        entries.clear();
+    }
+    roots = folders;
+
+    if (! roots.empty())
+        startThread (Priority::background);
+}
+
+int SampleIndex::size() const
+{
+    const std::lock_guard guard (lock);
+    return (int) entries.size();
+}
+
+void SampleIndex::run()
+{
+    std::vector<Entry> found;
+    const auto hand = [&]
+    {
+        const std::lock_guard guard (lock);
+        entries.insert (entries.end(), found.begin(), found.end());
+        found.clear();
+    };
+
+    int count = 0;
+
+    for (size_t i = 0; i < roots.size(); ++i)
+    {
+        // A folder inside another one was already looked through.
+        if (std::any_of (roots.begin(), roots.end(), [&] (const auto& other) { return roots[i].isAChildOf (other); }))
+            continue;
+
+        const int rootEnd = roots[i].getFullPathName().length();
+
+        for (const auto& item : juce::RangedDirectoryIterator (roots[i], true, "*", juce::File::findFiles, juce::File::FollowSymlinks::no))
+        {
+            if (threadShouldExit() || count >= maxFiles)
+                break;
+
+            const auto file = item.getFile();
+
+            if (! (isSample (file) || isMidi (file)))
+                continue;
+
+            const auto path = file.getFullPathName();
+            found.push_back ({ path, path.length() - file.getFileName().length(), rootEnd });
+
+            if (++count % 500 == 0)
+                hand();
+        }
+    }
+
+    hand();
+}
+
+std::vector<juce::File> SampleIndex::find (const juce::String& text, int limit) const
+{
+    auto words = juce::StringArray::fromTokens (text, " ", "\"");
+    words.removeEmptyStrings();
+    std::vector<std::pair<int, const Entry*>> hits;
+    const std::lock_guard guard (lock);
+
+    for (const auto& entry : entries)
+    {
+        int score = 0;
+        bool all = true;
+        const auto name = entry.path.substring (entry.nameStart);
+
+        for (const auto& word : words)
+        {
+            // The name counts more than the folders around it.
+            if (const int at = name.indexOfIgnoreCase (word); at >= 0)
+                score += at == 0 ? 3 : 2;
+            else if (entry.path.substring (entry.rootEnd).containsIgnoreCase (word))
+                score += 1;
+            else
+                all = false;
+        }
+
+        if (all && ! words.isEmpty())
+            hits.push_back ({ score, &entry });
+    }
+
+    const auto better = [] (const auto& a, const auto& b)
+    {
+        return a.first != b.first ? a.first > b.first : a.second->path.substring (a.second->nameStart).compareNatural (b.second->path.substring (b.second->nameStart)) < 0;
+    };
+    const auto last = hits.begin() + juce::jmin ((int) hits.size(), limit);
+    std::partial_sort (hits.begin(), last, hits.end(), better);
+    std::vector<juce::File> result;
+
+    for (auto it = hits.begin(); it != last; ++it)
+        result.push_back (juce::File (it->second->path));
+
+    return result;
+}

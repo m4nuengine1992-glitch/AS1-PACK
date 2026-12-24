@@ -116,6 +116,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
       engine ([this] (const Insert& insert, double rate, int blockSize, juce::String& error) { return library.create (insert, rate, blockSize, error); }),
       session (engine, getDefaultFolder().getChildFile ("Aufnahmen")),
       instrumentPanel (session, engine, getFolder ("audioFolder")),
+      browser (session, engine, settings, getDefaultFolder().getChildFile ("Sounds")),
       backups (session, getDataFolder().getChildFile ("Sicherungen"))
 {
     typedNotes.fill (-1);
@@ -201,6 +202,11 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     });
     mixerButton.setClickingTogglesState (true);
     mixerButton.setToggleState (settings.getBoolValue ("mixer") && ! dockButton.getToggleState(), juce::dontSendNotification);
+    setUpToggle (browserButton, "Browser", "Samples, Kits und Sounds suchen, vorhören und in den Song ziehen (F8)", "browserOpen", false, [this] (bool on)
+    {
+        browser.setVisible (on);
+        resized();
+    });
     setUp (loopButton, "Loop", "Bereich endlos wiederholen (Strg+L). Bereich: im Lineal mit rechter Maustaste ziehen, sonst zählt der gewählte Clip", [this] { toggleLoop(); });
 
     // Never remembered: through loudspeakers it would howl right at startup.
@@ -251,6 +257,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         addAndMakeVisible (component);
 
     addChildComponent (mixer);
+    addChildComponent (browser);
 
     for (auto* component : std::initializer_list<juce::Component*> { &metre, &volume, &tempo })
         component->setWantsKeyboardFocus (false);
@@ -265,6 +272,16 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     };
 
     arrange.onSelectionChanged = [this] { updateDock(); };
+    arrange.onSoundDropped = [this] (const NamedSound& sound, juce::int64 trackID) { useSound (sound, trackID); };
+    instrumentPanel.onSoundDropped = [this] (const NamedSound& sound) { useSound (sound, arrange.getSelectedTrack()); };
+    browser.onUseFile = [this] (const juce::File& file) { useFile (file, arrange.getSelectedTrack(), engine.getPositionSeconds()); };
+    browser.onUseSound = [this] (const NamedSound& sound) { useSound (sound, arrange.getSelectedTrack()); };
+    browser.onProblem = [this] (const juce::String& message) { showProblem (message); };
+    browser.getCurrentSound = [this]() -> const Instrument*
+    {
+        const auto* track = session.getSong().findTrack (arrange.getSelectedTrack());
+        return track != nullptr && track->isInstrument() && ! track->playsPlugin() ? &track->instrument : nullptr;
+    };
     patternEditor.onClipCreated = [this] (juce::int64 clipID) { arrange.select (arrange.getSelectedTrack(), clipID); };
     patternEditor.onLoadMidi = [this] { chooseImport (true); };
     patternEditor.onSaveMidi = [this] (bool wholeSong) { chooseMidiTarget (wholeSong ? 0 : patternEditor.getClipID()); };
@@ -959,17 +976,29 @@ void MainComponent::resized()
     dockButton.setBounds (bottom.removeFromLeft (60));
     bottom.removeFromLeft (5);
     mixerButton.setBounds (bottom.removeFromLeft (60));
+    bottom.removeFromLeft (5);
+    browserButton.setBounds (bottom.removeFromLeft (70));
     bottom.removeFromLeft (8);
     monitorButton.setBounds (bottom.removeFromLeft (80));
     bottom.removeFromLeft (16);
     volumeLabel.setBounds (bottom.removeFromLeft (60));
-    volume.setBounds (bottom.removeFromLeft (260));
+    volume.setBounds (bottom.removeFromLeft (230));
     deviceButton.setBounds (bottom.removeFromRight (90));
     bottom.removeFromRight (12);
     bottom.removeFromLeft (16);
     meterArea = bottom.withSizeKeepingCentre (bottom.getWidth(), 16);
 
     area.removeFromBottom (8);
+
+    const auto placeBrowser = [&]
+    {
+        browser.setBounds (area.removeFromRight (290));
+        area.removeFromRight (8);
+    };
+    const bool wide = area.getWidth() >= 1540; // the piano roll needs the width more than the browser the height
+
+    if (browser.isVisible() && wide)
+        placeBrowser();
 
     if (patternEditor.isVisible())
     {
@@ -985,6 +1014,9 @@ void MainComponent::resized()
         mixer.setBounds (area.removeFromBottom (juce::jlimit (210, 340, area.getHeight() * 50 / 100)));
         area.removeFromBottom (8);
     }
+
+    if (browser.isVisible() && ! wide)
+        placeBrowser();
 
     arrange.setBounds (area);
 }
@@ -1058,6 +1090,36 @@ void MainComponent::addInstrumentTrack (const juce::String& name, Instrument ins
         made = track.id;
     });
     arrange.select (made, 0);
+}
+
+void MainComponent::useSound (const NamedSound& sound, juce::int64 trackID)
+{
+    if (session.isRecording())
+        return;
+
+    // The same kind of track gets the new sound and keeps its notes. Everything else gets a track of its own.
+    if (const auto* track = session.getSong().findTrack (trackID); track != nullptr && track->instrument.type == sound.instrument.type)
+    {
+        session.edit ([&] (Song& song) { song.findTrack (trackID)->instrument = sound.instrument; });
+        arrange.select (trackID, 0);
+        return;
+    }
+
+    addInstrumentTrack (sound.instrument.type == Instrument::Type::drums ? juce::String ("Drums") : sound.name, sound.instrument);
+}
+
+void MainComponent::useFile (const juce::File& file, juce::int64 trackID, double seconds)
+{
+    const auto* track = session.getSong().findTrack (trackID);
+
+    if (track != nullptr && SampleIndex::isSample (file) && (track->instrument.type == Instrument::Type::drums || track->instrument.type == Instrument::Type::sampler))
+    {
+        instrumentPanel.setTrack (trackID);
+        instrumentPanel.loadSample (file);
+        return;
+    }
+
+    importFiles ({ file.getFullPathName() }, trackID, juce::jmax (0.0, seconds));
 }
 
 void MainComponent::showBusTrack (juce::int64 trackID)
@@ -1247,6 +1309,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (key == juce::KeyPress::spaceKey)        { togglePlay(); return true; }
     if (key == juce::KeyPress ('r') || ctrl ('r'))            { toggleRecord(); return true; } // R alone is a pad on drum tracks
 
+    if (key == juce::KeyPress::F8Key)            { browserButton.triggerClick(); return true; }
     if (key == juce::KeyPress::F9Key)            { mixerButton.triggerClick(); return true; }
 
     if (session.isRecording())

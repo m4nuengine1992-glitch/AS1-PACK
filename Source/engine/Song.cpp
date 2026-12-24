@@ -435,6 +435,8 @@ double number (const juce::XmlElement& e, const char* name, double fallback, dou
 
 constexpr double longest = 1.0e6; // seconds or beats
 
+}
+
 void writeInstrument (juce::XmlElement& parent, const Instrument& instrument, const juce::File& folder)
 {
     using Type = Instrument::Type;
@@ -549,6 +551,8 @@ Instrument readInstrument (const juce::XmlElement& parent, const juce::File& fol
     return instrument;
 }
 
+namespace
+{
 void writeCurve (juce::XmlElement& parent, const char* name, const Curve& curve)
 {
     if (curve.isEmpty())

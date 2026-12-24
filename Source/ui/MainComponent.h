@@ -2,12 +2,14 @@
 
 #include "ArrangeView.h"
 #include "BackupKeeper.h"
+#include "Browser.h"
 #include "InstrumentPanel.h"
 #include "MixerView.h"
 #include "engine/DeviceIO.h"
 #include "engine/Exporter.h"
 
 class MainComponent final : public juce::Component,
+                            public juce::DragAndDropContainer,
                             private juce::ChangeListener,
                             private juce::MidiInputCallback,
                             private juce::Timer
@@ -39,6 +41,8 @@ private:
     void showTrackMenu();
     void addInstrumentTrack (const juce::String& name, Instrument);
     void showBusTrack (juce::int64 trackID);
+    void useFile (const juce::File&, juce::int64 trackID, double seconds);
+    void useSound (const NamedSound&, juce::int64 trackID);
     void toggleLoop();
     void updateDock();
 
@@ -81,7 +85,7 @@ private:
     Session session;
 
     juce::TextButton fileButton, startButton, playButton, recordButton, undoButton, redoButton,
-                     metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, mixerButton, snapButton, monitorButton, addTrackButton, deviceButton;
+                     metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, mixerButton, browserButton, snapButton, monitorButton, addTrackButton, deviceButton;
     juce::Slider tempo { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
     juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::ComboBox metre;
@@ -92,6 +96,7 @@ private:
     PluginRack rack { session, engine, library };
     juce::Label busyNotice;
     MixerView mixer { session, engine, rack };
+    Browser browser;
     BackupKeeper backups;
     LevelMeter meter;
     juce::Rectangle<int> meterArea;

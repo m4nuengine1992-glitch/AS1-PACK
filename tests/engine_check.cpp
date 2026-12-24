@@ -3,6 +3,7 @@
 #include "Session.h"
 #include "engine/Exporter.h"
 #include "engine/NoteTools.h"
+#include "engine/SoundLibrary.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -1084,6 +1085,73 @@ static void checkGlide (const juce::File& folder)
     check (Song::fromXml (*song.toXml (folder), folder, loaded).wasOk() && loaded.tracks[0].instrument == sine && loaded.tracks[1].instrument == sampler, "Glide bleibt beim Speichern erhalten");
 }
 
+static void checkBrowser (const juce::File& folder)
+{
+    const auto samples = folder.getChildFile ("Samples"), hats = samples.getChildFile ("Trap Hats");
+    hats.createDirectory();
+
+    for (const auto* name : { "Kick hart.wav", "Hat 1.wav", "Notizen.txt" })
+        samples.getChildFile (name).replaceWithText ("x");
+
+    hats.getChildFile ("Kurz.WAV").replaceWithText ("x");
+    hats.getChildFile ("Hat offen.flac").replaceWithText ("x");
+    SampleIndex index;
+    index.scan ({ samples, hats });
+
+    while (index.isScanning())
+        juce::Thread::sleep (5);
+
+    const auto found = index.find ("hat", 100);
+    check (index.size() == 4 && found.size() == 3 && found[0].getFileName() == "Hat 1.wav" && found[2].getFileName() == "Kurz.WAV", "Browser findet Samples, der Name zaehlt vor dem Ordner");
+    check (index.find ("trap offen", 100).size() == 1 && index.find ("hat", 1).size() == 1 && index.find ("Samples", 9).empty(), "Browser: alle Woerter muessen passen, der Hauptordner zaehlt nicht mit");
+
+    const SoundLibrary library (folder.getChildFile ("Sounds"));
+    const auto before = library.getSounds().size();
+    auto mine = Instrument::makeDrums (3);
+    mine.pads[2].file = samples.getChildFile ("Hat 1.wav");
+    mine.pads[2].builtIn = -1;
+    NamedSound first, second;
+    check (library.save ("Mein: Kit", mine, first).wasOk() && library.save ("Mein: Kit", synthPreset (10), second).wasOk() && first.file != second.file, "Eigene Sounds sichern, keiner ueberschreibt den anderen");
+    const auto sounds = library.getSounds();
+    const auto has = [&] (const NamedSound& wanted) { return std::any_of (sounds.begin(), sounds.end(), [&] (const auto& s) { return s.getKey() == wanted.getKey() && s.instrument == wanted.instrument; }); };
+    check (sounds.size() == before + 2 && has (first) && has (second), "Eigene Sounds kommen unveraendert zurueck");
+
+    bool audible = true;
+
+    for (const auto& sound : sounds)
+    {
+        const auto preview = SoundLibrary::makePreview (sound.instrument, 44100.0);
+        audible = audible && preview != nullptr && preview->getMagnitude (0, preview->getNumSamples()) > 0.05f && preview->getMagnitude (0, preview->getNumSamples()) < 1.5f;
+    }
+
+    check (audible, "Jeder Sound laesst sich vorhoeren");
+
+    // Next to the song, and one after the other
+    auto quiet = std::make_shared<Buffer> (2, 20000), loud = std::make_shared<Buffer> (2, 5000);
+
+    for (int i = 0; i < 20000; ++i)
+        for (int c = 0; c < 2; ++c)
+            quiet->setSample (c, i, 0.2f);
+
+    for (int i = 0; i < 5000; ++i)
+        for (int c = 0; c < 2; ++c)
+            loud->setSample (c, i, 0.5f);
+
+    PlaybackEngine engine;
+    engine.setSong (Song());
+    engine.playPreview (quiet);
+    const auto one = capture (engine, 1000, 2);
+    engine.playPreview (loud, -6.0f);
+    const auto two = capture (engine, 8000, 3);
+    check (std::abs (one.getSample (0, 500) - 0.2f) < 1.0e-5f && std::abs (two.getSample (1, 2000) - 0.25059f) < 1.0e-3f
+            && two.getMagnitude (6000, 2000) < 1.0e-6f && ! engine.isPreviewing(), "Vorhoeren: spielt, wechselt und hoert von selbst auf");
+    engine.playPreview (quiet);
+    capture (engine, 1000, 2);
+    engine.playPreview (nullptr);
+    capture (engine, 1000, 2);
+    check (capture (engine, 1000, 2).getMagnitude (0, 1000) < 1.0e-6f, "Vorhoeren: laesst sich abbrechen");
+}
+
 static void checkNoteTools (const juce::File& folder)
 {
     Song song;
@@ -1873,6 +1941,7 @@ int main()
     checkCompressedImport (folder);
     checkBeats (folder);
     checkGlide (folder);
+    checkBrowser (folder);
     checkNoteTools (folder);
     checkLivePlaying (folder);
     checkPlugins (folder);

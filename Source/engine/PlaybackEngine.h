@@ -69,6 +69,10 @@ public:
     /** Live input from a controller or the screen. Any thread but the audio thread. */
     void handleMidi (const juce::MidiMessage&);
 
+    /** Plays a sample on its own, past the mixer and next to the song. Null stops it. It has to be at the rate of the engine. */
+    void playPreview (Sample, float volumeDb = 0.0f);
+    bool isPreviewing() const noexcept              { return previewPlaying.load() != nullptr; }
+
     /** Frees live sounds that are no longer needed. Call now and then. */
     void collectLiveSounds();
 
@@ -138,6 +142,14 @@ private:
         std::atomic<int> voices { 0 };      // still sounding. Written by the audio thread
     };
 
+    struct Preview
+    {
+        Sample sample;
+        float gain = 1.0f;
+        int position = 0;                   // audio thread, like the level
+        float level = 1.0f;
+    };
+
     struct LiveEvent
     {
         double time = 0.0;                  // milliseconds, juce::Time::getMillisecondCounterHiRes()
@@ -163,6 +175,7 @@ private:
     void processBlock (const float* const* inputs, int numInputs, int inputOffset, float* left, float* right, int numFrames) noexcept;
     bool render (SongStream&, float& level, float target, int numFrames) noexcept;
     void playLiveNotes (bool captureNotes, int numFrames) noexcept;
+    void addPreview (float* left, float* right, int numFrames) noexcept;
     void addClicks (juce::int64 position, float* left, float* right, int numFrames) noexcept;
     bool activeRateMatches() const noexcept;
 
@@ -201,6 +214,9 @@ private:
     // Message thread
     juce::int64 liveTrack = 0;
     std::vector<std::unique_ptr<LiveSound>> liveSounds;
+    std::vector<std::unique_ptr<Preview>> previews;
+    std::atomic<Preview*> previewWanted { nullptr };    // written by the message thread
+    std::atomic<Preview*> previewPlaying { nullptr };   // written by the audio thread
 
     // Any thread -> audio thread, senders take the lock
     std::mutex liveLock;

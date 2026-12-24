@@ -202,3 +202,7 @@ struct Song
     std::unique_ptr<juce::XmlElement> toXml (const juce::File& projectFolder) const;
     static juce::Result fromXml (const juce::XmlElement&, const juce::File& projectFolder, Song& result);
 };
+
+/** The instrument as part of a project or on its own. Paths are relative to the folder if the file is inside. */
+void writeInstrument (juce::XmlElement& parent, const Instrument&, const juce::File& folder);
+Instrument readInstrument (const juce::XmlElement& parent, const juce::File& folder);

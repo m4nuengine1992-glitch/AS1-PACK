@@ -1,10 +1,12 @@
 #pragma once
 
+#include "Browser.h"
 #include "PatternEditor.h"
 
 /** The sound side of an instrument track: kit and pads, the sample, or the synth. */
 class InstrumentPanel final : public juce::Component,
-                              public juce::FileDragAndDropTarget
+                              public juce::FileDragAndDropTarget,
+                              public juce::DragAndDropTarget
 {
 public:
     InstrumentPanel (Session&, PlaybackEngine&, juce::File initialFolder);
@@ -12,9 +14,13 @@ public:
     std::function<void (const juce::String&)> onProblem;
     std::function<void (int pad)> onPadSelected;
     std::function<void (juce::int64 insertID)> onOpenPlugin;
+    std::function<void (const NamedSound&)> onSoundDropped;
 
     void setTrack (juce::int64 trackID);
     void selectPad (int pitch);
+
+    /** Onto the selected pad or into the sampler. */
+    void loadSample (const juce::File& file)    { loadSample (file, pad); }
     void refresh();
 
     void paint (juce::Graphics&) override;
@@ -24,6 +30,8 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     bool isInterestedInFileDrag (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray&, int x, int y) override;
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDropped (const SourceDetails&) override;
 
 private:
     /** One value of the instrument with its slider. */

@@ -1,0 +1,71 @@
+#pragma once
+
+#include "Song.h"
+#include "Sounds.h"
+
+/** A kit or a synth sound with its name: from the factory or saved by the user. */
+struct NamedSound
+{
+    juce::String name;
+    Instrument instrument;
+    juce::File file;                // only sounds of the user have one
+
+    /** Stays the same between runs. */
+    juce::String getKey() const;
+    const char* getKind() const;
+};
+
+/** Everything there is to choose from. The folder holds the sounds of the user, one file each. */
+class SoundLibrary
+{
+public:
+    static constexpr const char* extension = ".m4nusound";
+
+    explicit SoundLibrary (juce::File soundFolder) : folder (std::move (soundFolder))   {}
+
+    std::vector<NamedSound> getSounds() const;
+
+    /** Never overwrites another sound: a name that is taken gets a number. */
+    juce::Result save (const juce::String& name, const Instrument&, NamedSound& saved) const;
+    static juce::Result load (const juce::File&, NamedSound&);
+
+    /** A short demo: a beat for a kit, a few notes for everything else. Takes a moment, so not on the message thread. */
+    static Sample makePreview (const Instrument&, double rate);
+
+private:
+    const juce::File folder;
+};
+
+/** Finds samples in all folders of the user. The names are collected in the background. */
+class SampleIndex final : private juce::Thread
+{
+public:
+    static constexpr int maxFiles = 300000;
+
+    SampleIndex() : Thread ("M4NU sample index")    {}
+    ~SampleIndex() override                         { stopThread (10000); }
+
+    /** Starts over with these folders. */
+    void scan (const std::vector<juce::File>& folders);
+    bool isScanning() const                         { return isThreadRunning(); }
+    int size() const;
+
+    /** Files whose path below the folder contains every word, best matches first. */
+    std::vector<juce::File> find (const juce::String& words, int limit) const;
+
+    static bool isSample (const juce::File&);
+    static bool isMidi (const juce::File&);
+
+private:
+    void run() override;
+
+    struct Entry
+    {
+        juce::String path;
+        int nameStart = 0, rootEnd = 0;
+    };
+
+    mutable std::mutex lock;
+    std::vector<Entry> entries;
+    std::vector<juce::File> roots;
+};

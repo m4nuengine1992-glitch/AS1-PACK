@@ -21,13 +21,15 @@ public:
 
     /** Null if the file is missing or unreadable. */
     Sample load (const juce::File&, double rate);
+    /** Reads a file without keeping it. Null if that does not work. */
+    static Sample read (const juce::File&, double rate, double maxSeconds);
+
     Sample getBuiltIn (int index, double rate);
 
 private:
-    SampleStore()   { formats.registerBasicFormats(); }
+    SampleStore() = default;
 
     std::mutex lock;
-    juce::AudioFormatManager formats;
     std::map<std::pair<juce::String, double>, std::weak_ptr<const juce::AudioBuffer<float>>> files;
     std::map<std::pair<int, double>, Sample> builtIns;
 };

@@ -969,6 +969,18 @@ void ArrangeView::repeatSelection (int times)
     select (selectedTrack, last);
 }
 
+void ArrangeView::itemDropped (const SourceDetails& details)
+{
+    const auto* dragged = Browser::getDragged (details);
+    const auto& tracks = session.getSong().tracks;
+    const int index = trackAt (details.localPosition.y);
+
+    if (! dragged->sound.has_value())
+        filesDropped ({ dragged->file.getFullPathName() }, details.localPosition.x, details.localPosition.y);
+    else if (onSoundDropped)
+        onSoundDropped (*dragged->sound, juce::isPositiveAndBelow (index, (int) tracks.size()) ? tracks[(size_t) index].id : 0);
+}
+
 void ArrangeView::filesDropped (const juce::StringArray& files, int x, int y)
 {
     const auto& tracks = session.getSong().tracks;

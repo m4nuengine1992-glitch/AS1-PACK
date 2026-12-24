@@ -1,10 +1,12 @@
 #pragma once
 
 #include "Automation.h"
+#include "Browser.h"
 
 /** Track headers on the left, ruler and clips on the right. */
 class ArrangeView final : public juce::Component,
                           public juce::FileDragAndDropTarget,
+                          public juce::DragAndDropTarget,
                           private juce::ChangeListener,
                           private juce::ScrollBar::Listener
 {
@@ -14,6 +16,7 @@ public:
 
     std::function<juce::StringArray()> getInputNames;
     std::function<void (const juce::StringArray& files, juce::int64 trackID, double seconds)> onFilesDropped;
+    std::function<void (const NamedSound&, juce::int64 trackID)> onSoundDropped;
 
     /** Another track or clip is selected. */
     std::function<void()> onSelectionChanged;
@@ -52,6 +55,8 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     bool isInterestedInFileDrag (const juce::StringArray&) override     { return ! session.isRecording(); }
     void filesDropped (const juce::StringArray&, int x, int y) override;
+    bool isInterestedInDragSource (const SourceDetails& details) override   { return ! session.isRecording() && Browser::getDragged (details) != nullptr; }
+    void itemDropped (const SourceDetails&) override;
 
 private:
     enum class Drag { none, seek, range, move, trimStart, trimEnd, fadeIn, fadeOut, point };

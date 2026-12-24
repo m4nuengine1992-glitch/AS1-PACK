@@ -368,6 +368,22 @@ void InstrumentPanel::loadSample (const juce::File& file, int targetPad)
 
 bool InstrumentPanel::isInterestedInFileDrag (const juce::StringArray&)     { return shownType != Type::synth && shownType != Type::plugin; }
 
+bool InstrumentPanel::isInterestedInDragSource (const SourceDetails& details)
+{
+    const auto* dragged = Browser::getDragged (details);
+    return dragged != nullptr && (dragged->sound.has_value() || (SampleIndex::isSample (dragged->file) && isInterestedInFileDrag ({})));
+}
+
+void InstrumentPanel::itemDropped (const SourceDetails& details)
+{
+    const auto* dragged = Browser::getDragged (details);
+
+    if (! dragged->sound.has_value())
+        filesDropped ({ dragged->file.getFullPathName() }, details.localPosition.x, details.localPosition.y);
+    else if (onSoundDropped)
+        onSoundDropped (*dragged->sound);
+}
+
 void InstrumentPanel::filesDropped (const juce::StringArray& files, int x, int y)
 {
     // Several files at once fill the pads from the one under the mouse.

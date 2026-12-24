@@ -53,6 +53,112 @@ std::vector<NoteEvent> collectNotes (const Track& track, double bpm, double rate
 }
 
 //==============================================================================
+NotePlayer::NotePlayer (const PlayableInstrument& i, std::vector<NoteEvent> e) : instrument (i), events (std::move (e))
+{
+    for (const auto& event : events)
+        end = juce::jmax (end, event.start + instrument.getDuration (event.runLowest, event.end - event.start));
+}
+
+void NotePlayer::setNextEvent (juce::int64 frame)
+{
+    nextEvent = (size_t) (std::lower_bound (events.begin(), events.end(), frame, [] (const auto& e, auto f) { return e.start < f; }) - events.begin());
+}
+
+void NotePlayer::seek (juce::int64 frame)
+{
+    auto from = frame;
+
+    for (const auto& event : events)
+        if (event.start < frame && event.start + instrument.getDuration (event.runLowest, event.end - event.start) > frame)
+            from = juce::jmin (from, instrument.glides() ? event.runStart : event.start);
+
+    voices.clear();
+    setNextEvent (from);
+    std::vector<float> nowhere (2048);
+
+    while (from < frame)
+    {
+        const int numFrames = (int) juce::jmin ((juce::int64) nowhere.size(), frame - from);
+        render (from, nowhere.data(), nowhere.data(), numFrames);
+        from += numFrames;
+    }
+}
+
+void NotePlayer::loopTo (juce::int64 frame)
+{
+    for (auto& active : voices)
+    {
+        active.voice.release();
+        active.keys.clear();
+    }
+
+    setNextEvent (frame);
+}
+
+void NotePlayer::render (juce::int64 songFrame, float* left, float* right, int numFrames)
+{
+    for (int done = 0; done < numFrames;)
+    {
+        const auto now = songFrame + done;
+
+        for (; nextEvent < events.size() && events[nextEvent].start <= now; ++nextEvent)
+        {
+            const auto& event = events[nextEvent];
+            const int group = instrument.getGroup (event.pitch);
+
+            if (event.slide && instrument.glides())
+            {
+                const auto held = std::find_if (voices.begin(), voices.end(), [&] (const auto& v) { return v.voice.canSlideTo (event.pitch); });
+
+                if (held != voices.end())
+                {
+                    held->voice.slideTo (event.pitch);
+                    held->keys.emplace_back (event.end, event.pitch);
+                    continue;
+                }
+            }
+
+            for (auto& active : voices)
+                if (group != 0 && active.voice.getGroup() == group)
+                    active.voice.choke();
+
+            auto& active = voices.emplace_back();
+            active.voice.start (instrument, event.pitch, event.velocity);
+            active.keys.emplace_back (event.end, event.pitch);
+        }
+
+        // Up to the next note-on or note-off
+        auto until = songFrame + numFrames;
+
+        if (nextEvent < events.size())
+            until = juce::jmin (until, events[nextEvent].start);
+
+        for (auto& active : voices)
+        {
+            std::erase_if (active.keys, [&] (const auto& key)
+            {
+                if (key.first > now)
+                    return false;
+
+                active.voice.letGo (key.second);
+                return true;
+            });
+
+            for (const auto& key : active.keys)
+                until = juce::jmin (until, key.first);
+        }
+
+        const int count = (int) (until - now);
+
+        for (auto& active : voices)
+            active.voice.render (left + done, right + done, count);
+
+        std::erase_if (voices, [] (const auto& active) { return ! active.voice.isActive(); });
+        done += count;
+    }
+}
+
+//==============================================================================
 struct SongStream::TrackStream
 {
     TrackStream (int ringSize) : fifo (ringSize), ring (2, ringSize)    { ring.clear(); }
@@ -63,16 +169,7 @@ struct SongStream::TrackStream
 
     // Instrument tracks
     std::shared_ptr<const PlayableInstrument> instrument;
-    std::vector<NoteEvent> events;
-    size_t nextEvent = 0;
-
-    struct ActiveVoice
-    {
-        Voice voice;
-        std::vector<std::pair<juce::int64, int>> keys; // held: song frame of the note-off, pitch
-    };
-
-    std::vector<ActiveVoice> voices;
+    std::unique_ptr<NotePlayer> notes;
 
     juce::int64 writeFrame = 0;         // disk thread
     std::atomic<bool> complete { false };
@@ -152,7 +249,7 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
         }
 
         std::shared_ptr<const PlayableInstrument> instrument;
-        std::vector<NoteEvent> events;
+        std::unique_ptr<NotePlayer> notes;
 
         if (song.tracks[i].playsPlugin())
         {
@@ -164,18 +261,16 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
         else if (! song.tracks[i].noteClips.empty())
         {
             instrument = std::make_shared<const PlayableInstrument> (song.tracks[i].instrument, rate, song.bpm);
-            events = collectNotes (song.tracks[i], song.bpm, rate);
+            notes = std::make_unique<NotePlayer> (*instrument, collectNotes (song.tracks[i], song.bpm, rate));
 
             for (const auto& clip : song.tracks[i].noteClips)
                 end = juce::jmax (end, toFrame (clip.end * song.getBeatLength()));
 
-            for (const auto& event : events)
-                trackEnd = juce::jmax (trackEnd, event.start + instrument->getDuration (event.runLowest, event.end - event.start));
-
+            trackEnd = juce::jmax (trackEnd, notes->getEnd());
             end = juce::jmax (end, trackEnd);
         }
 
-        if (clips.empty() && (events.empty() || (trackEnd <= startSong && ! looping)))
+        if (clips.empty() && (notes == nullptr || (trackEnd <= startSong && ! looping)))
             continue;
 
         auto track = std::make_unique<TrackStream> (juce::jmax (chunkSize * 4, (int) (rate * 2.0)));
@@ -184,7 +279,7 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
         track->end = looping ? forever : toPosition (trackEnd);
         track->writeFrame = track->readFrame = startPosition;
         track->instrument = std::move (instrument);
-        track->events = std::move (events);
+        track->notes = std::move (notes);
         tracks.push_back (std::move (track));
     }
 
@@ -193,27 +288,9 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
 
     end = looping ? forever : toPosition (end);
 
-    // Notes that are already sounding at the start: play them silently up to here, together
-    // with everything after them, so the result is the same as having played through.
     for (auto& track : tracks)
-    {
-        auto from = startSong;
-
-        for (const auto& event : track->events)
-            if (event.start < startSong && event.start + track->instrument->getDuration (event.runLowest, event.end - event.start) > startSong)
-                from = juce::jmin (from, track->instrument->glides() ? event.runStart : event.start);
-
-        const auto& events = track->events;
-        track->nextEvent = (size_t) (std::lower_bound (events.begin(), events.end(), from, [] (const auto& e, auto frame) { return e.start < frame; }) - events.begin());
-
-        while (from < startSong)
-        {
-            const int numFrames = (int) juce::jmin ((juce::int64) chunkSize, startSong - from);
-            chunk.clear();
-            renderNotes (*track, from, 0, numFrames);
-            from += numFrames;
-        }
-    }
+        if (track->notes != nullptr)
+            track->notes->seek (startSong);
 }
 
 juce::int64 SongStream::toSongFrame (juce::int64 framePosition) const noexcept
@@ -266,87 +343,14 @@ void SongStream::render (TrackStream& track, juce::int64 from, int numFrames)
         const auto songFrame = toSongFrame (from + done);
         const int count = (int) juce::jmin ((juce::int64) (numFrames - done), getFramesToLoopEnd (from + done));
 
-        // Back at the start of the loop. What still sounds may ring out.
-        if (looping && songFrame == loopStart && from + done != startPosition)
-        {
-            for (auto& active : track.voices)
-            {
-                active.voice.release();
-                active.keys.clear();
-            }
-
-            const auto& events = track.events;
-            track.nextEvent = (size_t) (std::lower_bound (events.begin(), events.end(), loopStart, [] (const auto& e, auto frame) { return e.start < frame; }) - events.begin());
-        }
+        if (track.notes != nullptr && looping && songFrame == loopStart && from + done != startPosition)
+            track.notes->loopTo (loopStart);
 
         renderClips (track, songFrame, done, count);
-        renderNotes (track, songFrame, done, count);
-        done += count;
-    }
-}
 
-void SongStream::renderNotes (TrackStream& track, juce::int64 songFrame, int offset, int numFrames)
-{
-    if (track.instrument == nullptr)
-        return;
+        if (track.notes != nullptr)
+            track.notes->render (songFrame, chunk.getWritePointer (0, done), chunk.getWritePointer (1, done), count);
 
-    for (int done = 0; done < numFrames;)
-    {
-        const auto now = songFrame + done;
-
-        for (; track.nextEvent < track.events.size() && track.events[track.nextEvent].start <= now; ++track.nextEvent)
-        {
-            const auto& event = track.events[track.nextEvent];
-            const int group = track.instrument->getGroup (event.pitch);
-
-            if (event.slide && track.instrument->glides())
-            {
-                const auto held = std::find_if (track.voices.begin(), track.voices.end(), [&] (const auto& v) { return v.voice.canSlideTo (event.pitch); });
-
-                if (held != track.voices.end())
-                {
-                    held->voice.slideTo (event.pitch);
-                    held->keys.emplace_back (event.end, event.pitch);
-                    continue;
-                }
-            }
-
-            for (auto& active : track.voices)
-                if (group != 0 && active.voice.getGroup() == group)
-                    active.voice.choke();
-
-            auto& active = track.voices.emplace_back();
-            active.voice.start (*track.instrument, event.pitch, event.velocity);
-            active.keys.emplace_back (event.end, event.pitch);
-        }
-
-        // Up to the next note-on or note-off
-        auto until = songFrame + numFrames;
-
-        if (track.nextEvent < track.events.size())
-            until = juce::jmin (until, track.events[track.nextEvent].start);
-
-        for (auto& active : track.voices)
-        {
-            std::erase_if (active.keys, [&] (const auto& key)
-            {
-                if (key.first > now)
-                    return false;
-
-                active.voice.letGo (key.second);
-                return true;
-            });
-
-            for (const auto& key : active.keys)
-                until = juce::jmin (until, key.first);
-        }
-
-        const int count = (int) (until - now);
-
-        for (auto& active : track.voices)
-            active.voice.render (chunk.getWritePointer (0, offset + done), chunk.getWritePointer (1, offset + done), count);
-
-        std::erase_if (track.voices, [] (const auto& active) { return ! active.voice.isActive(); });
         done += count;
     }
 }
