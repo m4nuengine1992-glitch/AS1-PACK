@@ -605,6 +605,54 @@ static void checkPocket (const juce::File& folder)
     check (juce::exactlyEqual (loaded.tracks[1].pocket, -20.0f) && juce::exactlyEqual (loaded.tracks[2].drumPocket[1], 7.0f) && juce::exactlyEqual (loaded.tracks[2].pocket, -10.0f), "Pocket steht im Projekt");
 }
 
+static void checkLyrics (const juce::File& folder)
+{
+    PlaybackEngine engine;
+    Session session (engine, folder.getChildFile ("Text"));
+    const auto& song = session.getSong();
+    const auto getAll = [&]
+    {
+        juce::String all;
+
+        for (int bar = 0; bar < 10; ++bar)
+            all << (song.getLyric (bar).isEmpty() ? "-" : song.getLyric (bar));
+
+        return all;
+    };
+    juce::int64 hook = 0;
+    session.edit ([&] (Song& s)
+    {
+        s.setLyrics (1, { "a", "b", "", "d" });
+        hook = s.addSection ("Hook", 4.0, 12.0); // bars 2 and 3
+    });
+    check (getAll() == "-ab-d-----" && song.lyrics.size() == 3, "Eine Zeile je Takt");
+    session.edit ([] (Song& s) { s.setLyrics (4, { " " }); s.setLyrics (2, { "c" }); });
+    check (getAll() == "-ac-------", "Ueberschreiben und leeren");
+    session.undo();
+    session.edit ([] (Song& s) { s.moveLyrics (2, true); });
+    check (getAll() == "-a-b-d----", "Alles einen Takt nach hinten");
+    session.edit ([] (Song& s) { s.moveLyrics (1, false); });
+    check (getAll() == "-a-b-d----", "Wo etwas steht, rueckt nichts auf");
+    session.edit ([] (Song& s) { s.moveLyrics (2, false); });
+    check (getAll() == "-ab-d-----", "Und wieder zurueck");
+
+    // With the parts of the song
+    juce::int64 copy = 0;
+    session.edit ([&] (Song& s) { copy = s.copySection (hook, 20.0, true); });
+    check (getAll() == "-ab-dab---", "Eine Kopie nimmt den Text mit");
+    session.edit ([] (Song& s) { s.setLyrics (1, { "x" }); }, "lyrics1");
+    session.updateLinks();
+    check (getAll() == "-xb-dxb---", "Verknuepfte Hooks haben denselben Text");
+    session.edit ([&] (Song& s) { s.moveSection (copy, 0.0); });
+    check (getAll() == "xb-xb-d---", "Ein Teil zieht mit seinem Text um");
+    session.edit ([&] (Song& s) { s.removeSection (copy, true); });
+    check (getAll() == "-xb-d-----", "Geloeschte Teile nehmen ihn mit");
+    Song loaded;
+    check (Song::fromXml (*song.toXml (folder), folder, loaded).wasOk() && loaded.lyrics == song.lyrics, "Text steht im Projekt");
+    session.edit ([] (Song& s) { s.removeContent(); });
+    check (song.lyrics.empty(), "Eine Vorlage hat keinen Text");
+}
+
 static void checkLinks (const juce::File& folder)
 {
     // 120 BPM: a hook of one bar (2 seconds) at bars 2, 4 and at the end
@@ -4322,6 +4370,7 @@ int main()
     checkRecording (folder);
     checkPunchAgain (folder);
     checkLinks (folder);
+    checkLyrics (folder);
     checkPocket (folder);
     checkPadChannels (folder);
     checkTakes (folder);

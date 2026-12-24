@@ -117,7 +117,7 @@ void Session::updateLinks()
     const auto before = song;
     const auto freed = followLinks();
 
-    if (song.sections == before.sections && song.hasSameClips (before)
+    if (song.sections == before.sections && song.lyrics == before.lyrics && song.hasSameClips (before)
          && std::equal (song.tracks.begin(), song.tracks.end(), before.tracks.begin(), before.tracks.end(), [] (const auto& a, const auto& b) { return a.noteClips == b.noteClips && a.takes == b.takes; }))
         return;
 

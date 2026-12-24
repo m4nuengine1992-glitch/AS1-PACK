@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "LyricsPanel.h"
 #include "PocketPanel.h"
 
 namespace
@@ -258,6 +259,8 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     setUp (playButton, "Play", "", [this] { togglePlay(); });
     setUp (recordButton, "Aufnahme", "", [this] { toggleRecord(); });
     setUp (pocketButton, "Pocket", "", [this] { showPocket(); });
+    setUp (lyricsButton, "Text", "", [this] { showLyrics(); });
+    arrange.onLyrics = [this] (int bar) { showLyrics (bar); };
     setUp (againButton, "Nochmal", "", [this] { punchAgain(); });
     againButton.onMenu = [this] { showRunUpMenu(); };
     setUp (undoButton, "Zurück", "", [this] { session.undo(); });
@@ -326,6 +329,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
              { &startButton, Action::toStart, "Zum Anfang" },    { &playButton, Action::play, "Play / Stopp" },
              { &recordButton, Action::record, "Auf alle Spuren mit R aufnehmen" },
              { &pocketButton, Action::pocket, "Kick, Snare, Hi-Hat, Vocals und jede andere Spur ein paar Millisekunden vor oder hinter den Takt legen" },
+             { &lyricsButton, Action::lyrics, "Deine Lyrics, eine Zeile je Takt. Beim Aufnehmen läuft der Text groß mit" },
              { &againButton, Action::again, "Verhaspelt? Geht zum Takt davor zurück, spielt ihn an und nimmt ab der Pause neu auf. Im Vorlauf nochmal: ein Takt weiter zurück. Der alte Take bleibt. Rechtsklick: Vorlauf" },
              { &undoButton, Action::undo, "Rückgängig" },        { &redoButton, Action::redo, "Wiederholen" } })
         Shortcuts::get().setTip (*button, utf8 (text), action);
@@ -932,6 +936,37 @@ void MainComponent::showPocket()
     pocketWindow->getContentComponent()->grabKeyboardFocus();
 }
 
+void MainComponent::showLyrics (int bar)
+{
+    if (bar < 0 && lyricsWindow != nullptr && lyricsWindow->isVisible())
+    {
+        lyricsWindow->setVisible (false);
+        return;
+    }
+
+    if (lyricsWindow == nullptr)
+    {
+        auto panel = std::make_unique<LyricsPanel> (session, engine);
+        panel->onKey = [this] (const juce::KeyPress& key) { return keyPressed (key); };
+        juce::DialogWindow::LaunchOptions options;
+        options.dialogTitle = "Text";
+        options.dialogBackgroundColour = Colours::background;
+        options.content.setOwned (panel.release());
+        options.componentToCentreAround = this;
+        options.useNativeTitleBar = true;
+        options.resizable = true;
+        lyricsWindow.reset (options.create());
+        lyricsWindow->setAlwaysOnTop (true);
+    }
+
+    lyricsWindow->setVisible (true);
+    auto& panel = *static_cast<LyricsPanel*> (lyricsWindow->getContentComponent());
+    panel.grabKeyboardFocus();
+
+    if (bar >= 0)
+        panel.edit (bar);
+}
+
 void MainComponent::showShortcuts()
 {
     if (shortcutWindow != nullptr)
@@ -1271,6 +1306,9 @@ void MainComponent::timerCallback()
     engine.collectTrackPeaks();
     arrange.update();
 
+    if (lyricsWindow != nullptr && lyricsWindow->isVisible())
+        static_cast<LyricsPanel*> (lyricsWindow->getContentComponent())->update();
+
     if (mixer.isVisible())
         mixer.update();
 
@@ -1348,6 +1386,8 @@ void MainComponent::resized()
     browserButton.setBounds (bottom.removeFromLeft (70));
     bottom.removeFromLeft (5);
     pocketButton.setBounds (bottom.removeFromLeft (66));
+    bottom.removeFromLeft (5);
+    lyricsButton.setBounds (bottom.removeFromLeft (50));
     bottom.removeFromLeft (8);
     monitorButton.setBounds (bottom.removeFromLeft (80));
     bottom.removeFromLeft (5);
@@ -1845,6 +1885,7 @@ bool MainComponent::perform (Action action)
         case Action::spectrum:          showSpectrum (! showsSpectrum); break;
         case Action::tempo:             arrange.showTempo (! arrange.showsTempo()); break;
         case Action::flow:              showFlow (! flow.isVisible()); break;
+        case Action::lyrics:            showLyrics(); break;
         case Action::pocket:            showPocket(); break;
         case Action::editor:            click (dockButton); break;
         case Action::mixer:             click (mixerButton); break;

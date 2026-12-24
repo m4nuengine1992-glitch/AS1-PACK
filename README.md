@@ -37,6 +37,8 @@ Nochmal: Verhaspelt? P (oder der Knopf `Nochmal` unten) hält das Bisherige als 
 
 Songaufbau: Im Streifen über dem Lineal ziehen macht einen Teil (Intro, Part, Hook). Den Block ziehen schiebt den ganzen Teil auf allen Spuren an eine andere Stelle, mit Strg wird es eine Kopie. An den Rändern ziehen ändert nur die Markierung. Rechtsklick: Kopie, Loop, leerer Platz, umbenennen, löschen.
 
+Text: F7 (oder der Knopf unten) öffnet deine Lyrics, eine Zeile je Takt. Enter springt in den nächsten Takt, ein ganzer eingefügter Part verteilt sich von selbst auf die Takte. Rechtsklick auf die Taktnummer schiebt alles ab dort einen Takt nach hinten oder zurück, ein Klick darauf springt hin. Bei Wiedergabe und Aufnahme steht oben groß, was dran ist, und darunter, was kommt. Die Zeilen stehen auch über den Spuren und wandern mit ihrem Songteil mit.
+
 Pocket: K (oder der Knopf unten) öffnet ein kleines Fenster mit einem Regler je Spur, bei Drums dazu einer für Kick, Snare, Hi-Hat und den Rest. Links zieht bis zu 50 ms nach vorn, rechts lehnt sich zurück. Du kannst dabei weiter abspielen und loopen. Clips und Noten bleiben im Raster liegen, nur der Ton verschiebt sich. Neue Aufnahmen auf einer Spur mit Pocket werden mitverschoben.
 
 Pads im Mixer: Rechtsklick auf den Kopf einer Drum-Spur, `Eigene Mixerkanäle für Pads`, teilt sie auf: Kick, Snare, Hi-Hat und Rest, oder jedes benutzte Pad einzeln. Einzelne Pads schickst du mit Rechtsklick auf das Pad, `Mixerkanal`, woanders hin. Jeder Kanal hat eigene Plugins, Sends, Pan und Regler, danach läuft alles weiter durch die Drum-Spur. So bekommt nur die Snare den Hall, und die 808 kann per Sidechain allein auf die Kick hören. In der Songansicht sind die Kanäle eingeklappt.

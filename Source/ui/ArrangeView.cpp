@@ -66,6 +66,7 @@ void ArrangeView::changeListenerCallback (juce::ChangeBroadcaster* source)
 
 void ArrangeView::rebuild()
 {
+    updateLanes();
     const auto& tracks = session.getSong().tracks;
     std::erase_if (shownCurves, [this] (const auto& shown) { return session.getSong().findTrack (shown.first) == nullptr; });
     std::vector<juce::int64> rows;
@@ -546,7 +547,7 @@ void ArrangeView::mouseMove (const juce::MouseEvent& e)
 
     if (e.y < rulerHeight && e.x >= headerWidth)
     {
-        setMouseCursor (e.y >= rulerEnd ? findTempo (e.getPosition()) >= 0 ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::CrosshairCursor
+        setMouseCursor (getTempoLane().contains (e.getPosition()) ? findTempo (e.getPosition()) >= 0 ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::CrosshairCursor
                       : e.mods.isCommandDown() ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
         return;
     }
@@ -624,11 +625,14 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
-    if (e.y >= rulerEnd && e.y < rulerHeight)
+    if (getTempoLane().contains (e.getPosition()))
     {
         startTempo (e);
         return;
     }
+
+    if (getLyricsLane().contains (e.getPosition()))
+        return;
 
     if (e.y < rulerHeight)
     {
@@ -769,6 +773,9 @@ void ArrangeView::mouseDoubleClick (const juce::MouseEvent& e)
 
         return;
     }
+
+    if (getLyricsLane().contains (e.getPosition()) && onLyrics)
+        onLyrics (session.getSong().getBar (juce::jmax (0.0, session.getSong().toBeats (toTime (e.x)))).number);
 
     if (e.y < rulerHeight)
         return;
@@ -2160,6 +2167,7 @@ void ArrangeView::paint (juce::Graphics& g)
     paintRuler (g);
     paintSections (g);
     paintTempo (g);
+    paintLyrics (g);
 
     const auto lanes = getLanes();
     const auto& song = session.getSong();

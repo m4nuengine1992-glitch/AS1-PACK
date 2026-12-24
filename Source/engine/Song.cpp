@@ -1410,6 +1410,13 @@ std::unique_ptr<juce::XmlElement> Song::toXml (const juce::File& projectFolder) 
             s->setAttribute ("link", section.link);
     }
 
+    for (const auto& line : lyrics)
+    {
+        auto* l = xml->createNewChildElement ("LYRIC");
+        l->setAttribute ("beat", exact (line.beat));
+        l->setAttribute ("text", line.text);
+    }
+
     writeChannel (*xml->createNewChildElement ("MASTER"), master, tracks);
 
     for (const auto& track : tracks)
@@ -1519,6 +1526,12 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
     for (const auto* s : xml.getChildWithTagNameIterator ("SECTION"))
         if (const double from = number (*s, "start", 0.0, 0.0, longest), to = number (*s, "end", 0.0, 0.0, longest); to > from)
             song.findSection (song.addSection (s->getStringAttribute ("name"), from, to))->link = juce::jlimit (0, 1000000, s->getIntAttribute ("link"));
+
+    for (const auto* l : xml.getChildWithTagNameIterator ("LYRIC"))
+        if (const auto text = l->getStringAttribute ("text"); text.isNotEmpty())
+            song.lyrics.push_back ({ number (*l, "beat", 0.0, 0.0, longest), text });
+
+    std::stable_sort (song.lyrics.begin(), song.lyrics.end(), [] (const auto& a, const auto& b) { return a.beat < b.beat; });
 
     for (const auto* t : xml.getChildWithTagNameIterator ("TRACK"))
     {

@@ -67,6 +67,7 @@ Shortcuts::Shortcuts()
         { Action::tempo, "tempo", view, "Tempospur", { k ('T') } },
         { Action::flow, "flow", view, "Beat folgt Stimme", { k ('G') } },
         { Action::pocket, "pocket", view, "Pocket", { k ('K') } },
+        { Action::lyrics, "lyrics", view, "Text", { k (Key::F7Key) }, true },
         { Action::editor, "editor", view, "Editor", {}, true },
         { Action::mixer, "mixer", view, "Mixer", { k (Key::F9Key) }, true },
         { Action::browser, "browser", view, "Browser", { k (Key::F8Key) }, true },

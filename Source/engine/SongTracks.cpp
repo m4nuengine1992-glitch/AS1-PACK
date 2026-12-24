@@ -396,6 +396,7 @@ void forgetTimeline (Track& track)
 void Song::removeContent()
 {
     forEachChannel ([] (Track& track) { forgetTimeline (track); });
+    lyrics.clear();
     punch = loop = false;
     punchIn = punchOut = 0.0;
 }

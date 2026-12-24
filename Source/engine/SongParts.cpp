@@ -228,6 +228,11 @@ void paste (Curve& curve, const Curve& piece, double at)
     tidy (curve);
 }
 
+void sortLyrics (std::vector<LyricLine>& lines)
+{
+    std::stable_sort (lines.begin(), lines.end(), [] (const auto& a, const auto& b) { return a.beat < b.beat; });
+}
+
 void forEachCurve (Track& track, const std::function<void (Curve&)>& visit)
 {
     visit (track.volumeCurve);
@@ -279,6 +284,10 @@ Song::Part Song::copyPart (double fromBeat, double toBeat) const
     part.tempos = copyTempos (fromBeat, toBeat);
     part.metres = copyMetres (fromBeat, toBeat);
 
+    for (const auto& line : lyrics)
+        if (line.beat > fromBeat - tolerance && line.beat < toBeat - tolerance)
+            part.lyrics.push_back ({ line.beat - fromBeat, line.text });
+
     cut.forEachChannel ([&] (Track& track)
     {
         auto& channel = part.channels.emplace_back();
@@ -313,6 +322,10 @@ void Song::insertTime (double atBeat, double beats, std::vector<Tempo> newTempos
         forEachCurve (track, [&] (Curve& curve) { ::insertTime (curve, at, length); });
     });
 
+    for (auto& line : lyrics)
+        if (line.beat > atBeat - tolerance)
+            line.beat += beats;
+
     for (auto& section : sections)
     {
         if (section.start > atBeat - tolerance)
@@ -346,6 +359,12 @@ void Song::removeTime (double fromBeat, double toBeat)
         std::erase_if (track.takes, [] (const auto& take) { return take.clips.empty(); });
         forEachCurve (track, [&] (Curve& curve) { ::removeTime (curve, from, to); });
     });
+
+    std::erase_if (lyrics, [=] (const auto& line) { return line.beat > fromBeat - tolerance && line.beat < toBeat - tolerance; });
+
+    for (auto& line : lyrics)
+        if (line.beat > toBeat - 2.0 * tolerance)
+            line.beat -= toBeat - fromBeat;
 
     const auto shifted = [=] (double beat) { return beat <= fromBeat ? beat : juce::jmax (fromBeat, beat - (toBeat - fromBeat)); };
 
@@ -392,7 +411,57 @@ void Song::insertPart (const Part& part, double atBeat)
         forEachCurve (track, [&] (Curve& curve) { paste (curve, channel.curves[next++], at); });
     });
 
+    for (const auto& line : part.lyrics)
+        lyrics.push_back ({ line.beat + atBeat, line.text });
+
+    sortLyrics (lyrics);
     healCuts();
+}
+
+//==============================================================================
+juce::String Song::getLyric (int bar) const
+{
+    const double from = getBarStart (bar), to = getBarStart (bar + 1);
+    juce::StringArray texts;
+
+    for (const auto& line : lyrics)
+        if (line.beat > from - tolerance && line.beat < to - tolerance)
+            texts.add (line.text);
+
+    return texts.joinIntoString (" / "); // more than one only after the metre was changed
+}
+
+void Song::setLyrics (int firstBar, const juce::StringArray& lines)
+{
+    for (int i = 0; i < lines.size(); ++i)
+    {
+        const double from = getBarStart (firstBar + i), to = getBarStart (firstBar + i + 1);
+        std::erase_if (lyrics, [=] (const auto& line) { return line.beat > from - tolerance && line.beat < to - tolerance; });
+
+        if (const auto text = lines[i].trimEnd(); text.isNotEmpty())
+            lyrics.push_back ({ from, text });
+    }
+
+    sortLyrics (lyrics);
+}
+
+void Song::moveLyrics (int fromBar, bool later)
+{
+    int last = -1;
+
+    for (const auto& line : lyrics)
+        last = juce::jmax (last, getBar (line.beat + tolerance).number);
+
+    if (last < fromBar || (! later && getLyric (fromBar).isNotEmpty()))
+        return;
+
+    juce::StringArray lines;
+
+    for (int bar = later ? fromBar : fromBar + 1; bar <= last; ++bar)
+        lines.add (getLyric (bar));
+
+    lines.insert (later ? 0 : -1, {});
+    setLyrics (fromBar, lines);
 }
 
 //==============================================================================
@@ -617,6 +686,22 @@ bool isSame (const std::vector<AnyClip>& a, const std::vector<AnyClip>& b)
     });
 }
 
+std::vector<LyricLine> getLyrics (const Song& song, const Section& section)
+{
+    std::vector<LyricLine> lines;
+
+    for (const auto& line : song.lyrics)
+        if (line.beat > section.start - tolerance && line.beat < section.end - tolerance)
+            lines.push_back ({ line.beat - section.start, line.text });
+
+    return lines;
+}
+
+bool isSame (const std::vector<LyricLine>& a, const std::vector<LyricLine>& b)
+{
+    return std::equal (a.begin(), a.end(), b.begin(), b.end(), [] (const auto& x, const auto& y) { return isSame (x.beat, y.beat) && x.text == y.text; });
+}
+
 bool isSame (const LinkedContent& a, const LinkedContent& b)
 {
     // Lanes that are empty here do not count, they belong to other parts of the song.
@@ -672,6 +757,36 @@ juce::StringArray Song::followLinks (const Song& before)
 
         if (section.link != 0)
             links.insert (section.link);
+    }
+
+    for (const int link : links)
+    {
+        const Section* source = nullptr;
+        std::vector<LyricLine> lines;
+
+        for (const auto& section : sections)
+            if (const auto* old = section.link == link ? findOld (section) : nullptr)
+                if (auto now = getLyrics (*this, section); ! isSame (now, getLyrics (before, *old)) && (source == nullptr || now.size() > lines.size()))
+                {
+                    source = &section;
+                    lines = std::move (now);
+                }
+
+        if (source == nullptr)
+            continue;
+
+        for (const auto& target : sections)
+        {
+            if (target.link != link || target.id == source->id)
+                continue;
+
+            std::erase_if (lyrics, [&] (const auto& line) { return line.beat > target.start - tolerance && line.beat < target.end - tolerance; });
+
+            for (const auto& line : lines)
+                lyrics.push_back ({ target.start + line.beat, line.text });
+        }
+
+        sortLyrics (lyrics);
     }
 
     // With another tempo everything lies elsewhere, without anybody having changed a part.

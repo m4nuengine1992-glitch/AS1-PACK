@@ -13,15 +13,67 @@ juce::String withComma (double bpm)
 
 void ArrangeView::showTempo (bool shouldShow)
 {
-    rulerHeight = rulerEnd + (shouldShow ? tempoHeight : 0);
+    tempoShown = shouldShow;
     tempoButton.setToggleState (shouldShow, juce::dontSendNotification);
-    resized();
+    updateLanes();
     repaint();
+}
+
+void ArrangeView::updateLanes()
+{
+    if (const int height = rulerEnd + (tempoShown ? tempoHeight : 0) + (session.getSong().lyrics.empty() ? 0 : lyricsHeight); std::exchange (rulerHeight, height) != height)
+        resized();
+}
+
+juce::Rectangle<int> ArrangeView::getLyricsLane() const
+{
+    return getTempoLane().withY (getTempoLane().getBottom()).withBottom (rulerHeight);
+}
+
+void ArrangeView::paintLyrics (juce::Graphics& g)
+{
+    const auto lane = getLyricsLane();
+    const auto& song = session.getSong();
+
+    if (lane.isEmpty())
+        return;
+
+    const juce::Graphics::ScopedSaveState state (g);
+    g.setColour (Colours::panel);
+    g.fillRect (lane.withX (0).withRight (lane.getX()));
+    g.setColour (Colours::dim);
+    g.setFont (juce::FontOptions (12.0f));
+    g.drawText (utf8 ("Text (Doppelklick: schreiben)"), lane.withX (12).withRight (lane.getX() - 6), juce::Justification::centredLeft);
+    g.reduceClipRegion (lane);
+    g.setColour (Colours::lane);
+    g.fillRect (lane);
+    g.setFont (juce::FontOptions (13.0f));
+
+    for (size_t i = 0; i < song.lyrics.size(); ++i)
+    {
+        const auto& line = song.lyrics[i];
+        const int x = toX (song.toSeconds (line.beat)), next = i + 1 < song.lyrics.size() ? toX (song.toSeconds (song.lyrics[i + 1].beat)) : lane.getRight();
+
+        if (x >= lane.getRight() || next <= lane.getX())
+            continue;
+
+        g.setColour (Colours::line);
+        g.fillRect (x, lane.getY(), 1, lane.getHeight());
+
+        if (next - x > 24)
+        {
+            g.setColour (Colours::text);
+            g.drawText (line.text, juce::Rectangle<int>::leftTopRightBottom (x + 5, lane.getY(), next - 3, lane.getBottom()), juce::Justification::centredLeft, true);
+        }
+    }
+
+    g.setColour (Colours::line);
+    g.fillRect (lane.withTop (lane.getBottom() - 1));
 }
 
 juce::Rectangle<int> ArrangeView::getTempoLane() const
 {
-    return getLocalBounds().withHeight (rulerHeight).withTrimmedTop (rulerEnd).withTrimmedLeft (headerWidth).withTrimmedRight (barSize);
+    return getLocalBounds().withHeight (rulerEnd + (tempoShown ? tempoHeight : 0)).withTrimmedTop (rulerEnd).withTrimmedLeft (headerWidth).withTrimmedRight (barSize);
 }
 
 juce::Range<double> ArrangeView::getTempoRange() const

@@ -195,6 +195,15 @@ struct Section
     bool operator== (const Section&) const = default;
 };
 
+/** What is sung from a place on, usually one bar. In beats. */
+struct LyricLine
+{
+    double beat = 0.0;
+    juce::String text;
+
+    bool operator== (const LyricLine&) const = default;
+};
+
 struct Track
 {
     /** Tracks feed the master or a group, groups the master. Effect tracks get their signal from sends.
@@ -280,6 +289,7 @@ struct Song : BeatMap // the tempo and its changes
     Track master;                           // only its mixer side is used
     int scaleRoot = 0, scale = 0;           // what the piano roll holds notes to, see NoteTools::getScales()
     std::vector<Section> sections;          // in order, without overlaps
+    std::vector<LyricLine> lyrics;          // in order, none is empty
     bool punch = false, loop = false;
     bool autoCrossfade = true;              // where audio clips overlap
     double punchIn = 0.0, punchOut = 0.0;   // the marked range, used by punch and loop
@@ -409,6 +419,7 @@ struct Song : BeatMap // the tempo and its changes
         std::vector<Tempo> tempos;
         std::vector<Metre> metres;
         std::vector<Channel> channels;
+        std::vector<LyricLine> lyrics {};
     };
 
     Part copyPart (double fromBeat, double toBeat) const;
@@ -450,6 +461,15 @@ struct Song : BeatMap // the tempo and its changes
 
     /** Moves the clips themselves, so that the first one starts at a time. All change the track, or none. */
     void moveClips (const Clips& original, double time, int rowsDown);
+
+    /** What is written in a bar (from 0). */
+    juce::String getLyric (int bar) const;
+
+    /** Writes lines into bars, one after the other from this one on. Empty ones clear their bar. */
+    void setLyrics (int firstBar, const juce::StringArray& lines);
+
+    /** Moves everything from a bar on by one bar. Backwards, that bar has to be empty. */
+    void moveLyrics (int fromBar, bool later);
 
     Section* findSection (juce::int64 sectionID) noexcept;
     juce::int64 addSection (const juce::String& name, double fromBeat, double toBeat);

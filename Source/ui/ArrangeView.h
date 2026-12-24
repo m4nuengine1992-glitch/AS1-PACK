@@ -71,7 +71,10 @@ public:
 
     /** The lane with the changes of the tempo. */
     void showTempo (bool);
-    bool showsTempo() const noexcept                { return rulerHeight > rulerEnd; }
+    bool showsTempo() const noexcept                { return tempoShown; }
+
+    /** A double click on the lane with the lyrics. */
+    std::function<void (int bar)> onLyrics;
 
     /** Where the selected clips are, to the sample. */
     juce::String describeSelection() const;
@@ -103,10 +106,14 @@ private:
         Drag action = Drag::none;
     };
 
-    static constexpr int headerWidth = 250, sectionHeight = 22, rulerEnd = sectionHeight + 30, tempoHeight = 62, // the ruler is below the sections, then the tempo
+    static constexpr int headerWidth = 250, sectionHeight = 22, rulerEnd = sectionHeight + 30, tempoHeight = 62, lyricsHeight = 22, // the ruler is below the sections, then the tempo, then the lyrics
                           trackHeight = TrackHeader::mainHeight, takeHeight = TrackHeader::takeHeight, barSize = 12;
 
-    int rulerHeight = rulerEnd;                              // with the tempo lane
+    int rulerHeight = rulerEnd;                              // with all lanes that are there
+    bool tempoShown = false;
+    void updateLanes();
+    juce::Rectangle<int> getLyricsLane() const;
+    void paintLyrics (juce::Graphics&);
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void scrollBarMoved (juce::ScrollBar*, double) override;
