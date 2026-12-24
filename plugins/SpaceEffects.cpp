@@ -1,4 +1,4 @@
-// Reverb and delay for effect tracks. The sound comes from the same code as in V0K4LZ.
+// Reverb and delay for effect tracks.
 
 #include <JuceHeader.h>
 #include "BuiltInPlugins.h"
@@ -7,10 +7,10 @@
 #include <cmath>
 #include <vector>
 
-namespace vok4lz
+namespace space
 {
-#include "vok4lz/Source/dsp/Delay.h"
-#include "vok4lz/Source/dsp/Reverb.h"
+#include "space/Delay.h"
+#include "space/Reverb.h"
 }
 
 namespace
@@ -200,7 +200,7 @@ private:
         reverb.process (left, right, numFrames, true, value ("decay"), 1.0f, value ("damp") * 0.01f, value ("predelay"), value ("width") * 0.01f, 0.7f);
     }
 
-    vok4lz::FdnReverb reverb;
+    space::FdnReverb reverb;
 };
 
 class Echo final : public SpaceEffect
@@ -232,7 +232,7 @@ private:
         delay.process (left, right, numFrames, true, (float) juce::jmin (ms, 2990.0), value ("feedback") * 0.01f, 1.0f, value ("tone"), value ("duck") * 0.01f);
     }
 
-    vok4lz::StereoDelay delay;
+    space::StereoDelay delay;
     double bpm = 120.0;
 };
 }
@@ -242,8 +242,6 @@ const std::vector<BuiltInPlugin>& getBuiltInPlugins()
     static const auto list = []
     {
         std::vector<BuiltInPlugin> made {
-            { "vok4lz", "V0K4LZ", "Vocal-Kette", {}, false, createVok4lz },
-            { "master", "Master Channel", "Mastering", {}, false, createMasterChannel },
             { "hall", "Hall", utf8 ("für Effektspuren"), {}, false, [] { return std::make_unique<Hall>(); } },
             { "delay", "Delay", utf8 ("für Effektspuren, im Takt"), {}, false, [] { return std::make_unique<Echo>(); } } };
         made.push_back ({ "demon", utf8 ("Dämon"), utf8 ("Stimme tiefer oder höher"), {}, false, createDemon });

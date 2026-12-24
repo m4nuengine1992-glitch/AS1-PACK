@@ -59,29 +59,19 @@ set(M4NU_ENGINE_SOURCES
     Source/engine/Sounds.h)
 
 if(M4NU_BUILD_APP)
-    # The effects on board: V0K4LZ, Master Channel, reverb and delay.
-    juce_add_binary_data(M4NUVok4lzData HEADER_NAME Vok4lzData.h NAMESPACE Vok4lzData SOURCES
-        plugins/vok4lz/Assets/m4nu-engine-logo-steel.png
-        plugins/vok4lz/Assets/fonts/SairaSemiCondensed-Medium.ttf
-        plugins/vok4lz/Assets/fonts/SairaSemiCondensed-SemiBold.ttf
-        plugins/vok4lz/Assets/fonts/SairaSemiCondensed-Bold.ttf)
-    juce_add_binary_data(M4NUMasterData HEADER_NAME MasterData.h NAMESPACE MasterData SOURCES
-        plugins/master/Assets/m4nu-engine-logo.png)
-
     # Free effects by Airwindows. Built apart, so our warnings do not apply to them.
     file(GLOB M4NU_AIRWINDOWS_SOURCES CONFIGURE_DEPENDS plugins/airwindows/*.cpp plugins/airwindows/effects/*.cpp)
     add_library(M4NUAirwindows STATIC ${M4NU_AIRWINDOWS_SOURCES})
     target_compile_options(M4NUAirwindows PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>)
+    target_compile_definitions(M4NUAirwindows PRIVATE _USE_MATH_DEFINES)
 
     set(M4NU_PLUGIN_SOURCES
         plugins/Airwindows.cpp
         plugins/Demon.cpp
         plugins/BuiltInPlugins.h
-        plugins/MasterChannel.cpp
         plugins/Mda.cpp
         plugins/PlainEditor.h
-        plugins/SpaceEffects.cpp
-        plugins/Vok4lz.cpp)
+        plugins/SpaceEffects.cpp)
 
     juce_add_gui_app(M4NUDAW
         COMPANY_NAME "M4NU"
@@ -129,8 +119,6 @@ if(M4NU_BUILD_APP)
 
     target_link_libraries(M4NUDAW PRIVATE
         M4NUAirwindows
-        M4NUVok4lzData
-        M4NUMasterData
         juce::juce_audio_utils
         juce::juce_dsp
         juce::juce_opengl
@@ -162,9 +150,7 @@ if(BUILD_TESTING)
             JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
         target_link_libraries(daw_plugin_check PRIVATE
             M4NUAirwindows
-            M4NUVok4lzData
-            M4NUMasterData
-            juce::juce_audio_utils
+                    juce::juce_audio_utils
             juce::juce_dsp
             juce::juce_opengl
             juce::juce_recommended_config_flags

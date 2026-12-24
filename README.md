@@ -2,7 +2,7 @@
 
 Eigene DAW für Windows 10 (ab Version 1607), 64 und 32 Bit. Eigener Kern, JUCE 9 für Fenster und Audiogerät.
 
-Stand: Etappe 4. Mehrere Spuren, Aufnahme mit Vorzähler, Metronom und Punch, Schneiden, Fades, Mixer, Undo, Projekte, WAV-Export. Dazu Beats: Drums, Synth, Sampler, Step-Sequencer, Piano Roll, Loop. Dazu Mix: VST3-Plugins, V0K4LZ und Master Channel an Bord, Sends, Gruppen, Automation, automatische Sicherung.
+Stand: Etappe 4. Mehrere Spuren, Aufnahme mit Vorzähler, Metronom und Punch, Schneiden, Fades, Mixer, Undo, Projekte, WAV-Export. Dazu Beats: Drums, Synth, Sampler, Step-Sequencer, Piano Roll, Loop. Dazu Mix: freie Plugins an Bord, VST3-Plugins, Sends, Gruppen, Automation, automatische Sicherung.
 
 ## Bauen
 
@@ -42,7 +42,7 @@ Maus: Clip ziehen verschiebt ihn (auch auf andere Spuren), am Rand ziehen kürzt
 ### Mix
 
 1. `Mixer` unten zeigt alle Spuren nebeneinander, der Master steht immer rechts.
-2. `+ Plugin`: V0K4LZ, Master Channel, Hall, Delay, Dämon und rund 40 freie Plugins sind eingebaut. Installierte VST3 zeigt die DAW nur, wenn `Datei`, `Installierte VST3 mit anzeigen` an ist. Die 64-Bit-DAW lädt nur 64-Bit-Plugins, die 32-Bit-DAW nur 32-Bit-Plugins.
+2. `+ Plugin`: Hall, Delay, Dämon und rund 40 freie Plugins sind eingebaut. Installierte VST3 zeigt die DAW nur, wenn `Datei`, `Installierte VST3 mit anzeigen` an ist. Die 64-Bit-DAW lädt nur 64-Bit-Plugins, die 32-Bit-DAW nur 32-Bit-Plugins.
 3. Punkt vor dem Plugin: an und aus. Name: Fenster. Rechte Maustaste: verschieben, entfernen.
 4. `+ Send` schickt einen Teil der Spur auf eine Effektspur. Der Balken stellt ein, wie viel.
 5. `→ Master` leitet die Spur in eine Gruppe um.
@@ -70,7 +70,7 @@ Audio-Clips folgen einer Tempoänderung nicht, Pattern schon. Time-Stretch gibt 
 - `Source/Session`: das offene Projekt mit Undo, Import, Aufnahme, Speichern.
 - `Source/PluginLibrary`: sucht VST3-Plugins, jedes in einem eigenen Prozess, damit ein kaputtes nichts mitreißt. `Source/BackupKeeper`: die Sicherung nebenbei.
 - `Source/ui/`: Oberfläche.
-- `plugins/`: V0K4LZ und Master Channel (Quellcode unverändert), Hall und Delay. Dazu freie Plugins anderer, alle unter MIT-Lizenz, die Lizenztexte liegen daneben und müssen beim Weitergeben dabei sein: `airwindows/` (Chris Johnson, Paul Walker), `mda/` (Paul Kellett, M.I. Hollemans), `signalsmith/` (Geraint Luff, steckt im Dämon).
+- `plugins/`: Hall und Delay. V0K4LZ und Master Channel sind bewusst nicht dabei, sie bleiben Einzel-Plugins. Dazu freie Plugins anderer, alle unter MIT-Lizenz, die Lizenztexte stehen in `Lizenzen.txt` und müssen beim Weitergeben dabei sein: `airwindows/` (Chris Johnson, Paul Walker), `mda/` (Paul Kellett, M.I. Hollemans), `signalsmith/` (Geraint Luff, steckt im Dämon).
 - `tests/engine_check.cpp`: prüft Kern und Projektverwaltung ohne Audiogerät. `tests/plugin_check.cpp`: prüft die eingebauten Plugins. `tools/check-plugins.ps1` lädt alle installierten VST3 einzeln und schreibt auf, welche nicht gehen.
 
 Regeln im Kern: Der Audio-Thread nimmt keine Locks und belegt keinen Speicher. Dateien liest und schreibt nur der Disk-Thread. Ein Sprung oder Schnitt baut immer einen neuen Stream. Die Zeitachse läuft auch bei Aussetzern weiter, damit Aufnahmen im Takt bleiben. Ein Schnitt ändert nie `fileStart`, deshalb bleiben beide Hälften samplegenau.

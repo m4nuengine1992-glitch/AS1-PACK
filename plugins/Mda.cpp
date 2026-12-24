@@ -111,7 +111,7 @@ void addMda (std::vector<BuiltInPlugin>& list)
 
     add.operator()<mdaJX10::JX10AudioProcessor> ("mda-JX10", "JX10", "fetter Analogsynth, viele Presets", "", true);
     add.operator()<mdaDX10::DX10AudioProcessor> ("mda-DX10", "DX10", "FM-Synth: Glocken, kalte Bässe", "", true);
-    add.operator()<mdaEPiano::MDAEPianoAudioProcessor> ("mda-EPiano", "E-Piano", "Rhodes", "", true);
+    add.operator()<mdaEPiano::MDAEPianoAudioProcessor> ("mda-EPiano", "E-Piano", "warm und glockig", "", true);
     add.operator()<mdaPiano::MDAPianoAudioProcessor> ("mda-Piano", "Klavier", "Flügel", "", true);
     add.operator()<mdaSubSynth::MDASubSynthAudioProcessor> ("mda-SubSynth", "SubSynth", "baut Subbass aus dem Signal", "Bass", false);
     add.operator()<mdaShepard::MDAShepardAudioProcessor> ("mda-Shepard", "Shepard", "Ton, der endlos steigt oder fällt", "Klang und Summe", false);
