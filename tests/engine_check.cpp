@@ -1,6 +1,7 @@
 // Checks the core and the project handling without a window or an audio device.
 
 #include "engine/InputCheck.h"
+#include "engine/Loudness.h"
 #include "engine/AudioAnalysis.h"
 #include "engine/FlowGrid.h"
 #include "engine/AudioRepair.h"
@@ -4120,6 +4121,112 @@ static void checkSidechain (const juce::File& folder)
 }
 
 /** Ranges, stems and the other file formats. */
+static void checkLoudness (const juce::File& folder)
+{
+    const auto measure = [] (const Buffer& audio, double rate)
+    {
+        Loudness loudness (rate);
+
+        for (int at = 0; at < audio.getNumSamples(); at += 777)
+        {
+            const int count = juce::jmin (777, audio.getNumSamples() - at);
+            const Buffer part (const_cast<float* const*> (audio.getArrayOfReadPointers()), 2, at, count);
+            loudness.add (part, count);
+        }
+
+        return std::pair { loudness.getIntegrated(), juce::Decibels::gainToDecibels ((double) loudness.getTruePeak()) };
+    };
+    const auto tone = [] (double rate, double seconds, double hz, double dB, double phase, bool both = true)
+    {
+        Buffer audio (2, (int) (rate * seconds));
+        audio.clear();
+
+        for (int channel = 0; channel < (both ? 2 : 1); ++channel)
+            for (int i = 0; i < audio.getNumSamples(); ++i)
+                audio.setSample (channel, i, (float) (std::pow (10.0, dB / 20.0) * std::sin (juce::MathConstants<double>::twoPi * hz * i / rate + phase)));
+
+        return audio;
+    };
+
+    // The reference values of the standard
+    for (const double rate : { 44100.0, 48000.0, 96000.0 })
+    {
+        check (std::abs (measure (tone (rate, 5.0, 997.0, 0.0, 0.0, false), rate).first + 3.01) < 0.05, "Lautheit: 997 Hz auf einer Seite sind -3,01 LUFS");
+        check (std::abs (measure (tone (rate, 5.0, 997.0, -23.0, 0.0), rate).first + 23.0) < 0.05, "Lautheit: 997 Hz mit -23 dB auf beiden Seiten sind -23 LUFS");
+    }
+
+    {
+        // Quiet places do not count: -36, -23, -36 dB are -23 LUFS (EBU Tech 3341, case 3)
+        Buffer audio (2, 80 * 48000);
+        const auto quiet = tone (48000.0, 10.0, 997.0, -36.0, 0.0), loud = tone (48000.0, 60.0, 997.0, -23.0, 0.0);
+
+        for (int c = 0; c < 2; ++c)
+        {
+            audio.copyFrom (c, 0, quiet, c, 0, quiet.getNumSamples());
+            audio.copyFrom (c, 480000, loud, c, 0, loud.getNumSamples());
+            audio.copyFrom (c, 480000 * 7, quiet, c, 0, quiet.getNumSamples());
+        }
+
+        check (std::abs (measure (audio, 48000.0).first + 23.0) < 0.1, "Lautheit: leise Stellen zaehlen nicht mit");
+    }
+
+    // A quarter of the sample rate, always hit beside the top: the samples say -3 dB, the sound is 0 dB.
+    const auto hidden = tone (48000.0, 1.0, 12000.0, 0.0, juce::MathConstants<double>::pi / 4.0);
+    check (std::abs (juce::Decibels::gainToDecibels (hidden.getMagnitude (0, 4000, 8000)) + 3.01f) < 0.01f, "Die Abtastwerte liegen daneben");
+    {
+        Loudness steady (48000.0);
+        const Buffer all (hidden);
+        steady.add (all, 4000);
+        check (std::abs (juce::Decibels::gainToDecibels ((double) steady.getTruePeak())) < 0.6, "Spitzen zwischen den Abtastwerten gefunden");
+    }
+    check (measure (makeNoise (2, 4000, 3), 48000.0).first <= Loudness::nothing, "Zu kurz zum Messen");
+
+    // How far to turn
+    const auto turn = [] (double loud, double peak) { return Loudness::getStreamingGain (loud, peak); };
+    check (juce::approximatelyEqual (turn (-20.0, -5.0), 4.0), "Leise mit hohen Spitzen: nur so weit es geht"); // the example of Spotify
+    check (juce::approximatelyEqual (turn (-20.0, -12.0), 6.0), "Leise: bis -14");
+    check (juce::approximatelyEqual (turn (-9.0, -0.2), -1.8) && juce::approximatelyEqual (turn (-9.0, -3.0), 0.0), "Laut bleibt laut, nur die Spitzen kommen runter");
+    check (juce::approximatelyEqual (turn (-13.5, 0.0), -1.0), "Knapp drueber wird nicht leiser als noetig");
+
+    // In a real export
+    Song song;
+    song.tracks.clear();
+    auto& track = song.addTrack ("Beat");
+    Clip clip;
+    clip.id = song.nextID++;
+    clip.file = writeWav (folder, "leise.wav", tone (44100.0, 6.0, 997.0, -30.0, 0.0), 44100.0);
+    clip.fileLength = clip.end = 6.0;
+    track.clips.push_back (clip);
+    const auto always = [] (double) { return true; };
+    PluginHost host;
+    host.prepare (44100.0, true);
+
+    for (const auto format : { ExportSettings::Format::wav, ExportSettings::Format::flac })
+    {
+        ExportSettings settings;
+        settings.format = format;
+        settings.levelled = true;
+        const auto file = folder.getChildFile (juce::String ("laut.") + settings.getExtension());
+        const auto report = exportSong (song, file, settings, host, always);
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+        check (report.result.wasOk() && reader != nullptr && std::abs (report.gain - 16.0) < 0.1 && std::abs (report.loudness + 14.0) < 0.01, "Export hebt auf -14 LUFS an");
+
+        if (reader == nullptr)
+            continue;
+
+        Buffer result (2, (int) reader->lengthInSamples);
+        reader->read (&result, 0, result.getNumSamples(), 0, true, true);
+        check (std::abs (measure (result, 44100.0).first + 14.0) < 0.05, "Die Datei ist so laut wie versprochen");
+    }
+
+    const int before = folder.getNumberOfChildFiles (juce::File::findFiles);
+    const auto measured = measureSong (song, {}, host, always);
+    check (measured.result.wasOk() && std::abs (measured.loudness + 30.0) < 0.05 && folder.getNumberOfChildFiles (juce::File::findFiles) == before, "Nur messen schreibt nichts, und es bleibt nichts liegen");
+    check (folder.findChildFiles (juce::File::findFiles, false, "*_temp*").isEmpty(), "Keine Zwischendateien uebrig");
+}
+
 static void checkExportWays (const juce::File& folder)
 {
     const double rate = 44100.0;
@@ -4488,6 +4595,7 @@ int main (int argc, char** argv)
     if (mine()) checkAutomation (folder);
     if (mine()) checkPluginInstrument (folder);
     if (mine()) checkFreeze (folder);
+    if (mine()) checkLoudness (folder);
     if (mine()) checkExportWays (folder);
     if (mine()) checkSidechain (folder);
     if (mine()) checkStored (folder);

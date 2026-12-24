@@ -2,6 +2,7 @@
 #include "LyricsPanel.h"
 #include "PocketPanel.h"
 #include "StartPanel.h"
+#include "../engine/Loudness.h"
 
 namespace
 {
@@ -80,7 +81,7 @@ struct ExportJob final : public juce::ThreadWithProgressWindow
 {
     ExportJob (Song s, const PluginHost& running, PluginHost::Factory factory, const juce::File& f, ExportPanel::Choice c, juce::Component* parent, std::function<void (const ExportReport&)> d)
         : ThreadWithProgressWindow ("Exportieren", true, true, 10000, "Abbrechen", parent),
-          song (std::move (s)), file (f), stems (c.what != ExportPanel::What::mix), settings (c.settings), done (std::move (d))
+          song (std::move (s)), file (f), stems (c.what != ExportPanel::What::mix), onlyMeasure (c.onlyMeasure), settings (c.settings), done (std::move (d))
     {
         running.storeStates (song);
 
@@ -99,16 +100,17 @@ struct ExportJob final : public juce::ThreadWithProgressWindow
                 if (const auto slot = plugins->find (insert.id); ! insert.bypass && (slot == nullptr || slot->getProcessor() == nullptr))
                     missingPlugins.addIfNotAlreadyThere (insert.name);
         });
-        setStatusMessage (file.getFileName());
+        setStatusMessage (onlyMeasure ? utf8 ("Der Song wird abgehört") : file.getFileName());
     }
 
     void run() override
     {
-        report = (stems ? exportStems : exportSong) (song, file, settings, *plugins, [this] (double fraction)
+        const auto keepGoing = [this] (double fraction)
         {
             setProgress (fraction);
             return ! threadShouldExit();
-        });
+        };
+        report = onlyMeasure ? measureSong (song, settings, *plugins, keepGoing) : (stems ? exportStems : exportSong) (song, file, settings, *plugins, keepGoing);
     }
 
     void threadComplete (bool cancelled) override
@@ -123,11 +125,36 @@ struct ExportJob final : public juce::ThreadWithProgressWindow
     std::unique_ptr<PluginHost> plugins;
     juce::StringArray missingPlugins;
     const juce::File file;
-    const bool stems;
+    const bool stems, onlyMeasure;
     const ExportSettings settings;
     const std::function<void (const ExportReport&)> done;
     ExportReport report;
 };
+
+juce::String describeLoudness (const ExportReport& report, const ExportSettings& settings, bool onlyMeasured)
+{
+    if (report.loudness <= Loudness::nothing)
+        return utf8 ("Zu kurz oder zu still, um die Lautheit zu messen.");
+
+    juce::String text;
+    text << "Lautheit: " << withComma (report.loudness, 1) << " LUFS\nSpitzen: " << withComma (report.truePeak, 1) << " dBTP";
+
+    if (settings.levelled && ! onlyMeasured)
+        text << (std::abs (report.gain) < 0.05 ? juce::String ("\n\nDer Pegel hat schon gepasst.")
+                                                : utf8 ("\n\nDafür um ") + withComma (std::abs (report.gain), 1) + (report.gain > 0.0 ? " dB lauter gemacht." : " dB leiser gemacht."));
+
+    if (const double over = report.loudness - Loudness::streaming; over > 0.5)
+        text << utf8 ("\n\nSpotify spielt den Song ") << withComma (over, 1) << utf8 (" dB leiser ab, damit er so laut ist wie die anderen. Kaputt geht dabei nichts.");
+    else if (over < -0.5)
+        text << "\n\nZu den " << withComma (Loudness::streaming, 0) << " LUFS, mit denen Spotify abspielt, fehlen " << withComma (-over, 1)
+             << utf8 (settings.levelled && ! onlyMeasured ? " dB, weil einzelne Spitzen im Weg sind. Ein Clipper auf dem Master holt sie runter, zum Beispiel ADClip8."
+                                                          : " dB.");
+
+    if (! settings.levelled && settings.bits != 32 && report.peak <= 1.0f && report.truePeak > -1.0)
+        text << utf8 ("\n\nFürs Streaming sind die Spitzen zu hoch, beim Umwandeln kann es zerren. Nimm dafür den Pegel \"Für Streaming\".");
+
+    return text;
+}
 
 /** Writes tracks into files, one after the other. */
 struct FreezeJob final : public juce::ThreadWithProgressWindow
@@ -1114,6 +1141,12 @@ void MainComponent::showShortcuts()
 
 void MainComponent::chooseExport (const ExportPanel::Choice& choice)
 {
+    if (choice.onlyMeasure)
+    {
+        startExport (choice, {});
+        return;
+    }
+
     const bool stems = choice.what != ExportPanel::What::mix;
     const juce::String extension (choice.settings.getExtension());
     const auto name = session.getFile() == juce::File() ? juce::String ("Mein Song") : session.getFile().getFileNameWithoutExtension();
@@ -1165,7 +1198,7 @@ void MainComponent::startExport (const ExportPanel::Choice& choice, const juce::
     const bool stems = choice.what != ExportPanel::What::mix;
     const auto exportSettings = choice.settings;
     exporter = std::make_unique<ExportJob> (session.getSong(), engine.getPlugins(), [this] (const Insert& insert, double rate, int blockSize, juce::String& error) { return library.create (insert, rate, blockSize, error); },
-                                            file, choice, this, [this, file, exportSettings, stems] (const ExportReport& report)
+                                            file, choice, this, [this, file, exportSettings, stems, onlyMeasure = choice.onlyMeasure] (const ExportReport& report)
     {
         if (report.result.failed())
         {
@@ -1174,12 +1207,20 @@ void MainComponent::startExport (const ExportPanel::Choice& choice, const juce::
         }
 
         const float peak = juce::Decibels::gainToDecibels (report.peak, -100.0f);
-        juce::String message = "Fertig: " + file.getFullPathName() + "\n\nSpitzenpegel: " + withComma (peak, 1) + " dBFS";
+        juce::String message;
+
+        if (! onlyMeasure)
+            message << "Fertig: " << file.getFullPathName() << "\n\n";
+
+        if (stems)
+            message << "Spitzenpegel: " << withComma (peak, 1) << " dBFS";
+        else
+            message << describeLoudness (report, exportSettings, onlyMeasure);
 
         if (peak > 0.0f && exportSettings.bits != 32 && stems)
             message << utf8 ("\n\nMindestens ein Stem übersteuert. Nimm WAV mit 32 Bit Float, dann geht nichts verloren.");
         else if (peak > 0.0f && exportSettings.bits != 32)
-            message << utf8 ("\n\nÜbersteuert! Zieh den Master um mindestens ") << withComma (std::ceil (peak * 10.0f) / 10.0f, 1) << " dB runter und exportier neu.";
+            message << utf8 ("\n\nÜbersteuert! Zieh den Master um mindestens ") << withComma (std::ceil (peak * 10.0f) / 10.0f, 1) << (onlyMeasure ? " dB runter." : " dB runter und exportier neu.");
 
         if (! report.missingFiles.isEmpty())
             message << utf8 ("\n\nDiese Dateien fehlten und sind still:\n") << report.missingFiles.joinIntoString ("\n");

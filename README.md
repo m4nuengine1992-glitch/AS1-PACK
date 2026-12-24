@@ -51,7 +51,7 @@ Time-Stretch: Rechtsklick auf einen Audio-Clip. `Diesen Loop ans Tempo anpassen`
 
 Spuren ordnen: Rechtsklick auf den Spurkopf dupliziert die Spur mit allem (Clips, Takes, Plugins mit ihren Einstellungen), gibt ihr einen Farbstreifen oder steckt sie in eine Gruppe. Eine Gruppe ist Ordner und Mischbus in einem: Das Dreieck klappt sie ein, darunter siehst du weiter, wo etwas liegt. Spurköpfe lassen sich mit der Maus an eine andere Stelle ziehen, auch in eine Gruppe hinein und wieder heraus.
 
-Exportieren: Strg+E. Fertiger Mix, Stems wie im Mix oder rohe Stems, der ganze Song, der markierte Bereich oder ein Songteil, als WAV, FLAC oder MP3. MP3 schreibt der Encoder, der in Windows steckt; fehlt er, steht MP3 nicht zur Wahl.
+Exportieren: Strg+E. Unter "Wofür" stehen fertige Einstellungen für Streaming, Video, Demo, Mastering und Stems. Mit dem Pegel "Für Streaming" wird der Song nur gedreht, nicht verbogen: Leises bis −14 LUFS, so weit die Spitzen es zulassen, Lautes bleibt laut und bekommt 2 dB Luft über den Spitzen (True Peak), wie Spotify es empfiehlt. Danach stehen Lautheit und Spitzen da; "Nur messen" sagt sie auch ohne Datei. Fertiger Mix, Stems wie im Mix oder rohe Stems, der ganze Song, der markierte Bereich oder ein Songteil, als WAV, FLAC oder MP3. MP3 schreibt der Encoder, der in Windows steckt; fehlt er, steht MP3 nicht zur Wahl.
 
 Sidechain: Der Kompressor an Bord (und jedes Plugin mit zweitem Eingang) kann auf eine andere Spur hören. Im Mixer Rechtsklick auf das Plugin, "Sidechain: hört auf", dann die Spur wählen. So macht die 808 Platz für die Kick. Liegt die Kick mit anderen Drums auf einer Spur, hilft "Hört nur unter" auf etwa 100 Hz. Gehört wird vor dem Regler: Auch eine stumme Spur kann drücken.
 

@@ -1,4 +1,5 @@
 #include "Exporter.h"
+#include "Loudness.h"
 #include "Mp3Writer.h"
 #include "SongStream.h"
 
@@ -6,9 +7,57 @@
 #include <cmath>
 #include <set>
 
-/** The whole mix, or what one track plays before its fader. */
+namespace
+{
+/** A file in the wanted format. */
+struct FileWriter
+{
+    FileWriter (const juce::File& file, const ExportSettings& s)  : dithers (s.bits == 16 && s.format != ExportSettings::Format::mp3)
+    {
+        if (s.format == ExportSettings::Format::mp3)
+        {
+            mp3 = Mp3Writer::open (file, s.sampleRate, s.kbps);
+        }
+        else if (std::unique_ptr<juce::OutputStream> output = file.createOutputStream(); output != nullptr)
+        {
+            using SampleFormat = juce::AudioFormatWriterOptions::SampleFormat;
+            const auto options = juce::AudioFormatWriterOptions{}
+                                     .withSampleRate (s.sampleRate)
+                                     .withNumChannels (2)
+                                     .withBitsPerSample (s.bits)
+                                     .withQualityOptionIndex (s.format == ExportSettings::Format::flac ? 5 : 0)
+                                     .withSampleFormat (s.bits == 32 ? SampleFormat::floatingPoint : SampleFormat::integral);
+            writer = s.format == ExportSettings::Format::flac ? juce::FlacAudioFormat().createWriterFor (output, options)
+                                                              : juce::WavAudioFormat().createWriterFor (output, options);
+        }
+    }
+
+    bool isOpen() const     { return writer != nullptr || mp3 != nullptr; }
+
+    /** Changes the block: what has 16 bits gets a triangular dither, one step either way. */
+    bool write (juce::AudioBuffer<float>& block, int frames)
+    {
+        if (dithers)
+            for (int channel = 0; channel < 2; ++channel)
+                for (int i = 0; i < frames; ++i)
+                    if (! juce::exactlyEqual (block.getSample (channel, i), 0.0f))
+                        block.addSample (channel, i, (random.nextFloat() - random.nextFloat()) / 32768.0f);
+
+        return writer != nullptr ? writer->writeFromAudioSampleBuffer (block, 0, frames) : mp3->write (block, frames);
+    }
+
+    bool finish()           { return mp3 == nullptr || mp3->finish(); }
+
+    const bool dithers;
+    juce::Random random { 1 };
+    std::unique_ptr<juce::AudioFormatWriter> writer;
+    std::unique_ptr<Mp3Writer> mp3;
+};
+}
+
+/** The whole mix, or what one track plays before its fader. Without a target it is only measured. */
 static ExportReport renderToFile (const Song& original, juce::int64 onlyTrack, const juce::File& target, const ExportSettings& settings,
-                                  PluginHost& plugins, const std::function<bool (double)>& progress)
+                                  PluginHost& plugins, const std::function<bool (double)>& progress, Loudness* loudness = nullptr)
 {
     ExportReport report;
     SourceCache sources;
@@ -40,31 +89,16 @@ static ExportReport renderToFile (const Song& original, juce::int64 onlyTrack, c
     }
 
     // Written next to the target first, so a failed export never destroys an older one.
-    juce::TemporaryFile temporary (target);
+    juce::TemporaryFile temporary (target != juce::File() ? target : juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("AS1.wav"));
     const auto writeError = juce::Result::fail ("Kann nicht schreiben: " + target.getFullPathName());
 
     {
-        std::unique_ptr<juce::AudioFormatWriter> writer;
-        std::unique_ptr<Mp3Writer> mp3;
+        std::unique_ptr<FileWriter> writer;
 
-        if (settings.format == ExportSettings::Format::mp3)
-        {
-            mp3 = Mp3Writer::open (temporary.getFile(), settings.sampleRate, settings.kbps);
-        }
-        else if (std::unique_ptr<juce::OutputStream> output = temporary.getFile().createOutputStream(); output != nullptr)
-        {
-            using SampleFormat = juce::AudioFormatWriterOptions::SampleFormat;
-            const auto options = juce::AudioFormatWriterOptions{}
-                                     .withSampleRate (settings.sampleRate)
-                                     .withNumChannels (2)
-                                     .withBitsPerSample (settings.bits)
-                                     .withQualityOptionIndex (settings.format == ExportSettings::Format::flac ? 5 : 0)
-                                     .withSampleFormat (settings.bits == 32 ? SampleFormat::floatingPoint : SampleFormat::integral);
-            writer = settings.format == ExportSettings::Format::flac ? juce::FlacAudioFormat().createWriterFor (output, options)
-                                                                     : juce::WavAudioFormat().createWriterFor (output, options);
-        }
+        if (target != juce::File())
+            writer = std::make_unique<FileWriter> (temporary.getFile(), settings);
 
-        if (writer == nullptr && mp3 == nullptr)
+        if (writer != nullptr && ! writer->isOpen())
         {
             report.result = writeError;
             return report;
@@ -78,7 +112,6 @@ static ExportReport renderToFile (const Song& original, juce::int64 onlyTrack, c
         const auto last = end + (hasPlugins && ! ranged ? (juce::int64) (longestTail * settings.sampleRate) : 0);
         const int blockSize = ChannelStrip::blockSize, quietEnough = (int) (0.3 * settings.sampleRate);
         juce::AudioBuffer<float> whole (2, blockSize);
-        juce::Random random (1);
         int quietFrames = 0;
         plugins.playHead.beats = &song;
         plugins.playHead.info.setIsPlaying (true);
@@ -107,13 +140,10 @@ static ExportReport renderToFile (const Song& original, juce::int64 onlyTrack, c
             juce::AudioBuffer<float> block (whole.getArrayOfWritePointers(), 2, skipped, frames);
             report.peak = juce::jmax (report.peak, block.getMagnitude (0, frames));
 
-            if (settings.bits == 16 && writer != nullptr) // triangular dither, one step either way
-                for (int channel = 0; channel < 2; ++channel)
-                    for (int i = 0; i < frames; ++i)
-                        if (! juce::exactlyEqual (block.getSample (channel, i), 0.0f))
-                            block.addSample (channel, i, (random.nextFloat() - random.nextFloat()) / 32768.0f);
+            if (loudness != nullptr)
+                loudness->add (block, frames);
 
-            if (writer != nullptr ? ! writer->writeFromAudioSampleBuffer (block, 0, frames) : ! mp3->write (block, frames))
+            if (writer != nullptr && ! writer->write (block, frames))
             {
                 report.result = writeError;
                 return report;
@@ -126,7 +156,91 @@ static ExportReport renderToFile (const Song& original, juce::int64 onlyTrack, c
             }
         }
 
-        if (mp3 != nullptr && ! mp3->finish())
+        if (writer != nullptr && ! writer->finish())
+        {
+            report.result = writeError;
+            return report;
+        }
+    }
+
+    if (target != juce::File() && ! temporary.overwriteTargetFileWithTemporary())
+        report.result = writeError;
+
+    return report;
+}
+
+ExportReport exportSong (const Song& song, const juce::File& target, const ExportSettings& settings,
+                         PluginHost& plugins, const std::function<bool (double)>& progress)
+{
+    Loudness loudness (settings.sampleRate);
+    const auto note = [&] (ExportReport& report)
+    {
+        report.loudness = loudness.getIntegrated();
+        report.truePeak = juce::Decibels::gainToDecibels ((double) loudness.getTruePeak(), -100.0);
+    };
+
+    if (! settings.levelled)
+    {
+        auto report = renderToFile (song, 0, target, settings, plugins, progress, &loudness);
+        note (report);
+        return report;
+    }
+
+    // How far it may go up is only known at the end, so the mix waits in a file of its own.
+    const juce::TemporaryFile waiting (target.withFileExtension ("wav"), juce::TemporaryFile::useHiddenFile);
+    auto plain = settings;
+    plain.format = ExportSettings::Format::wav;
+    plain.bits = 32;
+    auto report = renderToFile (song, 0, waiting.getFile(), plain, plugins, [&] (double done) { return progress (done * 0.9); }, &loudness);
+    note (report);
+
+    if (report.result.failed())
+        return report;
+
+    report.gain = Loudness::getStreamingGain (report.loudness, report.truePeak);
+    const float gain = juce::Decibels::decibelsToGain ((float) report.gain);
+    const juce::TemporaryFile temporary (target);
+    const auto writeError = juce::Result::fail ("Kann nicht schreiben: " + target.getFullPathName());
+    {
+        const std::unique_ptr<juce::AudioFormatReader> reader (juce::WavAudioFormat().createReaderFor (waiting.getFile().createInputStream().release(), true));
+        FileWriter writer (temporary.getFile(), settings);
+
+        if (reader == nullptr || ! writer.isOpen())
+        {
+            report.result = writeError;
+            return report;
+        }
+
+        juce::AudioBuffer<float> block (2, 16384);
+
+        for (juce::int64 done = 0; done < reader->lengthInSamples;)
+        {
+            const int frames = (int) juce::jmin ((juce::int64) block.getNumSamples(), reader->lengthInSamples - done);
+
+            if (! reader->read (&block, 0, frames, done, true, true))
+            {
+                report.result = writeError;
+                return report;
+            }
+
+            block.applyGain (0, frames, gain);
+
+            if (! writer.write (block, frames))
+            {
+                report.result = writeError;
+                return report;
+            }
+
+            done += frames;
+
+            if (! progress (0.9 + 0.1 * (double) done / (double) reader->lengthInSamples))
+            {
+                report.result = juce::Result::fail ("Abgebrochen.");
+                return report;
+            }
+        }
+
+        if (! writer.finish())
         {
             report.result = writeError;
             return report;
@@ -136,13 +250,20 @@ static ExportReport renderToFile (const Song& original, juce::int64 onlyTrack, c
     if (! temporary.overwriteTargetFileWithTemporary())
         report.result = writeError;
 
+    report.peak *= gain;
+    report.truePeak += report.gain;
+
+    if (report.loudness > Loudness::nothing)
+        report.loudness += report.gain;
+
     return report;
 }
 
-ExportReport exportSong (const Song& song, const juce::File& target, const ExportSettings& settings,
-                         PluginHost& plugins, const std::function<bool (double)>& progress)
+ExportReport measureSong (const Song& song, const ExportSettings& settings, PluginHost& plugins, const std::function<bool (double)>& progress)
 {
-    return renderToFile (song, 0, target, settings, plugins, progress);
+    auto plain = settings;
+    plain.levelled = false;
+    return exportSong (song, juce::File(), plain, plugins, progress);
 }
 
 ExportReport exportTrack (const Song& original, juce::int64 trackID, const juce::File& target, double sampleRate,
@@ -228,7 +349,7 @@ ExportReport exportStems (const Song& song, const juce::File& folder, const Expo
 
         const auto name = juce::File::createLegalFileName (song.findTrack (stems[i])->name).trim();
         const auto file = folder.getChildFile (juce::String ((int) i + 1).paddedLeft ('0', 2) + " " + (name.isEmpty() ? "Spur" : name) + "." + settings.getExtension());
-        const auto report = exportSong (alone, file, settings, plugins, [&] (double fraction) { return progress (((double) i + fraction) / (double) stems.size()); });
+        const auto report = renderToFile (alone, 0, file, settings, plugins, [&] (double fraction) { return progress (((double) i + fraction) / (double) stems.size()); });
         all.result = report.result;
         all.peak = juce::jmax (all.peak, report.peak);
 

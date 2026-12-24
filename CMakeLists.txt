@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.32.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.33.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -40,6 +40,8 @@ set(M4NU_ENGINE_SOURCES
     Source/Session.h
     Source/SessionFiles.cpp
     Source/engine/Exporter.cpp
+    Source/engine/Loudness.cpp
+    Source/engine/Loudness.h
     Source/engine/Mp3Writer.h
     Source/engine/Mp3Writer.cpp
     Source/engine/Exporter.h

@@ -14,6 +14,8 @@ struct ExportSettings
     int kbps = 320;             // MP3
     double from = 0.0, to = 0.0; // seconds. to 0: until everything has rung out
 
+    bool levelled = false;      // turned to where streaming services leave it alone, see Loudness. Not for stems
+
     const char* getExtension() const noexcept   { return format == Format::mp3 ? "mp3" : format == Format::flac ? "flac" : "wav"; }
 };
 
@@ -22,6 +24,9 @@ struct ExportReport
     juce::Result result = juce::Result::ok();
     float peak = 0.0f;          // above 1.0 the mix clips, except in 32 bit files
     juce::StringArray missingFiles;
+    double loudness = -100.0;   // LUFS of the finished file, -100: too short or silent. Not for stems
+    double truePeak = -100.0;   // dB, between the samples too
+    double gain = 0.0;          // dB, what levelling has added
 };
 
 /** Renders a song to a file, exactly as it plays but without the metronome.
@@ -31,6 +36,9 @@ struct ExportReport
     That part belongs to the message thread, this function runs on any. progress gets 0..1 and returns false to cancel. */
 ExportReport exportSong (const Song&, const juce::File&, const ExportSettings&, PluginHost& plugins,
                          const std::function<bool (double)>& progress);
+
+/** Only listens how loud the song would become. */
+ExportReport measureSong (const Song&, const ExportSettings&, PluginHost& plugins, const std::function<bool (double)>& progress);
 
 /** Renders one track alone, up to its fader: with instrument, clips and plugins, but without volume, pan, sends and what follows. */
 ExportReport exportTrack (const Song&, juce::int64 trackID, const juce::File&, double sampleRate, PluginHost& plugins,
