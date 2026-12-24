@@ -5,6 +5,30 @@
 #include <functional>
 #include <set>
 
+/** A line of automation. Times are seconds. Volumes are in dB, plugin values go from 0 to 1. */
+struct Curve
+{
+    struct Point
+    {
+        double time = 0.0;
+        float value = 0.0f;
+
+        bool operator== (const Point&) const = default;
+    };
+
+    std::vector<Point> points;      // in order
+
+    bool isEmpty() const noexcept   { return points.empty(); }
+
+    /** Straight lines between the points, flat before the first and after the last. */
+    float getValue (double time, float fallback) const noexcept;
+
+    /** Returns the index of the new point. */
+    size_t add (Point);
+
+    bool operator== (const Curve&) const = default;
+};
+
 /** A piece of an audio file on a track. All times are seconds on the timeline.
 
     fileStart is where the first sample of the file would sit. Trimming and splitting never
@@ -24,14 +48,24 @@ struct Clip
     float pitch = 0.0f;             // semitones
     bool followsTempo = false;
     float gain = 0.0f;              // dB, on top of the fades and before the track
+    Curve gainCurve;                // dB on top of that. Its times are seconds in the file, so it sticks to the sound
     bool muted = false;
     bool reversed = false;          // the whole file runs backwards
 
+    static constexpr float lowestLineGain = -60.0f, highestLineGain = 12.0f;    // for gainCurve. At the bottom it is silent
     static constexpr float minGain = -36.0f, maxGain = 36.0f;
     static constexpr double minStretch = 0.25, maxStretch = 4.0;
 
     double getLength() const noexcept       { return end - start; }
     double toFileTime (double time) const noexcept          { return (reversed ? fileStart + fileLength - time : time - fileStart) / stretch; }
+
+    double toTime (double fileTime) const noexcept          { return reversed ? fileStart + fileLength - fileTime * stretch : fileStart + fileTime * stretch; }
+
+    /** What gain and line make of the sound at a time on the timeline, as a factor. */
+    float getGainAt (double time) const noexcept;
+
+    /** Makes a piece louder or softer, with steep ends. Returns the number of the first of the two points on top. */
+    size_t addGainStep (double fromFileTime, double toFileTime);
 
     /** Plays the same piece the other way round, in the same place. */
     void reverse() noexcept;
@@ -70,30 +104,6 @@ struct Take
     bool isPlayedBy (const std::vector<Clip>&) const noexcept;
 
     bool operator== (const Take&) const = default;
-};
-
-/** A line of automation. Times are seconds. Volumes are in dB, plugin values go from 0 to 1. */
-struct Curve
-{
-    struct Point
-    {
-        double time = 0.0;
-        float value = 0.0f;
-
-        bool operator== (const Point&) const = default;
-    };
-
-    std::vector<Point> points;      // in order
-
-    bool isEmpty() const noexcept   { return points.empty(); }
-
-    /** Straight lines between the points, flat before the first and after the last. */
-    float getValue (double time, float fallback) const noexcept;
-
-    /** Returns the index of the new point. */
-    size_t add (Point);
-
-    bool operator== (const Curve&) const = default;
 };
 
 /** A plugin on a track. The running plugin itself lives in the PluginHost. */

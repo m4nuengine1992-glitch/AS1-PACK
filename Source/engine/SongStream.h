@@ -147,6 +147,7 @@ private:
         juce::int64 fileStart = 0, start = 0, end = 0, fadeIn = 0, fadeOut = 0;
         float fadeInCurve = 0.0f, fadeOutCurve = 0.0f, gain = 1.0f;
         juce::int64 reversedLength = 0;         // of the file, 0: it runs forwards
+        Curve gainCurve {};                     // its times are frames from fileStart on
     };
 
     struct TrackStream;

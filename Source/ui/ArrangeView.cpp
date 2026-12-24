@@ -506,7 +506,18 @@ void ArrangeView::mouseMove (const juce::MouseEvent& e)
         return;
     }
 
-    switch (hitTestClip (e.getPosition()).action)
+    const auto hit = hitTestClip (e.getPosition());
+
+    if (gainLines && hit.action == Drag::move)
+        for (const auto& clip : session.getSong().tracks[(size_t) trackAt (e.y)].clips)
+            if (clip.id == hit.clipID)
+                if (const auto line = hitTestGainLine (clip, getClipBounds (clip.start, clip.end, trackAt (e.y)), e.getPosition()); line.isOnLine)
+                {
+                    setMouseCursor (line.point >= 0 ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::UpDownResizeCursor);
+                    return;
+                }
+
+    switch (hit.action)
     {
         case Drag::trimStart:
         case Drag::trimEnd:     setMouseCursor (juce::MouseCursor::LeftRightResizeCursor); break;
@@ -516,6 +527,7 @@ void ArrangeView::mouseMove (const juce::MouseEvent& e)
         case Drag::seek:
         case Drag::range:
         case Drag::point:
+        case Drag::gain:
         case Drag::take:
         case Drag::marquee:
         case Drag::sectionNew:
@@ -607,6 +619,16 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
         select (hitTrack, 0);
         return;
     }
+
+    if (const auto song = session.getSong(); gainLines && hit.action == Drag::move)
+        for (const auto& clip : song.tracks[(size_t) dragTrack].clips)
+            if (clip.id == hit.clipID)
+                if (const auto line = hitTestGainLine (clip, getClipBounds (clip.start, clip.end, dragTrack), e.getPosition()); line.isOnLine && (line.point >= 0 || ! e.mods.isPopupMenu()))
+                {
+                    select (hitTrack, hit.clipID);
+                    startGain (e, clip, line);
+                    return;
+                }
 
     if (e.mods.isCommandDown() && ! e.mods.isPopupMenu())
     {
@@ -989,6 +1011,9 @@ void ArrangeView::showClipMenu()
             });
 
         menu.addSubMenu (utf8 ("Lautstärke"), gains);
+        menu.addItem (utf8 ("Lautstärkelinie zeigen (V)"), true, gainLines, [this] { showGainLines (! gainLines); });
+        const bool hasLine = std::any_of (chosen.rows.begin(), chosen.rows.end(), [] (const auto& row) { return std::any_of (row.clips.begin(), row.clips.end(), [] (const auto& clip) { return ! clip.gainCurve.isEmpty(); }); });
+        menu.addItem (utf8 ("Lautstärkelinie zurücksetzen"), hasLine, false, [this] { editSelectedAudio ([] (Clip& c) { c.gainCurve = {}; }); });
         menu.addItem ("Normalisieren auf -1 dB", [this] { session.normalise (selection); });
         menu.addItem (utf8 ("Rückwärts"), true, only != nullptr && only->reversed, [this] { editSelectedAudio ([] (Clip& c) { c.reverse(); }); });
     }
@@ -1162,6 +1187,12 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
         return;
     }
 
+    if (drag == Drag::gain)
+    {
+        dragGain (e);
+        return;
+    }
+
     if (drag == Drag::marquee)
     {
         dragMarquee (e);
@@ -1232,6 +1263,7 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
         case Drag::range:
         case Drag::move:
         case Drag::point:
+        case Drag::gain:
         case Drag::take:
         case Drag::marquee:
         case Drag::sectionNew:
@@ -1355,7 +1387,7 @@ void ArrangeView::mouseUp (const juce::MouseEvent& e)
             });
     }
 
-    dragIndex = -1;
+    dragIndex = lastDragIndex = -1;
     session.finishGesture();
     repaint();
 
@@ -1571,17 +1603,16 @@ bool ArrangeView::paintSamples (juce::Graphics& g, const Clip& clip, juce::Recta
     if (perSample < 1.0)
         return false;
 
-    const float gain = juce::Decibels::decibelsToGain (clip.gain), middle = (float) area.getCentreY(), height = (float) area.getHeight() * 0.5f;
+    const float middle = (float) area.getCentreY(), height = (float) area.getHeight() * 0.5f;
     const auto first = juce::jmax ((juce::int64) std::floor (range.first * closeUp.rate) - 1, closeUp.first);
     const auto last = juce::jmin ((juce::int64) std::ceil (range.second * closeUp.rate) + 1, closeUp.first + closeUp.samples.getNumSamples() - 1);
     juce::Path line;
 
     for (auto i = first; i <= last; ++i)
     {
-        const double fileTime = (double) i / closeUp.rate * clip.stretch;
-        const double time = clip.reversed ? clip.fileStart + clip.fileLength - fileTime : clip.fileStart + fileTime;
+        const double time = clip.toTime ((double) i / closeUp.rate);
         const auto x = (float) (headerWidth + (time - scrollSeconds) * pixelsPerSecond);
-        const float value = juce::jlimit (-1.0f, 1.0f, gain * closeUp.samples.getSample (0, (int) (i - closeUp.first)));
+        const float value = juce::jlimit (-1.0f, 1.0f, clip.getGainAt (time) * closeUp.samples.getSample (0, (int) (i - closeUp.first)));
         const float y = middle - value * height;
 
         if (i == first)
@@ -1608,20 +1639,42 @@ void ArrangeView::paintWave (juce::Graphics& g, const Clip& clip, juce::Rectangl
     const double from = juce::jmax (clip.start, toTime (visible.getX())), to = juce::jmin (clip.end, toTime (visible.getRight()));
     const int x = toX (from);
     const juce::Rectangle<int> part (x, area.getY(), juce::jmax (1, toX (to) - x), area.getHeight());
-    const float zoom = juce::Decibels::decibelsToGain (clip.gain);
-
     if (paintSamples (g, clip, part, from, to))
         return;
 
-    if (! clip.reversed)
+    const auto drawPart = [&] (juce::Rectangle<int> piece, double start, double end, float zoom)
     {
-        thumbnail.drawChannel (g, part, clip.toFileTime (from), clip.toFileTime (to), 0, zoom);
+        if (! clip.reversed)
+        {
+            thumbnail.drawChannel (g, piece, clip.toFileTime (start), clip.toFileTime (end), 0, zoom);
+            return;
+        }
+
+        const juce::Graphics::ScopedSaveState state (g);
+        g.addTransform (juce::AffineTransform::scale (-1.0f, 1.0f, (float) piece.getCentreX(), 0.0f));
+        thumbnail.drawChannel (g, piece, clip.toFileTime (end), clip.toFileTime (start), 0, zoom);
+    };
+
+    if (clip.gainCurve.isEmpty())
+    {
+        drawPart (part, from, to, juce::Decibels::decibelsToGain (clip.gain));
         return;
     }
 
-    const juce::Graphics::ScopedSaveState state (g);
-    g.addTransform (juce::AffineTransform::scale (-1.0f, 1.0f, (float) part.getCentreX(), 0.0f));
-    thumbnail.drawChannel (g, part, clip.toFileTime (to), clip.toFileTime (from), 0, zoom);
+    // With a volume line, the wave shows what comes out: pieces of the same volume, in small steps where it changes.
+    const auto gainAt = [&] (int left) { return clip.getGainAt (juce::jlimit (from, to, toTime (left + 1))); };
+
+    for (int left = part.getX(); left < part.getRight();)
+    {
+        const float gain = gainAt (left);
+        int right = juce::jmin (left + 3, part.getRight());
+
+        while (right < part.getRight() && juce::approximatelyEqual (gainAt (right), gain))
+            right = juce::jmin (right + 3, part.getRight());
+
+        drawPart (part.withX (left).withRight (right), juce::jmax (from, toTime (left)), juce::jmin (to, toTime (right)), gain);
+        left = right;
+    }
 }
 
 void ArrangeView::paintTakes (juce::Graphics& g, const Track& track, int row)
@@ -1753,6 +1806,7 @@ void ArrangeView::paintClip (juce::Graphics& g, const Clip& clip, juce::Rectangl
         g.fillPath (shade);
     }
 
+    paintGainLine (g, clip, bounds);
     const bool missing = ! thumbnail.isFullyLoaded() ? false : thumbnail.getTotalLength() <= 0.0;
     const int nameX = juce::jmax (bounds.getX(), getLanes().getX()) + 14;
     g.setColour (missing ? Colours::red.brighter() : Colours::text);

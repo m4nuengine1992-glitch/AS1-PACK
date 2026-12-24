@@ -51,6 +51,10 @@ public:
     void muteSelection();
     void nudge (double milliseconds);
 
+    /** The volume line inside audio clips, to be bent with the mouse. */
+    void showGainLines (bool);
+    bool showsGainLines() const noexcept            { return gainLines; }
+
     /** Where the selected clips are, to the sample. */
     juce::String describeSelection() const;
     void glueSelection();
@@ -73,7 +77,7 @@ public:
     void itemDropped (const SourceDetails&) override;
 
 private:
-    enum class Drag { none, seek, range, move, trimStart, trimEnd, fadeIn, fadeOut, slip, point, take, marquee, sectionNew, sectionMove, sectionStart, sectionEnd };
+    enum class Drag { none, seek, range, move, trimStart, trimEnd, fadeIn, fadeOut, slip, point, gain, take, marquee, sectionNew, sectionMove, sectionStart, sectionEnd };
 
     struct Hit
     {
@@ -121,6 +125,19 @@ private:
     void paintClip (juce::Graphics&, const Clip&, juce::Rectangle<int>);
     bool paintSamples (juce::Graphics&, const Clip&, juce::Rectangle<int> area, double from, double to); // false: not close enough
     void addFade (juce::Path&, const Clip&, bool atStart, juce::Rectangle<int> area) const;     // the line, as far as it can be seen
+
+    // The volume line in the clips
+    struct GainHit
+    {
+        bool isOnLine = false;
+        int point = -1;
+    };
+
+    GainHit hitTestGainLine (const Clip&, juce::Rectangle<int> bounds, juce::Point<int>) const;
+    void startGain (const juce::MouseEvent&, const Clip&, GainHit);
+    void dragGain (const juce::MouseEvent&);
+    void editGain (const std::function<void (Clip&)>&, const juce::String& mergeKey);
+    void paintGainLine (juce::Graphics&, const Clip&, juce::Rectangle<int> bounds);
     void paintCrossfade (juce::Graphics&, const Clip& left, const Clip& right, int row);
     void paintWave (juce::Graphics&, const Clip&, juce::Rectangle<int> area, juce::Rectangle<int> visible);
     void paintTakes (juce::Graphics&, const Track&, int row);
@@ -185,7 +202,7 @@ private:
     NoteClip dragPatternOriginal;
     bool draggingPattern = false;
     double dragTime = 0.0;
-    int dragTrack = 0, dragIndex = -1;
+    int dragTrack = 0, dragIndex = -1, lastDragIndex = -1;    // the second one for a syllable on the volume line
     juce::Range<double> swiped;                              // over a take
 
     Section draggedSection;                                  // as it would be now
@@ -193,7 +210,7 @@ private:
     bool copiesSection = false;
     juce::Label sectionName;                                 // only there while it is being edited
     juce::int64 renamedSection = 0;
-    bool pointIsNew = false;
+    bool pointIsNew = false, gainLines = false;
     Curve dragCurve;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ArrangeView)

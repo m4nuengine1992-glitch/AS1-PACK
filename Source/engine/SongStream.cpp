@@ -235,13 +235,19 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
                            juce::Decibels::decibelsToGain (clip.gain, -100.0f), clip.reversed ? toFrame (clip.fileLength / clip.stretch) : 0 };
             end = juce::jmax (end, c.end);
 
+            for (const auto& point : clip.gainCurve.points)
+                c.gainCurve.points.push_back ({ (clip.toTime (point.time) - clip.fileStart) * rate, point.value });
+
+            if (clip.reversed)
+                std::reverse (c.gainCurve.points.begin(), c.gainCurve.points.end());
+
             // Where a clip was cut, the wave may stand anywhere. A tiny fade keeps that from clicking, unless the sound goes on
             // in the next clip. The start and the end of a file are left as they are.
             const auto goesOn = [&] (bool atStart)
             {
                 return std::any_of (song.tracks[i].clips.begin(), song.tracks[i].clips.end(), [&] (const auto& other)
                 {
-                    return ! other.muted && other.hasSameSource (clip) && juce::exactlyEqual (other.pitch, clip.pitch) && juce::exactlyEqual (other.gain, clip.gain)
+                    return ! other.muted && other.hasSameSource (clip) && juce::exactlyEqual (other.pitch, clip.pitch) && juce::exactlyEqual (other.gain, clip.gain) && other.gainCurve == clip.gainCurve
                             && std::abs (atStart ? other.end - clip.start : other.start - clip.end) < 1.0e-6
                             && juce::exactlyEqual (atStart ? other.fadeOut : other.fadeIn, 0.0);
                 });
@@ -432,6 +438,26 @@ void SongStream::renderClips (TrackStream& track, juce::int64 from, int offset, 
             decode (clip, first - clip.fileStart, clipChunk.getArrayOfWritePointers(), count);
 
         const bool fading = first < clip.start + clip.fadeIn || first + count > clip.end - clip.fadeOut;
+
+        // The line in short straight pieces that always start at the same places, whatever is asked for
+        for (int done = 0; done < count && ! clip.gainCurve.isEmpty();)
+        {
+            constexpr int step = 32;
+            const auto frame = first + done - clip.fileStart, stepStart = frame - ((frame % step) + step) % step;
+            const int frames = (int) juce::jmin ((juce::int64) (count - done), stepStart + step - frame);
+            const auto getGain = [&] (juce::int64 at)
+            {
+                const float line = clip.gainCurve.getValue ((double) at, 0.0f);
+                return line <= Clip::lowestLineGain ? 0.0f : juce::Decibels::decibelsToGain (line, -200.0f);
+            };
+            const float gain = getGain (stepStart), slope = (getGain (stepStart + step) - gain) / (float) step;
+
+            for (int channel = 0; channel < 2; ++channel)
+                for (int i = 0; i < frames; ++i)
+                    clipChunk.getWritePointer (channel, done)[i] *= gain + slope * (float) (frame - stepStart + i);
+
+            done += frames;
+        }
 
         for (int channel = 0; channel < 2; ++channel)
         {

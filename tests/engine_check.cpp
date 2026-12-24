@@ -1,5 +1,6 @@
 // Checks the core and the project handling without a window or an audio device.
 
+#include "engine/AudioAnalysis.h"
 #include "Session.h"
 #include "engine/Exporter.h"
 #include "engine/NoteTools.h"
@@ -1541,6 +1542,61 @@ static void checkClipTools (const juce::File& folder)
     session.undo();
     check (session.getSong().tracks[0].clips.size() == 2, "Kleben laesst sich zuruecknehmen");
 
+    // The volume line sticks to the sound
+    {
+        Song s;
+        s.addTrack ("Spur");
+        Buffer steady (2, rate * 4);
+
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < steady.getNumSamples(); ++i)
+                steady.setSample (c, i, 0.1f);
+
+        Clip c;
+        c.id = 5000;
+        c.file = writeWav (folder, "linie.wav", steady, rate);
+        c.fileLength = c.end = 4.0;
+        const auto top = c.addGainStep (1.0, 2.0);
+        c.gainCurve.points[top].value = c.gainCurve.points[top + 1].value = 6.0f;
+        s.tracks[0].clips.push_back (c);
+        const auto isAt = [&] (const Song& song, double time, float db)
+        {
+            const auto out = renderSong (song, 2000, time);
+            return std::abs (juce::Decibels::gainToDecibels (out.getSample (0, 1500) / 0.1f) - db) < 0.05f;
+        };
+        check (c.gainCurve.points.size() == 4 && isAt (s, 0.5, 0.0f) && isAt (s, 1.5, 6.0f) && isAt (s, 2.5, 0.0f), "Die Lautstaerkelinie hebt nur ihr Stueck an");
+        auto& lined = s.tracks[0].clips[0];
+        lined.moveBy (1.0);
+        check (isAt (s, 1.5, 0.0f) && isAt (s, 2.5, 6.0f), "Sie geht beim Verschieben mit");
+        lined.reverse(); // now from 3 to 4
+        check (isAt (s, 2.5, 0.0f) && isAt (s, 3.5, 6.0f) && std::abs (juce::Decibels::gainToDecibels (lined.getGainAt (3.5)) - 6.0f) < 0.01f, "Und beim Umkehren");
+        lined.reverse();
+        lined.stretchBy (2.0, 1.0); // from 3 to 5
+        check (std::abs (lined.getGainAt (4.0) - 1.995f) < 0.01f && std::abs (lined.getGainAt (2.5) - 1.0f) < 0.001f, "Und beim Dehnen");
+        lined.gainCurve.points[top].value = lined.gainCurve.points[top + 1].value = Clip::lowestLineGain;
+        lined.stretchBy (0.5, 1.0);
+        lined.stretch = 1.0;
+        check (juce::exactlyEqual (renderSong (s, 2000, 2.5).getMagnitude (0, 2000), 0.0f), "Ganz unten ist sie stumm");
+    }
+
+    // Finding one syllable: three bursts of 150 ms
+    {
+        Buffer bursts (1, rate);
+        bursts.clear();
+        const auto tone = makeSine (300.0, rate, rate);
+
+        for (const double start : { 0.1, 0.4, 0.7 })
+            for (int i = 0; i < rate * 15 / 100; ++i)
+                bursts.setSample (0, (int) (start * rate) + i, tone.getSample (0, i) * std::sin (juce::MathConstants<float>::pi * (float) i / ((float) rate * 0.15f)));
+
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (writeWav (folder, "silben.wav", bursts, rate)));
+        const auto found = AudioAnalysis::findSound (*reader, 0.47);
+        check (std::abs (found.getStart() - 0.4) < 0.02 && std::abs (found.getEnd() - 0.55) < 0.02, "Findet die Silbe unter der Maus");
+        check (AudioAnalysis::findSound (*reader, 0.32).isEmpty(), "Und in der Pause keine");
+    }
+
     // A cut in the middle of a wave must not click, and one that goes on must not be heard at all.
     {
         PlaybackEngine cutter;
@@ -1599,6 +1655,7 @@ static void checkClipTools (const juce::File& folder)
         }), "Und spielen dieselben Noten");
     }
 
+    session.edit ([&] (Song& s) { s.findClip (a)->gainCurve.points = { { 0.5, -3.0f }, { 1.0, 2.0f } }; });
     session.edit ([&] (Song& s) { s.findClip (a)->muted = true; s.tracks.back().noteClips[0].muted = true; });
     const auto project = folder.getChildFile ("Werkzeugprojekt" + Session::getExtension());
     check (session.save (project).wasOk(), "Projekt mit bearbeiteten Clips speichern");
@@ -1606,7 +1663,7 @@ static void checkClipTools (const juce::File& folder)
     Session other (second, folder);
     check (other.open (project).wasOk(), "Und wieder oeffnen");
     const auto& loaded = other.getSong().tracks[0].clips[0];
-    check (loaded.reversed && loaded.muted && juce::exactlyEqual (loaded.gain, -6.0f) && other.getSong().tracks.back().noteClips[0].muted, "Alles steht im Projekt");
+    check (loaded.gainCurve.points.size() == 2 && juce::exactlyEqual (loaded.gainCurve.points[1].value, 2.0f) && loaded.reversed && loaded.muted && juce::exactlyEqual (loaded.gain, -6.0f) && other.getSong().tracks.back().noteClips[0].muted, "Alles steht im Projekt");
 }
 
 static void checkGlide (const juce::File& folder)

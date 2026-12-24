@@ -22,6 +22,25 @@ void Clip::reverse() noexcept
     std::swap (autoFadeIn, autoFadeOut);
 }
 
+float Clip::getGainAt (double time) const noexcept
+{
+    const float line = gainCurve.getValue (toFileTime (time), 0.0f);
+    return line <= lowestLineGain ? 0.0f : juce::Decibels::decibelsToGain (gain + line, -200.0f);
+}
+
+size_t Clip::addGainStep (double from, double to)
+{
+    // The ends are as loud as before, the piece between them starts at what it had in the middle.
+    const double slope = juce::jmin (0.01, (to - from) * 0.25);
+    const float before = gainCurve.getValue (from, 0.0f), after = gainCurve.getValue (to, 0.0f), middle = gainCurve.getValue ((from + to) * 0.5, 0.0f);
+    std::erase_if (gainCurve.points, [&] (const auto& p) { return p.time >= from && p.time <= to; });
+    gainCurve.add ({ from, before });
+    const auto first = gainCurve.add ({ from + slope, middle });
+    gainCurve.add ({ to - slope, middle });
+    gainCurve.add ({ to, after });
+    return first;
+}
+
 float Clip::getFadeGain (float proportion, float curve) noexcept
 {
     proportion = juce::jlimit (0.0f, 1.0f, proportion);
@@ -160,7 +179,7 @@ void Track::useTake (size_t index, double from, double to, juce::int64& nextID)
         // Next to the same take there is no cut to hear, so there should be none.
         std::erase_if (clips, [&] (const auto& clip)
         {
-            if (! clip.hasSameSource (source) || ! juce::exactlyEqual (clip.pitch, source.pitch) || ! juce::exactlyEqual (clip.gain, source.gain) || clip.muted)
+            if (! clip.hasSameSource (source) || ! juce::exactlyEqual (clip.pitch, source.pitch) || ! juce::exactlyEqual (clip.gain, source.gain) || clip.gainCurve != source.gainCurve || clip.muted)
                 return false;
 
             if (std::abs (clip.end - piece.start) < 1.0e-6)
@@ -348,7 +367,9 @@ float Curve::getValue (double time, float fallback) const noexcept
 size_t Curve::add (Point point)
 {
     const auto at = std::upper_bound (points.begin(), points.end(), point, [] (const auto& a, const auto& b) { return a.time < b.time; });
-    return (size_t) (points.insert (at, point) - points.begin());
+    const auto index = (size_t) (at - points.begin()); // before the insertion, which may move everything
+    points.insert (at, point);
+    return index;
 }
 
 //==============================================================================
@@ -1039,6 +1060,8 @@ void writeClip (juce::XmlElement& c, const Clip& clip, const juce::File& project
     if (! juce::exactlyEqual (clip.gain, 0.0f))
         c.setAttribute ("gain", exact (clip.gain));
 
+    writeCurve (c, "GAIN", clip.gainCurve);
+
     if (clip.muted)
         c.setAttribute ("muted", 1);
 
@@ -1071,6 +1094,7 @@ Clip readClip (const juce::XmlElement& c, const juce::File& projectFolder, juce:
     clip.pitch = (float) number (c, "pitch", 0.0, -24.0, 24.0);
     clip.followsTempo = c.getBoolAttribute ("followsTempo");
     clip.gain = (float) number (c, "gain", 0.0, Clip::minGain, Clip::maxGain);
+    clip.gainCurve = readCurve (c.getChildByName ("GAIN"), Clip::lowestLineGain, Clip::highestLineGain);
     clip.muted = c.getBoolAttribute ("muted");
     clip.reversed = c.getBoolAttribute ("reversed");
     clip.constrain();

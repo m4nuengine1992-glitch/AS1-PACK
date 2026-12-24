@@ -1403,6 +1403,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (ctrl ('s'))                             { save (false); return true; }
     if (ctrl ('o'))                             { chooseProject(); return true; }
     if (ctrl ('i'))                             { chooseImport (false); return true; }
+    if (key == juce::KeyPress ('v'))            { arrange.showGainLines (! arrange.showsGainLines()); return true; }
     if (key == juce::KeyPress ('f'))            { arrange.zoomToFit(); return true; }
 
     return false;

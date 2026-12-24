@@ -213,14 +213,15 @@ void Session::normalise (const std::set<juce::int64>& clipIDs, float peakDb)
 
             const auto range = std::minmax ({ clip.toFileTime (clip.start), clip.toFileTime (clip.end) });
             const auto first = (juce::int64) std::floor (range.first * reader->sampleRate), last = (juce::int64) std::ceil (range.second * reader->sampleRate);
-            juce::AudioBuffer<float> block (2, 65536);
+            juce::AudioBuffer<float> block (2, clip.gainCurve.isEmpty() ? 65536 : 64);
             float peak = 0.0f;
 
             for (auto frame = first; frame < last; frame += block.getNumSamples())
             {
                 const int count = (int) juce::jmin (last - frame, (juce::int64) block.getNumSamples());
                 reader->read (&block, 0, count, frame, true, true);
-                peak = juce::jmax (peak, block.getMagnitude (0, count));
+                const float line = clip.gainCurve.getValue ((double) frame / reader->sampleRate, 0.0f);
+                peak = juce::jmax (peak, block.getMagnitude (0, count) * (line <= Clip::lowestLineGain ? 0.0f : juce::Decibels::decibelsToGain (line, -200.0f)));
             }
 
             if (peak > 1.0e-5f) // silence stays silence
