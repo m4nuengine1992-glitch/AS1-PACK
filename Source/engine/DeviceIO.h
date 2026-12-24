@@ -16,10 +16,14 @@ public:
                                            float* const* outputs, int numOutputs, int numFrames,
                                            const juce::AudioIODeviceCallbackContext&) override;
 
+    /** The loudest moment of all inputs since the last call. Message thread. */
+    float readInputPeak() noexcept      { return inputPeak.exchange (0.0f); }
+
 private:
     static constexpr int scratchSize = 1024;
 
     PlaybackEngine& engine;
+    std::atomic<float> inputPeak { 0.0f };
     std::array<std::array<float, scratchSize>, 2> scratch {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DeviceIO)

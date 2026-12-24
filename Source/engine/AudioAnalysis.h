@@ -31,6 +31,16 @@ void quantise (Clip&, const std::vector<Onset>&, const BeatMap&, double grid, do
     Nothing moves further than maxShift seconds. */
 int alignTo (Clip&, const std::vector<Clip>& lead, juce::AudioFormatManager&, double maxShift = 0.35);
 
+/** The even tempo of a finished beat. */
+struct Pulse
+{
+    double bpm = 0.0;           // 0: nothing steady found
+    double firstBeat = 0.0;     // seconds in the file, less than one beat
+};
+
+/** Listens to the first minutes. Between 75 and 160, or half or twice as fast as somebody would count. */
+Pulse findPulse (juce::AudioFormatReader&);
+
 struct Phase
 {
     double delay = 0.0;         // seconds the clip comes later than the others

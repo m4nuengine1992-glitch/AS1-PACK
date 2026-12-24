@@ -11,6 +11,13 @@ void DeviceIO::audioDeviceIOCallbackWithContext (const float* const* inputs, int
                                                  float* const* outputs, int numOutputs,
                                                      int numFrames, const juce::AudioIODeviceCallbackContext&)
 {
+    for (int channel = 0; channel < numInputs; ++channel)
+        if (inputs[channel] != nullptr)
+        {
+            const auto range = juce::FloatVectorOperations::findMinAndMax (inputs[channel], numFrames);
+            ChannelStrip::raise (inputPeak, juce::jmax (-range.getStart(), range.getEnd()));
+        }
+
     for (int offset = 0; offset < numFrames; offset += scratchSize)
     {
         const int frames = juce::jmin (scratchSize, numFrames - offset);

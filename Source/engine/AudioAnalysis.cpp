@@ -144,6 +144,161 @@ struct Spectrum
 };
 }
 
+AudioAnalysis::Pulse AudioAnalysis::findPulse (juce::AudioFormatReader& reader)
+{
+    if (reader.sampleRate <= 0.0 || reader.lengthInSamples < (juce::int64) (reader.sampleRate * 6.0))
+        return {};
+
+    const Spectrum spectrum (reader, 0.005, 0.0, 150.0);
+
+    if (spectrum.peak < -90.0f)
+        return {};
+
+    const int count = (int) spectrum.frames.size();
+    const double hop = spectrum.hop;
+    std::vector<float> rise ((size_t) count);
+
+    for (int i = 0; i < count; ++i)
+        rise[(size_t) i] = spectrum.getRise (i);
+
+    // Only what stands out
+    float mean = 0.0f;
+
+    for (const float value : rise)
+        mean += value / (float) count;
+
+    for (auto& value : rise)
+        value = juce::jmax (0.0f, value - mean * 1.5f);
+
+    const auto getRise = [&] (double frame)
+    {
+        const int index = (int) frame;
+        const float part = (float) (frame - index);
+        return index + 1 < count ? rise[(size_t) index] * (1.0f - part) + rise[(size_t) index + 1] * part : 0.0f;
+    };
+
+    // How well the sound fits to itself, some beats later
+    const int furthest = (int) (60.0 / 75.0 / hop * 8.0) + 2;
+    std::vector<double> match ((size_t) furthest + 1, 0.0);
+
+    for (int lag = 0; lag <= furthest && lag < count; ++lag)
+    {
+        for (int i = 0; i + lag < count; ++i)
+            match[(size_t) lag] += (double) rise[(size_t) i] * rise[(size_t) (i + lag)];
+
+        match[(size_t) lag] /= count - lag;
+    }
+
+    const auto getMatch = [&] (double lag)
+    {
+        const auto index = (size_t) lag;
+        return index + 1 < match.size() ? match[index] * (1.0 - (lag - (double) index)) + match[index + 1] * (lag - (double) index) : 0.0;
+    };
+
+    if (match[0] <= 0.0)
+        return {};
+
+    double best = 0.0, bpm = 0.0;
+
+    for (double candidate = 75.0; candidate < 160.0; candidate += 0.1)
+    {
+        const double lag = 60.0 / candidate / hop;
+        const double score = getMatch (lag) * 0.7 + getMatch (lag * 2.0) + getMatch (lag * 4.0) * 1.2 + getMatch (lag * 8.0) * 1.2;
+
+        if (score > best)
+        {
+            best = score;
+            bpm = candidate;
+        }
+    }
+
+    // Something that comes back is much more like itself than chance.
+    if (best < match[0] * 0.8)
+        return {};
+
+    // Over the whole length even a hundredth counts.
+    const auto fit = [&] (double tempo, double phase)
+    {
+        const double period = 60.0 / tempo / hop;
+        double sum = 0.0;
+        int beats = 0;
+
+        for (double frame = phase; frame < count; frame += period, ++beats)
+            sum += getRise (frame);
+
+        return beats > 0 ? sum / beats : 0.0;
+    };
+    double phase = 0.0;
+    best = -1.0;
+
+    for (const double step : { 0.05, 0.005 })
+    {
+        const double middle = bpm;
+        best = -1.0;
+
+        for (int i = -10; i <= 10; ++i)
+            for (double p = 0.0, period = 60.0 / (middle + i * step) / hop; p < period; p += 1.0)
+                if (const double value = fit (middle + i * step, p); value > best)
+                {
+                    best = value;
+                    bpm = middle + i * step;
+                    phase = p;
+                }
+    }
+
+    // Beats are made with whole numbers nearly always.
+    const double tolerance = juce::jmax (0.02, 2.0 / juce::jmax (1.0, count * hop / 60.0 * bpm));
+
+    if (const double whole = std::round (bpm); std::abs (bpm - whole) < tolerance)
+        bpm = whole;
+    else if (const double twice = std::round (bpm * 2.0); twice <= 160.0 && std::abs (bpm * 2.0 - twice) < tolerance)
+        bpm = twice; // 77.5 is 155, counted at half the speed
+
+    // A loud hi-hat between the beats must not pass for the beat. The kick knows better.
+    std::vector<float> low ((size_t) count);
+    float loudest = 0.0f;
+
+    for (int i = 0; i < count; ++i)
+    {
+        for (size_t band = 0; band < 3; ++band)
+            low[(size_t) i] += juce::Decibels::decibelsToGain (spectrum.frames[(size_t) i][band], -200.0f);
+
+        loudest = juce::jmax (loudest, low[(size_t) i]);
+    }
+
+    for (int i = 2; i + 1 < count && loudest > 0.0f; ++i)
+        rise[(size_t) i] += juce::jmax (0.0f, low[(size_t) i + 1] - low[(size_t) i - 2]) / loudest;
+
+    best = -1.0;
+
+    for (double p = 0.0; p < 60.0 / bpm / hop; p += 0.5)
+        if (const double value = fit (bpm, p); value > best)
+        {
+            best = value;
+            phase = p;
+        }
+
+    // Its beginning to the millisecond, from the hits that lie on the beat
+    const double beat = 60.0 / bpm;
+    std::vector<double> distances;
+    const juce::int64 length = (juce::int64) (juce::jmin (40.0, count * hop) * reader.sampleRate);
+    juce::AudioSubsectionReader beginning (&reader, 0, juce::jmin (length, reader.lengthInSamples), false);
+
+    for (const auto& onset : findOnsets (beginning))
+        if (const double from = onset.time - phase * hop, distance = from - std::round (from / beat) * beat; std::abs (distance) < 0.03)
+            distances.push_back (distance);
+
+    double first = phase * hop;
+
+    if (! distances.empty())
+    {
+        std::nth_element (distances.begin(), distances.begin() + (std::ptrdiff_t) distances.size() / 2, distances.end());
+        first += distances[distances.size() / 2];
+    }
+
+    return { bpm, first < -0.03 ? first + beat : juce::jmax (0.0, first) };
+}
+
 std::vector<AudioAnalysis::Onset> AudioAnalysis::findOnsets (juce::AudioFormatReader& reader)
 {
     std::vector<Onset> onsets;

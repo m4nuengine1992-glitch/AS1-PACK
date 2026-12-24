@@ -1,4 +1,5 @@
 #include "Session.h"
+#include "engine/AudioAnalysis.h"
 #include "engine/Exporter.h"
 
 #include <algorithm>
@@ -189,6 +190,36 @@ void Session::replaceSong (Song next, bool resetHistory)
 juce::File Session::getAudioFolder() const
 {
     return file == juce::File() ? scratchFolder : getAudioFolderFor (file);
+}
+
+double Session::takeTempoFrom (juce::int64 trackID)
+{
+    const auto* track = song.findTrack (trackID);
+
+    if (track == nullptr || track->clips.empty() || isRecording())
+        return 0.0;
+
+    const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (track->clips.front().file));
+    const auto pulse = reader != nullptr ? AudioAnalysis::findPulse (*reader) : AudioAnalysis::Pulse();
+
+    if (pulse.bpm <= 0.0)
+        return 0.0;
+
+    edit ([&] (Song& s)
+    {
+        auto& clips = s.findTrack (trackID)->clips;
+        const auto kept = clips;
+        s.setTempo (pulse.bpm);
+        clips = kept;
+        const double beat = 60.0 / pulse.bpm, at = clips.front().fileStart + pulse.firstBeat, distance = std::round (at / beat) * beat - at;
+
+        for (auto& clip : clips)
+        {
+            clip.moveBy (distance);
+            clip.start = juce::jmax (0.0, clip.start);
+        }
+    });
+    return pulse.bpm;
 }
 
 juce::Result Session::importAudio (const juce::File& source, juce::int64 trackID, double startSeconds)

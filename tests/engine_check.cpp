@@ -1,5 +1,6 @@
 // Checks the core and the project handling without a window or an audio device.
 
+#include "engine/InputCheck.h"
 #include "engine/AudioAnalysis.h"
 #include "engine/FlowGrid.h"
 #include "engine/AudioRepair.h"
@@ -603,6 +604,91 @@ static void checkPocket (const juce::File& folder)
     Song loaded;
     Song::fromXml (*session.getSong().toXml (folder), folder, loaded);
     check (juce::exactlyEqual (loaded.tracks[1].pocket, -20.0f) && juce::exactlyEqual (loaded.tracks[2].drumPocket[1], 7.0f) && juce::exactlyEqual (loaded.tracks[2].pocket, -10.0f), "Pocket steht im Projekt");
+}
+
+static void checkQuickStart (const juce::File& folder)
+{
+    // The microphone
+    using State = InputCheck::State;
+    InputCheck input;
+    const auto hear = [&] (float dB, double from)
+    {
+        for (int i = 0; i < 60; ++i)
+            input.add (juce::Decibels::decibelsToGain (dB, -100.0f), from + i / 30.0);
+
+        return input.getState (true);
+    };
+    check (input.getState (false) == State::noInput && hear (-100.0f, 0.0) == State::dead && hear (-60.0f, 2.0) == State::waiting && hear (-30.0f, 4.0) == State::tooSoft
+             && hear (-10.0f, 6.0) == State::good && hear (-2.0f, 8.0) == State::close && hear (0.0f, 10.0) == State::clipping && hear (-12.0f, 12.0) == State::clipping
+             && hear (-12.0f, 20.0) == State::good, "Mikro-Check: tot, zu leise, gut, knapp, uebersteuert");
+
+    // Beats made from the kits, with a tempo nobody has told
+    for (const auto& [bpm, late, style] : { std::tuple { 140.0, 0.0, 0 }, std::tuple { 92.0, 0.031, 1 }, std::tuple { 86.5, 0.2, 1 }, std::tuple { 128.0, 0.0, 2 }, std::tuple { 155.0, 0.012, 0 } })
+    {
+        Song song;
+        song.setTempo (bpm);
+        auto& drums = song.addTrack ("Drums");
+        drums.instrument = Instrument::makeDrums (style);
+        auto& pattern = song.addPattern (drums, 0.0, 128.0, 0.0);
+        pattern.patternLength = 8.0;
+        const auto put = [&] (int pad, std::initializer_list<double> beats) { for (const double beat : beats) pattern.notes.push_back ({ song.nextID++, beat, 0.25, Instrument::firstPadNote + pad, 0.8f }); };
+
+        if (style == 0) // trap: snare on three, rolling hats
+        {
+            put (0, { 0.0, 1.5, 4.0, 5.75, 6.5 });
+            put (2, { 2.0, 6.0 });
+
+            for (int i = 0; i < 16; ++i)
+                put (6, { i * 0.5 });
+        }
+        else if (style == 1) // boom bap
+        {
+            put (0, { 0.0, 2.5, 4.0, 5.5, 6.5 });
+            put (2, { 1.0, 3.0, 5.0, 7.0 });
+
+            for (int i = 0; i < 16; ++i)
+                put (6, { i * 0.5 });
+        }
+        else
+        {
+            put (0, { 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0 });
+            put (7, { 0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5 });
+        }
+
+        PluginHost host;
+        const auto plain = folder.getChildFile ("puls0.wav"), file = folder.getChildFile ("puls.wav");
+        exportSong (song, plain, { 44100.0, 24 }, host, [] (double) { return true; });
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        {
+            const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (plain));
+            const int gap = juce::roundToInt (late * 44100.0);
+            Buffer audio (2, (int) reader->lengthInSamples + gap);
+            audio.clear();
+            reader->read (&audio, gap, (int) reader->lengthInSamples, 0, true, true);
+            file.deleteFile();
+            writeWav (folder, "puls.wav", audio, 44100.0);
+        }
+        PlaybackEngine engine;
+        Session session (engine, folder);
+        const auto id = session.getSong().tracks[0].id;
+        session.importAudio (file, id, 0.0);
+        const double found = session.takeTempoFrom (id), beat = 60.0 / bpm;
+        const auto& clip = session.getSong().tracks[0].clips[0];
+        const double at = clip.fileStart + late, off = at - std::round (at / beat) * beat;
+        const double ratio = found / bpm;
+        check (std::abs (ratio - 1.0) < 1.0e-6 || std::abs (ratio - 0.5) < 1.0e-6 || std::abs (ratio - 2.0) < 1.0e-6, ("Tempo erkannt: " + juce::String (bpm) + ", gehoert " + juce::String (found, 3)).toRawUTF8());
+        check (std::abs (off) < 0.008 && clip.start >= 0.0 && juce::exactlyEqual (clip.stretch, 1.0), ("Der erste Schlag liegt auf dem Raster, daneben um ms: " + juce::String (off * 1000.0, 1)).toRawUTF8());
+        session.undo();
+        check (juce::exactlyEqual (session.getSong().bpm, 120.0) && session.getSong().tracks[0].clips.size() == 1, "Zurueck nimmt nur das Tempo weg");
+    }
+
+    // Where there is no beat, none is made up.
+    PlaybackEngine engine;
+    Session session (engine, folder);
+    const auto id = session.getSong().tracks[0].id;
+    session.importAudio (writeWav (folder, "rauschen.wav", makeNoise (2, 44100 * 20, 17), 44100.0), id, 0.0);
+    check (juce::exactlyEqual (session.takeTempoFrom (id), 0.0) && juce::exactlyEqual (session.getSong().bpm, 120.0), "Rauschen hat kein Tempo");
 }
 
 static void checkLyrics (const juce::File& folder)
@@ -4354,54 +4440,60 @@ static void checkStored (const juce::File& root)
     check (Session::toFileName (" a/b: c... ") == "ab c" && Session::toFileName (" ?. ").isEmpty(), "Namen, die Windows mag");
 }
 
-int main()
+/** Without arguments everything. "2/4": the second of four parts, so that they can run side by side. */
+int main (int argc, char** argv)
 {
     const juce::ScopedJuceInitialiser_GUI messageManager; // change messages need one
     const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory)
                             .getNonexistentChildFile ("m4nu-daw-check-" + juce::Uuid().toString(), {}, false);
     folder.createDirectory();
+    const auto part = juce::String (argc > 1 ? argv[1] : "1/1");
+    const int wanted = part.upToFirstOccurrenceOf ("/", false, false).getIntValue() - 1, parts = juce::jmax (1, part.fromFirstOccurrenceOf ("/", false, false).getIntValue());
+    int number = 0;
+    const auto mine = [&] { return number++ % parts == wanted; };
     std::printf ("Zeigergroesse: %d Bit\n", (int) sizeof (void*) * 8);
 
-    checkExactPlayback (folder);
-    checkSeekAndStop (folder);
-    checkMixer (folder);
-    checkClips (folder);
-    checkResampling (folder);
-    checkRecording (folder);
-    checkPunchAgain (folder);
-    checkLinks (folder);
-    checkLyrics (folder);
-    checkPocket (folder);
-    checkPadChannels (folder);
-    checkTakes (folder);
-    checkSongParts (folder);
-    checkClipboard();
-    checkCrossfades (folder);
-    checkClipTools (folder);
-    checkTiming (folder);
-    checkRepair();
-    checkStretch (folder);
-    checkMetronome();
-    checkTempoTrack (folder);
-    checkFlowGrid();
-    checkTracks (folder);
-    checkProject (folder);
-    checkCompressedImport (folder);
-    checkBeats (folder);
-    checkGlide (folder);
-    checkBrowser (folder);
-    checkNoteTools (folder);
-    checkLivePlaying (folder);
-    checkPlugins (folder);
-    checkAutomation (folder);
-    checkPluginInstrument (folder);
-    checkFreeze (folder);
-    checkExportWays (folder);
-    checkSidechain (folder);
-    checkStored (folder);
-    checkPluginExport (folder);
-    checkPluginRecording (folder);
-    checkRealtime (folder);
+    if (mine()) checkExactPlayback (folder);
+    if (mine()) checkSeekAndStop (folder);
+    if (mine()) checkMixer (folder);
+    if (mine()) checkClips (folder);
+    if (mine()) checkResampling (folder);
+    if (mine()) checkRecording (folder);
+    if (mine()) checkPunchAgain (folder);
+    if (mine()) checkQuickStart (folder);
+    if (mine()) checkLinks (folder);
+    if (mine()) checkLyrics (folder);
+    if (mine()) checkPocket (folder);
+    if (mine()) checkPadChannels (folder);
+    if (mine()) checkTakes (folder);
+    if (mine()) checkSongParts (folder);
+    if (mine()) checkClipboard();
+    if (mine()) checkCrossfades (folder);
+    if (mine()) checkClipTools (folder);
+    if (mine()) checkTiming (folder);
+    if (mine()) checkRepair();
+    if (mine()) checkStretch (folder);
+    if (mine()) checkMetronome();
+    if (mine()) checkTempoTrack (folder);
+    if (mine()) checkFlowGrid();
+    if (mine()) checkTracks (folder);
+    if (mine()) checkProject (folder);
+    if (mine()) checkCompressedImport (folder);
+    if (mine()) checkBeats (folder);
+    if (mine()) checkGlide (folder);
+    if (mine()) checkBrowser (folder);
+    if (mine()) checkNoteTools (folder);
+    if (mine()) checkLivePlaying (folder);
+    if (mine()) checkPlugins (folder);
+    if (mine()) checkAutomation (folder);
+    if (mine()) checkPluginInstrument (folder);
+    if (mine()) checkFreeze (folder);
+    if (mine()) checkExportWays (folder);
+    if (mine()) checkSidechain (folder);
+    if (mine()) checkStored (folder);
+    if (mine()) checkPluginExport (folder);
+    if (mine()) checkPluginRecording (folder);
+    if (mine()) checkRealtime (folder);
     {
         // Plugins from the very first block on, before there is anything to play
         Song song;

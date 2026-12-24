@@ -10,6 +10,7 @@
 #include "FlowPanel.h"
 #include "Shortcuts.h"
 #include "engine/DeviceIO.h"
+#include "engine/InputCheck.h"
 #include "engine/Exporter.h"
 
 class MainComponent final : public juce::Component,
@@ -29,7 +30,8 @@ public:
     void whenSafeToLeave (std::function<void()>);
 
     /** After a crash: asks what to do with the backup. */
-    void offerBackup();
+    bool offerBackup();     // false: there is none
+    void welcome();         // the start window, unless it was switched off
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -83,6 +85,10 @@ private:
     void showExport();
     void showPocket();
     void showLyrics (int bar = -1);                          // -1: opens or closes the window
+    void showStart();
+    void startWith (int way);
+    void rememberProject (const juce::File&);
+    juce::Array<juce::File> getRecentProjects() const;
     void showShortcuts();
     bool perform (Action);
     void chooseExport (const ExportPanel::Choice&);
@@ -161,7 +167,9 @@ private:
     juce::TooltipWindow tooltips { this };
 
     juce::Component::SafePointer<juce::DialogWindow> shortcutWindow;
-    std::unique_ptr<juce::DialogWindow> pocketWindow, lyricsWindow;
+    std::unique_ptr<juce::DialogWindow> pocketWindow, lyricsWindow, startWindow;
+    InputCheck recordCheck;         // while recording
+    float recordPeak = 0.0f;
     double recordingRate = 0.0;
     int lastDeviceXRuns = 0, deviceXRuns = 0;
     std::unique_ptr<juce::FileChooser> chooser;

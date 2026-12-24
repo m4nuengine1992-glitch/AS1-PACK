@@ -34,6 +34,10 @@ public:
     void redo();
 
     //==============================================================================
+    /** Listens to the beat on a track, gives the song its tempo and puts its first beat on the grid. The sound stays as it is.
+        Returns the tempo, 0 if there is none to be found. */
+    double takeTempoFrom (juce::int64 trackID);
+
     /** Puts an audio file on a track (trackID 0: a new one). */
     juce::Result importAudio (const juce::File&, juce::int64 trackID, double startSeconds);
 

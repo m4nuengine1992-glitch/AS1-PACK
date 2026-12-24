@@ -28,9 +28,12 @@ public:
         window = std::make_unique<Window> (*settings);
 
         if (const auto path = commandLine.unquoted().trim(); juce::File::isAbsolutePath (path))
+        {
             window->getMain().openFile (juce::File (path));
-
-        window->getMain().offerBackup();
+            window->getMain().offerBackup();
+        }
+        else if (! window->getMain().offerBackup())
+            window->getMain().welcome();
     }
 
     void systemRequestedQuit() override

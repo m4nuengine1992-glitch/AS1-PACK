@@ -1,6 +1,7 @@
 #include "MainComponent.h"
 #include "LyricsPanel.h"
 #include "PocketPanel.h"
+#include "StartPanel.h"
 
 namespace
 {
@@ -632,6 +633,18 @@ void MainComponent::showFileMenu()
     menu.addItem (keys.label ("Neues Projekt", Action::newProject), [this] { whenSafeToLeave ([this] { startNewProject(); }); });
     menu.addSubMenu ("Neues Projekt aus Vorlage", makeTemplateMenu());
     menu.addItem (keys.label (utf8 ("Projekt öffnen..."), Action::open), [this] { chooseProject(); });
+
+    if (const auto recent = getRecentProjects(); ! recent.isEmpty())
+    {
+        juce::PopupMenu projects;
+
+        for (const auto& file : recent)
+            projects.addItem (file.getFileNameWithoutExtension(), [this, file] { openFile (file); });
+
+        menu.addSubMenu ("Zuletzt benutzt", projects);
+    }
+
+    menu.addItem ("Startfenster und Mikro-Check...", [this] { showStart(); });
     menu.addSeparator();
     menu.addItem (keys.label ("Speichern", Action::save), [this] { save (false); });
     menu.addItem (keys.label ("Speichern unter...", Action::saveAs), [this] { save (true); });
@@ -701,6 +714,7 @@ void MainComponent::openProject (const juce::File& file)
     }
 
     settings.setValue ("projectFolder", file.getParentDirectory().getFullPathName());
+    rememberProject (file);
     arrange.zoomToFit();
 
     if (const auto missing = session.getMissingFiles(); ! missing.isEmpty())
@@ -853,7 +867,16 @@ void MainComponent::importFiles (const juce::StringArray& files, juce::int64 tra
             settings.setValue ("audioFolder", file.getParentDirectory().getFullPathName());
     }
 
+    double found = 0.0;
+
+    // The first beat sets the pace, unless somebody has already done so.
+    if (const auto& song = session.getSong(); wasEmpty && audio.size() == 1 && trackID != 0 && problems.isEmpty() && song.tempos.empty() && juce::exactlyEqual (song.bpm, 120.0))
+        found = session.takeTempoFrom (trackID);
+
     juce::MouseCursor::hideWaitCursor();
+
+    if (found > 0.0)
+        tell ("Tempo erkannt: " + withComma (found, std::abs (found - std::round (found)) < 0.001 ? 0 : 2) + utf8 (" BPM, der Beat liegt auf dem Raster. Stimmt nicht? Zurück nimmt es weg."));
 
     if (wasEmpty)
         arrange.zoomToFit();
@@ -873,6 +896,7 @@ void MainComponent::save (bool askForName, std::function<void()> afterwards)
         }
 
         settings.setValue ("projectFolder", file.getParentDirectory().getFullPathName());
+        rememberProject (file);
 
         if (afterwards)
             afterwards();
@@ -965,6 +989,109 @@ void MainComponent::showLyrics (int bar)
 
     if (bar >= 0)
         panel.edit (bar);
+}
+
+void MainComponent::welcome()
+{
+    if (settings.getBoolValue ("showStart", true))
+        showStart();
+}
+
+void MainComponent::showStart()
+{
+    if (session.isRecording())
+        return;
+
+    auto panel = std::make_unique<StartPanel> (devices, getRecentProjects(), settings.getBoolValue ("showStart", true));
+    panel->onWay = [this] (StartPanel::Way way) { startWindow->setVisible (false); startWith ((int) way); };
+    panel->onOpen = [this] (const juce::File& file) { startWindow->setVisible (false); openFile (file); };
+    panel->onDevice = [this] { startWindow->setVisible (false); showDeviceSettings(); };
+    panel->onShowsAtStart = [this] (bool shows) { settings.setValue ("showStart", shows); };
+    juce::DialogWindow::LaunchOptions options;
+    options.dialogTitle = "AS1";
+    options.dialogBackgroundColour = Colours::background;
+    options.content.setOwned (panel.release());
+    options.componentToCentreAround = this;
+    options.useNativeTitleBar = true;
+    options.resizable = false;
+    startWindow.reset (options.create());
+    startWindow->setAlwaysOnTop (true);
+    startWindow->setVisible (true);
+}
+
+void MainComponent::startWith (int way)
+{
+    switch ((StartPanel::Way) way)
+    {
+        case StartPanel::Way::beat:
+            whenSafeToLeave ([this]
+            {
+                engine.stop();
+                session.newProject();
+                juce::AudioFormatManager formats;
+                formats.registerBasicFormats();
+                chooser = std::make_unique<juce::FileChooser> ("Beat aussuchen", getFolder ("audioFolder"), formats.getWildcardForAllFormats());
+                launchChooser (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& c)
+                {
+                    if (c.getResult() == juce::File())
+                        return;
+
+                    importFiles ({ c.getResult().getFullPathName() }, 0, 0.0);
+
+                    for (const auto& track : session.getSong().tracks)
+                        if (track.armed)
+                        {
+                            arrange.select (track.id, 0);
+                            break;
+                        }
+                });
+            });
+            break;
+
+        case StartPanel::Way::voice:
+            whenSafeToLeave ([this] { startWithVocals(); });
+            break;
+
+        case StartPanel::Way::ownBeat:
+            whenSafeToLeave ([this]
+            {
+                engine.stop();
+                session.newProject();
+                addInstrumentTrack ("Drums", Instrument::makeDrums (0));
+
+                if (! dockButton.getToggleState())
+                    dockButton.triggerClick();
+            });
+            break;
+
+        case StartPanel::Way::open:
+            chooseProject();
+            break;
+
+        default:
+            break;
+    }
+}
+
+void MainComponent::rememberProject (const juce::File& file)
+{
+    auto paths = juce::StringArray::fromLines (settings.getValue ("recentProjects"));
+    paths.removeString (file.getFullPathName(), true);
+    paths.insert (0, file.getFullPathName());
+    paths.removeEmptyStrings();
+    paths.removeRange (8, paths.size());
+    settings.setValue ("recentProjects", paths.joinIntoString ("\n"));
+}
+
+juce::Array<juce::File> MainComponent::getRecentProjects() const
+{
+    juce::Array<juce::File> files;
+
+    for (const auto& path : juce::StringArray::fromLines (settings.getValue ("recentProjects")))
+        if (juce::File::isAbsolutePath (path) && juce::File (path).existsAsFile())
+            files.add (juce::File (path));
+
+    return files;
 }
 
 void MainComponent::showShortcuts()
@@ -1141,6 +1268,9 @@ void MainComponent::toggleRecord()
     // Straight from playback there is no time for a count-in.
     const bool countIn = countInButton.getToggleState() && ! engine.isPlaying();
 
+    recordCheck.reset();
+    recordPeak = 0.0f;
+
     if (const auto result = session.startRecording (engine.getPositionSeconds(), countIn, arrange.getSelectedTrack()); result.failed())
         showProblem (result.getErrorMessage());
     else
@@ -1154,8 +1284,8 @@ bool MainComponent::hasMicrophone()
     if (std::none_of (tracks.begin(), tracks.end(), [] (const auto& t) { return t.armed && ! t.isInstrument(); }) || ! getInputNames().isEmpty())
         return true;
 
-    showProblem (utf8 ("Kein Mikrofon aktiv. Wähl es unter Audiogerät als Eingang aus.\n\n"
-                       "Taucht es dort nicht auf: Windows-Einstellungen, Datenschutz, Mikrofon, Zugriff für Desktop-Apps erlauben."));
+    tell (utf8 ("Kein Mikrofon aktiv. Wähl eins aus, dann geht es los."));
+    showStart();
     return false;
 }
 
@@ -1164,6 +1294,8 @@ void MainComponent::punchAgain()
     if (! hasMicrophone())
         return;
 
+    recordCheck.reset();
+    recordPeak = 0.0f;
     const auto result = session.punchAgain (settings.getIntValue ("runUpBars", 2));
 
     if (session.isRecording())
@@ -1188,6 +1320,10 @@ void MainComponent::stopRecording()
 {
     if (const auto result = session.stopRecording(); result.failed())
         showProblem (result.getErrorMessage());
+    else if (recordPeak > 0.99f)
+        tell (utf8 ("Der Take hat übersteuert. Dreh das Mikrofon runter und nimm ihn nochmal auf."));
+
+    recordPeak = 0.0f;
 }
 
 void MainComponent::showDeviceSettings()
@@ -1276,8 +1412,19 @@ void MainComponent::timerCallback()
     if (! juce::Process::isForegroundProcess())
         releaseTypedNotes();
 
+    const float inputPeak = output.readInputPeak();
+
+    if (startWindow != nullptr && startWindow->isVisible())
+        static_cast<StartPanel*> (startWindow->getContentComponent())->update (inputPeak);
+
     if (engine.isRecording())
     {
+        recordCheck.add (inputPeak, juce::Time::getMillisecondCounterHiRes() * 0.001);
+        recordPeak = juce::jmax (recordPeak, inputPeak);
+
+        if (recordCheck.getState (true) == InputCheck::State::dead)
+            tell (utf8 ("Vom Mikrofon kommt nichts an, nicht mal Rauschen. Ist es stumm?"));
+
         auto* device = devices.getCurrentAudioDevice();
 
         // Punched out (with some time for the last sound to arrive), or the device went away.
@@ -1556,12 +1703,12 @@ void MainComponent::showBusTrack (juce::int64 trackID)
         mixerButton.triggerClick();
 }
 
-void MainComponent::offerBackup()
+bool MainComponent::offerBackup()
 {
     const auto file = backups.getLeftOver();
 
     if (file == juce::File())
-        return;
+        return false;
 
     ask (juce::MessageBoxOptions()
         .withIconType (juce::MessageBoxIconType::NoIcon)
@@ -1599,6 +1746,7 @@ void MainComponent::offerBackup()
             safe->backups.keepLeftOverUntilNextWrite();
             safe->arrange.zoomToFit();
         });
+    return true;
 }
 
 void MainComponent::toggleLoop()
