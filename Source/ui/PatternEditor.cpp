@@ -11,7 +11,7 @@ juce::String getNoteName (int pitch)
 
 juce::Colour getPadColour (int slot)
 {
-    static const juce::Colour colours[] { juce::Colour (0xffd0574f), juce::Colour (0xffd9a441), juce::Colour (0xff4fada3), juce::Colour (0xff9a83d0) };
+    static const juce::Colour colours[] { Colours::amber, Colours::wave, Colours::rust, juce::Colour (0xff84949c) };
     return colours[juce::jlimit (0, 3, slot / 4)];
 }
 
@@ -441,7 +441,7 @@ void PianoGrid::paint (juce::Graphics& g)
             const juce::Rectangle<int> key (0, row.getY(), keyWidth - 2, rowHeight);
             const int pad = pitch - Instrument::firstPadNote;
             const bool named = drums && juce::isPositiveAndBelow (pad, (int) track->instrument.pads.size());
-            g.setColour (soundingPitch == pitch ? Colours::amber : drums ? Colours::panel : black ? juce::Colour (0xff101214) : juce::Colour (0xffb9bec4));
+            g.setColour (soundingPitch == pitch ? Colours::amber : drums ? Colours::panel : black ? juce::Colour (0xff101214) : Colours::wave);
             g.fillRect (key.withTrimmedBottom (1));
 
             if (named || (! drums && pitch % 12 == 0))
@@ -816,9 +816,6 @@ PatternEditor::PatternEditor (Session& s, PlaybackEngine& e)  : session (s), eng
     stepsButton.onClick = [this] { showGrid (true); };
     rollButton.onClick = [this] { showGrid (false); };
 
-    for (auto* button : { &stepsButton, &rollButton })
-        button->setColour (juce::TextButton::buttonOnColourId, Colours::clipSelected);
-
     for (int i = 0; i < 4; ++i)
         length.addItem (juce::String (1 << i) + (i == 0 ? " Takt" : " Takte"), 1 << i);
 
@@ -854,7 +851,6 @@ PatternEditor::PatternEditor (Session& s, PlaybackEngine& e)  : session (s), eng
     recordGridButton.setTooltip (utf8 ("Eingespielte Noten landen direkt auf dem Raster. Aus: so wie gespielt"));
     recordGridButton.setClickingTogglesState (true);
     recordGridButton.setToggleState (true, juce::dontSendNotification);
-    recordGridButton.setColour (juce::TextButton::buttonOnColourId, Colours::clipSelected);
 
     swingLabel.setText ("Swing", juce::dontSendNotification);
     swing.setRange (0.0, 100.0, 1.0);

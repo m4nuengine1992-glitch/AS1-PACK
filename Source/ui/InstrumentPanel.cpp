@@ -87,7 +87,7 @@ void InstrumentPanel::addRow (const juce::String& name, double low, double high,
     if (middle > low && middle < high)
         row.slider.setSkewFactorFromMidPoint (middle);
 
-    row.slider.setColour (juce::Slider::trackColourId, Colours::clip);
+    row.slider.setColour (juce::Slider::trackColourId, Colours::patternSelected);
     row.slider.textFromValueFunction = std::move (toText);
     row.slider.setDoubleClickReturnValue (true, normal);
     row.slider.setTextBoxIsEditable (false);

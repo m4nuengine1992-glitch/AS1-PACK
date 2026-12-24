@@ -6,12 +6,14 @@
 
 inline juce::String utf8 (const char* text)     { return juce::String::fromUTF8 (text); }
 
+// Gunmetal and one orange, the same tones as the V0K4LZ faceplate. Red is for recording and clipping only.
 namespace Colours
 {
-const juce::Colour background { 0xff1b1e22 }, panel { 0xff25292e }, lane { 0xff16181b }, laneSelected { 0xff1d2126 },
-                   line { 0xff33383e }, text { 0xffd6dade }, dim { 0xff8f979f },
-                   clip { 0xff3b5268 }, clipSelected { 0xff56799a }, wave { 0xffc3d6e8 },
-                   red { 0xffe03a3a }, amber { 0xffe0a03a }, green { 0xff5fae6a };
+const juce::Colour background { 0xff171c1f }, panel { 0xff20262a }, lane { 0xff0f1213 }, laneSelected { 0xff171b1d },
+                   line { 0xff2c3235 }, text { 0xffd5d9db }, dim { 0xff8b9296 }, key { 0xff2f3539 }, outline { 0xff54595e },
+                   clip { 0xff3d454a }, clipSelected { 0xff5f6a70 }, wave { 0xffc3ced3 },
+                   pattern { 0xff57301f }, patternSelected { 0xff8a4326 },
+                   amber { 0xfff47a45 }, onAmber { 0xff231704 }, rust { 0xffb8604a }, red { 0xffd92f35 };
 }
 
 /** A level bar. Falls back slowly so short peaks stay visible. */

@@ -97,10 +97,31 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
 {
     typedNotes.fill (-1);
     auto& look = getLookAndFeel();
-    look.setColour (juce::Slider::backgroundColourId, juce::Colour (0xff4a525b));
-    look.setColour (juce::Slider::trackColourId, juce::Colour (0xff4a525b));
-    look.setColour (juce::Slider::thumbColourId, Colours::wave);
-    look.setColour (juce::ScrollBar::thumbColourId, juce::Colour (0xff4a525b));
+
+    for (const auto& [id, colour] : std::initializer_list<std::pair<int, juce::Colour>> {
+             { juce::ResizableWindow::backgroundColourId, Colours::background },
+             { juce::TextButton::buttonColourId, Colours::key },             { juce::TextButton::buttonOnColourId, Colours::amber },
+             { juce::TextButton::textColourOffId, Colours::text },           { juce::TextButton::textColourOnId, Colours::onAmber },
+             { juce::ComboBox::backgroundColourId, Colours::key },           { juce::ComboBox::outlineColourId, Colours::outline },
+             { juce::ComboBox::textColourId, Colours::text },                { juce::ComboBox::arrowColourId, Colours::dim },
+             { juce::Slider::backgroundColourId, Colours::clip },            { juce::Slider::trackColourId, Colours::clip },
+             { juce::Slider::thumbColourId, Colours::amber },                { juce::Slider::textBoxTextColourId, Colours::text },
+             { juce::Slider::textBoxBackgroundColourId, Colours::lane },     { juce::Slider::textBoxOutlineColourId, Colours::outline },
+             { juce::ScrollBar::thumbColourId, Colours::clip },              { juce::Label::textColourId, Colours::text },
+             { juce::ToggleButton::textColourId, Colours::text },            { juce::ToggleButton::tickColourId, Colours::amber },
+             { juce::ToggleButton::tickDisabledColourId, Colours::dim },
+             { juce::PopupMenu::backgroundColourId, Colours::lane },         { juce::PopupMenu::textColourId, Colours::text },
+             { juce::PopupMenu::highlightedBackgroundColourId, Colours::amber }, { juce::PopupMenu::highlightedTextColourId, Colours::onAmber },
+             { juce::TextEditor::backgroundColourId, Colours::lane },        { juce::TextEditor::textColourId, Colours::text },
+             { juce::TextEditor::outlineColourId, Colours::outline },        { juce::TextEditor::focusedOutlineColourId, Colours::amber },
+             { juce::TextEditor::highlightColourId, Colours::amber.withAlpha (0.35f) }, { juce::TextEditor::highlightedTextColourId, juce::Colours::white },
+             { juce::CaretComponent::caretColourId, Colours::amber },
+             { juce::ListBox::backgroundColourId, Colours::lane },           { juce::ListBox::textColourId, Colours::text },
+             { juce::AlertWindow::backgroundColourId, Colours::panel },      { juce::AlertWindow::textColourId, Colours::text },
+             { juce::AlertWindow::outlineColourId, Colours::outline },
+             { juce::TooltipWindow::backgroundColourId, Colours::lane },     { juce::TooltipWindow::textColourId, Colours::text },
+             { juce::TooltipWindow::outlineColourId, Colours::outline } })
+        look.setColour (id, colour);
 
     const auto setUp = [this] (juce::TextButton& button, const char* text, const char* tooltip, std::function<void()> action)
     {
@@ -129,7 +150,6 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         });
         button.setClickingTogglesState (true);
         button.setToggleState (settings.getBoolValue (key, initially), juce::dontSendNotification);
-        button.setColour (juce::TextButton::buttonOnColourId, Colours::clipSelected);
         apply (button.getToggleState());
     };
 
@@ -141,12 +161,10 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
                  "typing", true, [this] (bool) { releaseTypedNotes(); });
     setUpToggle (dockButton, "Editor", "Step-Sequencer, Piano Roll und Sounds zeigen", "dock", true, [this] (bool) { updateDock(); });
     setUp (loopButton, "Loop", "Bereich endlos wiederholen (Strg+L). Bereich: im Lineal mit rechter Maustaste ziehen, sonst zählt der gewählte Clip", [this] { toggleLoop(); });
-    loopButton.setColour (juce::TextButton::buttonOnColourId, Colours::green.darker (0.4f));
 
     // Never remembered: through loudspeakers it would howl right at startup.
     setUp (monitorButton, "Mithören", "Eingang scharfer Spuren mithören. Nur mit Kopfhörern!", [this] { engine.setMonitoring (monitorButton.getToggleState()); });
     monitorButton.setClickingTogglesState (true);
-    monitorButton.setColour (juce::TextButton::buttonOnColourId, Colours::amber.darker (0.4f));
 
     setUp (punchButton, "Punch", "Nur im markierten Bereich aufnehmen. Bereich: im Lineal mit rechter Maustaste ziehen", [this]
     {
@@ -155,8 +173,13 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         else
             session.edit ([] (Song& song) { song.punch = ! song.punch; song.loop = false; });
     });
-    punchButton.setColour (juce::TextButton::buttonOnColourId, Colours::red.darker (0.2f));
-    recordButton.setColour (juce::TextButton::buttonOnColourId, Colours::red);
+
+    for (auto* button : { &punchButton, &recordButton })
+    {
+        button->setColour (juce::TextButton::buttonOnColourId, Colours::red);
+        button->setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+    }
+
 
     tempo.setRange (20.0, 400.0, 0.01);
     tempo.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 60, 26);

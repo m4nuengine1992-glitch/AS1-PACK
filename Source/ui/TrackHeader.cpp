@@ -18,7 +18,7 @@ void LevelMeter::paint (juce::Graphics& g, juce::Rectangle<int> area) const
         g.fillRect (bar);
 
         const float dB = juce::Decibels::gainToDecibels (level, -60.0f);
-        g.setColour (dB >= 0.0f ? Colours::red : dB > -6.0f ? Colours::amber : Colours::green);
+        g.setColour (dB >= 0.0f ? Colours::red : dB > -6.0f ? Colours::amber : Colours::wave);
         g.fillRect (bar.withWidth (juce::roundToInt ((float) bar.getWidth() * juce::jlimit (0.0f, 1.0f, (dB + 60.0f) / 60.0f))));
     }
 }
@@ -31,9 +31,10 @@ TrackHeader::TrackHeader (Session& s, PlaybackEngine& e, juce::int64 id)  : sess
     name.addMouseListener (this, false);
     name.onTextChange = [this] { editTrack ([this] (Track& t) { t.name = name.getText().trim(); }, {}); };
 
-    mute.setColour (juce::TextButton::buttonOnColourId, Colours::amber.darker (0.4f));
-    solo.setColour (juce::TextButton::buttonOnColourId, Colours::green.darker (0.4f));
-    arm.setColour (juce::TextButton::buttonOnColourId, Colours::red.darker (0.2f));
+    mute.setColour (juce::TextButton::buttonOnColourId, Colours::amber);
+    solo.setColour (juce::TextButton::buttonOnColourId, Colours::wave);
+    arm.setColour (juce::TextButton::buttonOnColourId, Colours::red);
+    arm.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
     mute.setTooltip ("Stumm");
     solo.setTooltip ("Nur diese Spur");
     arm.setTooltip (utf8 ("Auf diese Spur aufnehmen (Strg: mehrere)"));
@@ -213,7 +214,7 @@ void TrackHeader::paint (juce::Graphics& g)
 
     if (selected)
     {
-        g.setColour (Colours::clipSelected);
+        g.setColour (Colours::amber);
         g.fillRect (0, 0, 3, getHeight());
     }
 

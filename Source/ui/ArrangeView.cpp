@@ -764,7 +764,7 @@ void ArrangeView::paintPattern (juce::Graphics& g, const Track& track, const Not
     const bool selected = clip.id == selectedClip;
     const juce::Graphics::ScopedSaveState state (g);
     g.reduceClipRegion (visible);
-    g.setColour (juce::Colour (selected ? 0xff6b5a8a : 0xff4a3f60));
+    g.setColour (selected ? Colours::patternSelected : Colours::pattern);
     g.fillRect (bounds);
 
     // The notes as the audience hears them, squeezed into the pitch range that is used
@@ -833,7 +833,7 @@ void ArrangeView::paintRuler (juce::Graphics& g)
 
     if (song.punchOut > song.punchIn)
     {
-        g.setColour ((song.punch ? Colours::red : Colours::green).withAlpha (song.punch || song.loop ? 0.75f : 0.2f));
+        g.setColour ((song.punch ? Colours::red : Colours::amber).withAlpha (song.punch || song.loop ? 0.75f : 0.2f));
         g.fillRect (juce::Rectangle<int>::leftTopRightBottom (toX (song.punchIn), rulerHeight - 9, toX (song.punchOut), rulerHeight));
     }
 
