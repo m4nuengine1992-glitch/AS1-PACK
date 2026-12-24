@@ -61,7 +61,16 @@ void Session::edit (const std::function<void (Song&)>& change, const juce::Strin
     lastMergeKey = mergeKey;
     future.clear();
     dirty = true;
+    ++changeCount;
     sendChangeMessage();
+}
+
+void Session::markAsChanged()
+{
+    ++changeCount;
+
+    if (! std::exchange (dirty, true))
+        sendChangeMessage();
 }
 
 void Session::undo()
@@ -91,11 +100,16 @@ void Session::replaceSong (Song next, bool resetHistory)
     song = std::move (next);
     lastMergeKey.clear();
     dirty = ! resetHistory;
+    ++changeCount;
 
     if (resetHistory)
     {
         past.clear();
         future.clear();
+
+        // Ids start over in every project. No plugin of the old one may be taken for one of the new.
+        engine.setSong (Song());
+        engine.getPlugins().forget();
     }
 
     engine.setSong (song);
@@ -165,7 +179,7 @@ juce::Result Session::importAudio (const juce::File& source, juce::int64 trackID
     {
         auto* track = s.findTrack (trackID);
 
-        if (track == nullptr || track->isInstrument())
+        if (track == nullptr || track->isInstrument() || track->isBus())
             track = &s.addTrack (source.getFileNameWithoutExtension());
 
         Clip clip;
@@ -499,6 +513,35 @@ juce::Result Session::save (const juce::File& projectFile)
     dirty = false;
     engine.setSong (song);
     sendChangeMessage();
+    return juce::Result::ok();
+}
+
+bool Session::writeBackup (const juce::File& backup) const
+{
+    auto copy = song;
+    engine.getPlugins().storeStates (copy);
+    const auto xml = copy.toXml ({}); // full paths, so it can lie anywhere
+    xml->setAttribute ("backupOf", file.getFullPathName());
+    return backup.getParentDirectory().createDirectory().wasOk() && xml->writeTo (backup);
+}
+
+juce::Result Session::openBackup (const juce::File& backup)
+{
+    const auto xml = juce::parseXML (backup);
+
+    if (xml == nullptr)
+        return juce::Result::fail (utf8 ("Die Sicherung ist nicht lesbar: ") + backup.getFullPathName());
+
+    Song loaded;
+
+    if (const auto result = Song::fromXml (*xml, backup.getParentDirectory(), loaded); result.failed())
+        return result;
+
+    const auto original = xml->getStringAttribute ("backupOf");
+    file = original.isEmpty() ? juce::File() : juce::File (original);
+    replaceSong (std::move (loaded), true);
+    engine.seek (0.0);
+    markAsChanged();
     return juce::Result::ok();
 }
 

@@ -1,0 +1,522 @@
+#include "MixerView.h"
+
+namespace
+{
+constexpr int channelWidth = 172, rowHeight = 21;
+
+juce::String toDecibels (double v)
+{
+    return v <= Song::silentDb ? juce::String ("aus") : juce::String (v, 1).replaceCharacter ('.', ',') + " dB";
+}
+
+/** A plugin in its place: switch on the left, name on the right. */
+struct InsertRow final : public juce::Component,
+                         public juce::SettableTooltipClient
+{
+    void paint (juce::Graphics& g) override
+    {
+        const auto area = getLocalBounds().reduced (0, 1);
+        g.setColour (isMouseOver() ? Colours::key.brighter (0.1f) : Colours::key);
+        g.fillRoundedRectangle (area.toFloat(), 3.0f);
+
+        const bool on = ! bypass && ! failed;
+        const auto light = juce::Rectangle<float> (8.0f, 8.0f).withCentre ({ 10.0f, (float) area.getCentreY() });
+        g.setColour (on ? Colours::wave : Colours::outline);
+
+        if (on)
+            g.fillEllipse (light);
+        else
+            g.drawEllipse (light, 1.2f);
+
+        g.setColour (on ? Colours::text : Colours::dim);
+        g.setFont (juce::FontOptions (12.5f));
+        g.drawText (failed ? "fehlt: " + name : name, area.withTrimmedLeft (20).withTrimmedRight (4), juce::Justification::centredLeft);
+    }
+
+    void mouseEnter (const juce::MouseEvent&) override  { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override   { repaint(); }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (! getLocalBounds().contains (e.getPosition()))
+            return;
+
+        if (e.mods.isPopupMenu())
+            onMenu();
+        else if (e.x < 20)
+            onSwitch();
+        else
+            onOpen();
+    }
+
+    juce::int64 id = 0;
+    juce::String name;
+    bool bypass = false, failed = false;
+    std::function<void()> onOpen, onSwitch, onMenu;
+};
+
+struct SendRow final : public juce::Slider
+{
+    SendRow()  : Slider (LinearBar, NoTextBox)
+    {
+        setRange (-60.0, 6.0, 0.1);
+        setSkewFactorFromMidPoint (-12.0);
+        setDoubleClickReturnValue (true, -12.0);
+        setScrollWheelEnabled (false);
+        setWantsKeyboardFocus (false);
+        setTextBoxStyle (TextBoxLeft, false, 0, 0);
+        setTextBoxIsEditable (false);
+        textFromValueFunction = [this] (double v) { return name + "  " + toDecibels (v); };
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu())
+            onMenu();
+        else
+            Slider::mouseDown (e);
+    }
+
+    juce::int64 target = 0;
+    juce::String name;
+    std::function<void()> onMenu;
+};
+}
+
+//==============================================================================
+class MixerView::Channel final : public juce::Component
+{
+public:
+    Channel (MixerView& v, juce::int64 id)  : view (v), session (v.session), trackID (id)
+    {
+        name.setColour (juce::Label::textColourId, Colours::text);
+        name.setInterceptsMouseClicks (false, false);
+        name.setFont (juce::FontOptions (13.5f, juce::Font::bold));
+
+        volume.setRange (-60.0, 6.0, 0.1);
+        volume.setSkewFactorFromMidPoint (-12.0);
+        volume.setDoubleClickReturnValue (true, 0.0);
+        volume.textFromValueFunction = toDecibels;
+        volume.onValueChange = [this] { edit ([this] (Track& t) { t.volume = (float) volume.getValue(); }, "volume"); };
+        pan.setRange (-1.0, 1.0, 0.01);
+        pan.setDoubleClickReturnValue (true, 0.0);
+        pan.textFromValueFunction = [] (double value)
+        {
+            const int percent = juce::roundToInt (std::abs (value) * 100.0);
+            return percent == 0 ? juce::String ("Mitte") : (value < 0.0 ? "L " : "R ") + juce::String (percent);
+        };
+        pan.onValueChange = [this] { edit ([this] (Track& t) { t.pan = (float) pan.getValue(); }, "pan"); };
+
+        for (auto* slider : { &volume, &pan })
+        {
+            slider->onDragStart = slider->onDragEnd = [this] { session.finishGesture(); };
+            slider->setScrollWheelEnabled (false);
+            slider->setPopupDisplayEnabled (true, true, nullptr);
+        }
+
+        level.setFont (juce::FontOptions (11.0f));
+        level.setColour (juce::Label::textColourId, Colours::dim);
+        level.setJustificationType (juce::Justification::centred);
+        level.setBorderSize ({});
+
+        mute.setTooltip ("Stumm");
+        mute.setColour (juce::TextButton::buttonOnColourId, Colours::accent);
+        mute.setColour (juce::TextButton::textColourOnId, Colours::onAccent);
+        solo.setTooltip ("Nur diesen Kanal");
+        solo.setColour (juce::TextButton::buttonOnColourId, Colours::wave);
+        solo.setColour (juce::TextButton::textColourOnId, Colours::onAccent);
+        mute.onClick = [this] { edit ([] (Track& t) { t.mute = ! t.mute; }, "mute"); session.finishGesture(); };
+        solo.onClick = [this] { edit ([] (Track& t) { t.solo = ! t.solo; }, "solo"); session.finishGesture(); };
+        automation.setTooltip ("Automation zeigen und zeichnen");
+        automation.onClick = [this] { if (view.onAutomation) view.onAutomation (trackID, automation); };
+        output.setTooltip ("Wohin dieser Kanal geht");
+        output.onClick = [this] { showOutputMenu(); };
+        addPlugin.onClick = [this] { showPluginMenu(); };
+        addSend.onClick = [this] { showSendMenu(); };
+        addSend.setTooltip (utf8 ("Einen Teil des Signals auf eine Effektspur schicken, zum Beispiel für Hall"));
+
+        list.setInterceptsMouseClicks (false, true);
+        scroller.setViewedComponent (&list, false);
+        scroller.setScrollBarsShown (true, false);
+        scroller.setScrollBarThickness (7);
+
+        for (auto* component : std::initializer_list<juce::Component*> { &name, &scroller, &volume, &pan, &level, &mute, &solo, &automation, &output })
+            addAndMakeVisible (component);
+
+        list.addAndMakeVisible (addPlugin);
+        list.addAndMakeVisible (addSend);
+
+        for (auto* component : std::initializer_list<juce::Component*> { &volume, &pan, &mute, &solo, &automation, &output, &addPlugin, &addSend, &scroller })
+            component->setWantsKeyboardFocus (false);
+    }
+
+    juce::int64 getTrackID() const noexcept     { return trackID; }
+
+    void refresh (bool isSelected)
+    {
+        const auto& song = session.getSong();
+        const auto* track = song.findTrack (trackID);
+
+        if (track == nullptr)
+            return;
+
+        selected = isSelected;
+        role = track->role;
+        automatedVolume = ! track->volumeCurve.isEmpty();
+        automatedPan = ! track->panCurve.isEmpty();
+        name.setText (track->name, juce::dontSendNotification);
+        volume.setEnabled (! automatedVolume);
+        pan.setEnabled (! automatedPan);
+
+        if (! automatedVolume)
+            volume.setValue (track->volume, juce::dontSendNotification);
+
+        if (! automatedPan)
+            pan.setValue (track->pan, juce::dontSendNotification);
+
+        level.setText (automatedVolume ? juce::String ("Auto") : toDecibels (track->volume), juce::dontSendNotification);
+        mute.setToggleState (track->mute, juce::dontSendNotification);
+        solo.setToggleState (track->solo, juce::dontSendNotification);
+        solo.setVisible (role != Track::Role::master);
+        output.setVisible (role == Track::Role::track);
+        const auto* group = song.findTrack (track->output);
+        output.setButtonText (utf8 ("→ ") + (track->output != 0 && group != nullptr ? group->name : juce::String ("Master")));
+        addSend.setVisible (role == Track::Role::track || role == Track::Role::group);
+        const bool idle = ! session.isRecording();
+        addPlugin.setEnabled (idle);
+        addSend.setEnabled (idle);
+        output.setEnabled (idle);
+
+        // Rows are only made anew when their number changes, so none disappears under the mouse.
+        while (inserts.size() > track->inserts.size())
+            inserts.pop_back();
+
+        while (inserts.size() < track->inserts.size())
+        {
+            auto& row = *inserts.emplace_back (std::make_unique<InsertRow>());
+            row.onOpen = [this, &row] { view.rack.open (row.id); };
+            row.onSwitch = [this, &row] { edit ([id = row.id] (Track& t) { if (auto* insert = t.findInsert (id)) insert->bypass = ! insert->bypass; }, {}); };
+            row.onMenu = [this, &row] { showInsertMenu (row); };
+            list.addAndMakeVisible (row);
+        }
+
+        for (size_t i = 0; i < inserts.size(); ++i)
+        {
+            const auto& insert = track->inserts[i];
+            const auto slot = view.engine.getPlugins().find (insert.id);
+            inserts[i]->id = insert.id;
+            inserts[i]->name = insert.name;
+            inserts[i]->bypass = insert.bypass;
+            inserts[i]->failed = slot != nullptr && slot->getProcessor() == nullptr;
+            inserts[i]->setTooltip (insert.name + utf8 (". Punkt: an und aus, Name: Fenster, rechte Maustaste: mehr"));
+            inserts[i]->repaint();
+        }
+
+        while (sends.size() > track->sends.size())
+            sends.pop_back();
+
+        while (sends.size() < track->sends.size())
+        {
+            auto& row = *sends.emplace_back (std::make_unique<SendRow>());
+            row.setColour (juce::Slider::trackColourId, Colours::clip);
+            row.onDragStart = row.onDragEnd = [this] { session.finishGesture(); };
+            row.onValueChange = [this, &row]
+            {
+                edit ([&row] (Track& t) { if (auto* send = t.findSend (row.target)) send->level = (float) row.getValue(); }, "send" + juce::String (row.target) + "/");
+            };
+            row.onMenu = [this, &row]
+            {
+                juce::PopupMenu menu;
+                menu.addItem ("Send entfernen", ! session.isRecording(), false, [this, target = row.target]
+                {
+                    edit ([target] (Track& t) { std::erase_if (t.sends, [target] (const auto& s) { return s.target == target; }); }, {});
+                });
+                menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
+            };
+            list.addAndMakeVisible (row);
+        }
+
+        for (size_t i = 0; i < sends.size(); ++i)
+        {
+            const auto& send = track->sends[i];
+            const auto* target = song.findTrack (send.target);
+            sends[i]->target = send.target;
+            sends[i]->name = target != nullptr ? target->name : juce::String();
+            sends[i]->setEnabled (send.automation.isEmpty());
+            sends[i]->setValue (send.level, juce::dontSendNotification);
+            sends[i]->updateText();
+            sends[i]->setTooltip (send.automation.isEmpty() ? utf8 ("Ziehen: wie viel. Rechte Maustaste: entfernen") : juce::String ("Folgt der Automation"));
+        }
+
+        resized();
+        repaint();
+    }
+
+    void update()
+    {
+        meter.update (view.engine.readTrackPeak (trackID, 0), view.engine.readTrackPeak (trackID, 1));
+        repaint (meterArea);
+
+        if (automatedVolume || automatedPan)
+        {
+            const auto [shownVolume, shownPan] = view.engine.getShownLevels (trackID);
+
+            if (automatedVolume)
+                volume.setValue (shownVolume, juce::dontSendNotification);
+
+            if (automatedPan)
+                pan.setValue (shownPan, juce::dontSendNotification);
+        }
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto area = getLocalBounds().withTrimmedRight (4);
+        g.setColour (selected ? Colours::panel.brighter (0.08f) : Colours::panel);
+        g.fillRect (area);
+        g.setColour (selected ? Colours::accent : role == Track::Role::track ? Colours::line : Colours::outline);
+        g.fillRect (area.withHeight (role == Track::Role::track && ! selected ? 1 : 2));
+
+        // Two upright bars
+        auto bars = meterArea;
+
+        for (const float value : meter.levels)
+        {
+            const auto bar = bars.removeFromLeft (4);
+            bars.removeFromLeft (1);
+            const float dB = juce::Decibels::gainToDecibels (value, -60.0f);
+            g.setColour (Colours::lane);
+            g.fillRect (bar);
+            g.setColour (dB >= 0.0f ? Colours::red : Colours::wave);
+            g.fillRect (bar.withTop (bar.getBottom() - juce::roundToInt ((float) bar.getHeight() * juce::jlimit (0.0f, 1.0f, (dB + 60.0f) / 60.0f))));
+        }
+    }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().withTrimmedRight (4).reduced (6, 5);
+        name.setBounds (area.removeFromTop (20));
+        area.removeFromTop (3);
+        auto buttons = area.removeFromBottom (22);
+        mute.setBounds (buttons.removeFromLeft (24));
+        buttons.removeFromLeft (3);
+
+        if (solo.isVisible())
+        {
+            solo.setBounds (buttons.removeFromLeft (24));
+            buttons.removeFromLeft (3);
+        }
+
+        automation.setBounds (buttons.removeFromLeft (24));
+        buttons.removeFromLeft (3);
+        output.setBounds (buttons);
+        area.removeFromBottom (4);
+
+        auto left = area.removeFromLeft (46);
+        area.removeFromLeft (4);
+        pan.setBounds (left.removeFromTop (18));
+        level.setBounds (left.removeFromBottom (15));
+        meterArea = left.removeFromRight (10).reduced (0, 4);
+        volume.setBounds (left);
+        scroller.setBounds (area);
+
+        int y = 0;
+        const int rows = (int) (inserts.size() + sends.size()) + (addSend.isVisible() ? 2 : 1);
+        const int width = area.getWidth() - (rows * rowHeight + 5 > area.getHeight() ? 8 : 0);
+        const auto place = [&] (juce::Component& component) { component.setBounds (0, y, width, rowHeight); y += rowHeight; };
+
+        for (auto& row : inserts)
+            place (*row);
+
+        place (addPlugin);
+        y += 5;
+
+        for (auto& row : sends)
+            place (*row);
+
+        if (addSend.isVisible())
+            place (addSend);
+
+        list.setSize (width, y);
+    }
+
+    void mouseDown (const juce::MouseEvent&) override
+    {
+        if (view.onSelect && role != Track::Role::master)
+            view.onSelect (trackID);
+    }
+
+private:
+    void edit (const std::function<void (Track&)>& change, const juce::String& mergeKey)
+    {
+        session.edit ([&] (Song& song)
+                      {
+                          if (auto* track = song.findTrack (trackID))
+                              change (*track);
+                      },
+                      mergeKey.isEmpty() ? juce::String() : mergeKey + juce::String (trackID));
+    }
+
+    void showPluginMenu()
+    {
+        juce::PopupMenu menu;
+        view.rack.addToMenu (menu, false, [this] (const auto& entry) { view.rack.add (trackID, entry); });
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (addPlugin).withDeletionCheck (*this));
+    }
+
+    void showInsertMenu (const InsertRow& row)
+    {
+        const auto* track = session.getSong().findTrack (trackID);
+        const auto it = std::find_if (track->inserts.begin(), track->inserts.end(), [&] (const auto& i) { return i.id == row.id; });
+
+        if (it == track->inserts.end())
+            return;
+
+        const int index = (int) (it - track->inserts.begin()), first = track->playsPlugin() ? 1 : 0; // the instrument stays where it is
+        const bool idle = ! session.isRecording();
+        const auto swap = [this] (int a, int b) { edit ([=] (Track& t) { std::swap (t.inserts[(size_t) a], t.inserts[(size_t) b]); }, {}); };
+        juce::PopupMenu menu;
+        menu.addItem (utf8 ("Fenster öffnen"), [this, id = row.id] { view.rack.open (id); });
+        menu.addItem (row.bypass ? "Einschalten" : "Ausschalten", idle, false, [&row] { row.onSwitch(); });
+        menu.addSeparator();
+        menu.addItem ("Nach oben", idle && index > first, false, [=] { swap (index, index - 1); });
+        menu.addItem ("Nach unten", idle && index >= first && index + 1 < (int) track->inserts.size(), false, [=] { swap (index, index + 1); });
+        menu.addItem ("Entfernen", idle && index >= first, false, [this, id = row.id] { edit ([id] (Track& t) { std::erase_if (t.inserts, [id] (const auto& i) { return i.id == id; }); }, {}); });
+        menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
+    }
+
+    void addSendTo (juce::int64 target)
+    {
+        edit ([target] (Track& t) { if (t.findSend (target) == nullptr) t.sends.push_back ({ target, -12.0f, {} }); }, {});
+    }
+
+    void showSendMenu()
+    {
+        juce::PopupMenu menu;
+
+        for (const auto& track : session.getSong().tracks)
+            if (track.role == Track::Role::effect)
+                menu.addItem (track.name, [this, id = track.id] { addSendTo (id); });
+
+        menu.addSeparator();
+        menu.addItem (utf8 ("Neue Effektspur mit Hall"), [this] { addSendTo (view.rack.addEffectTrack ("m4nu:hall", "Hall")); });
+        menu.addItem (utf8 ("Neue Effektspur mit Delay"), [this] { addSendTo (view.rack.addEffectTrack ("m4nu:delay", "Delay")); });
+        menu.addItem (utf8 ("Neue leere Effektspur"), [this] { addSendTo (view.rack.addEffectTrack ({}, "Effekt")); });
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (addSend).withDeletionCheck (*this));
+    }
+
+    void showOutputMenu()
+    {
+        const auto current = session.getSong().findTrack (trackID)->output;
+        const auto route = [this] (juce::int64 target) { edit ([target] (Track& t) { t.output = target; }, {}); };
+        juce::PopupMenu menu;
+        menu.addItem ("Master", true, current == 0, [route] { route (0); });
+
+        for (const auto& track : session.getSong().tracks)
+            if (track.role == Track::Role::group)
+                menu.addItem (track.name, true, current == track.id, [route, id = track.id] { route (id); });
+
+        menu.addSeparator();
+        menu.addItem ("Neue Gruppe", [this]
+        {
+            session.edit ([this] (Song& s)
+            {
+                const auto group = s.addTrack ("Gruppe", Track::Role::group).id;
+
+                if (auto* track = s.findTrack (trackID))
+                    track->output = group;
+            });
+        });
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (output).withDeletionCheck (*this));
+    }
+
+    MixerView& view;
+    Session& session;
+    const juce::int64 trackID;
+    Track::Role role = Track::Role::track;
+    bool selected = false, automatedVolume = false, automatedPan = false;
+
+    juce::Label name, level;
+    juce::Slider volume { juce::Slider::LinearVertical, juce::Slider::NoTextBox };
+    juce::Slider pan { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
+    juce::TextButton mute { "M" }, solo { "S" }, automation { "A" }, output, addPlugin { "+ Plugin" }, addSend { "+ Send" };
+    juce::Component list;
+    juce::Viewport scroller;
+    std::vector<std::unique_ptr<InsertRow>> inserts;
+    std::vector<std::unique_ptr<SendRow>> sends;
+    LevelMeter meter;
+    juce::Rectangle<int> meterArea;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Channel)
+};
+
+//==============================================================================
+MixerView::MixerView (Session& s, PlaybackEngine& e, PluginRack& r)  : session (s), engine (e), rack (r)
+{
+    setWantsKeyboardFocus (true);
+    viewport.setViewedComponent (&strip, false);
+    viewport.setScrollBarsShown (false, true);
+    viewport.setScrollBarThickness (10);
+    addAndMakeVisible (viewport);
+    master = std::make_unique<Channel> (*this, Song::masterID);
+    addAndMakeVisible (*master);
+    session.addChangeListener (this);
+    refresh();
+}
+
+MixerView::~MixerView()
+{
+    session.removeChangeListener (this);
+}
+
+void MixerView::changeListenerCallback (juce::ChangeBroadcaster*)      { refresh(); }
+
+void MixerView::setSelectedTrack (juce::int64 trackID)
+{
+    if (std::exchange (selected, trackID) != trackID)
+        for (auto& channel : channels)
+            channel->refresh (channel->getTrackID() == selected);
+}
+
+void MixerView::refresh()
+{
+    const auto& tracks = session.getSong().tracks;
+
+    if (! std::equal (tracks.begin(), tracks.end(), channels.begin(), channels.end(), [] (const auto& t, const auto& c) { return t.id == c->getTrackID(); }))
+    {
+        channels.clear();
+
+        for (const auto& track : tracks)
+            strip.addAndMakeVisible (*channels.emplace_back (std::make_unique<Channel> (*this, track.id)));
+
+        resized();
+    }
+
+    for (auto& channel : channels)
+        channel->refresh (channel->getTrackID() == selected);
+
+    master->refresh (false);
+}
+
+void MixerView::update()
+{
+    for (auto& channel : channels)
+        channel->update();
+
+    master->update();
+}
+
+void MixerView::paint (juce::Graphics& g)       { g.fillAll (Colours::lane); }
+
+void MixerView::resized()
+{
+    auto area = getLocalBounds();
+    master->setBounds (area.removeFromRight (channelWidth));
+    area.removeFromRight (6);
+    viewport.setBounds (area);
+    const int width = (int) channels.size() * channelWidth;
+    strip.setSize (width, area.getHeight() - (width > area.getWidth() ? 10 : 0));
+
+    for (size_t i = 0; i < channels.size(); ++i)
+        channels[i]->setBounds ((int) i * channelWidth, 0, channelWidth, strip.getHeight());
+}

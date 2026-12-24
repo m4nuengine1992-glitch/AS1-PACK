@@ -68,7 +68,20 @@ public:
 
     const juce::File& getFile() const noexcept      { return file; }
     bool hasUnsavedChanges() const noexcept         { return dirty; }
+
+    /** For changes inside a plugin, which are not part of the undo history. */
+    void markAsChanged();
+
+    /** Writes everything into one file without touching the project or its audio. */
+    bool writeBackup (const juce::File&) const;
+
+    /** Brings a backup back, as unsaved changes of the project it came from. */
+    juce::Result openBackup (const juce::File&);
+
     juce::StringArray getMissingFiles() const;
+
+    /** Goes up with every change. */
+    juce::uint32 getChangeCount() const noexcept    { return changeCount; }
 
     static juce::String getExtension()              { return ".m4nu"; }
 
@@ -87,6 +100,8 @@ private:
     juce::File file;
     bool dirty = false;
     double recordFrom = 0.0, recordTo = 0.0;
+
+    juce::uint32 changeCount = 0;
 
     // Recording notes
     juce::int64 noteTrack = 0;

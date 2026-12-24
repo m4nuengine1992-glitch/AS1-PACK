@@ -1,0 +1,255 @@
+#include "PluginLibrary.h"
+#include "BuiltInPlugins.h"
+
+#if JUCE_WINDOWS
+ #include <windows.h>
+#endif
+
+namespace
+{
+const juce::String scanArgument { "--scan-plugin" };
+constexpr int longestScanMs = 60000;
+
+juce::int64 getTime (const juce::String& path)      { return juce::File (path).getLastModificationTime().toMilliseconds(); }
+}
+
+PluginLibrary::PluginLibrary (juce::File file)  : Thread ("Plugin search"), listFile (std::move (file))
+{
+    formats.addFormat (std::make_unique<juce::VST3PluginFormat>());
+    load();
+}
+
+PluginLibrary::~PluginLibrary()
+{
+    stopThread (longestScanMs);
+}
+
+//==============================================================================
+std::vector<PluginLibrary::Entry> PluginLibrary::getEntries() const
+{
+    std::vector<Entry> entries;
+
+    for (const auto& plugin : getBuiltInPlugins())
+        entries.push_back ({ juce::String::fromUTF8 (plugin.name), {}, "m4nu:" + juce::String (plugin.key), false });
+
+    const juce::ScopedLock guard (lock);
+    const auto firstExternal = (std::ptrdiff_t) entries.size();
+
+    for (const auto& [path, scanned] : files)
+        for (const auto& description : scanned.plugins)
+            entries.push_back ({ description.name, description.manufacturerName.isEmpty() ? juce::String ("Andere") : description.manufacturerName,
+                                 description.createXml()->toString (juce::XmlElement::TextFormat().singleLine().withoutHeader()), description.isInstrument });
+
+    std::sort (entries.begin() + firstExternal, entries.end(), [] (const auto& a, const auto& b) { return a.name.compareIgnoreCase (b.name) < 0; });
+    return entries;
+}
+
+juce::StringArray PluginLibrary::getFailedFiles() const
+{
+    const juce::ScopedLock guard (lock);
+    juce::StringArray result;
+
+    for (const auto& [path, scanned] : files)
+        if (scanned.failed)
+            result.add (juce::File (path).getFileName());
+
+    return result;
+}
+
+juce::String PluginLibrary::getSearchStatus() const
+{
+    const juce::ScopedLock guard (lock);
+    return status;
+}
+
+bool PluginLibrary::wasSearched() const
+{
+    const juce::ScopedLock guard (lock);
+    return searched;
+}
+
+void PluginLibrary::search()
+{
+    if (! isThreadRunning())
+        startThread (Priority::low);
+}
+
+void PluginLibrary::run()
+{
+    juce::VST3PluginFormat format;
+    const auto paths = format.searchPathsForPlugins (format.getDefaultLocationsToSearch(), true, false);
+    std::map<juce::String, Scanned> result;
+    int done = 0;
+
+    for (const auto& path : paths)
+    {
+        if (threadShouldExit())
+            return;
+
+        Scanned known;
+        {
+            const juce::ScopedLock guard (lock);
+            status = juce::String (++done) + " von " + juce::String (paths.size()) + ": " + juce::File (path).getFileNameWithoutExtension();
+
+            if (const auto it = files.find (path); it != files.end())
+                known = it->second;
+        }
+        sendChangeMessage();
+
+        // What failed before gets another chance, the rest only if it is new.
+        result[path] = known.time == getTime (path) && ! known.failed ? known : scan (path);
+    }
+
+    {
+        const juce::ScopedLock guard (lock);
+        files = std::move (result);
+        searched = true;
+        status.clear();
+        save();
+    }
+    sendChangeMessage();
+}
+
+PluginLibrary::Scanned PluginLibrary::scan (const juce::String& path)
+{
+    Scanned result;
+    result.time = getTime (path);
+    result.failed = true;
+    const juce::TemporaryFile output (".xml");
+    juce::ChildProcess process;
+
+    if (! process.start (juce::StringArray { juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName(),
+                                             scanArgument, path, output.getFile().getFullPathName() }, 0))
+        return result;
+
+    for (int waited = 0; process.isRunning(); waited += 20)
+    {
+        if (waited > longestScanMs || threadShouldExit())
+        {
+            process.kill();
+            return result;
+        }
+
+        wait (20);
+    }
+
+    if (const auto xml = juce::parseXML (output.getFile()))
+    {
+        for (const auto* child : xml->getChildIterator())
+            if (juce::PluginDescription description; description.loadFromXml (*child))
+                result.plugins.push_back (description);
+
+        result.failed = result.plugins.empty();
+    }
+
+    return result;
+}
+
+bool PluginLibrary::handleCommandLine (const juce::StringArray& arguments)
+{
+    if (arguments.size() < 3 || arguments[0] != scanArgument)
+        return false;
+
+   #if JUCE_WINDOWS
+    SetErrorMode (SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX); // die quietly
+   #endif
+
+    juce::XmlElement xml ("PLUGINS");
+    juce::VST3PluginFormat format;
+    juce::OwnedArray<juce::PluginDescription> found;
+    format.findAllTypesForFile (found, arguments[1]);
+
+    for (const auto* description : found)
+        xml.addChildElement (description->createXml().release());
+
+    xml.writeTo (juce::File (arguments[2]));
+    return true;
+}
+
+//==============================================================================
+void PluginLibrary::load()
+{
+    const auto xml = juce::parseXML (listFile);
+
+    if (xml == nullptr)
+        return;
+
+    searched = true;
+
+    for (const auto* file : xml->getChildWithTagNameIterator ("FILE"))
+    {
+        auto& scanned = files[file->getStringAttribute ("path")];
+        scanned.time = file->getStringAttribute ("time").getLargeIntValue();
+        scanned.failed = file->getBoolAttribute ("failed");
+
+        for (const auto* child : file->getChildIterator())
+            if (juce::PluginDescription description; description.loadFromXml (*child))
+                scanned.plugins.push_back (description);
+    }
+}
+
+void PluginLibrary::save() const
+{
+    juce::XmlElement xml ("PLUGINS");
+
+    for (const auto& [path, scanned] : files)
+    {
+        auto* file = xml.createNewChildElement ("FILE");
+        file->setAttribute ("path", path);
+        file->setAttribute ("time", juce::String (scanned.time));
+        file->setAttribute ("failed", scanned.failed ? 1 : 0);
+
+        for (const auto& description : scanned.plugins)
+            file->addChildElement (description.createXml().release());
+    }
+
+    listFile.getParentDirectory().createDirectory();
+    xml.writeTo (listFile);
+}
+
+//==============================================================================
+std::unique_ptr<juce::AudioProcessor> PluginLibrary::create (const Insert& insert, double rate, int blockSize, juce::String& error)
+{
+    if (insert.plugin.startsWith ("m4nu:"))
+    {
+        auto plugin = createBuiltInPlugin (insert.plugin.fromFirstOccurrenceOf (":", false, false));
+
+        if (plugin == nullptr)
+            error = juce::String::fromUTF8 ("Das kennt diese Version der DAW nicht.");
+
+        return plugin;
+    }
+
+    juce::PluginDescription wanted;
+
+    if (const auto xml = juce::parseXML (insert.plugin); xml == nullptr || ! wanted.loadFromXml (*xml))
+    {
+        error = juce::String::fromUTF8 ("Der Eintrag im Projekt ist beschädigt.");
+        return nullptr;
+    }
+
+    if (! externalAllowed)
+    {
+        error = juce::String::fromUTF8 ("Noch nicht geladen, weil das Projekt ohne fremde Plugins geöffnet wurde.");
+        return nullptr;
+    }
+
+    // The project may come from another computer, where the same plugin lies somewhere else.
+    if (! juce::File (wanted.fileOrIdentifier).exists())
+    {
+        const juce::ScopedLock guard (lock);
+
+        for (const auto& [path, scanned] : files)
+            for (const auto& description : scanned.plugins)
+                if (description.uniqueId == wanted.uniqueId && description.name == wanted.name)
+                    wanted = description;
+    }
+
+    if (! juce::File (wanted.fileOrIdentifier).exists())
+    {
+        error = "Nicht installiert: " + wanted.fileOrIdentifier;
+        return nullptr;
+    }
+
+    return formats.createPluginInstance (wanted, rate, blockSize, error);
+}

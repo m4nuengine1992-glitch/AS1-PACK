@@ -59,6 +59,21 @@ set(M4NU_ENGINE_SOURCES
     Source/engine/Sounds.h)
 
 if(M4NU_BUILD_APP)
+    # The effects on board: V0K4LZ, Master Channel, reverb and delay.
+    juce_add_binary_data(M4NUVok4lzData HEADER_NAME Vok4lzData.h NAMESPACE Vok4lzData SOURCES
+        plugins/vok4lz/Assets/m4nu-engine-logo-steel.png
+        plugins/vok4lz/Assets/fonts/SairaSemiCondensed-Medium.ttf
+        plugins/vok4lz/Assets/fonts/SairaSemiCondensed-SemiBold.ttf
+        plugins/vok4lz/Assets/fonts/SairaSemiCondensed-Bold.ttf)
+    juce_add_binary_data(M4NUMasterData HEADER_NAME MasterData.h NAMESPACE MasterData SOURCES
+        plugins/master/Assets/m4nu-engine-logo.png)
+
+    set(M4NU_PLUGIN_SOURCES
+        plugins/BuiltInPlugins.h
+        plugins/MasterChannel.cpp
+        plugins/SpaceEffects.cpp
+        plugins/Vok4lz.cpp)
+
     juce_add_gui_app(M4NUDAW
         COMPANY_NAME "M4NU"
         PRODUCT_NAME "M4NU DAW"
@@ -67,6 +82,7 @@ if(M4NU_BUILD_APP)
 
     target_sources(M4NUDAW PRIVATE
         ${M4NU_ENGINE_SOURCES}
+        ${M4NU_PLUGIN_SOURCES}
         Source/Main.cpp
         Source/engine/DeviceIO.cpp
         Source/engine/DeviceIO.h
@@ -80,17 +96,22 @@ if(M4NU_BUILD_APP)
         Source/ui/InstrumentPanel.h
         Source/ui/PatternEditor.cpp
         Source/ui/PatternEditor.h)
-    target_include_directories(M4NUDAW PRIVATE Source)
+    target_include_directories(M4NUDAW PRIVATE Source plugins plugins/shims)
 
     target_compile_definitions(M4NUDAW PRIVATE
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
+        JUCE_PLUGINHOST_VST3=1
         $<$<AND:$<PLATFORM_ID:Windows>,$<BOOL:${M4NU_ENABLE_ASIO}>>:JUCE_ASIO=1>
         JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:M4NUDAW,JUCE_PRODUCT_NAME>"
         JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:M4NUDAW,JUCE_VERSION>")
 
     target_link_libraries(M4NUDAW PRIVATE
+        M4NUVok4lzData
+        M4NUMasterData
         juce::juce_audio_utils
+        juce::juce_dsp
+        juce::juce_opengl
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
 endif()

@@ -1,0 +1,214 @@
+#include "PluginRack.h"
+
+struct PluginRack::Window final : public juce::DocumentWindow
+{
+    Window (PluginRack& r, juce::int64 id, const juce::String& title, juce::AudioProcessor& processor)
+        : DocumentWindow (title, Colours::panel, closeButton), rack (r), insertID (id)
+    {
+        setUsingNativeTitleBar (true);
+        auto* editor = processor.createEditorIfNeeded();
+
+        if (editor == nullptr)
+            editor = new juce::GenericAudioProcessorEditor (processor);
+
+        setResizable (editor->isResizable(), false);
+        setContentOwned (editor, true);
+
+        const int step = (int) (rack.windows.size() % 6) * 28;
+        const auto screen = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+        const auto area = screen != nullptr ? screen->userBounds : juce::Rectangle<int> (0, 0, 1280, 720);
+        setTopLeftPosition (juce::jmax (area.getX(), area.getCentreX() - getWidth() / 2 + step), juce::jmax (area.getY() + 30, area.getCentreY() - getHeight() / 2 + step));
+        setAlwaysOnTop (true); // in front of the main window
+        setVisible (true);
+        toFront (true);
+    }
+
+    ~Window() override      { clearContentComponent(); }
+
+    void closeButtonPressed() override
+    {
+        // Deleting the window from inside its own call would pull the floor away.
+        juce::MessageManager::callAsync ([&r = rack, id = insertID, safe = juce::Component::SafePointer<Window> (this)]
+        {
+            if (safe != nullptr)
+                r.close (id);
+        });
+    }
+
+    bool keyPressed (const juce::KeyPress& key) override
+    {
+        return (rack.onKey && rack.onKey (key)) || DocumentWindow::keyPressed (key);
+    }
+
+    PluginRack& rack;
+    const juce::int64 insertID;
+};
+
+//==============================================================================
+PluginRack::PluginRack (Session& s, PlaybackEngine& e, PluginLibrary& l)  : session (s), engine (e), library (l)
+{
+    engine.getPlugins().onRelease = [this] (juce::int64 insertID) { close (insertID); };
+}
+
+PluginRack::~PluginRack()
+{
+    engine.getPlugins().onRelease = nullptr;
+}
+
+void PluginRack::update()
+{
+    // On top of our own window, but not of other programs.
+    const bool inFront = juce::Process::isForegroundProcess() && juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0;
+
+    for (auto& [id, window] : windows)
+        if (window->isAlwaysOnTop() != inFront)
+            window->setAlwaysOnTop (inFront);
+}
+
+//==============================================================================
+void PluginRack::addToMenu (juce::PopupMenu& menu, bool instruments, std::function<void (const PluginLibrary::Entry&)> chosen)
+{
+    std::map<juce::String, juce::PopupMenu> makers;
+
+    for (const auto& entry : library.getEntries())
+    {
+        if (entry.isInstrument != instruments)
+            continue;
+
+        if (entry.maker.isEmpty())
+            menu.addItem (entry.name, [chosen, entry] { chosen (entry); });
+        else
+            makers[entry.maker].addItem (entry.name, [chosen, entry] { chosen (entry); });
+    }
+
+    if (! makers.empty())
+        menu.addSeparator();
+
+    for (const auto& [maker, plugins] : makers)
+        menu.addSubMenu (maker, plugins);
+
+    menu.addSeparator();
+    addSearchToMenu (menu);
+}
+
+void PluginRack::addSearchToMenu (juce::PopupMenu& menu)
+{
+    if (library.isSearching())
+        menu.addItem ("Suche " + library.getSearchStatus(), false, false, nullptr);
+    else
+        menu.addItem (library.wasSearched() ? "VST3-Plugins neu suchen" : "VST3-Plugins suchen", [this] { library.search(); });
+
+    if (const auto failed = library.getFailedFiles(); ! failed.isEmpty())
+        menu.addItem (juce::String (failed.size()) + " nicht ladbar...", [this, failed]
+        {
+            if (onProblem)
+                onProblem (utf8 ("Diese Dateien stürzen ab, hängen oder passen nicht zu dieser Version (") + (sizeof (void*) == 8 ? "64" : "32")
+                           + " Bit):\n\n" + failed.joinIntoString ("\n"));
+        });
+}
+
+Insert PluginRack::makeInsert (const PluginLibrary::Entry& entry, Song& song)
+{
+    Insert insert;
+    insert.id = song.nextID++;
+    insert.plugin = entry.plugin;
+    insert.name = entry.name;
+    return insert;
+}
+
+void PluginRack::add (juce::int64 trackID, const PluginLibrary::Entry& entry)
+{
+    juce::int64 made = 0;
+    juce::MouseCursor::showWaitCursor();
+    session.edit ([&] (Song& song)
+    {
+        if (auto* track = song.findTrack (trackID))
+        {
+            track->inserts.push_back (makeInsert (entry, song));
+            made = track->inserts.back().id;
+        }
+    });
+    juce::MouseCursor::hideWaitCursor();
+    open (made);
+}
+
+juce::int64 PluginRack::addInstrumentTrack (const PluginLibrary::Entry& entry)
+{
+    juce::int64 made = 0, insert = 0;
+    juce::MouseCursor::showWaitCursor();
+    session.edit ([&] (Song& song)
+    {
+        for (auto& track : song.tracks)
+            track.armed = false;
+
+        auto& track = song.addTrack (entry.name);
+        track.instrument.type = Instrument::Type::plugin;
+        track.armed = true;
+        track.volume = -6.0f;
+        track.inserts.push_back (makeInsert (entry, song));
+        insert = track.inserts.back().id;
+        made = track.id;
+    });
+    juce::MouseCursor::hideWaitCursor();
+    open (insert);
+    return made;
+}
+
+juce::int64 PluginRack::addEffectTrack (const juce::String& plugin, const juce::String& name)
+{
+    juce::int64 made = 0;
+    session.edit ([&] (Song& song)
+    {
+        auto& track = song.addTrack (name, Track::Role::effect);
+
+        if (plugin.isNotEmpty())
+            track.inserts.push_back (makeInsert ({ name, {}, plugin, false }, song));
+
+        made = track.id;
+    });
+    return made;
+}
+
+void PluginRack::open (juce::int64 insertID)
+{
+    if (const auto existing = windows.find (insertID); existing != windows.end())
+    {
+        existing->second->toFront (true);
+        return;
+    }
+
+    const auto slot = engine.getPlugins().find (insertID);
+
+    if (slot == nullptr)
+        return;
+
+    juce::String title;
+    session.getSong().forEachChannel ([&] (const Track& track)
+    {
+        for (const auto& insert : track.inserts)
+            if (insert.id == insertID)
+                title = insert.name + " - " + track.name;
+    });
+
+    if (slot->getProcessor() != nullptr)
+    {
+        windows[insertID] = std::make_unique<Window> (*this, insertID, title, *slot->getProcessor());
+        return;
+    }
+
+    if (! library.isExternalAllowed())
+    {
+        library.setExternalAllowed (true);
+        engine.retryPlugins();
+        session.markAsChanged();
+
+        if (const auto retried = engine.getPlugins().find (insertID); retried != nullptr && retried->getProcessor() != nullptr)
+        {
+            open (insertID);
+            return;
+        }
+    }
+
+    if (onProblem)
+        onProblem (title + utf8 (" konnte nicht geladen werden.\n\n") + slot->getError() + utf8 ("\n\nDie Einstellungen bleiben im Projekt gespeichert."));
+}

@@ -1314,6 +1314,23 @@ static void checkPlugins (const juce::File& folder)
                 && other.getPlugins().find (t[3].inserts[1].id)->getError().isNotEmpty(), "Fehlendes Plugin wird gemeldet und behaelt seine Einstellungen");
     }
 
+    // A backup, and a project whose plugins happen to have the same ids as those before
+    {
+        PlaybackEngine other (makeTestPlugin);
+        Session rescued (other, folder);
+        const auto backup = folder.getChildFile ("sicher").getChildFile ("sicherung.m4nu");
+        check (session.writeBackup (backup) && rescued.openBackup (backup).wasOk() && rescued.hasUnsavedChanges() && rescued.getFile() == saved
+                && rescued.getMissingFiles().isEmpty() && rescued.getSong().tracks[0].clips == [&] { auto clips = session.getSong().tracks[0].clips; for (size_t i = 0; i < clips.size(); ++i) clips[i].id = rescued.getSong().tracks[0].clips[i].id; return clips; }(),
+               "Sicherung bringt das Projekt mit Audio zurueck");
+
+        const auto insert = rescued.getSong().tracks[0].inserts[0].id;
+        *static_cast<TestPlugin*> (other.getPlugins().find (insert)->getProcessor())->gain = 0.33f;
+        rescued.open (saved);
+        check (rescued.getSong().tracks[0].inserts[0].id == insert && other.getPlugins().find (insert) != nullptr
+                && ! juce::approximatelyEqual (static_cast<TestPlugin*> (other.getPlugins().find (insert)->getProcessor())->gain->get(), 0.33f),
+               "Neues Projekt uebernimmt keine Plugins vom alten");
+    }
+
     // Removing a plugin and taking that back
     static_cast<TestPlugin*> (engine.getPlugins().find (late)->getProcessor())->gain->setValueNotifyingHost (0.12f);
     session.edit ([&] (Song& s) { s.findTrack (first)->inserts.clear(); });

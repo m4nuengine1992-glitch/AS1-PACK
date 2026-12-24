@@ -69,7 +69,7 @@ struct ExportJob final : public juce::ThreadWithProgressWindow
 
     void run() override
     {
-        report = exportSong (song, file, settings, [this] (double fraction)
+        report = exportSong (song, file, settings, plugins, [this] (double fraction)
         {
             setProgress (fraction);
             return ! threadShouldExit();

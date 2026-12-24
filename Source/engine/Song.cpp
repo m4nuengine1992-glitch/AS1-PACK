@@ -417,7 +417,7 @@ juce::String exact (double value)
 
 juce::String toPath (const juce::File& file, const juce::File& projectFolder)
 {
-    return file.isAChildOf (projectFolder) ? file.getRelativePathFrom (projectFolder).replaceCharacter ('\\', '/') : file.getFullPathName();
+    return projectFolder != juce::File() && file.isAChildOf (projectFolder) ? file.getRelativePathFrom (projectFolder).replaceCharacter ('\\', '/') : file.getFullPathName();
 }
 
 juce::File fromPath (const juce::String& path, const juce::File& projectFolder)
