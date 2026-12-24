@@ -6,15 +6,15 @@
 
 inline juce::String utf8 (const char* text)     { return juce::String::fromUTF8 (text); }
 
-// Gunmetal like the V0K4LZ faceplate. All colour is between wine red and plum, drawn half transparent, with
-// a pale berry as accent for the controls. Bright red is for recording and clipping only.
+// Gunmetal like the V0K4LZ faceplate. Controls are steel, without any colour. Only notes have one, between
+// wine red and plum and half transparent. Bright red is for recording and clipping only.
 namespace Colours
 {
 const juce::Colour background { 0xff171c1f }, panel { 0xff20262a }, lane { 0xff0f1213 }, laneSelected { 0xff171b1d },
                    line { 0xff2c3235 }, text { 0xffd5d9db }, dim { 0xff8b9296 }, key { 0xff2f3539 }, outline { 0xff54595e },
                    clip { 0xff3d454a }, clipSelected { 0xff5f6a70 }, wave { 0xffc3ced3 },
                    wine { 0xffb03a58 }, berry { 0xff9d3f7c }, violet { 0xff8a50aa }, plum { 0xff6a589c },
-                   accent { 0xffa87a9f }, onAccent { 0xff1d121b }, red { 0xffd92f35 };
+                   accent { 0xffa3adb2 }, onAccent { 0xff14181a }, red { 0xffd92f35 };
 }
 
 /** A level bar. Falls back slowly so short peaks stay visible. */

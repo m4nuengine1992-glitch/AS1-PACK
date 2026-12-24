@@ -87,7 +87,7 @@ void InstrumentPanel::addRow (const juce::String& name, double low, double high,
     if (middle > low && middle < high)
         row.slider.setSkewFactorFromMidPoint (middle);
 
-    row.slider.setColour (juce::Slider::trackColourId, Colours::wine.withAlpha (0.6f));
+    row.slider.setColour (juce::Slider::trackColourId, Colours::clip);
     row.slider.textFromValueFunction = std::move (toText);
     row.slider.setDoubleClickReturnValue (true, normal);
     row.slider.setTextBoxIsEditable (false);
@@ -466,14 +466,18 @@ void InstrumentPanel::paint (juce::Graphics& g)
             const auto& p = instrument->pads[(size_t) i];
             const int slot = getSlot (i);
             const auto colour = getPadColour (slot);
-            g.setColour (i == soundingPad ? colour : Colours::line.interpolatedWith (colour, i == pad ? 0.45f : 0.14f));
+            g.setColour (i == soundingPad ? Colours::clipSelected : i == pad ? Colours::clip : Colours::line);
             g.fillRoundedRectangle (bounds.toFloat(), 4.0f);
-            g.setColour (colour);
+            g.setColour (colour.withAlpha (0.8f));
 
             if (i == pad)
-                g.drawRoundedRectangle (bounds.toFloat().reduced (0.75f), 4.0f, 1.5f);
-            else
-                g.fillRoundedRectangle (bounds.withWidth (4).toFloat(), 2.0f);
+            {
+                g.setColour (Colours::accent);
+                g.drawRoundedRectangle (bounds.toFloat().reduced (0.5f), 4.0f, 1.0f);
+                g.setColour (colour.withAlpha (0.8f));
+            }
+
+            g.fillRoundedRectangle (bounds.withWidth (3).toFloat(), 1.5f);
 
             g.setColour (Colours::text);
             g.setFont (juce::FontOptions (13.0f));

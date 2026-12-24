@@ -764,7 +764,7 @@ void ArrangeView::paintPattern (juce::Graphics& g, const Track& track, const Not
     const bool selected = clip.id == selectedClip;
     const juce::Graphics::ScopedSaveState state (g);
     g.reduceClipRegion (visible);
-    g.setColour (Colours::violet.withAlpha (selected ? 0.65f : 0.35f));
+    g.setColour (Colours::clip.interpolatedWith (Colours::violet, selected ? 0.22f : 0.1f));
     g.fillRect (bounds);
 
     // The notes as the audience hears them, squeezed into the pitch range that is used
