@@ -2,6 +2,7 @@
 
 #include "Automation.h"
 #include "Browser.h"
+#include "../engine/AudioAnalysis.h"
 
 /** Track headers on the left, ruler and clips on the right. */
 class ArrangeView final : public juce::Component,
@@ -19,6 +20,7 @@ public:
     std::function<void (const NamedSound&, juce::int64 trackID)> onSoundDropped;
 
     std::function<void (const juce::String&)> onProblem;
+    std::function<void (const juce::MessageBoxOptions&, std::function<void (int)> answered)> onQuestion;
 
     /** Another track or clip is selected. */
     std::function<void()> onSelectionChanged;
@@ -55,6 +57,10 @@ public:
     void showGainLines (bool);
     bool showsGainLines() const noexcept            { return gainLines; }
 
+    /** Where words and hits begin inside audio clips, to be moved with the mouse. */
+    void showTiming (bool);
+    bool showsTiming() const noexcept               { return timing; }
+
     /** Where the selected clips are, to the sample. */
     juce::String describeSelection() const;
     void glueSelection();
@@ -77,7 +83,7 @@ public:
     void itemDropped (const SourceDetails&) override;
 
 private:
-    enum class Drag { none, seek, range, move, trimStart, trimEnd, fadeIn, fadeOut, slip, point, gain, take, marquee, sectionNew, sectionMove, sectionStart, sectionEnd };
+    enum class Drag { none, seek, range, move, trimStart, trimEnd, fadeIn, fadeOut, slip, point, gain, warp, take, marquee, sectionNew, sectionMove, sectionStart, sectionEnd };
 
     struct Hit
     {
@@ -138,6 +144,25 @@ private:
     void dragGain (const juce::MouseEvent&);
     void editGain (const std::function<void (Clip&)>&, const juce::String& mergeKey);
     void paintGainLine (juce::Graphics&, const Clip&, juce::Rectangle<int> bounds);
+
+    // Timing inside the clips
+    struct TimingHit
+    {
+        bool found = false;
+        double file = 0.0;                                   // seconds in the file
+        int point = -1;                                      // of the clip's warp, or just an onset
+    };
+
+    const std::vector<AudioAnalysis::Onset>* findOnsets (const juce::File&);     // null: not known yet, repaints later
+    const std::vector<AudioAnalysis::Onset>& getOnsets (const juce::File&);      // waits for them
+    TimingHit hitTestTiming (const Clip&, juce::Rectangle<int> bounds, juce::Point<int>) const;
+    void startTiming (const juce::MouseEvent&, const Clip&, TimingHit);
+    void dragTiming (const juce::MouseEvent&);
+    void paintTiming (juce::Graphics&, const Clip&, juce::Rectangle<int> bounds);
+    void addTimingItems (juce::PopupMenu&, const Song::Clips& chosen);
+    void quantiseSelection (double grid, double amount);
+    void alignSelection (juce::int64 leadTrackID);
+    void checkPhase (juce::int64 otherTrackID);
     void paintCrossfade (juce::Graphics&, const Clip& left, const Clip& right, int row);
     void paintWave (juce::Graphics&, const Clip&, juce::Rectangle<int> area, juce::Rectangle<int> visible);
     void paintTakes (juce::Graphics&, const Track&, int row);
@@ -210,7 +235,10 @@ private:
     bool copiesSection = false;
     juce::Label sectionName;                                 // only there while it is being edited
     juce::int64 renamedSection = 0;
-    bool pointIsNew = false, gainLines = false;
+    bool pointIsNew = false, gainLines = false, timing = false;
+    double draggedMoment = 0.0, draggedFrom = 0.0;           // of the file, and where it was on the timeline
+    std::map<juce::String, std::vector<AudioAnalysis::Onset>> onsets;    // by file
+    std::set<juce::String> listening;                        // files that are being looked at
     Curve dragCurve;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ArrangeView)

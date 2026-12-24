@@ -63,9 +63,50 @@ void Clip::stretchBy (double factor, double fixedTime) noexcept
         *length *= factor;
 }
 
+namespace
+{
+/** Goes from one side of the points to the other, on straight lines. */
+double followWarp (const Clip& clip, double value, double Clip::WarpPoint::* from, double Clip::WarpPoint::* to) noexcept
+{
+    const double length = clip.getFileLength();
+
+    if (clip.warp.empty() || value <= 0.0 || value >= length)
+        return value;
+
+    const auto next = std::upper_bound (clip.warp.begin(), clip.warp.end(), value, [from] (double v, const auto& p) { return v < p.*from; });
+    const auto a = next == clip.warp.begin() ? Clip::WarpPoint() : *(next - 1);
+    const auto b = next == clip.warp.end() ? Clip::WarpPoint { length, length, false } : *next;
+    return b.*from > a.*from ? a.*to + (b.*to - a.*to) * (value - a.*from) / (b.*from - a.*from) : a.*to;
+}
+}
+
+double Clip::getPlace (double fileTime) const noexcept      { return followWarp (*this, fileTime, &WarpPoint::file, &WarpPoint::place); }
+double Clip::fromPlace (double place) const noexcept        { return followWarp (*this, place, &WarpPoint::place, &WarpPoint::file); }
+
+size_t Clip::setWarpPoint (double fileTime, double place)
+{
+    constexpr double same = 0.001;
+    std::erase_if (warp, [&] (const auto& p) { return std::abs (p.file - fileTime) < same; });
+    const double length = getFileLength();
+    fileTime = juce::jlimit (juce::jmin (same, length * 0.5), juce::jmax (length * 0.5, length - same), fileTime);
+    const auto next = std::upper_bound (warp.begin(), warp.end(), fileTime, [] (double t, const auto& p) { return t < p.file; });
+    const auto a = next == warp.begin() ? WarpPoint() : *(next - 1);
+    const auto b = next == warp.end() ? WarpPoint { length, length, false } : *next;
+    const double before = fileTime - a.file, after = b.file - fileTime;
+    const double low = juce::jmax (a.place + before * minWarp, b.place - after * maxWarp), high = juce::jmin (a.place + before * maxWarp, b.place - after * minWarp);
+    const auto index = (size_t) (next - warp.begin());
+    warp.insert (next, { fileTime, juce::jlimit (low, juce::jmax (low, high), place), false });
+    return index;
+}
+
+bool Clip::soundsLike (const Clip& other) const noexcept
+{
+    return hasSameSource (other) && juce::exactlyEqual (pitch, other.pitch) && juce::exactlyEqual (gain, other.gain) && gainCurve == other.gainCurve && inverted == other.inverted;
+}
+
 bool Clip::hasSameSource (const Clip& other) const noexcept
 {
-    return file == other.file && reversed == other.reversed && std::abs (fileStart - other.fileStart) < 1.0e-9 && std::abs (stretch - other.stretch) < 1.0e-9;
+    return file == other.file && reversed == other.reversed && std::abs (fileStart - other.fileStart) < 1.0e-9 && std::abs (stretch - other.stretch) < 1.0e-9 && warp == other.warp;
 }
 
 void Track::eraseRange (double from, double to, juce::int64& nextID)
@@ -179,7 +220,7 @@ void Track::useTake (size_t index, double from, double to, juce::int64& nextID)
         // Next to the same take there is no cut to hear, so there should be none.
         std::erase_if (clips, [&] (const auto& clip)
         {
-            if (! clip.hasSameSource (source) || ! juce::exactlyEqual (clip.pitch, source.pitch) || ! juce::exactlyEqual (clip.gain, source.gain) || clip.gainCurve != source.gainCurve || clip.muted)
+            if (! clip.soundsLike (source) || clip.muted)
                 return false;
 
             if (std::abs (clip.end - piece.start) < 1.0e-6)
@@ -1067,6 +1108,19 @@ void writeClip (juce::XmlElement& c, const Clip& clip, const juce::File& project
 
     if (clip.reversed)
         c.setAttribute ("reversed", 1);
+
+    if (clip.inverted)
+        c.setAttribute ("inverted", 1);
+
+    for (const auto& point : clip.warp)
+    {
+        auto* p = c.createNewChildElement ("WARP");
+        p->setAttribute ("file", exact (point.file));
+        p->setAttribute ("place", exact (point.place));
+
+        if (point.isEnd)
+            p->setAttribute ("end", 1);
+    }
 }
 
 /** Without a file, the clip has no length. */
@@ -1097,6 +1151,18 @@ Clip readClip (const juce::XmlElement& c, const juce::File& projectFolder, juce:
     clip.gainCurve = readCurve (c.getChildByName ("GAIN"), Clip::lowestLineGain, Clip::highestLineGain);
     clip.muted = c.getBoolAttribute ("muted");
     clip.reversed = c.getBoolAttribute ("reversed");
+    clip.inverted = c.getBoolAttribute ("inverted");
+
+    for (const auto* p : c.getChildWithTagNameIterator ("WARP"))
+    {
+        const Clip::WarpPoint point { number (*p, "file", 0.0, 0.0, longest), number (*p, "place", 0.0, 0.0, longest), p->getBoolAttribute ("end") };
+        const auto last = clip.warp.empty() ? Clip::WarpPoint() : clip.warp.back();
+        const double length = clip.getFileLength();
+
+        if (point.file > last.file && point.place > last.place && point.file < length && point.place < length) // otherwise time would run backwards
+            clip.warp.push_back (point);
+    }
+
     clip.constrain();
     return clip;
 }

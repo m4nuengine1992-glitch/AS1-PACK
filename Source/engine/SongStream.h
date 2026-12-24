@@ -148,6 +148,14 @@ private:
         float fadeInCurve = 0.0f, fadeOutCurve = 0.0f, gain = 1.0f;
         juce::int64 reversedLength = 0;         // of the file, 0: it runs forwards
         Curve gainCurve {};                     // its times are frames from fileStart on
+
+        /** A stretch of the clip where the file plays as it is, only shifted. In frames from fileStart on. */
+        struct Untouched
+        {
+            juce::int64 start = 0, end = 0, shift = 0;
+        };
+
+        std::vector<Untouched> untouched {};    // in order. Only matters with a stretcher
     };
 
     struct TrackStream;
@@ -168,6 +176,9 @@ private:
     void decodeForwards (const ClipSource&, juce::int64 fileFrame, float* const* output, int numFrames);
     void decode (const ClipSource&, juce::int64 fileFrame, float* const* output, int numFrames);
 
+    /** Stretched where it has to be, and the file itself elsewhere. */
+    void renderWarped (const ClipSource&, juce::int64 frame, float* const* output, int numFrames);
+
     const double rate;
     const juce::int64 id;
     const bool continues;
@@ -179,7 +190,7 @@ private:
     juce::int64 position;   // audio thread once the stream has been handed over
     std::vector<std::unique_ptr<TrackStream>> tracks;
     std::vector<MidiStream> midiTracks;
-    juce::AudioBuffer<float> chunk, clipChunk, source;
+    juce::AudioBuffer<float> chunk, clipChunk, blendChunk, source;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SongStream)
 };

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.16.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.17.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -108,6 +108,7 @@ if(M4NU_BUILD_APP)
         Source/ui/MainComponent.h
         Source/ui/ArrangeView.cpp
         Source/ui/ClipGain.cpp
+        Source/ui/ClipTiming.cpp
         Source/ui/SongStrip.cpp
         Source/ui/ArrangeView.h
         Source/ui/TrackHeader.cpp
@@ -149,6 +150,7 @@ if(BUILD_TESTING)
     target_link_libraries(daw_engine_check PRIVATE
         juce::juce_audio_formats
         juce::juce_audio_processors_headless
+        juce::juce_dsp
         juce::juce_events
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)

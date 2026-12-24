@@ -51,15 +51,42 @@ struct Clip
     Curve gainCurve;                // dB on top of that. Its times are seconds in the file, so it sticks to the sound
     bool muted = false;
     bool reversed = false;          // the whole file runs backwards
+    bool inverted = false;          // polarity
+
+    /** A moment of the file that was moved. Both in seconds of the file, place is where it would be if nothing had been moved. */
+    struct WarpPoint
+    {
+        double file = 0.0, place = 0.0;
+        bool isEnd = false;         // of a word. Comes with the others, so the word keeps its length
+
+        bool operator== (const WarpPoint&) const = default;
+    };
+
+    std::vector<WarpPoint> warp;    // in order. Between them the sound gives way, the ends of the file always stay
+    static constexpr double minWarp = 0.25, maxWarp = 4.0;      // how much a piece may be squeezed or drawn out
 
     static constexpr float lowestLineGain = -60.0f, highestLineGain = 12.0f;    // for gainCurve. At the bottom it is silent
     static constexpr float minGain = -36.0f, maxGain = 36.0f;
     static constexpr double minStretch = 0.25, maxStretch = 4.0;
 
     double getLength() const noexcept       { return end - start; }
-    double toFileTime (double time) const noexcept          { return (reversed ? fileStart + fileLength - time : time - fileStart) / stretch; }
+    double toFileTime (double time) const noexcept          { return fromPlace (toPlace (time)); }
+    double toTime (double fileTime) const noexcept
+    {
+        const double place = getPlace (fileTime) * stretch;
+        return reversed ? fileStart + fileLength - place : fileStart + place;
+    }
 
-    double toTime (double fileTime) const noexcept          { return reversed ? fileStart + fileLength - fileTime * stretch : fileStart + fileTime * stretch; }
+    /** Where a moment of the file would be without stretching, and the other way round. */
+    double getPlace (double fileTime) const noexcept;
+    double fromPlace (double place) const noexcept;
+    double toPlace (double time) const noexcept             { return (reversed ? fileStart + fileLength - time : time - fileStart) / stretch; }
+
+    /** The length of the file as it is, in seconds. */
+    double getFileLength() const noexcept                   { return fileLength / stretch; }
+
+    /** Moves one moment of the file, as far as its neighbours let it. Returns the index of its point. */
+    size_t setWarpPoint (double fileTime, double place);
 
     /** What gain and line make of the sound at a time on the timeline, as a factor. */
     float getGainAt (double time) const noexcept;
@@ -85,6 +112,9 @@ struct Clip
 
     /** True if both take their sound from the same recording at the same place. */
     bool hasSameSource (const Clip&) const noexcept;
+
+    /** True if there is nothing to hear where one goes over into the other. */
+    bool soundsLike (const Clip&) const noexcept;
     void moveBy (double seconds) noexcept   { fileStart += seconds; start += seconds; end += seconds; }
 
     /** Keeps the edges inside the file and the fades inside the clip. */

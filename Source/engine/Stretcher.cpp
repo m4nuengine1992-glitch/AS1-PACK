@@ -1,5 +1,6 @@
 #include "Stretcher.h"
 
+#include <algorithm>
 #include <cmath>
 
 // The sound comes from Signalsmith Stretch (MIT licence, see plugins/signalsmith/LICENSE.txt).
@@ -24,31 +25,37 @@
 struct Stretcher::Engine
 {
     signalsmith::stretch::SignalsmithStretch<float> stretch { 1 }; // the same every time
-    int lead = 0;                                                  // how far the input is ahead of the output
+    int inputLead = 0, outputLead = 0;                             // how far each side of it is ahead
 };
 
-Stretcher::Stretcher (double sampleRate, double s, double pitch)
-    : engine (std::make_unique<Engine>()), stretch (s)
+Stretcher::Stretcher (double sampleRate, std::vector<Anchor> a, double pitch)
+    : engine (std::make_unique<Engine>()), anchors (std::move (a))
 {
     engine->stretch.presetDefault (2, (float) sampleRate);
     engine->stretch.setTransposeSemitones ((float) pitch, (float) (8000.0 / sampleRate));
-    engine->lead = engine->stretch.outputSeekLength ((float) (1.0 / stretch));
+    engine->inputLead = engine->stretch.inputLatency();
+    engine->outputLead = engine->stretch.outputLatency();
+    jassert (anchors.size() >= 2);
 }
 
 Stretcher::~Stretcher() = default;
 
 juce::int64 Stretcher::toInput (juce::int64 frame) const noexcept
 {
-    return (juce::int64) std::llround ((double) frame / stretch);
+    const auto b = std::upper_bound (anchors.begin() + 1, anchors.end() - 1, (double) frame, [] (double f, const auto& anchor) { return f < anchor.output; });
+    const auto& a = *(b - 1);
+    return (juce::int64) std::llround (a.input + ((double) frame - a.output) * (b->input - a.input) / (b->output - a.output));
 }
 
 void Stretcher::render (juce::int64 frame, float* const* output, int numFrames, const Read& read)
 {
     if (frame != next)
     {
-        input.setSize (2, engine->lead, false, false, true);
-        read (input.getArrayOfWritePointers(), toInput (frame), engine->lead);
-        engine->stretch.outputSeek (input.getArrayOfReadPointers(), engine->lead);
+        const auto from = toInput (frame);
+        const int count = (int) (toInput (frame + engine->outputLead) - from) + engine->inputLead;
+        input.setSize (2, count, false, false, true);
+        read (input.getArrayOfWritePointers(), from, count);
+        engine->stretch.outputSeek (input.getArrayOfReadPointers(), count);
         used = blockSize;
     }
 
@@ -58,12 +65,12 @@ void Stretcher::render (juce::int64 frame, float* const* output, int numFrames, 
     {
         if (used == blockSize)
         {
-            const auto from = toInput (frame + done);
-            const int count = (int) (toInput (frame + done + blockSize) - from);
+            const auto from = toInput (frame + done + engine->outputLead);
+            const int count = (int) (toInput (frame + done + engine->outputLead + blockSize) - from);
             input.setSize (2, juce::jmax (1, count), false, false, true);
 
             if (count > 0)
-                read (input.getArrayOfWritePointers(), from + engine->lead, count);
+                read (input.getArrayOfWritePointers(), from + engine->inputLead, count);
 
             engine->stretch.process (input.getArrayOfReadPointers(), count, block.getArrayOfWritePointers(), blockSize);
             used = 0;

@@ -46,6 +46,8 @@ Präzision: Mit Strg+Mausrad geht der Zoom bis auf einzelne Samples. Umschalt un
 
 Lautstärkelinie: V blendet in allen Audio-Clips eine Linie ein. Klicken und ziehen setzt Punkte, Rechtsklick oder Doppelklick auf einen Punkt löscht ihn. Mit Umschalt auf die Linie klicken nimmt die ganze Silbe oder den ganzen Schlag und zieht nur das lauter oder leiser. Die Linie klebt am Ton, auch beim Verschieben, Dehnen und Umkehren.
 
+Timing: B zeigt in allen Audio-Clips, wo Silben und Schläge anfangen. Einen Strich ziehen verschiebt nur dieses Wort, der Rest bleibt unverändert; Alt schaltet das Raster dabei ab, Rechtsklick oder Doppelklick auf einen Anker löscht ihn. Per Rechtsklick auf den Clip: Timing aufs Raster (ganz oder nur ein Stück des Weges), Timing angleichen an eine andere Spur (für Doubles), Phase prüfen gegen eine andere Spur und Polarität drehen.
+
 Maus: Clip ziehen verschiebt ihn (auch auf andere Spuren), am Rand ziehen kürzt ihn, die Punkte oben in den Ecken sind die Fades. Alt schaltet das Raster kurz aus. Im Lineal: links klicken springt, rechts ziehen setzt den Bereich für Loop und Punch.
 
 ### Beats

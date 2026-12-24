@@ -1666,6 +1666,155 @@ static void checkClipTools (const juce::File& folder)
     check (loaded.gainCurve.points.size() == 2 && juce::exactlyEqual (loaded.gainCurve.points[1].value, 2.0f) && loaded.reversed && loaded.muted && juce::exactlyEqual (loaded.gain, -6.0f) && other.getSong().tracks.back().noteClips[0].muted, "Alles steht im Projekt");
 }
 
+/** Something like syllables: different vowels with a hard start. Seconds and a pitch for each. */
+static Buffer makeSyllables (const std::vector<std::pair<double, float>>& syllables, double length, double rate)
+{
+    Buffer audio (2, (int) (length * rate));
+    audio.clear();
+
+    for (const auto& [time, pitch] : syllables)
+        for (int i = 0; i < (int) (0.14 * rate); ++i)
+        {
+            const float t = (float) (i / rate), level = 0.4f * juce::jmin (1.0f, t / 0.004f) * juce::jmin (1.0f, (0.14f - t) / 0.05f);
+            float sample = 0.0f;
+
+            for (int harmonic = 1; harmonic < 12; ++harmonic)
+                sample += std::sin (juce::MathConstants<float>::twoPi * pitch * (float) harmonic * t) / (float) (1 + std::abs (harmonic - (int) (pitch / 30.0f)));
+
+            for (int channel = 0; channel < 2; ++channel)
+                if (const int at = (int) (time * rate) + i; at < audio.getNumSamples())
+                    audio.addSample (channel, at, level * sample * 0.5f);
+        }
+
+    return audio;
+}
+
+static void checkTiming (const juce::File& folder)
+{
+    constexpr double rate = 44100.0;
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    const auto makeClip = [&] (const juce::String& name, const Buffer& audio)
+    {
+        Clip clip;
+        clip.id = 7000;
+        clip.file = writeWav (folder, name, audio, rate);
+        clip.fileLength = clip.end = audio.getNumSamples() / rate;
+        return clip;
+    };
+    const auto findOnsets = [&] (const Clip& clip)
+    {
+        const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (clip.file));
+        return AudioAnalysis::findOnsets (*reader);
+    };
+    const auto findStart = [] (const Buffer& audio, double from, double to) // of a burst
+    {
+        for (int i = (int) (from * rate); i < (int) (to * rate); ++i)
+            if (std::abs (audio.getSample (0, i)) > 0.05f)
+                return i / rate;
+
+        return -1.0;
+    };
+
+    // One syllable is moved, the others stay as they are
+    const std::vector<std::pair<double, float>> steady { { 0.5, 150.0f }, { 1.0, 210.0f }, { 1.5, 120.0f }, { 2.0, 180.0f } };
+    const auto audio = makeSyllables (steady, 3.0, rate);
+    Song song;
+    song.addTrack ("Vocals");
+    song.tracks[0].clips.push_back (makeClip ("silben-fest.wav", audio));
+    const auto plain = renderSong (song, (int) (3.0 * rate));
+    auto& clip = song.tracks[0].clips[0];
+
+    for (const double fixed : { 0.8, 1.3 })
+        clip.setWarpPoint (fixed, fixed);
+
+    clip.setWarpPoint (1.0, 1.08);
+    check (clip.warp.size() == 3 && std::abs (clip.toFileTime (1.08) - 1.0) < 1.0e-9 && std::abs (clip.toTime (1.0) - 1.08) < 1.0e-9
+            && std::abs (clip.toFileTime (clip.toTime (0.93)) - 0.93) < 1.0e-9 && std::abs (clip.toTime (2.2) - 2.2) < 1.0e-12, "Zeit im Clip laesst sich biegen und zurueckrechnen");
+    const auto moved = renderSong (song, (int) (3.0 * rate));
+    check (maxDifference (moved, 0, plain, 0, (int) (0.78 * rate)) < 1.0e-6f && maxDifference (moved, (int) (1.32 * rate), plain, (int) (1.32 * rate), (int) (1.6 * rate)) < 1.0e-6f,
+           "Neben den Ankern bleibt jedes Sample, wie es war");
+    const double wasAt = findStart (plain, 0.9, 1.3), isAt = findStart (moved, 0.9, 1.3);
+    std::cout << "      Silbe von " << wasAt << " nach " << isAt << " s" << std::endl;
+    check (std::abs (isAt - wasAt - 0.08) < 0.012, "Die gezogene Silbe sitzt am neuen Platz");
+    check (std::abs (moved.getRMSLevel (0, (int) (1.1 * rate), 4000) / plain.getRMSLevel (0, (int) (1.02 * rate), 4000) - 1.0f) < 0.3f, "Und ist so laut wie vorher");
+
+    song.tracks[0].clips[0].reverse();
+    const auto backwards = renderSong (song, (int) (3.0 * rate));
+    check (backwards.getRMSLevel (0, (int) ((3.0 - 1.18) * rate), 2000) > 0.05f && backwards.getRMSLevel (0, (int) ((3.0 - 1.03) * rate), 1000) < 0.02f, "Rueckwaerts sitzt sie gespiegelt");
+    song.tracks[0].clips[0].reverse();
+
+    Song restored;
+    const auto project = folder.getChildFile ("warp.m4nu");
+    check (Song::fromXml (*song.toXml (project), project, restored).wasOk() && restored.tracks[0].clips[0].warp == clip.warp, "Die Anker werden gespeichert");
+    check (clip.setWarpPoint (0.9, 1.29) == 1 && clip.warp[1].place < clip.warp[2].place, "Zeit laeuft nie rueckwaerts");
+
+    // Finding the beginnings
+    const auto onsets = findOnsets (makeClip ("silben-fest.wav", audio));
+    bool exact = onsets.size() == steady.size();
+
+    for (size_t i = 0; i < onsets.size() && exact; ++i)
+        exact = std::abs (onsets[i].time - steady[i].first) < 0.006;
+
+    for (const auto& onset : onsets)
+        std::cout << "      Einsatz bei " << onset.time << " s, " << onset.strength << std::endl;
+
+    check (exact, "Findet jeden Einsatz auf wenige Millisekunden");
+
+    // Onto the grid
+    {
+        auto loose = makeClip ("silben-locker.wav", makeSyllables ({ { 0.53, 150.0f }, { 0.96, 210.0f }, { 1.54, 120.0f }, { 1.97, 180.0f } }, 3.0, rate));
+        const auto found = findOnsets (loose);
+        AudioAnalysis::quantise (loose, found, 0.25, 1.0);
+        check (found.size() == 4 && loose.warp.size() == 8 && std::all_of (found.begin(), found.end(), [&] (const auto& o) { const double t = loose.toTime (o.time) / 0.25; return std::abs (t - std::round (t)) < 1.0e-6; }), "Quantisieren setzt jede Silbe aufs Raster");
+        check (std::all_of (found.begin(), found.end(), [&] (const auto& o) { return std::abs (loose.toTime (o.end) - loose.toTime (o.time) - (o.end - o.time)) < 1.0e-6 && o.end - o.time > 0.12 && o.end - o.time < 0.2; }), "Die Silben behalten dabei ihre Laenge, die Pausen geben nach");
+        AudioAnalysis::quantise (loose, found, 0.25, 0.0);
+        check (std::abs (loose.toTime (found[0].time) - 0.5) < 1.0e-6, "Und geht vom Stand aus weiter");
+    }
+
+    // A double follows the lead
+    {
+        const std::vector<std::pair<double, float>> words { { 0.40, 140.0f }, { 0.72, 220.0f }, { 1.10, 170.0f }, { 1.38, 260.0f }, { 1.80, 120.0f }, { 2.20, 200.0f }, { 2.45, 150.0f }, { 2.90, 240.0f } };
+        const std::array<double, 8> late { 0.06, -0.05, 0.09, 0.12, 0.04, -0.07, -0.03, 0.08 };
+        auto other = words;
+
+        for (size_t i = 0; i < other.size(); ++i)
+            other[i].first += late[i];
+
+        const auto lead = makeClip ("lead.wav", makeSyllables (words, 4.0, rate));
+        auto twin = makeClip ("double.wav", makeSyllables (other, 4.0, rate));
+        const int count = AudioAnalysis::alignTo (twin, { lead }, formats);
+        double worst = 0.0;
+
+        for (size_t i = 0; i < words.size(); ++i)
+            worst = juce::jmax (worst, std::abs (twin.toTime (other[i].first) - words[i].first));
+
+        std::cout << "      " << count << " Woerter, hoechstens " << worst * 1000.0 << " ms daneben" << std::endl;
+        check (count == 8 && worst < 0.012, "Ein Double legt sich auf den Lead");
+        check (AudioAnalysis::alignTo (twin, { makeClip ("nichts.wav", makeSyllables ({}, 4.0, rate)) }, formats) == 0, "Auf Stille nicht");
+    }
+
+    // Two microphones, one of them later and the other way round
+    {
+        const auto first = makeClip ("mikro-1.wav", audio);
+        auto shifted = steady;
+
+        for (auto& s : shifted)
+            s.first += 0.002;
+
+        auto turned = makeSyllables (shifted, 3.0, rate);
+        turned.applyGain (-0.5f);
+        auto second = makeClip ("mikro-2.wav", turned);
+        const auto phase = AudioAnalysis::comparePhase (second, { first }, formats);
+        std::cout << "      Phase: " << phase.delay * 1000.0 << " ms, " << phase.match << std::endl;
+        check (std::abs (phase.delay - 0.002) < 0.00004 && phase.inverted && phase.match > 0.95f, "Erkennt Versatz und gedrehte Polaritaet");
+        second.moveBy (-phase.delay);
+        second.inverted = true;
+        const auto after = AudioAnalysis::comparePhase (second, { first }, formats);
+        check (std::abs (after.delay) < 0.00003 && ! after.inverted, "Und behebt beides");
+    }
+}
+
 static void checkGlide (const juce::File& folder)
 {
     // A bare sine, so the zero crossings tell the pitch.
@@ -2659,6 +2808,7 @@ int main()
     checkClipboard();
     checkCrossfades (folder);
     checkClipTools (folder);
+    checkTiming (folder);
     checkStretch (folder);
     checkMetronome();
     checkProject (folder);

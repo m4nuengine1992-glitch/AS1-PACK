@@ -517,6 +517,14 @@ void ArrangeView::mouseMove (const juce::MouseEvent& e)
                     return;
                 }
 
+    if (timing && hit.action == Drag::move)
+        for (const auto& clip : session.getSong().tracks[(size_t) trackAt (e.y)].clips)
+            if (clip.id == hit.clipID && hitTestTiming (clip, getClipBounds (clip.start, clip.end, trackAt (e.y)), e.getPosition()).found)
+            {
+                setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+                return;
+            }
+
     switch (hit.action)
     {
         case Drag::trimStart:
@@ -528,6 +536,7 @@ void ArrangeView::mouseMove (const juce::MouseEvent& e)
         case Drag::range:
         case Drag::point:
         case Drag::gain:
+        case Drag::warp:
         case Drag::take:
         case Drag::marquee:
         case Drag::sectionNew:
@@ -627,6 +636,16 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
                 {
                     select (hitTrack, hit.clipID);
                     startGain (e, clip, line);
+                    return;
+                }
+
+    if (const auto song = session.getSong(); timing && hit.action == Drag::move && ! e.mods.isShiftDown() && ! e.mods.isCommandDown())
+        for (const auto& clip : song.tracks[(size_t) dragTrack].clips)
+            if (clip.id == hit.clipID)
+                if (const auto moment = hitTestTiming (clip, getClipBounds (clip.start, clip.end, dragTrack), e.getPosition()); moment.found && (moment.point >= 0 || ! e.mods.isPopupMenu()))
+                {
+                    select (hitTrack, hit.clipID);
+                    startTiming (e, clip, moment);
                     return;
                 }
 
@@ -1016,6 +1035,7 @@ void ArrangeView::showClipMenu()
         menu.addItem (utf8 ("Lautstärkelinie zurücksetzen"), hasLine, false, [this] { editSelectedAudio ([] (Clip& c) { c.gainCurve = {}; }); });
         menu.addItem ("Normalisieren auf -1 dB", [this] { session.normalise (selection); });
         menu.addItem (utf8 ("Rückwärts"), true, only != nullptr && only->reversed, [this] { editSelectedAudio ([] (Clip& c) { c.reverse(); }); });
+        addTimingItems (menu, chosen);
     }
 
     if (auto song = session.getSong(); const auto* clip = selection.size() == 1 ? song.findClip (selectedClip) : nullptr)
@@ -1082,7 +1102,7 @@ void ArrangeView::showClipMenu()
             });
         });
         menu.addSeparator();
-        const bool fits = ! clip->reversed && clip->toFileTime (clip->end) <= SampleStore::maxSeconds; // samples live in memory
+        const bool fits = ! clip->reversed && clip->warp.empty() && clip->toFileTime (clip->end) <= SampleStore::maxSeconds; // samples live in memory
         menu.addItem ("In einen Sampler laden", fits, false, [this] { addSamplerFromSelection (false); });
         menu.addItem ("Auf 16 Pads zerschneiden", fits, false, [this] { addSamplerFromSelection (true); });
     }
@@ -1193,6 +1213,12 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
         return;
     }
 
+    if (drag == Drag::warp)
+    {
+        dragTiming (e);
+        return;
+    }
+
     if (drag == Drag::marquee)
     {
         dragMarquee (e);
@@ -1264,6 +1290,7 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
         case Drag::move:
         case Drag::point:
         case Drag::gain:
+        case Drag::warp:
         case Drag::take:
         case Drag::marquee:
         case Drag::sectionNew:
@@ -1655,22 +1682,30 @@ void ArrangeView::paintWave (juce::Graphics& g, const Clip& clip, juce::Rectangl
         thumbnail.drawChannel (g, piece, clip.toFileTime (end), clip.toFileTime (start), 0, zoom);
     };
 
-    if (clip.gainCurve.isEmpty())
+    if (clip.gainCurve.isEmpty() && clip.warp.empty())
     {
         drawPart (part, from, to, juce::Decibels::decibelsToGain (clip.gain));
         return;
     }
 
-    // With a volume line, the wave shows what comes out: pieces of the same volume, in small steps where it changes.
+    // The wave shows what comes out: pieces of the same volume and speed, in small steps where the volume changes.
+    std::vector<int> stops;
+
+    for (const auto& point : clip.warp)
+        stops.push_back (toX (clip.toTime (point.file)));
+
+    std::sort (stops.begin(), stops.end());
     const auto gainAt = [&] (int left) { return clip.getGainAt (juce::jlimit (from, to, toTime (left + 1))); };
 
     for (int left = part.getX(); left < part.getRight();)
     {
         const float gain = gainAt (left);
-        int right = juce::jmin (left + 3, part.getRight());
+        const auto stop = std::upper_bound (stops.begin(), stops.end(), left);
+        const int end = stop == stops.end() ? part.getRight() : juce::jmin (*stop, part.getRight());
+        int right = juce::jmin (left + 3, end);
 
-        while (right < part.getRight() && juce::approximatelyEqual (gainAt (right), gain))
-            right = juce::jmin (right + 3, part.getRight());
+        while (right < end && juce::approximatelyEqual (gainAt (right), gain))
+            right = juce::jmin (right + 3, end);
 
         drawPart (part.withX (left).withRight (right), juce::jmax (from, toTime (left)), juce::jmin (to, toTime (right)), gain);
         left = right;
@@ -1806,6 +1841,7 @@ void ArrangeView::paintClip (juce::Graphics& g, const Clip& clip, juce::Rectangl
         g.fillPath (shade);
     }
 
+    paintTiming (g, clip, bounds);
     paintGainLine (g, clip, bounds);
     const bool missing = ! thumbnail.isFullyLoaded() ? false : thumbnail.getTotalLength() <= 0.0;
     const int nameX = juce::jmax (bounds.getX(), getLanes().getX()) + 14;
@@ -1821,6 +1857,12 @@ void ArrangeView::paintClip (juce::Graphics& g, const Clip& clip, juce::Rectangl
 
     if (! juce::exactlyEqual (clip.gain, 0.0f))
         label << "  " << (clip.gain > 0.0f ? "+" : "") << juce::String (clip.gain, 1).replaceCharacter ('.', ',') << " dB";
+
+    if (! clip.warp.empty())
+        label << "  Timing";
+
+    if (clip.inverted)
+        label << "  gedreht";
 
     if (clip.reversed)
         label << utf8 ("  rückwärts");

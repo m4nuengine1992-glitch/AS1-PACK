@@ -208,7 +208,7 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
                         juce::int64 startSongFrame, juce::int64 firstPosition, juce::int64 streamID, bool continuesPrevious)
     : rate (outputRate), id (streamID), continues (continuesPrevious), strips (channelStrips),
       startSong (startSongFrame), startPosition (firstPosition), position (firstPosition),
-      chunk (2, chunkSize), clipChunk (2, chunkSize)
+      chunk (2, chunkSize), clipChunk (2, chunkSize), blendChunk (2, chunkSize)
 {
     jassert (strips.size() == song.tracks.size());
     const auto toFrame = [this] (double seconds) { return (juce::int64) std::llround (seconds * rate); };
@@ -232,7 +232,7 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
         {
             ClipSource c { nullptr, nullptr, nullptr, toFrame (clip.fileStart), toFrame (clip.start), toFrame (clip.end),
                            toFrame (clip.fadeIn), toFrame (clip.fadeOut), clip.fadeInCurve, clip.fadeOutCurve,
-                           juce::Decibels::decibelsToGain (clip.gain, -100.0f), clip.reversed ? toFrame (clip.fileLength / clip.stretch) : 0 };
+                           juce::Decibels::decibelsToGain (clip.gain, -100.0f) * (clip.inverted ? -1.0f : 1.0f), clip.reversed ? toFrame (clip.fileLength / clip.stretch) : 0 };
             end = juce::jmax (end, c.end);
 
             for (const auto& point : clip.gainCurve.points)
@@ -247,7 +247,7 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
             {
                 return std::any_of (song.tracks[i].clips.begin(), song.tracks[i].clips.end(), [&] (const auto& other)
                 {
-                    return ! other.muted && other.hasSameSource (clip) && juce::exactlyEqual (other.pitch, clip.pitch) && juce::exactlyEqual (other.gain, clip.gain) && other.gainCurve == clip.gainCurve
+                    return ! other.muted && other.soundsLike (clip)
                             && std::abs (atStart ? other.end - clip.start : other.start - clip.end) < 1.0e-6
                             && juce::exactlyEqual (atStart ? other.fadeOut : other.fadeIn, 0.0);
                 });
@@ -274,14 +274,44 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
 
             c.resampler = resampler;
 
-            if (! juce::exactlyEqual (clip.stretch, 1.0) || ! juce::exactlyEqual (clip.pitch, 0.0f))
+            if (! juce::exactlyEqual (clip.stretch, 1.0) || ! juce::exactlyEqual (clip.pitch, 0.0f) || ! clip.warp.empty())
             {
                 const auto same = std::find_if (stretched.begin(), stretched.end(), [&] (const auto& other)
                 {
                     return other.first->hasSameSource (clip) && juce::exactlyEqual (other.first->pitch, clip.pitch);
                 });
 
-                c.stretcher = same != stretched.end() ? same->second : std::make_shared<Stretcher> (rate, clip.stretch, clip.pitch);
+                // Which frame of the clip is which one of the file, in the direction it plays
+                std::vector<Stretcher::Anchor> anchors { { 0.0, 0.0 } };
+                const double fileFrames = clip.getFileLength() * rate;
+
+                for (size_t k = 0; k < clip.warp.size(); ++k)
+                {
+                    const auto& p = clip.warp[clip.reversed ? clip.warp.size() - 1 - k : k];
+                    const auto turn = [&] (double seconds) { return clip.reversed ? fileFrames - seconds * rate : seconds * rate; };
+                    anchors.push_back ({ turn (p.place) * clip.stretch, turn (p.file) });
+                }
+
+                anchors.push_back ({ fileFrames * clip.stretch, fileFrames });
+
+                for (size_t k = 1; k < anchors.size() && juce::exactlyEqual (clip.pitch, 0.0f); ++k)
+                {
+                    const auto &a = anchors[k - 1], &b = anchors[k];
+
+                    if (std::abs ((b.output - a.output) - (b.input - a.input)) > 0.01)
+                        continue;
+
+                    const ClipSource::Untouched part { (juce::int64) std::llround (a.output), (juce::int64) std::llround (b.output), (juce::int64) std::llround (a.input - a.output) };
+
+                    if (! c.untouched.empty() && c.untouched.back().end == part.start && c.untouched.back().shift == part.shift)
+                        c.untouched.back().end = part.end;
+                    else
+                        c.untouched.push_back (part);
+                }
+
+                std::erase_if (c.untouched, [&] (const auto& part) { return part.end - part.start < toFrame (0.03); }); // not worth the change
+
+                c.stretcher = same != stretched.end() ? same->second : std::make_shared<Stretcher> (rate, std::move (anchors), clip.pitch);
 
                 if (same == stretched.end())
                     stretched.emplace_back (&clip, c.stretcher);
@@ -421,6 +451,66 @@ void SongStream::render (TrackStream& track, juce::int64 from, int numFrames)
     }
 }
 
+void SongStream::renderWarped (const ClipSource& clip, juce::int64 frame, float* const* output, int numFrames)
+{
+    using Untouched = ClipSource::Untouched;
+    const Stretcher::Read read = [&] (float* const* out, juce::int64 from, int count) { decode (clip, from, out, count); };
+
+    for (int done = 0; done < numFrames;)
+    {
+        const auto at = frame + done;
+        float* const out[] { output[0] + done, output[1] + done };
+        const auto next = std::upper_bound (clip.untouched.begin(), clip.untouched.end(), at, [] (juce::int64 f, const auto& part) { return f < part.end; });
+        const Untouched* right = next == clip.untouched.end() ? nullptr : &*next;
+
+        if (right != nullptr && right->start <= at)
+        {
+            const int count = (int) juce::jmin ((juce::int64) (numFrames - done), right->end - at);
+            decode (clip, at + right->shift, out, count);
+            done += count;
+            continue;
+        }
+
+        const Untouched* left = next == clip.untouched.begin() ? nullptr : &*(next - 1);
+        const int count = right == nullptr ? numFrames - done : (int) juce::jmin ((juce::int64) (numFrames - done), right->start - at);
+        clip.stretcher->render (at, out, count, read);
+        done += count;
+
+        // The file itself goes on for a moment at both ends and blends with the stretched sound. At the start both are
+        // still in step, at the end they may not be.
+        const auto blend = [&] (const Untouched& part, juce::int64 from, juce::int64 to, bool goesOut)
+        {
+            const auto first = juce::jmax (at, from);
+            const int frames = (int) (juce::jmin (at + count, to) - first);
+
+            if (frames <= 0)
+                return;
+
+            decode (clip, first + part.shift, blendChunk.getArrayOfWritePointers(), frames);
+
+            for (int i = 0; i < frames; ++i)
+            {
+                const float along = ((float) (first - from + i) + 0.5f) / (float) (to - from);
+                const float direct = goesOut ? 1.0f - along : std::sqrt (along), other = goesOut ? along : std::sqrt (1.0f - along);
+
+                for (int channel = 0; channel < 2; ++channel)
+                {
+                    float& sample = out[channel][first - at + i];
+                    sample = sample * other + blendChunk.getSample (channel, i) * direct;
+                }
+            }
+        };
+
+        const auto length = (juce::int64) std::llround (rate * 0.01), room = left != nullptr && right != nullptr ? (right->start - left->end) / 2 : length;
+
+        if (left != nullptr)
+            blend (*left, left->end, left->end + juce::jmin (length, room), true);
+
+        if (right != nullptr)
+            blend (*right, right->start - juce::jmin (length, room), right->start, false);
+    }
+}
+
 void SongStream::renderClips (TrackStream& track, juce::int64 from, int offset, int numFrames)
 {
     for (const auto& clip : track.clips)
@@ -432,8 +522,7 @@ void SongStream::renderClips (TrackStream& track, juce::int64 from, int offset, 
             continue;
 
         if (clip.stretcher != nullptr)
-            clip.stretcher->render (first - clip.fileStart, clipChunk.getArrayOfWritePointers(), count,
-                                    [&] (float* const* out, juce::int64 frame, int frames) { decode (clip, frame, out, frames); });
+            renderWarped (clip, first - clip.fileStart, clipChunk.getArrayOfWritePointers(), count);
         else
             decode (clip, first - clip.fileStart, clipChunk.getArrayOfWritePointers(), count);
 

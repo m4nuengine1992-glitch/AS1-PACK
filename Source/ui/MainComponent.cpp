@@ -287,6 +287,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         patternEditor.clearNoteSelection(); // Del and Ctrl+C now mean the clips
         updateDock();
     };
+    arrange.onQuestion = [this] (const auto& options, auto answered) { ask (options, std::move (answered)); };
     arrange.onProblem = [this] (const juce::String& message) { showProblem (message); };
     arrange.onSoundDropped = [this] (const NamedSound& sound, juce::int64 trackID) { useSound (sound, trackID); };
     instrumentPanel.onSoundDropped = [this] (const NamedSound& sound) { useSound (sound, arrange.getSelectedTrack()); };
@@ -1404,6 +1405,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (ctrl ('o'))                             { chooseProject(); return true; }
     if (ctrl ('i'))                             { chooseImport (false); return true; }
     if (key == juce::KeyPress ('v'))            { arrange.showGainLines (! arrange.showsGainLines()); return true; }
+    if (key == juce::KeyPress ('b'))            { arrange.showTiming (! arrange.showsTiming()); return true; }
     if (key == juce::KeyPress ('f'))            { arrange.zoomToFit(); return true; }
 
     return false;
