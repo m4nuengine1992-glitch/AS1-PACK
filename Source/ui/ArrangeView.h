@@ -111,6 +111,7 @@ private:
 
     void paintRuler (juce::Graphics&);
     void paintClip (juce::Graphics&, const Clip&, juce::Rectangle<int>);
+    void paintCrossfade (juce::Graphics&, const Clip& left, const Clip& right, int row);
     void paintWave (juce::Graphics&, const Clip&, juce::Rectangle<int> area, juce::Rectangle<int> visible);
     void paintTakes (juce::Graphics&, const Track&, int row);
     void paintPattern (juce::Graphics&, const Track&, const NoteClip&, juce::Rectangle<int>);

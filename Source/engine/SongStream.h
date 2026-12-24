@@ -145,6 +145,7 @@ private:
         std::shared_ptr<const Resampler> resampler;
         std::shared_ptr<Stretcher> stretcher;   // null if the file plays as it is. Clips cut from the same one share it
         juce::int64 fileStart = 0, start = 0, end = 0, fadeIn = 0, fadeOut = 0;
+        float fadeInCurve = 0.0f, fadeOutCurve = 0.0f;
     };
 
     struct TrackStream;

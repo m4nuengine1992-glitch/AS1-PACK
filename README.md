@@ -37,6 +37,8 @@ Time-Stretch: Rechtsklick auf einen Audio-Clip. `Diesen Loop ans Tempo anpassen`
 
 Mehrere Clips: über eine leere Stelle einen Rahmen ziehen oder mit Strg anklicken. Verschieben, kopieren, teilen und löschen gilt dann für alle, auch über mehrere Spuren. Eingefügt wird ab der gewählten Spur; passt eine Spur nicht (Audio, Drums, Melodie), nimmt der Clip die nächste passende oder macht eine neue auf.
 
+Crossfades: Schiebst du einen Audio-Clip in den nächsten, blenden beide ineinander. Ziehst du sie wieder auseinander, ist die Blende weg. Rechtsklick, `Überlappungen überblenden` schaltet das für das Projekt ab. Wo zwei Takes aneinanderstoßen, blendet die DAW von selbst.
+
 Maus: Clip ziehen verschiebt ihn (auch auf andere Spuren), am Rand ziehen kürzt ihn, die Punkte oben in den Ecken sind die Fades. Alt schaltet das Raster kurz aus. Im Lineal: links klicken springt, rechts ziehen setzt den Bereich für Loop und Punch.
 
 ### Beats

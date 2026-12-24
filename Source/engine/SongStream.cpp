@@ -231,7 +231,7 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
         for (const auto& clip : song.tracks[i].clips)
         {
             ClipSource c { nullptr, nullptr, nullptr, toFrame (clip.fileStart), toFrame (clip.start), toFrame (clip.end),
-                           toFrame (clip.fadeIn), toFrame (clip.fadeOut) };
+                           toFrame (clip.fadeIn), toFrame (clip.fadeOut), clip.fadeInCurve, clip.fadeOutCurve };
             end = juce::jmax (end, c.end);
 
             if (c.end <= startSong && ! looping)
@@ -411,10 +411,10 @@ void SongStream::renderClips (TrackStream& track, juce::int64 from, int offset, 
                     const auto frame = first + i;
 
                     if (frame < clip.start + clip.fadeIn)
-                        samples[i] *= ((float) (frame - clip.start) + 0.5f) / (float) clip.fadeIn;
+                        samples[i] *= Clip::getFadeGain (((float) (frame - clip.start) + 0.5f) / (float) clip.fadeIn, clip.fadeInCurve);
 
                     if (frame >= clip.end - clip.fadeOut)
-                        samples[i] *= ((float) (clip.end - frame) - 0.5f) / (float) clip.fadeOut;
+                        samples[i] *= Clip::getFadeGain (((float) (clip.end - frame) - 0.5f) / (float) clip.fadeOut, clip.fadeOutCurve);
                 }
             }
 

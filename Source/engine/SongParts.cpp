@@ -23,11 +23,11 @@ void cutAt (std::vector<Clip>& clips, double time, juce::int64& nextID)
         auto right = clip;
         right.id = nextID++;
         right.start = time;
-        right.fadeIn = cutFadeIn;
+        right.setFadeIn (cutFadeIn);
         right.constrain();
         rest.push_back (right);
         clip.end = time;
-        clip.fadeOut = cutFadeOut;
+        clip.setFadeOut (cutFadeOut);
         clip.constrain();
     }
 
@@ -52,6 +52,8 @@ void join (std::vector<Clip>& clips)
 
             a.end = b.end;
             a.fadeOut = b.fadeOut;
+            a.fadeOutCurve = b.fadeOutCurve;
+            a.autoFadeOut = b.autoFadeOut;
             a.constrain();
             clips.erase (clips.begin() + (std::ptrdiff_t) k);
 

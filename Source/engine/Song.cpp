@@ -13,6 +13,16 @@ void Clip::constrain() noexcept
     fadeOut = juce::jlimit (0.0, getLength() - fadeIn, fadeOut);
 }
 
+float Clip::getFadeGain (float proportion, float curve) noexcept
+{
+    proportion = juce::jlimit (0.0f, 1.0f, proportion);
+
+    if (juce::exactlyEqual (curve, 0.0f))
+        return proportion;
+
+    return juce::exactlyEqual (curve, equalPower) ? std::sqrt (proportion) : std::pow (proportion, std::exp2 (-2.0f * curve));
+}
+
 void Clip::stretchBy (double factor, double fixedTime) noexcept
 {
     factor = juce::jlimit (minStretch / stretch, maxStretch / stretch, factor);
@@ -46,7 +56,7 @@ void Track::eraseRange (double from, double to, juce::int64& nextID)
         {
             auto left = clip;
             left.end = from;
-            left.fadeOut = Song::shortFade;
+            left.setFadeOut (Song::shortFade);
             left.constrain();
             kept.push_back (left);
         }
@@ -59,7 +69,7 @@ void Track::eraseRange (double from, double to, juce::int64& nextID)
                 right.id = nextID++;
 
             right.start = to;
-            right.fadeIn = Song::shortFade;
+            right.setFadeIn (Song::shortFade);
             right.constrain();
             kept.push_back (right);
         }
@@ -108,13 +118,30 @@ size_t Track::addTake (Clip clip, juce::int64& nextID)
 
 void Track::useTake (size_t index, double from, double to, juce::int64& nextID)
 {
+    // Where two takes meet, the first one goes on for a moment and both blend. While pieces are put in, there are plain cuts.
+    constexpr double seamLength = 0.01;
+    std::set<double> seams;
+
+    for (auto& a : clips)
+        for (auto& b : clips)
+            if (a.autoFadeOut && b.autoFadeIn && a.fadeOut < seamLength + 1.0e-6 && a.start < b.start && std::abs (a.end - a.fadeOut - b.start) < 1.0e-6)
+            {
+                a.end = b.start;
+                a.setFadeOut (Song::shortFade);
+                b.setFadeIn (Song::shortFade);
+                a.constrain();
+                b.constrain();
+                seams.insert (b.start);
+            }
+
     for (const auto& source : takes[index].clips)
     {
         auto piece = source;
         piece.id = nextID++;
         piece.start = juce::jmax (from, source.start);
         piece.end = juce::jmin (to, source.end);
-        piece.fadeIn = piece.fadeOut = Song::shortFade;
+        piece.setFadeIn (Song::shortFade);
+        piece.setFadeOut (Song::shortFade);
 
         if (piece.getLength() < 0.01)
             continue;
@@ -131,6 +158,8 @@ void Track::useTake (size_t index, double from, double to, juce::int64& nextID)
             {
                 piece.start = clip.start;
                 piece.fadeIn = clip.fadeIn;
+                piece.fadeInCurve = clip.fadeInCurve;
+                piece.autoFadeIn = clip.autoFadeIn;
                 return true;
             }
 
@@ -138,6 +167,8 @@ void Track::useTake (size_t index, double from, double to, juce::int64& nextID)
             {
                 piece.end = clip.end;
                 piece.fadeOut = clip.fadeOut;
+                piece.fadeOutCurve = clip.fadeOutCurve;
+                piece.autoFadeOut = clip.autoFadeOut;
                 return true;
             }
 
@@ -146,7 +177,75 @@ void Track::useTake (size_t index, double from, double to, juce::int64& nextID)
 
         piece.constrain();
         clips.push_back (piece);
+
+        seams.insert ({ piece.start, piece.end });
     }
+
+    std::set<juce::int64> blended;
+
+    for (auto& a : clips)
+        for (const auto& b : clips)
+            if (std::abs (a.end - b.start) < 1.0e-6 && std::any_of (seams.begin(), seams.end(), [&] (double time) { return std::abs (time - b.start) < 1.0e-6; }))
+            {
+                a.end += juce::jmin (seamLength, b.getLength() * 0.5, a.fileStart + a.fileLength - a.end);
+                a.constrain();
+                blended.insert (a.id);
+                break;
+            }
+
+    updateCrossfades (blended);
+}
+
+void Track::updateCrossfades (const std::set<juce::int64>& ids)
+{
+    for (auto& clip : clips)
+    {
+        // The neighbour that reaches in furthest on each side. One inside the other is no crossfade, both just play.
+        const Clip* before = nullptr;
+        const Clip* after = nullptr;
+
+        for (const auto& other : clips)
+        {
+            if (&other == &clip)
+                continue;
+
+            if (other.start < clip.start && other.end > clip.start && other.end < clip.end && (before == nullptr || other.end > before->end))
+                before = &other;
+
+            if (other.end > clip.end && other.start < clip.end && other.start > clip.start && (after == nullptr || other.start < after->start))
+                after = &other;
+        }
+
+        const auto matters = [&] (const Clip* other) { return other != nullptr && (ids.count (clip.id) > 0 || ids.count (other->id) > 0); };
+        const auto getCurve = [&] (const Clip& other) { return clip.hasSameSource (other) ? 0.0f : Clip::equalPower; }; // the same sound adds up by itself
+
+        if (matters (before))
+        {
+            clip.fadeIn = before->end - clip.start;
+            clip.fadeInCurve = getCurve (*before);
+            clip.autoFadeIn = true;
+        }
+        else if (before == nullptr && clip.autoFadeIn)
+            clip.setFadeIn (0.0);
+
+        if (matters (after))
+        {
+            clip.fadeOut = clip.end - after->start;
+            clip.fadeOutCurve = getCurve (*after);
+            clip.autoFadeOut = true;
+        }
+        else if (after == nullptr && clip.autoFadeOut)
+            clip.setFadeOut (0.0);
+
+        clip.constrain();
+    }
+}
+
+void Song::updateCrossfades (const std::set<juce::int64>& ids)
+{
+    if (autoCrossfade)
+        for (auto& track : tracks)
+            track.updateCrossfades (ids);
 }
 
 void Track::addRecording (const std::vector<Clip>& passes, size_t passToPlay, juce::int64& nextID)
@@ -363,10 +462,10 @@ juce::int64 Song::splitClip (juce::int64 clipID, double time)
     auto right = *clip;
     right.id = nextID++;
     right.start = time;
-    right.fadeIn = 0.0;
+    right.setFadeIn (0.0);
     right.constrain();
     clip->end = time;
-    clip->fadeOut = 0.0;
+    clip->setFadeOut (0.0);
     clip->constrain();
     track->clips.push_back (right);
     return right.id;
@@ -839,6 +938,18 @@ void writeClip (juce::XmlElement& c, const Clip& clip, const juce::File& project
     c.setAttribute ("fadeIn", exact (clip.fadeIn));
     c.setAttribute ("fadeOut", exact (clip.fadeOut));
 
+    if (! juce::exactlyEqual (clip.fadeInCurve, 0.0f))
+        c.setAttribute ("fadeInCurve", exact (clip.fadeInCurve));
+
+    if (! juce::exactlyEqual (clip.fadeOutCurve, 0.0f))
+        c.setAttribute ("fadeOutCurve", exact (clip.fadeOutCurve));
+
+    if (clip.autoFadeIn)
+        c.setAttribute ("autoFadeIn", 1);
+
+    if (clip.autoFadeOut)
+        c.setAttribute ("autoFadeOut", 1);
+
     if (! juce::exactlyEqual (clip.stretch, 1.0))
         c.setAttribute ("stretch", exact (clip.stretch));
 
@@ -866,6 +977,10 @@ Clip readClip (const juce::XmlElement& c, const juce::File& projectFolder, juce:
     clip.end = number (c, "end", 0.0, 0.0, longest);
     clip.fadeIn = number (c, "fadeIn", 0.0, 0.0, longest);
     clip.fadeOut = number (c, "fadeOut", 0.0, 0.0, longest);
+    clip.fadeInCurve = (float) number (c, "fadeInCurve", 0.0, -1.0, 1.0);
+    clip.fadeOutCurve = (float) number (c, "fadeOutCurve", 0.0, -1.0, 1.0);
+    clip.autoFadeIn = c.getBoolAttribute ("autoFadeIn");
+    clip.autoFadeOut = c.getBoolAttribute ("autoFadeOut");
     clip.stretch = number (c, "stretch", 1.0, Clip::minStretch, Clip::maxStretch);
     clip.pitch = (float) number (c, "pitch", 0.0, -24.0, 24.0);
     clip.followsTempo = c.getBoolAttribute ("followsTempo");
@@ -889,6 +1004,10 @@ std::unique_ptr<juce::XmlElement> Song::toXml (const juce::File& projectFolder) 
 
     xml->setAttribute ("punch", punch ? 1 : 0);
     xml->setAttribute ("loop", loop ? 1 : 0);
+
+    if (! autoCrossfade)
+        xml->setAttribute ("autoCrossfade", 0);
+
     xml->setAttribute ("punchIn", exact (punchIn));
     xml->setAttribute ("punchOut", exact (punchOut));
 
@@ -979,6 +1098,7 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
 
     song.punch = xml.getBoolAttribute ("punch");
     song.loop = xml.getBoolAttribute ("loop");
+    song.autoCrossfade = xml.getBoolAttribute ("autoCrossfade", true);
     song.punchIn = number (xml, "punchIn", 0.0, 0.0, longest);
     song.punchOut = number (xml, "punchOut", 0.0, 0.0, longest);
 

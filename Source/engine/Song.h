@@ -18,6 +18,8 @@ struct Clip
     double fileStart = 0.0, fileLength = 0.0;
     double start = 0.0, end = 0.0;
     double fadeIn = 0.0, fadeOut = 0.0;
+    float fadeInCurve = 0.0f, fadeOutCurve = 0.0f;              // see getFadeGain()
+    bool autoFadeIn = false, autoFadeOut = false;               // comes from an overlap and goes with it
     double stretch = 1.0;           // seconds on the timeline for each second of the file
     float pitch = 0.0f;             // semitones
     bool followsTempo = false;
@@ -26,6 +28,16 @@ struct Clip
 
     double getLength() const noexcept       { return end - start; }
     double toFileTime (double time) const noexcept          { return (time - fileStart) / stretch; }
+
+    static constexpr float equalPower = 0.5f;
+
+    /** How loud it is on the way from silence (0) to full level (1). Curve 0 is a straight line, 1 comes up fast, -1 late.
+        Two different sounds keep their loudness with equalPower on both sides. */
+    static float getFadeGain (float proportion, float curve) noexcept;
+
+    /** Sets a fade that belongs to nobody but this clip. */
+    void setFadeIn (double length) noexcept     { fadeIn = length; fadeInCurve = 0.0f; autoFadeIn = false; }
+    void setFadeOut (double length) noexcept    { fadeOut = length; fadeOutCurve = 0.0f; autoFadeOut = false; }
 
     /** Makes everything longer, keeping one moment in place. Never beyond the limits. */
     void stretchBy (double factor, double fixedTime) noexcept;
@@ -174,6 +186,10 @@ struct Track
     /** Lets a take play in a time range instead of what was there. */
     void useTake (size_t index, double from, double to, juce::int64& nextID);
 
+    /** Blends clips into each other where one runs into the next. Only looks at pairs with one of these clips,
+        and at the fades of earlier overlaps that are gone. */
+    void updateCrossfades (const std::set<juce::int64>& ids);
+
     /** Puts one of several passes through a loop into place, and keeps all of them. What played there before is kept too. */
     void addRecording (const std::vector<Clip>& passes, size_t passToPlay, juce::int64& nextID);
 };
@@ -194,6 +210,7 @@ struct Song
     int scaleRoot = 0, scale = 0;           // what the piano roll holds notes to, see NoteTools::getScales()
     std::vector<Section> sections;          // in order, without overlaps
     bool punch = false, loop = false;
+    bool autoCrossfade = true;              // where audio clips overlap
     double punchIn = 0.0, punchOut = 0.0;   // the marked range, used by punch and loop
     juce::int64 nextID = 1;
 
@@ -276,6 +293,9 @@ struct Song
     /** Puts copies down from a time on, the first row on a track and the others below. Each row looks for a track of its
         kind, a new one if there is none. Without a track everything goes back to where it came from. Returns the new ids. */
     std::set<juce::int64> pasteClips (Clips, double time, juce::int64 trackID = 0);
+
+    /** Call after moving, trimming or adding clips. Does nothing if autoCrossfade is off. */
+    void updateCrossfades (const std::set<juce::int64>& ids);
 
     /** Moves the clips themselves, so that the first one starts at a time. All change the track, or none. */
     void moveClips (const Clips& original, double time, int rowsDown);

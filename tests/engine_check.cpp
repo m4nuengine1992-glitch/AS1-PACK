@@ -501,8 +501,8 @@ static void checkRecording (const juce::File& folder)
 
     auto clips = session.getSong().tracks[1].clips;
     std::sort (clips.begin(), clips.end(), [] (const auto& x, const auto& y) { return x.start < y.start; });
-    check (clips.size() == 3 && juce::exactlyEqual (clips[1].start, 0.5) && juce::exactlyEqual (clips[1].end, 1.0)
-             && juce::exactlyEqual (clips[0].end, 0.5) && juce::exactlyEqual (clips[2].start, 1.0), "Punch ersetzt genau den Bereich");
+    check (clips.size() == 3 && juce::exactlyEqual (clips[1].start, 0.5) && clips[1].end >= 1.0 && clips[1].end < 1.0101
+             && std::abs (clips[0].end - 0.51) < 1.0e-9 && std::abs (clips[1].fadeIn - 0.01) < 1.0e-9 && juce::exactlyEqual (clips[2].start, 1.0), "Punch ersetzt genau den Bereich, mit kurzer Blende");
 
     if (clips.size() == 3)
     {
@@ -580,6 +580,13 @@ static void checkTakes (const juce::File& folder)
     };
     use (1, 0.6, 0.7);
     check (playingAt (0.55) == 3 && playingAt (0.65) == 1 && playingAt (0.75) == 3 && session.getSong().tracks[1].clips.size() == 5, "Ein Stueck aus einem anderen Take");
+    {
+        // At the seams one take goes on into the other.
+        const auto& clips = session.getSong().tracks[1].clips;
+        const auto middle = std::find_if (clips.begin(), clips.end(), [] (const auto& c) { return std::abs (c.start - 0.6) < 1.0e-9; });
+        check (middle != clips.end() && std::abs (middle->end - 0.71) < 1.0e-9 && std::abs (middle->fadeIn - 0.01) < 1.0e-9 && std::abs (middle->fadeOut - 0.01) < 1.0e-9, "An den Nahtstellen wird geblendet");
+    }
+
     use (1, 0.7, 5.0);
     check (playingAt (0.65) == 1 && playingAt (0.95) == 1 && playingAt (1.05) == 0 && session.getSong().tracks[1].clips.size() == 4, "Zwei Stuecke aus demselben Take wachsen zusammen");
     use (3, 0.0, 100.0);
@@ -777,6 +784,88 @@ static void checkClipboard()
     }
 
     check (song.copyClips ({ 987654 }).isEmpty() && song.pasteClips ({}, 1.0, a).empty(), "Leere Zwischenablage schadet nicht");
+}
+
+static void checkCrossfades (const juce::File& folder)
+{
+    const int rate = 48000;
+    PlaybackEngine engine;
+    engine.prepare (rate);
+    Session session (engine, folder.getChildFile ("Blenden"));
+    juce::AudioBuffer<float> steady (1, rate * 4);
+
+    for (int i = 0; i < steady.getNumSamples(); ++i)
+        steady.setSample (0, i, 0.25f);
+
+    const auto render = [] (PlaybackEngine& e, int from, int count)
+    {
+        e.seek ((double) from / e.getSampleRate());
+        waitUntilReady (e);
+        e.play();
+        auto out = capture (e, count);
+        e.stop();
+        return out;
+    };
+    const auto one = writeWav (folder, "blende1.wav", makeNoise (1, rate * 4, 201), rate), two = writeWav (folder, "blende2.wav", makeNoise (1, rate * 4, 202), rate),
+               flat = writeWav (folder, "blende3.wav", steady, rate);
+    const auto track = session.getSong().tracks[0].id;
+    session.importAudio (one, track, 0.0);
+    session.importAudio (two, track, 6.0);
+    const auto a = session.getSong().tracks[0].clips[0].id, b = session.getSong().tracks[0].clips[1].id;
+    const auto near = [] (double x, double y) { return std::abs (x - y) < 1.0e-9; };
+    const auto move = [&] (juce::int64 id, double to)
+    {
+        session.edit ([=] (Song& s)
+        {
+            s.moveClips (s.copyClips ({ id }), to, 0);
+            s.updateCrossfades ({ id });
+        });
+    };
+    const auto clip = [&] (juce::int64 id) { auto s = session.getSong(); return *s.findClip (id); };
+
+    move (b, 3.0);
+    check (near (clip (a).fadeOut, 1.0) && near (clip (b).fadeIn, 1.0) && near (clip (a).fadeIn, 0.0) && near (clip (b).fadeOut, 0.0), "Wo zwei Clips ueberlappen, entsteht eine Blende");
+
+    // Two different sounds: as loud in the middle of the blend as before it
+    const auto getLevel = [&] (double from, double to)
+    {
+        waitUntilReady (engine);
+        const auto out = render (engine, (int) (from * rate), (int) ((to - from) * rate));
+        return out.getRMSLevel (0, 0, out.getNumSamples());
+    };
+    const float before = getLevel (1.0, 2.0), within = getLevel (3.25, 3.75);
+    check (std::abs (juce::Decibels::gainToDecibels (within / before)) < 0.5f, "In der Blende bleibt es gleich laut");
+
+    move (b, 2.0);
+    check (near (clip (a).fadeOut, 2.0) && near (clip (b).fadeIn, 2.0), "Weiter geschoben, laengere Blende");
+    move (b, 5.0);
+    check (near (clip (a).fadeOut, 0.0) && near (clip (b).fadeIn, 0.0) && ! clip (a).autoFadeOut && juce::exactlyEqual (clip (a).fadeOutCurve, 0.0f), "Auseinandergezogen ist sie weg");
+
+    // The same sound on both sides: nothing to hear
+    session.edit ([&] (Song& s)
+    {
+        s.tracks[0].clips.clear();
+        Clip whole;
+        whole.id = s.nextID++;
+        whole.file = flat;
+        whole.fileLength = whole.end = 4.0;
+        s.tracks[0].clips.push_back (whole);
+        const auto right = s.splitClip (whole.id, 2.0);
+        s.findClip (right)->start = 1.5;
+        s.updateCrossfades ({ right });
+    });
+    waitUntilReady (engine);
+    const auto out = render (engine, 0, rate * 3);
+    const auto range = out.findMinMax (0, rate / 10, rate * 3 - rate / 5);
+    check (range.getLength() < 0.0001f, "Derselbe Klang laeuft ohne Beule durch die Blende");
+
+    session.edit ([&] (Song& s) { s.autoCrossfade = false; s.updateCrossfades ({}); });
+    const auto project = folder.getChildFile ("Blendenprojekt" + Session::getExtension());
+    check (session.save (project).wasOk(), "Projekt mit Blenden speichern");
+    PlaybackEngine second;
+    Session other (second, folder);
+    check (other.open (project).wasOk() && ! other.getSong().autoCrossfade && other.getSong().tracks[0].clips.size() == 2
+            && other.getSong().tracks[0].clips[1].autoFadeIn && near (other.getSong().tracks[0].clips[1].fadeIn, 0.5), "Blenden stehen im Projekt");
 }
 
 static void checkStretch (const juce::File& folder)
@@ -2365,6 +2454,7 @@ int main()
     checkTakes (folder);
     checkSongParts (folder);
     checkClipboard();
+    checkCrossfades (folder);
     checkStretch (folder);
     checkMetronome();
     checkProject (folder);

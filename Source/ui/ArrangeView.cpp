@@ -226,7 +226,7 @@ bool ArrangeView::paste()
     const double time = juce::jmax (0.0, engine.getPositionSeconds());
     std::set<juce::int64> made;
     session.finishGesture();
-    session.edit ([&] (Song& s) { made = s.pasteClips (clipboard, time, selectedTrack); });
+    session.edit ([&] (Song& s) { made = s.pasteClips (clipboard, time, selectedTrack); s.updateCrossfades (made); });
 
     if (made.empty())
         return false;
@@ -893,6 +893,10 @@ void ArrangeView::showPasteMenu()
     juce::PopupMenu menu;
     menu.addItem (utf8 ("Einfügen (Strg+V)"), ! clipboard.isEmpty(), false, [this] { paste(); });
     menu.addItem (utf8 ("Alle Clips auswählen (Strg+A)"), [this] { selectAllClips(); });
+    menu.addItem (utf8 ("Überlappungen überblenden"), true, session.getSong().autoCrossfade, [this]
+    {
+        session.edit ([] (Song& s) { s.autoCrossfade = ! s.autoCrossfade; });
+    });
     menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
 }
 
@@ -907,6 +911,10 @@ void ArrangeView::showClipMenu()
     menu.addItem ("Verdoppeln (Strg+D)", [this] { duplicateSelection(); });
     menu.addItem ("4x hintereinander", [this] { repeatSelection (3); });
     menu.addItem (utf8 ("Löschen (Entf)"), [this] { deleteSelection(); });
+    menu.addItem (utf8 ("Überlappungen überblenden"), true, session.getSong().autoCrossfade, [this]
+    {
+        session.edit ([] (Song& s) { s.autoCrossfade = ! s.autoCrossfade; });
+    });
 
     if (auto song = session.getSong(); const auto* clip = selection.size() == 1 ? song.findClip (selectedClip) : nullptr)
     {
@@ -1098,6 +1106,7 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
     auto changed = dragOriginal;
     const double delta = time - dragTime;
     const double shortest = 0.01;
+    const bool fading = drag == Drag::fadeIn || drag == Drag::fadeOut;
 
     switch (drag)
     {
@@ -1118,10 +1127,12 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
             break;
 
         case Drag::fadeIn:
+            changed.autoFadeIn = false;
             changed.fadeIn = juce::jlimit (0.0, changed.getLength() - changed.fadeOut, time - changed.start);
             break;
 
         case Drag::fadeOut:
+            changed.autoFadeOut = false;
             changed.fadeOut = juce::jlimit (0.0, changed.getLength() - changed.fadeIn, changed.end - time);
             break;
 
@@ -1145,6 +1156,9 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
     {
         if (auto* clip = s.findClip (changed.id))
             *clip = changed;
+
+        if (! fading)
+            s.updateCrossfades ({ changed.id });
     }, "clip" + juce::String (changed.id));
 }
 
@@ -1154,7 +1168,11 @@ void ArrangeView::dragSelection (const juce::MouseEvent& e)
     const double grabbed = draggingPattern ? dragPatternOriginal.start * session.getSong().getBeatLength() : dragOriginal.start;
     const double moved = snap (grabbed + toTime (e.x) - dragTime, e.mods) - grabbed;
     const int row = trackAt (juce::jmax (rulerHeight, e.y));
-    session.edit ([&] (Song& s) { s.moveClips (dragClips, juce::jmax (0.0, dragClips.start + moved), row >= 0 ? row - dragTrack : 0); }, "move");
+    session.edit ([&] (Song& s)
+    {
+        s.moveClips (dragClips, juce::jmax (0.0, dragClips.start + moved), row >= 0 ? row - dragTrack : 0);
+        s.updateCrossfades (selection);
+    }, "move");
 
     const auto& tracks = session.getSong().tracks;
     const auto owner = std::find_if (tracks.begin(), tracks.end(), [this] (const auto& t)
@@ -1331,6 +1349,8 @@ void ArrangeView::deleteSelection()
     {
         for (const auto id : selection)
             s.removeClip (id);
+
+        s.updateCrossfades ({});
     });
     select (selectedTrack, 0);
 }
@@ -1348,7 +1368,10 @@ void ArrangeView::repeatSelection (int times)
     session.edit ([&] (Song& s)
     {
         for (int i = 1; i <= times; ++i)
+        {
             last = s.pasteClips (clips, clips.start + clips.length * i);
+            s.updateCrossfades (last);
+        }
     });
     selectClips (std::move (last));
 }
@@ -1445,6 +1468,47 @@ void ArrangeView::paintTakes (juce::Graphics& g, const Track& track, int row)
     }
 }
 
+/** The line of a fade, from the place where it is at full level to the place where it is silent. */
+static void addFade (juce::Path& path, float loudX, float silentX, float top, float bottom, float curve)
+{
+    const int steps = juce::exactlyEqual (curve, 0.0f) ? 1 : juce::jlimit (2, 40, (int) std::abs (loudX - silentX) / 3);
+
+    for (int i = steps - 1; i >= 0; --i)
+    {
+        const float proportion = (float) i / (float) steps;
+        path.lineTo (silentX + (loudX - silentX) * proportion, bottom - Clip::getFadeGain (proportion, curve) * (bottom - top));
+    }
+}
+
+void ArrangeView::paintCrossfade (juce::Graphics& g, const Clip& left, const Clip& right, int row)
+{
+    const auto bounds = getClipBounds (right.start, left.end, row).withTrimmedTop (14).withTrimmedBottom (1);
+    const auto visible = bounds.getIntersection (getLanes()).getIntersection (g.getClipBounds());
+
+    if (visible.isEmpty() || bounds.getWidth() < 4)
+        return;
+
+    const juce::Graphics::ScopedSaveState state (g);
+    g.reduceClipRegion (visible);
+    g.setColour (isSelected (left.id) || isSelected (right.id) ? Colours::clipSelected : Colours::clip);
+    g.fillRect (bounds);
+    g.setColour (Colours::wave.withAlpha (0.35f));
+    paintWave (g, left, bounds.withTrimmedBottom (1), visible);
+    paintWave (g, right, bounds.withTrimmedBottom (1), visible);
+
+    const auto area = bounds.toFloat().reduced (0.5f);
+    juce::Path lines;
+    lines.startNewSubPath ((float) toX (left.end - left.fadeOut), area.getY());
+    addFade (lines, (float) toX (left.end - left.fadeOut), area.getRight(), area.getY(), area.getBottom(), left.fadeOutCurve);
+    lines.startNewSubPath ((float) toX (right.start + right.fadeIn), area.getY());
+    addFade (lines, (float) toX (right.start + right.fadeIn), area.getX(), area.getY(), area.getBottom(), right.fadeInCurve);
+    g.setColour (Colours::text);
+    g.strokePath (lines, juce::PathStrokeType (1.5f));
+    g.setColour (Colours::line);
+    g.drawVerticalLine (bounds.getX(), area.getY(), area.getBottom());
+    g.drawVerticalLine (bounds.getRight() - 1, area.getY(), area.getBottom());
+}
+
 void ArrangeView::paintClip (juce::Graphics& g, const Clip& clip, juce::Rectangle<int> bounds)
 {
     const bool selected = isSelected (clip.id);
@@ -1467,8 +1531,16 @@ void ArrangeView::paintClip (juce::Graphics& g, const Clip& clip, juce::Rectangl
     const float left = (float) bounds.getX(), right = (float) bounds.getRight();
     const float inX = (float) toX (clip.start + clip.fadeIn), outX = (float) toX (clip.end - clip.fadeOut);
     juce::Path shade;
-    shade.addTriangle (left, top, inX, top, left, bottom);
-    shade.addTriangle (right, top, outX, top, right, bottom);
+    shade.startNewSubPath (left, bottom);
+    shade.lineTo (left, top);
+    shade.lineTo (inX, top);
+    addFade (shade, inX, left, top, bottom, clip.fadeInCurve);
+    shade.closeSubPath();
+    shade.startNewSubPath (right, bottom);
+    shade.lineTo (right, top);
+    shade.lineTo (outX, top);
+    addFade (shade, outX, right, top, bottom, clip.fadeOutCurve);
+    shade.closeSubPath();
     g.setColour (Colours::lane.withAlpha (0.65f));
     g.fillPath (shade);
 
@@ -1638,6 +1710,11 @@ void ArrangeView::paint (juce::Graphics& g)
 
         for (const auto& clip : track.clips)
             paintClip (g, clip, getClipBounds (clip.start, clip.end, i));
+
+        for (const auto& clip : track.clips)
+            for (const auto& other : track.clips)
+                if (clip.start < other.start && clip.end > other.start && clip.end < other.end && other.fadeIn > 0.0 && clip.fadeOut > 0.0)
+                    paintCrossfade (g, clip, other, i);
 
         for (const auto& clip : track.noteClips)
             paintPattern (g, track, clip, getClipBounds (clip.start * song.getBeatLength(), clip.end * song.getBeatLength(), i));
