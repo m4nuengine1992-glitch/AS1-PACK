@@ -107,13 +107,16 @@ Instrument Instrument::makeDrums (int kit)
     return result;
 }
 
-std::array<int, Instrument::numPads> Instrument::getPadOrder() const
+bool Instrument::isChopped() const
 {
-    const bool chopped = ! pads.empty() && pads.front().file != juce::File()
+    return ! pads.empty() && pads.front().file != juce::File()
                          && std::all_of (pads.begin(), pads.end(), [this] (const auto& pad) { return pad.file == juce::File() || pad.file == pads.front().file; })
                          && std::none_of (pads.begin(), pads.end(), [] (const auto& pad) { return pad.builtIn >= 0; });
+}
 
-    if (chopped)
+std::array<int, Instrument::numPads> Instrument::getPadOrder() const
+{
+    if (isChopped())
         return { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
 
     return { 0, 12, 14, 15,     // kick, 808, impact, noise

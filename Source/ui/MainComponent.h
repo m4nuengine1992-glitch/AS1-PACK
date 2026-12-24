@@ -81,6 +81,7 @@ private:
     void save (bool askForName, std::function<void()> afterwards = {});
     void freezeTracks (const std::set<juce::int64>& trackIDs);
     void showExport();
+    void showPocket();
     void showShortcuts();
     bool perform (Action);
     void chooseExport (const ExportPanel::Choice&);
@@ -129,7 +130,7 @@ private:
 
     AgainButton againButton;
     juce::TextButton fileButton, startButton, playButton, recordButton, undoButton, redoButton,
-                     metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, mixerButton, browserButton, snapButton, monitorButton, addTrackButton, deviceButton;
+                     metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, mixerButton, pocketButton, browserButton, snapButton, monitorButton, addTrackButton, deviceButton;
     juce::Slider tempo { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
     juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::ComboBox metre;
@@ -159,6 +160,7 @@ private:
     juce::TooltipWindow tooltips { this };
 
     juce::Component::SafePointer<juce::DialogWindow> shortcutWindow;
+    std::unique_ptr<juce::DialogWindow> pocketWindow;
     double recordingRate = 0.0;
     int lastDeviceXRuns = 0, deviceXRuns = 0;
     std::unique_ptr<juce::FileChooser> chooser;

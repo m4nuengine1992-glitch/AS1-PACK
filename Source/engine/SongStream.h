@@ -36,6 +36,11 @@ struct NoteEvent
     // The run of slides this one belongs to, first note to here
     juce::int64 runStart = 0;
     int runLowest = 0;
+
+    juce::int64 written = 0;        // where it is in the song, start is where it is heard. The pocket of the track is between them
+
+    // One that is heard early, but was to be played from its place on: comes right at the start, just this once.
+    bool onlyFirst = false, notFirst = false;
 };
 
 /** All notes of a track in playing order. */
@@ -75,6 +80,7 @@ private:
     const PlayableInstrument& instrument;
     std::vector<NoteEvent> events;
     size_t nextEvent = 0;
+    bool looped = false;
     juce::int64 end = 0;
     juce::int64 seekPosition = 0, seekTarget = 0;
     std::vector<ActiveVoice> voices;
@@ -167,6 +173,9 @@ private:
         std::shared_ptr<ChannelStrip> strip;
         std::vector<NoteEvent> events;
     };
+
+    /** Sees to it that notes heard early are not lost where the playing starts and where the loop does. */
+    std::vector<NoteEvent> keepEarlyNotes (std::vector<NoteEvent>) const;
 
     void addMidi (const MidiStream&, int offset, int numFrames) noexcept;
 

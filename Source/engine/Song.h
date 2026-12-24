@@ -214,6 +214,13 @@ struct Track
     Instrument instrument;
     std::vector<NoteClip> noteClips;    // instrument tracks
 
+    static constexpr double maxPocket = 50.0;
+    float pocket = 0.0f;                // ms everything is heard late, or early if negative. Clips and notes stay where they are
+    std::array<float, 4> drumPocket {}; // on top of that for kicks, snares, hats and the rest
+
+    /** The same in seconds, for one note. */
+    double getPocket (int pitch) const;
+
     juce::int64 output = 0;             // the group this track feeds, 0: the master
     std::vector<Insert> inserts;        // with a plugin instrument, the first one is the instrument
     std::vector<Send> sends;

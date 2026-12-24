@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.28.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.29.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -135,6 +135,8 @@ if(M4NU_BUILD_APP)
     Source/ui/FlowPanel.cpp
     Source/ui/FlowPanel.h
     Source/ui/ExportPanel.cpp
+    Source/ui/PocketPanel.cpp
+    Source/ui/PocketPanel.h
     Source/ui/ExportPanel.h
     Source/ui/Shortcuts.cpp
     Source/ui/Shortcuts.h

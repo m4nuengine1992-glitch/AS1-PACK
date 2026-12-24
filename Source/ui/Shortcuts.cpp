@@ -66,6 +66,7 @@ Shortcuts::Shortcuts()
         { Action::spectrum, "spectrum", view, "Spektrogramm und Reparatur", { k ('N') } },
         { Action::tempo, "tempo", view, "Tempospur", { k ('T') } },
         { Action::flow, "flow", view, "Beat folgt Stimme", { k ('G') } },
+        { Action::pocket, "pocket", view, "Pocket", { k ('K') } },
         { Action::editor, "editor", view, "Editor", {}, true },
         { Action::mixer, "mixer", view, "Mixer", { k (Key::F9Key) }, true },
         { Action::browser, "browser", view, "Browser", { k (Key::F8Key) }, true },

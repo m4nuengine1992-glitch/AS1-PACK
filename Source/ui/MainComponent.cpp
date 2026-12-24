@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "PocketPanel.h"
 
 namespace
 {
@@ -256,6 +257,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     setUp (startButton, "|<", "", [this] { seekToStart(); });
     setUp (playButton, "Play", "", [this] { togglePlay(); });
     setUp (recordButton, "Aufnahme", "", [this] { toggleRecord(); });
+    setUp (pocketButton, "Pocket", "", [this] { showPocket(); });
     setUp (againButton, "Nochmal", "", [this] { punchAgain(); });
     againButton.onMenu = [this] { showRunUpMenu(); };
     setUp (undoButton, "Zurück", "", [this] { session.undo(); });
@@ -323,6 +325,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     for (const auto& [button, action, text] : std::initializer_list<std::tuple<juce::TextButton*, Action, const char*>> {
              { &startButton, Action::toStart, "Zum Anfang" },    { &playButton, Action::play, "Play / Stopp" },
              { &recordButton, Action::record, "Auf alle Spuren mit R aufnehmen" },
+             { &pocketButton, Action::pocket, "Kick, Snare, Hi-Hat, Vocals und jede andere Spur ein paar Millisekunden vor oder hinter den Takt legen" },
              { &againButton, Action::again, "Verhaspelt? Geht zum Takt davor zurück, spielt ihn an und nimmt ab der Pause neu auf. Im Vorlauf nochmal: ein Takt weiter zurück. Der alte Take bleibt. Rechtsklick: Vorlauf" },
              { &undoButton, Action::undo, "Rückgängig" },        { &redoButton, Action::redo, "Wiederholen" } })
         Shortcuts::get().setTip (*button, utf8 (text), action);
@@ -906,6 +909,29 @@ void MainComponent::showExport()
     options.launchAsync();
 }
 
+void MainComponent::showPocket()
+{
+    if (pocketWindow != nullptr && pocketWindow->isVisible())
+    {
+        pocketWindow->setVisible (false);
+        return;
+    }
+
+    auto panel = std::make_unique<PocketPanel> (session);
+    panel->onKey = [this] (const juce::KeyPress& key) { return keyPressed (key); };
+    juce::DialogWindow::LaunchOptions options;
+    options.dialogTitle = "Pocket";
+    options.dialogBackgroundColour = Colours::background;
+    options.content.setOwned (panel.release());
+    options.componentToCentreAround = this;
+    options.useNativeTitleBar = true;
+    options.resizable = false;
+    pocketWindow.reset (options.create()); // the song has to go on playing under it, so it blocks nothing
+    pocketWindow->setAlwaysOnTop (true);
+    pocketWindow->setVisible (true);
+    pocketWindow->getContentComponent()->grabKeyboardFocus();
+}
+
 void MainComponent::showShortcuts()
 {
     if (shortcutWindow != nullptr)
@@ -1320,6 +1346,8 @@ void MainComponent::resized()
     mixerButton.setBounds (bottom.removeFromLeft (60));
     bottom.removeFromLeft (5);
     browserButton.setBounds (bottom.removeFromLeft (70));
+    bottom.removeFromLeft (5);
+    pocketButton.setBounds (bottom.removeFromLeft (66));
     bottom.removeFromLeft (8);
     monitorButton.setBounds (bottom.removeFromLeft (80));
     bottom.removeFromLeft (5);
@@ -1817,6 +1845,7 @@ bool MainComponent::perform (Action action)
         case Action::spectrum:          showSpectrum (! showsSpectrum); break;
         case Action::tempo:             arrange.showTempo (! arrange.showsTempo()); break;
         case Action::flow:              showFlow (! flow.isVisible()); break;
+        case Action::pocket:            showPocket(); break;
         case Action::editor:            click (dockButton); break;
         case Action::mixer:             click (mixerButton); break;
         case Action::browser:           click (browserButton); break;

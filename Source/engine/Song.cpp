@@ -931,9 +931,22 @@ bool Song::isAudible (const Track& track) const noexcept
     return track.output != 0 && std::any_of (tracks.begin(), tracks.end(), [&] (const auto& t) { return t.solo && t.id == track.output; });
 }
 
+double Track::getPocket (int pitch) const
+{
+    double ms = pocket;
+
+    if (const int pad = pitch - Instrument::firstPadNote; instrument.type == Instrument::Type::drums && juce::isPositiveAndBelow (pad, Instrument::numPads) && ! instrument.isChopped())
+    {
+        const auto order = instrument.getPadOrder();
+        ms += drumPocket[(size_t) (std::find (order.begin(), order.end(), pad) - order.begin()) / 4];
+    }
+
+    return ms / 1000.0;
+}
+
 bool Track::soundsLike (const Track& other) const noexcept
 {
-    return clips == other.clips && noteClips == other.noteClips && instrument == other.instrument
+    return juce::exactlyEqual (pocket, other.pocket) && drumPocket == other.drumPocket && clips == other.clips && noteClips == other.noteClips && instrument == other.instrument
         && std::equal (inserts.begin(), inserts.end(), other.inserts.begin(), other.inserts.end(),
                        [] (const auto& a, const auto& b) { return a.id == b.id && a.plugin == b.plugin && a.bypass == b.bypass && a.sidechain == b.sidechain && a.automation == b.automation; });
 }
@@ -962,7 +975,8 @@ bool Song::hasSameClips (const Song& other) const noexcept
         return false;
 
     return std::equal (tracks.begin(), tracks.end(), other.tracks.begin(), other.tracks.end(),
-                       [] (const auto& a, const auto& b) { return a.id == b.id && a.frozen == b.frozen && a.clips == b.clips && a.instrument == b.instrument && a.noteClips == b.noteClips; });
+                       [] (const auto& a, const auto& b) { return a.id == b.id && a.frozen == b.frozen && a.clips == b.clips && a.instrument == b.instrument && a.noteClips == b.noteClips
+                                                             && juce::exactlyEqual (a.pocket, b.pocket) && a.drumPocket == b.drumPocket; });
 }
 
 //==============================================================================
@@ -1156,6 +1170,13 @@ void writeChannel (juce::XmlElement& t, const Track& track, const std::vector<Tr
     if (track.colour > 0)
         t.setAttribute ("colour", track.colour);
 
+    if (! juce::exactlyEqual (track.pocket, 0.0f))
+        t.setAttribute ("pocket", exact (track.pocket));
+
+    for (size_t i = 0; i < track.drumPocket.size(); ++i)
+        if (! juce::exactlyEqual (track.drumPocket[i], 0.0f))
+            t.setAttribute ("pocket" + juce::String (i + 1), exact (track.drumPocket[i]));
+
     if (track.folded)
         t.setAttribute ("folded", 1);
 
@@ -1207,6 +1228,11 @@ void readChannel (const juce::XmlElement& t, Track& track, juce::int64& nextID)
     track.volume = (float) number (t, "volume", 0.0, Song::silentDb, 6.0);
     track.pan = (float) number (t, "pan", 0.0, -1.0, 1.0);
     track.mute = t.getBoolAttribute ("mute");
+    track.pocket = (float) number (t, "pocket", 0.0, -Track::maxPocket, Track::maxPocket);
+
+    for (size_t i = 0; i < track.drumPocket.size(); ++i)
+        track.drumPocket[i] = (float) number (t, ("pocket" + juce::String (i + 1)).toRawUTF8(), 0.0, -Track::maxPocket, Track::maxPocket);
+
     track.volumeCurve = readCurve (t.getChildByName ("VOLUME"), Song::silentDb, 6.0);
     track.panCurve = readCurve (t.getChildByName ("PAN"), -1.0, 1.0);
 

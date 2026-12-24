@@ -46,8 +46,23 @@ std::vector<NoteEvent> collectNotes (const Track& track, const BeatMap& beats, d
         event.runLowest = event.slide ? juce::jmin (events.back().runLowest, event.pitch) : event.pitch;
         heldUntil = juce::jmax (event.slide ? heldUntil : 0.0, note.end - note.late);
         last = written;
+        event.written = event.start;
         events.push_back (event);
     }
+
+    bool moved = false;
+
+    for (auto& event : events)
+        if (const auto distance = (juce::int64) std::llround (track.getPocket (event.pitch) * rate); distance != 0)
+        {
+            event.start += distance;
+            event.end += distance;
+            event.runStart += distance;
+            moved = true;
+        }
+
+    if (moved)
+        std::stable_sort (events.begin(), events.end(), [] (const auto& a, const auto& b) { return a.start < b.start; });
 
     return events;
 }
@@ -68,8 +83,10 @@ void NotePlayer::startSeek (juce::int64 frame)
 {
     auto from = frame;
 
+    looped = false;
+
     for (const auto& event : events)
-        if (event.start < frame && event.start + instrument.getDuration (event.runLowest, event.end - event.start) > frame)
+        if (! event.notFirst && event.start < frame && event.start + instrument.getDuration (event.runLowest, event.end - event.start) > frame)
             from = juce::jmin (from, instrument.glides() ? event.runStart : event.start);
 
     voices.clear();
@@ -100,6 +117,7 @@ void NotePlayer::loopTo (juce::int64 frame)
     }
 
     setNextEvent (frame);
+    looped = true;
 }
 
 void NotePlayer::render (juce::int64 songFrame, float* left, float* right, int numFrames)
@@ -111,6 +129,10 @@ void NotePlayer::render (juce::int64 songFrame, float* left, float* right, int n
         for (; nextEvent < events.size() && events[nextEvent].start <= now; ++nextEvent)
         {
             const auto& event = events[nextEvent];
+
+            if (looped ? event.onlyFirst : event.notFirst && event.start < seekTarget)
+                continue;
+
             const int group = instrument.getGroup (event.pitch);
 
             if (event.slide && instrument.glides())
@@ -236,7 +258,16 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
             whole.fileLength = whole.end = song.tracks[i].frozenLength;
         }
 
-        const auto& trackClips = song.tracks[i].isFrozen() ? frozen : song.tracks[i].clips;
+        std::vector<Clip> moved;
+
+        if (const double pocket = song.tracks[i].pocket / 1000.0; ! song.tracks[i].isFrozen() && std::abs (pocket) > 1.0e-6)
+            for (auto clip : song.tracks[i].clips)
+            {
+                clip.moveBy (pocket);
+                moved.push_back (std::move (clip));
+            }
+
+        const auto& trackClips = song.tracks[i].isFrozen() ? frozen : moved.empty() ? song.tracks[i].clips : moved;
 
         for (const auto& clip : trackClips)
         {
@@ -343,7 +374,7 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
         }
         else if (song.tracks[i].playsPlugin())
         {
-            midiTracks.push_back ({ strips[i], collectNotes (song.tracks[i], song, rate) });
+            midiTracks.push_back ({ strips[i], keepEarlyNotes (collectNotes (song.tracks[i], song, rate)) });
 
             for (const auto& clip : song.tracks[i].noteClips)
                 end = juce::jmax (end, toFrame (song.toSeconds (clip.end)));
@@ -351,7 +382,7 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
         else if (! song.tracks[i].noteClips.empty())
         {
             instrument = std::make_shared<const PlayableInstrument> (song.tracks[i].instrument, rate, song.bpm);
-            notes = std::make_unique<NotePlayer> (*instrument, collectNotes (song.tracks[i], song, rate));
+            notes = std::make_unique<NotePlayer> (*instrument, keepEarlyNotes (collectNotes (song.tracks[i], song, rate)));
 
             for (const auto& clip : song.tracks[i].noteClips)
                 end = juce::jmax (end, toFrame (song.toSeconds (clip.end)));
@@ -381,6 +412,47 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
     for (auto& track : tracks)
         if (track->notes != nullptr)
             track->notes->startSeek (startSong);
+}
+
+std::vector<NoteEvent> SongStream::keepEarlyNotes (std::vector<NoteEvent> events) const
+{
+    if (std::none_of (events.begin(), events.end(), [] (const auto& e) { return e.start < e.written; }))
+        return events;
+
+    std::vector<NoteEvent> added;
+
+    // What belongs behind the loop is not heard in it.
+    if (looping)
+        std::erase_if (events, [this] (const auto& e) { return e.written >= loopEnd; });
+
+    for (auto& event : events)
+    {
+        // After an edit while playing, it has been heard already.
+        if (! continues && event.written >= startSong && event.start < startSong)
+        {
+            auto first = event;
+            first.start = first.runStart = startSong;
+            first.end = juce::jmax (first.end, startSong + 1);
+            first.onlyFirst = true;
+            event.notFirst = true;
+            added.push_back (first);
+        }
+
+        if (looping && event.written >= loopStart && event.start < loopStart)
+        {
+            const auto length = loopEnd - loopStart;
+            auto next = event;
+            next.notFirst = false;
+            next.start += length;
+            next.end += length;
+            next.runStart += length;
+            added.push_back (next);
+        }
+    }
+
+    events.insert (events.end(), added.begin(), added.end());
+    std::stable_sort (events.begin(), events.end(), [] (const auto& a, const auto& b) { return a.start < b.start; });
+    return events;
 }
 
 juce::int64 SongStream::toSongFrame (juce::int64 framePosition) const noexcept
@@ -720,6 +792,9 @@ void SongStream::addMidi (const MidiStream& track, int offset, int numFrames) no
 
         for (; event != track.events.end() && event->start < songFrame + count; ++event)
         {
+            if (event->onlyFirst && now - startPosition >= loopEnd - startSong)
+                continue;
+
             const auto start = event->start - songFrame;
             strip.startNote (event->pitch, event->velocity, offset + done + (int) start, now + start,
                              now + juce::jmin (event->end - songFrame, untilLoop)); // nothing hangs over the end of a loop

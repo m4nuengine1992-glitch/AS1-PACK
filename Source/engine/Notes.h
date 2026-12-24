@@ -111,6 +111,7 @@ struct Instrument
     /** Which pad sits where on screen, top left first: kicks and effects, snares, hats, toms, four of each.
         Notes and files keep the numbers of the pads. A chopped sample stays in its own order. */
     std::array<int, numPads> getPadOrder() const;
+    bool isChopped() const;     // all pads are slices of one file
 
     /** The kit all pads come from, or -1 if some of them were changed. */
     int getKit() const;

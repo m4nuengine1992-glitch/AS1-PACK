@@ -519,6 +519,92 @@ static void checkRecording (const juce::File& folder)
     check (session.startRecording (0.0, false).failed(), "Ohne scharfe Spur keine Aufnahme");
 }
 
+static void checkPocket (const juce::File& folder)
+{
+    // 120 BPM: a kick on every beat, so one every half second
+    const int rate = 48000, beat = rate / 2;
+    PlaybackEngine engine;
+    engine.prepare (rate);
+    Session session (engine, folder.getChildFile ("Pocket"));
+    const auto voice = makeNoise (1, rate * 2, 91);
+    session.importAudio (writeWav (folder, "pocket.wav", voice, rate), session.getSong().tracks[1].id, 1.0);
+    juce::int64 drumID = 0;
+    session.edit ([&] (Song& s)
+    {
+        auto& drums = s.addTrack ("Drums");
+        drums.instrument = Instrument::makeDrums (0);
+        drumID = drums.id;
+        auto& pattern = s.addPattern (drums, 0.0, 16.0, 0.0);
+        pattern.patternLength = 1.0;
+
+        for (const int pad : { 0, 2, 6 })
+        {
+            Note note;
+            note.id = s.nextID++;
+            note.pitch = Instrument::firstPadNote + pad;
+            pattern.notes.push_back (note);
+        }
+    });
+    const auto getEvents = [&] { return collectNotes (*session.getSong().findTrack (drumID), session.getSong(), rate); };
+    check (getEvents()[3].start == beat && getEvents()[5].start == beat, "Pocket: ohne ihn liegt alles auf dem Schlag");
+    session.edit ([&] (Song& s) { auto& t = *s.findTrack (drumID); t.pocket = 5.0f; t.drumPocket = { -15.0f, 20.0f, 0.0f, 0.0f }; });
+    std::map<int, juce::int64> heard;
+
+    for (const auto& event : getEvents())
+        if (event.written == beat)
+            heard[event.pitch - Instrument::firstPadNote] = event.start - event.written;
+
+    check (heard[0] == -480 && heard[2] == 1200 && heard[6] == 240, "Kick frueher, Snare spaeter, Hi-Hat mit der Spur");
+
+    // What comes out: the sound of the straight song, only shifted
+    const auto listen = [&] (double from, int frames)
+    {
+        engine.stop();
+        engine.seek (from);
+        waitUntilReady (engine);
+        engine.play();
+        return capture (engine, frames);
+    };
+    const auto only = [&] (float pocket, int pad)
+    {
+        session.edit ([=] (Song& s)
+        {
+            s.tracks[1].mute = true;
+            auto& t = *s.findTrack (drumID);
+            t.pocket = pocket;
+            t.drumPocket.fill (0.0f);
+            std::erase_if (t.noteClips[0].notes, [=] (const auto& n) { return n.pitch != Instrument::firstPadNote + pad; });
+        });
+    };
+    only (0.0f, 0);
+    const auto straight = listen (0.0, rate * 2);
+    only (10.0f, 0);
+    const auto late = listen (0.0, rate * 2);
+    only (-10.0f, 0);
+    const auto early = listen (0.0, rate * 2);
+    check (straight.getMagnitude (200, 5000) > 0.05f && maxDifference (late, 480, straight, 0, rate) < 1.0e-5f, "Spaeter: derselbe Klang, 10 ms dahinter");
+    check (maxDifference (early, 2 * beat - 480 + 100, straight, 2 * beat + 100, rate / 4) < 1.0e-3f, "Frueher: 10 ms davor");
+    check (maxDifference (early, 100, straight, 100, 8000) < 1.0e-3f, "Der erste Schlag geht dabei nicht verloren");
+
+    // In a loop the first beat of the next round comes before the end of this one.
+    session.edit ([] (Song& s) { s.loop = true; s.punchIn = 1.0; s.punchOut = 2.0; });
+    const auto loop = listen (1.0, rate * 3);
+    check (maxDifference (loop, rate - 480 + 100, straight, 2 * beat + 100, 8000) < 1.0e-3f && maxDifference (loop, 2 * rate - 480 + 100, straight, 2 * beat + 100, 8000) < 1.0e-3f
+             && maxDifference (loop, 300, straight, 300, 8000) < 0.05f, "Auch im Loop kommt jeder erste Schlag, und nur einmal");
+    engine.stop();
+
+    // Audio, and nothing in the song has moved.
+    const auto clips = session.getSong().tracks[1].clips;
+    session.edit ([&] (Song& s) { s.loop = false; s.tracks[1].mute = false; s.tracks[1].pocket = -20.0f; s.findTrack (drumID)->mute = true; });
+    const auto sung = listen (0.5, rate);
+    check (juce::exactlyEqual (maxDifference (sung, beat - 960 + 300, voice, 300, 20000, 0), 0.0f) && session.getSong().tracks[1].clips == clips, "Vocals 20 ms nach vorn, der Clip bleibt liegen");
+    engine.stop();
+    session.edit ([&] (Song& s) { s.findTrack (drumID)->drumPocket[1] = 7.0f; });
+    Song loaded;
+    Song::fromXml (*session.getSong().toXml (folder), folder, loaded);
+    check (juce::exactlyEqual (loaded.tracks[1].pocket, -20.0f) && juce::exactlyEqual (loaded.tracks[2].drumPocket[1], 7.0f) && juce::exactlyEqual (loaded.tracks[2].pocket, -10.0f), "Pocket steht im Projekt");
+}
+
 static void checkLinks (const juce::File& folder)
 {
     // 120 BPM: a hook of one bar (2 seconds) at bars 2, 4 and at the end
@@ -4093,6 +4179,7 @@ int main()
     checkRecording (folder);
     checkPunchAgain (folder);
     checkLinks (folder);
+    checkPocket (folder);
     checkTakes (folder);
     checkSongParts (folder);
     checkClipboard();
