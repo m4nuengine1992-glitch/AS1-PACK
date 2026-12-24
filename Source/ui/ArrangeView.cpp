@@ -94,6 +94,13 @@ void ArrangeView::rebuild()
     const bool same = std::equal (rows.begin(), rows.end(), headers.begin(), headers.end(),
                                   [] (auto id, const auto& header) { return id == header->getTrackID(); });
 
+    if (const auto* chosen = session.getSong().findTrack (selectedTrack); chosen != nullptr && session.getSong().isFolded (*chosen))
+    {
+        selectedTrack = chosen->output; // its group stays in sight
+        selectedClip = 0;
+        selection.clear();
+    }
+
     if (session.getSong().findTrack (selectedTrack) == nullptr)
     {
         selectedTrack = tracks.empty() ? 0 : tracks.front().id;
@@ -119,6 +126,9 @@ void ArrangeView::rebuild()
                 rebuild();
                 repaint();
             };
+            header->onDrag = [this, id] (const juce::MouseEvent& e) { dragTrackTo (id, e.getEventRelativeTo (this).getPosition()); };
+            header->onDrop = [this] { dropTrack(); };
+            header->onMade = [this] (juce::int64 made) { select (made, 0); };
             headerArea.addAndMakeVisible (*header);
         }
 
@@ -320,7 +330,7 @@ void ArrangeView::updateScrollBars()
     {
         const auto* track = session.getSong().findTrack (header->getTrackID());
         const int takes = track != nullptr && shownTakes.count (track->id) > 0 ? (int) track->takes.size() : 0;
-        rowTops.push_back (rowTops.back() + trackHeight + takes * takeHeight);
+        rowTops.push_back (rowTops.back() + (track != nullptr && session.getSong().isFolded (*track) ? 0 : trackHeight + takes * takeHeight));
     }
 
     const int contentHeight = rowTops.back();
@@ -329,7 +339,10 @@ void ArrangeView::updateScrollBars()
     vertical.setCurrentRange (scrollY, juce::jmax (1, lanes.getHeight()), juce::dontSendNotification);
 
     for (size_t i = 0; i < headers.size(); ++i)
+    {
+        headers[i]->setVisible (getRowHeight ((int) i) > 0);
         headers[i]->setBounds (0, rowTops[i] - scrollY, headerWidth, getRowHeight ((int) i));
+    }
 }
 
 int ArrangeView::trackAt (int y) const
@@ -1418,6 +1431,9 @@ void ArrangeView::dragMarquee (const juce::MouseEvent& e)
 
     for (int row = 0; row < (int) tracks.size(); ++row)
     {
+        if (getRowHeight (row) == 0)
+            continue;
+
         const auto collect = [&] (const auto& clips, auto place)
         {
             for (const auto& clip : clips)
@@ -2143,6 +2159,12 @@ void ArrangeView::paint (juce::Graphics& g)
     {
         const auto& track = song.tracks[(size_t) i];
 
+        if (getRowHeight (i) == 0)
+            continue;
+
+        if (track.role == Track::Role::group)
+            paintGroup (g, track, i);
+
         for (const auto& clip : track.clips)
             paintClip (g, clip, getClipBounds (clip.start, clip.end, i));
 
@@ -2153,6 +2175,17 @@ void ArrangeView::paint (juce::Graphics& g)
 
         for (const auto& clip : track.noteClips)
             paintPattern (g, track, clip, getClipBounds (song.toSeconds (clip.start), song.toSeconds (clip.end), i));
+
+        if (track.colour > 0)
+        {
+            g.setColour (Colours::forTrack (track.colour));
+
+            for (const auto& clip : track.clips)
+                g.fillRect (getClipBounds (clip.start, clip.end, i).withHeight (3));
+
+            for (const auto& clip : track.noteClips)
+                g.fillRect (getClipBounds (song.toSeconds (clip.start), song.toSeconds (clip.end), i).withHeight (3));
+        }
 
         paintTakes (g, track, i);
 
@@ -2178,7 +2211,8 @@ void ArrangeView::paint (juce::Graphics& g)
     }
 
     for (int i = 0; i < (int) headers.size(); ++i)
-        paintCurve (g, i);
+        if (getRowHeight (i) > 0)
+            paintCurve (g, i);
 
     if (juce::approximatelyEqual (song.getLength(), 0.0) && std::none_of (song.tracks.begin(), song.tracks.end(), [] (const auto& t) { return t.isInstrument(); }))
     {
@@ -2186,6 +2220,82 @@ void ArrangeView::paint (juce::Graphics& g)
         g.setFont (juce::FontOptions (16.0f));
         g.drawText (utf8 ("Zieh einen Beat hier rein, oder bau selbst einen: unten auf \"+ Spur\", dann Drums"), lanes, juce::Justification::centred);
     }
+}
+
+/** What is in a group, as narrow bars, one line for each track. */
+void ArrangeView::paintGroup (juce::Graphics& g, const Track& group, int row)
+{
+    const auto& song = session.getSong();
+    std::vector<const Track*> members;
+
+    for (const auto& track : song.tracks)
+        if (track.role == Track::Role::track && track.output == group.id)
+            members.push_back (&track);
+
+    if (members.empty())
+        return;
+
+    const auto lane = juce::Rectangle<int> (getLanes().getX(), getRowY (row) + 5, getLanes().getWidth(), trackHeight - 11);
+    const float height = juce::jmin (12.0f, (float) lane.getHeight() / (float) members.size());
+
+    for (size_t i = 0; i < members.size(); ++i)
+    {
+        const auto& track = *members[i];
+        const float y = (float) lane.getY() + (float) i * height;
+        g.setColour (track.colour > 0 ? Colours::forTrack (track.colour).withAlpha (0.75f) : Colours::clipSelected);
+        const auto paintBar = [&] (double from, double to)
+        {
+            const float x = (float) toX (from);
+            g.fillRect (x, y, juce::jmax (2.0f, (float) toX (to) - x - 1.0f), juce::jmax (1.0f, height - 2.0f));
+        };
+
+        for (const auto& clip : track.clips)
+            paintBar (clip.start, clip.end);
+
+        for (const auto& clip : track.noteClips)
+            paintBar (song.toSeconds (clip.start), song.toSeconds (clip.end));
+    }
+}
+
+void ArrangeView::dragTrackTo (juce::int64 trackID, juce::Point<int> position)
+{
+    const auto& song = session.getSong();
+    const auto* dragged = song.findTrack (trackID);
+
+    if (dragged == nullptr)
+        return;
+
+    // Between which two of the visible rows?
+    int above = -1, below = -1;
+
+    for (int row = 0; row < (int) song.tracks.size() && below < 0; ++row)
+        if (const int height = getRowHeight (row); height > 0)
+        {
+            if (position.y < getRowY (row) + height / 2)
+                below = row;
+            else
+                above = row;
+        }
+
+    const auto getGroup = [&] (int row) { const auto& t = song.tracks[(size_t) row]; return t.role == Track::Role::group ? t.folded ? 0 : t.id : t.role == Track::Role::track ? t.output : 0; };
+    draggedTrack = trackID;
+    dropBefore = below >= 0 ? song.tracks[(size_t) below].id : 0;
+    dropY = below >= 0 ? getRowY (below) : above >= 0 ? getRowY (above) + getRowHeight (above) : rulerHeight;
+    dropGroup = dragged->role == Track::Role::track && above >= 0 ? getGroup (above) : 0;
+
+    // Below the last one of a group it is the mouse that says whether in or out.
+    if (dropGroup != 0 && (below < 0 || song.tracks[(size_t) below].output != dropGroup) && position.x < 60)
+        dropGroup = 0;
+
+    repaint();
+}
+
+void ArrangeView::dropTrack()
+{
+    if (const auto id = std::exchange (draggedTrack, 0); id != 0)
+        session.edit ([this, id] (Song& s) { s.moveTrack (id, dropBefore, dropGroup); });
+
+    repaint();
 }
 
 void ArrangeView::paintOverChildren (juce::Graphics& g)
@@ -2196,6 +2306,13 @@ void ArrangeView::paintOverChildren (juce::Graphics& g)
         g.fillRect (marquee);
         g.setColour (Colours::text);
         g.drawRect (marquee);
+    }
+
+    if (draggedTrack != 0)
+    {
+        const int left = dropGroup != 0 ? 14 : 0;
+        g.setColour (Colours::text);
+        g.fillRect (left, dropY - 1, getWidth() - barSize - left, 3);
     }
 
     if (playheadX < headerWidth || playheadX >= getWidth() - barSize)

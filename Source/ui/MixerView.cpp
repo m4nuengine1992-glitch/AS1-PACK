@@ -162,6 +162,7 @@ public:
 
         selected = isSelected;
         role = track->role;
+        colour = track->colour;
         automatedVolume = ! track->volumeCurve.isEmpty();
         automatedPan = ! track->panCurve.isEmpty();
         name.setText (track->name, juce::dontSendNotification);
@@ -276,6 +277,12 @@ public:
         g.fillRect (area);
         g.setColour (selected ? Colours::accent : role == Track::Role::track ? Colours::line : Colours::outline);
         g.fillRect (area.withHeight (role == Track::Role::track && ! selected ? 1 : 2));
+
+        if (colour > 0)
+        {
+            g.setColour (Colours::forTrack (colour));
+            g.fillRect (area.withHeight (4));
+        }
 
         // Two upright bars
         auto bars = meterArea;
@@ -408,7 +415,16 @@ private:
     void showOutputMenu()
     {
         const auto current = session.getSong().findTrack (trackID)->output;
-        const auto route = [this] (juce::int64 target) { edit ([target] (Track& t) { t.output = target; }, {}); };
+        const auto route = [this] (juce::int64 target) 
+        {
+            session.edit ([target, id = trackID] (Song& s)
+            {
+                if (auto* t = s.findTrack (id))
+                    t->output = target;
+
+                s.gatherGroups();
+            });
+        };
         juce::PopupMenu menu;
         menu.addItem ("Master", true, current == 0, [route] { route (0); });
 
@@ -425,6 +441,8 @@ private:
 
                 if (auto* track = s.findTrack (trackID))
                     track->output = group;
+
+                s.gatherGroups();
             });
         });
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (output).withDeletionCheck (*this));
@@ -434,6 +452,7 @@ private:
     Session& session;
     const juce::int64 trackID;
     Track::Role role = Track::Role::track;
+    int colour = 0;
     bool selected = false, automatedVolume = false, automatedPan = false;
 
     juce::Label name, level;
@@ -492,8 +511,21 @@ void MixerView::refresh()
         resized();
     }
 
-    for (auto& channel : channels)
-        channel->refresh (channel->getTrackID() == selected);
+    bool changed = false;
+
+    for (size_t i = 0; i < channels.size(); ++i)
+    {
+        channels[i]->refresh (channels[i]->getTrackID() == selected);
+
+        if (const bool shows = ! session.getSong().isFolded (tracks[i]); shows != channels[i]->isVisible())
+        {
+            channels[i]->setVisible (shows);
+            changed = true;
+        }
+    }
+
+    if (changed)
+        resized();
 
     master->refresh (false);
 }
@@ -514,9 +546,12 @@ void MixerView::resized()
     master->setBounds (area.removeFromRight (channelWidth));
     area.removeFromRight (6);
     viewport.setBounds (area);
-    const int width = (int) channels.size() * channelWidth;
+    const int width = (int) std::count_if (channels.begin(), channels.end(), [] (const auto& c) { return c->isVisible(); }) * channelWidth;
     strip.setSize (width, area.getHeight() - (width > area.getWidth() ? 10 : 0));
 
-    for (size_t i = 0; i < channels.size(); ++i)
-        channels[i]->setBounds ((int) i * channelWidth, 0, channelWidth, strip.getHeight());
+    int x = 0;
+
+    for (auto& channel : channels)
+        if (channel->isVisible())
+            channel->setBounds (std::exchange (x, x + channelWidth), 0, channelWidth, strip.getHeight());
 }

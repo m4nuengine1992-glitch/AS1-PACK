@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.20.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.21.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -63,6 +63,7 @@ set(M4NU_ENGINE_SOURCES
     Source/engine/AudioRepair.h
     Source/engine/SongClips.cpp
     Source/engine/SongParts.cpp
+    Source/engine/SongTracks.cpp
     Source/engine/Song.h
     Source/engine/SongStream.cpp
     Source/engine/SongStream.h

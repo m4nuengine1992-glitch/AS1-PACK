@@ -36,6 +36,8 @@ Songaufbau: Im Streifen über dem Lineal ziehen macht einen Teil (Intro, Part, H
 
 Time-Stretch: Rechtsklick auf einen Audio-Clip. `Diesen Loop ans Tempo anpassen` bringt ihn auf volle Takte, `Folgt dem Tempo` hält ihn beim Tempowechsel im Takt, `Tonhöhe` ändert nur den Ton. Umschalt und am rechten Rand ziehen dehnt frei.
 
+Spuren ordnen: Rechtsklick auf den Spurkopf dupliziert die Spur mit allem (Clips, Takes, Plugins mit ihren Einstellungen), gibt ihr einen Farbstreifen oder steckt sie in eine Gruppe. Eine Gruppe ist Ordner und Mischbus in einem: Das Dreieck klappt sie ein, darunter siehst du weiter, wo etwas liegt. Spurköpfe lassen sich mit der Maus an eine andere Stelle ziehen, auch in eine Gruppe hinein und wieder heraus.
+
 Tempospur: T (oder der Knopf links über den Spuren) blendet sie ein. Klicken und ziehen setzt einen Tempowechsel, Doppelklick lässt dich den Wert eintippen, Rechtsklick löscht ihn oder wechselt die Taktart. Umschalt macht das Ziehen feiner. Strg und ziehen an einer Taktlinie im Lineal biegt das Raster auf deine Aufnahme: Die Taktlinien daneben bleiben stehen, mit Umschalt dazu wandert alles dahinter mit. Aufnahmen bleiben dabei immer, wie sie sind; Noten, Metronom und Clips mit `Folgt dem Tempo` gehen mit. Das BPM-Feld und die Taktart oben gelten für die Stelle am Abspielkopf.
 
 Beat folgt Stimme (G, oder der Knopf links über den Spuren): Für Vocals, die ohne Klick und ohne Tempo aufgenommen sind. Am schnellsten geht es mit `Datei`, `Neues Projekt: Vocals zuerst`. Dann:

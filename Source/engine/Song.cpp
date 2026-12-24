@@ -1136,6 +1136,12 @@ void writeChannel (juce::XmlElement& t, const Track& track, const std::vector<Tr
     t.setAttribute ("pan", exact (track.pan));
     t.setAttribute ("mute", track.mute ? 1 : 0);
 
+    if (track.colour > 0)
+        t.setAttribute ("colour", track.colour);
+
+    if (track.folded)
+        t.setAttribute ("folded", 1);
+
     if (track.isBus())
         t.setAttribute ("role", roleNames[(int) track.role]);
 
@@ -1456,6 +1462,8 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
                    : t->getStringAttribute ("role") == "effect" ? Track::Role::effect : Track::Role::track;
         readChannel (*t, track, song.nextID);
         track.solo = t->getBoolAttribute ("solo");
+        track.colour = juce::jlimit (0, 8, t->getIntAttribute ("colour"));
+        track.folded = t->getBoolAttribute ("folded");
         track.armed = t->getBoolAttribute ("armed");
         track.inputLeft = juce::jmax (0, t->getIntAttribute ("inputLeft"));
         track.inputRight = juce::jmax (-1, t->getIntAttribute ("inputRight", -1));

@@ -188,6 +188,9 @@ private:
     void checkPhase (juce::int64 otherTrackID);
     void paintCrossfade (juce::Graphics&, const Clip& left, const Clip& right, int row);
     void paintWave (juce::Graphics&, const Clip&, juce::Rectangle<int> area, juce::Rectangle<int> visible);
+    void paintGroup (juce::Graphics&, const Track&, int row);
+    void dragTrackTo (juce::int64 trackID, juce::Point<int>);
+    void dropTrack();
     void paintTakes (juce::Graphics&, const Track&, int row);
     void paintPattern (juce::Graphics&, const Track&, const NoteClip&, juce::Rectangle<int>);
     void dragPattern (const juce::MouseEvent&);
@@ -231,6 +234,8 @@ private:
     juce::int64 selectedTrack = 0, selectedClip = 0;         // the one that was clicked last
     std::set<juce::int64> selection;                         // with selectedClip. May hold clips that are gone
     Song::Clips clipboard, dragClips;
+    juce::int64 draggedTrack = 0, dropBefore = 0, dropGroup = 0;    // while a header is dragged
+    int dropY = 0;
 
     struct
     {

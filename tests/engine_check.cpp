@@ -2675,6 +2675,90 @@ static void checkFlowGrid()
     check (std::abs (map.toSeconds (std::round (map.toBeats (1.85))) - 1.85) < 1.0e-6, "Auch wenn die Stimme sofort anfaengt");
 }
 
+/** Order, groups and copies of whole tracks. */
+static void checkTracks (const juce::File& folder)
+{
+    Song song;
+    const auto add = [&] (const char* name, Track::Role role = Track::Role::track) { return song.addTrack (name, role).id; };
+    const auto beat = add ("Beat"), left = add ("Double L"), right = add ("Double R"), adlibs = add ("Adlibs"), group = add ("Gruppe", Track::Role::group);
+    const auto lead = add ("Lead");
+    song.moveTrack (lead, left, 0);
+    const auto order = [&]
+    {
+        juce::String text;
+
+        for (const auto& track : song.tracks)
+            text << (track.output != 0 ? "-" : "") << track.name << " ";
+
+        return text.trim();
+    };
+
+    for (const auto id : { left, right })
+        song.findTrack (id)->output = group;
+
+    song.gatherGroups();
+    check (order() == "Beat Lead Adlibs Gruppe -Double L -Double R", "Spuren einer Gruppe stehen unter ihr");
+    song.moveTrack (group, adlibs, 0);
+    check (order() == "Beat Lead Gruppe -Double L -Double R Adlibs", "Eine Gruppe nimmt ihre Spuren mit");
+    song.moveTrack (adlibs, right, group);
+    check (order() == "Beat Lead Gruppe -Double L -Adlibs -Double R", "In die Gruppe hinein, an die richtige Stelle");
+    song.moveTrack (adlibs, 0, 0);
+    song.moveTrack (group, left, 0); // into itself: no
+    check (order() == "Beat Lead Gruppe -Double L -Double R Adlibs", "Und wieder heraus");
+    song.stepTrack (adlibs, -1);
+    check (order() == "Beat Lead Adlibs Gruppe -Double L -Double R", "Nach oben geht es ueber die ganze Gruppe");
+    song.stepTrack (left, 1);
+    song.stepTrack (beat, 1);
+    song.stepTrack (beat, -1);
+    song.stepTrack (beat, -1);
+    song.stepTrack (left, 1);
+    check (order() == "Beat Lead Adlibs Gruppe -Double R -Double L", "In der Gruppe bleibt es unter sich");
+
+    auto& track = *song.findTrack (left);
+    Clip clip;
+    clip.id = song.nextID++;
+    clip.file = folder.getChildFile ("loop.wav");
+    clip.end = clip.fileLength = 2.0;
+    track.clips = { clip };
+    track.takes = { { "Take 1", { clip } } };
+    track.armed = true;
+    track.colour = 3;
+    track.volume = -4.0f;
+    Insert insert;
+    insert.id = song.nextID++;
+    insert.plugin = "m4nu:hall";
+    track.inserts = { insert };
+    const auto made = song.duplicateTrack (left);
+    const auto& copy = *song.findTrack (made);
+    check (order() == "Beat Lead Adlibs Gruppe -Double R -Double L -Double L Kopie" && copy.clips.size() == 1 && copy.clips[0].id != clip.id && copy.takes[0].clips[0].id != clip.id && copy.inserts[0].id != insert.id
+             && ! copy.armed && copy.colour == 3 && juce::exactlyEqual (copy.volume, -4.0f) && copy.takes[0].isPlayedBy (copy.clips), "Eine Spur mit allem, was darauf liegt, verdoppelt");
+    const auto second = song.duplicateTrack (group);
+    std::set<juce::int64> ids;
+    size_t count = 0;
+
+    for (const auto& t : song.tracks)
+    {
+        ids.insert (t.id);
+        ++count;
+
+        for (const auto& c : t.clips)
+        {
+            ids.insert (c.id);
+            ++count;
+        }
+    }
+
+    check (order() == "Beat Lead Adlibs Gruppe -Double R -Double L -Double L Kopie Gruppe Kopie -Double R -Double L -Double L Kopie" && ids.size() == count
+             && std::count_if (song.tracks.begin(), song.tracks.end(), [&] (const auto& t) { return t.output == second; }) == 3, "Und eine ganze Gruppe");
+    song.findTrack (second)->folded = true;
+    Song loaded;
+    check (Song::fromXml (*song.toXml (folder), folder, loaded).wasOk() && loaded.tracks[7].folded && loaded.isFolded (loaded.tracks[8]) && ! loaded.isFolded (loaded.tracks[5]) && loaded.tracks[5].colour == 3, "Farbe und Einklappen werden gespeichert");
+    const auto before = loaded.tracks.size();
+    loaded.tracks[0].output = 987654;
+    loaded.gatherGroups();
+    check (loaded.tracks.size() == before && loaded.tracks[0].output == 0, "Eine Spur ohne ihre Gruppe geht nicht verloren");
+}
+
 static void checkLivePlaying (const juce::File& folder)
 {
     PlaybackEngine engine;
@@ -3295,6 +3379,7 @@ int main()
     checkMetronome();
     checkTempoTrack (folder);
     checkFlowGrid();
+    checkTracks (folder);
     checkProject (folder);
     checkCompressedImport (folder);
     checkBeats (folder);

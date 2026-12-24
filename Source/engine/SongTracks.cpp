@@ -1,0 +1,150 @@
+#include "Song.h"
+
+// The order of the tracks, and copies of whole ones.
+
+namespace
+{
+/** The group a track lies in. 0: none. */
+juce::int64 getFolder (const Track& track) noexcept      { return track.role == Track::Role::track ? track.output : 0; }
+}
+
+bool Song::isFolded (const Track& track) const noexcept
+{
+    const auto folder = getFolder (track);
+    const auto* group = folder != 0 ? findTrack (folder) : nullptr;
+    return group != nullptr && group->folded;
+}
+
+void Song::gatherGroups()
+{
+    // A track whose group is gone must not get lost here: it goes to the master.
+    for (auto& track : tracks)
+        if (const auto folder = getFolder (track); folder != 0)
+            if (const auto* group = findTrack (folder); group == nullptr || group->role != Track::Role::group)
+                track.output = 0;
+
+    std::vector<Track> ordered;
+    ordered.reserve (tracks.size());
+
+    for (auto& track : tracks)
+    {
+        if (getFolder (track) != 0)
+            continue;
+
+        const auto id = track.id;
+        const bool isGroup = track.role == Track::Role::group;
+        ordered.push_back (std::move (track));
+
+        if (isGroup)
+            for (auto& member : tracks)
+                if (getFolder (member) == id)
+                    ordered.push_back (std::move (member));
+    }
+
+    jassert (ordered.size() == tracks.size());
+    tracks = std::move (ordered);
+}
+
+void Song::moveTrack (juce::int64 trackID, juce::int64 beforeID, juce::int64 groupID)
+{
+    const auto* track = findTrack (trackID);
+
+    if (track == nullptr || beforeID == trackID)
+        return;
+
+    const auto* group = findTrack (groupID);
+    const auto belongs = [&] (const Track& t) { return t.id == trackID || getFolder (t) == trackID; };
+    std::vector<Track> block, rest;
+
+    if (const auto* before = findTrack (beforeID); before != nullptr && belongs (*before))
+        return;
+
+    for (auto& t : tracks)
+        (belongs (t) ? block : rest).push_back (t);
+
+    if (block.front().role == Track::Role::track)
+        block.front().output = group != nullptr && group->role == Track::Role::group ? groupID : 0;
+
+    const auto place = std::find_if (rest.begin(), rest.end(), [=] (const auto& t) { return t.id == beforeID; });
+    rest.insert (place, std::make_move_iterator (block.begin()), std::make_move_iterator (block.end()));
+    tracks = std::move (rest);
+    gatherGroups();
+}
+
+void Song::stepTrack (juce::int64 trackID, int direction)
+{
+    gatherGroups();
+    const auto* track = findTrack (trackID);
+
+    if (track == nullptr)
+        return;
+
+    const auto folder = getFolder (*track);
+    std::vector<juce::int64> siblings;
+
+    for (const auto& t : tracks)
+        if (getFolder (t) == folder)
+            siblings.push_back (t.id);
+
+    const auto here = std::find (siblings.begin(), siblings.end(), trackID) - siblings.begin();
+    const auto next = here + (direction < 0 ? -1 : 2);
+
+    if (next < 0 || (direction > 0 && here + 1 >= (std::ptrdiff_t) siblings.size()))
+        return;
+
+    moveTrack (trackID, next < (std::ptrdiff_t) siblings.size() ? siblings[(size_t) next] : 0, folder);
+}
+
+juce::int64 Song::duplicateTrack (juce::int64 trackID)
+{
+    const auto* original = findTrack (trackID);
+
+    if (original == nullptr)
+        return 0;
+
+    std::vector<Track> copies;
+    juce::int64 last = trackID;
+
+    for (const auto& track : tracks)
+        if (track.id == trackID || (original->role == Track::Role::group && getFolder (track) == trackID))
+        {
+            copies.push_back (track);
+            last = track.id;
+        }
+
+    std::stable_partition (copies.begin(), copies.end(), [=] (const auto& t) { return t.id == trackID; });
+    const auto madeID = nextID++;
+
+    for (auto& copy : copies)
+    {
+        const bool isMain = copy.id == trackID;
+        copy.id = isMain ? madeID : nextID++;
+        copy.output = isMain ? copy.output : madeID;
+        copy.armed = false; // the microphone would go to both
+
+        if (isMain)
+            copy.name << " Kopie";
+
+        for (auto& clip : copy.clips)
+            clip.id = nextID++;
+
+        for (auto& take : copy.takes)
+            for (auto& clip : take.clips)
+                clip.id = nextID++;
+
+        for (auto& clip : copy.noteClips)
+        {
+            clip.id = nextID++;
+
+            for (auto& note : clip.notes)
+                note.id = nextID++;
+        }
+
+        for (auto& insert : copy.inserts)
+            insert.id = nextID++;
+    }
+
+    const auto place = std::find_if (tracks.begin(), tracks.end(), [=] (const auto& t) { return t.id == last; });
+    tracks.insert (place + 1, copies.begin(), copies.end());
+    return madeID;
+}

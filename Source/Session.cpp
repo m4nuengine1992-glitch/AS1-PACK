@@ -653,6 +653,24 @@ juce::Result Session::stopRecording()
 }
 
 //==============================================================================
+juce::int64 Session::duplicateTrack (juce::int64 trackID)
+{
+    auto now = song;
+    engine.getPlugins().storeStates (now);
+    juce::int64 made = 0;
+    edit ([&] (Song& s)
+    {
+        if (const auto* track = now.findTrack (trackID))
+            for (const auto& t : now.tracks)
+                if (t.id == trackID || (track->role == Track::Role::group && t.output == trackID))
+                    if (auto* target = s.findTrack (t.id))
+                        target->inserts = t.inserts;
+
+        made = s.duplicateTrack (trackID);
+    });
+    return made;
+}
+
 void Session::newProject (Start start)
 {
     Song empty;

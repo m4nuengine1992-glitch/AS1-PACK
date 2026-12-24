@@ -77,6 +77,9 @@ public:
         vocals      // a dry voice first, then the bars bend to it. Drums, bass and synth wait for that
     };
 
+    /** With its plugins as they are right now. Returns the new track. */
+    juce::int64 duplicateTrack (juce::int64 trackID);
+
     void newProject (Start = Start::beat);
     juce::Result open (const juce::File&);
 

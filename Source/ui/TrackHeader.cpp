@@ -58,6 +58,19 @@ TrackHeader::TrackHeader (Session& s, PlaybackEngine& e, juce::int64 id)  : sess
             onSelect();
     };
     input.onClick = [this] { showInputMenu(); };
+    fold.setTooltip ("Spuren dieser Gruppe zeigen oder einklappen");
+    fold.onClick = [this]
+    {
+        const bool idle = ! session.isRecording(); // no other order while recording
+        session.edit ([id = trackID, idle] (Song& song)
+        {
+            if (auto* group = song.findTrack (id))
+                group->folded = ! group->folded;
+
+            if (idle)
+                song.gatherGroups();
+        });
+    };
     automation.setTooltip ("Automation zeigen und zeichnen");
     automation.setColour (juce::TextButton::buttonOnColourId, Colours::clipSelected);
     automation.onClick = [this] { if (onAutomation) onAutomation (automation); };
@@ -105,7 +118,7 @@ TrackHeader::TrackHeader (Session& s, PlaybackEngine& e, juce::int64 id)  : sess
         slider->setPopupDisplayEnabled (true, true, nullptr);
     }
 
-    for (auto* component : std::initializer_list<juce::Component*> { &name, &mute, &solo, &arm, &automation, &takes, &input, &volume, &pan })
+    for (auto* component : std::initializer_list<juce::Component*> { &fold, &name, &mute, &solo, &arm, &automation, &takes, &input, &volume, &pan })
     {
         component->setWantsKeyboardFocus (false);
         addAndMakeVisible (component);
@@ -147,6 +160,18 @@ void TrackHeader::refresh (bool isSelected)
 
     if (! automatedPan)
         pan.setValue (track->pan, juce::dontSendNotification);
+
+    colour = track->colour;
+    folded = track->folded;
+    fold.setToggleState (folded, juce::dontSendNotification);
+    fold.setVisible (track->role == Track::Role::group);
+
+    if (const bool group = track->role == Track::Role::group, member = track->role == Track::Role::track && track->output != 0; group != isGroup || member != inGroup)
+    {
+        isGroup = group;
+        inGroup = member;
+        resized();
+    }
 
     arm.setVisible (! track->isBus());
     takes.setButtonText ("T" + juce::String (track->takes.size()));
@@ -298,36 +323,99 @@ void TrackHeader::showTrackMenu()
     const bool idle = ! session.isRecording();
     juce::PopupMenu menu;
     menu.addItem ("Umbenennen", [this] { name.showEditor(); });
-    menu.addItem ("Nach oben", idle, false, [this]
+    menu.addItem (isGroup ? "Mit allen Spuren duplizieren" : "Duplizieren", idle, false, [this]
     {
-        session.edit ([this] (Song& s)
-        {
-            for (size_t i = 1; i < s.tracks.size(); ++i)
-                if (s.tracks[i].id == trackID)
-                {
-                    std::swap (s.tracks[i], s.tracks[i - 1]);
-                    break;
-                }
-        });
+        const auto tell = onMade; // the edit may delete this header
+
+        if (const auto made = session.duplicateTrack (trackID); made != 0 && tell)
+            tell (made);
     });
-    menu.addItem ("Nach unten", idle, false, [this]
+
+    juce::PopupMenu colours, groups;
+    colours.addItem ("Keine", true, colour == 0, [this] { editTrack ([] (Track& t) { t.colour = 0; }, {}); });
+
+    for (int i = 1; i <= (int) Colours::tracks.size(); ++i)
     {
-        session.edit ([this] (Song& s)
+        auto swatch = std::make_unique<juce::DrawableRectangle>();
+        swatch->setRectangle (juce::Rectangle<float> (14.0f, 14.0f));
+        swatch->setFill (Colours::forTrack (i));
+        juce::PopupMenu::Item item (Colours::tracks[(size_t) i - 1].first);
+        item.isTicked = colour == i;
+        item.image = std::move (swatch);
+        item.action = [this, i]
         {
-            for (size_t i = 0; i + 1 < s.tracks.size(); ++i)
-                if (s.tracks[i].id == trackID)
-                {
-                    std::swap (s.tracks[i], s.tracks[i + 1]);
-                    break;
-                }
+            // The tracks of a group get it as well.
+            session.edit ([&] (Song& s)
+            {
+                for (auto& t : s.tracks)
+                    if (t.id == trackID || (isGroup && t.output == trackID))
+                        t.colour = i;
+            });
+        };
+        colours.addItem (std::move (item));
+    }
+
+    menu.addSubMenu ("Farbe", colours);
+
+    if (const auto* track = session.getSong().findTrack (trackID); track != nullptr && track->role == Track::Role::track)
+    {
+        const auto current = track->output;
+        const auto route = [this] (juce::int64 group)
+        {
+            session.edit ([=, id = trackID] (Song& s)
+            {
+                if (auto* t = s.findTrack (id))
+                    t->output = group;
+
+                s.gatherGroups();
+            });
+        };
+        groups.addItem ("Keine", idle, current == 0, [route] { route (0); });
+
+        for (const auto& t : session.getSong().tracks)
+            if (t.role == Track::Role::group)
+                groups.addItem (t.name, idle, current == t.id, [route, group = t.id] { route (group); });
+
+        groups.addSeparator();
+        groups.addItem ("Neue Gruppe", idle, false, [this]
+        {
+            session.edit ([id = trackID] (Song& s)
+            {
+                const auto group = s.addTrack ("Gruppe", Track::Role::group).id;
+                s.moveTrack (group, id, 0); // where the track was
+                s.moveTrack (id, 0, group);
+            });
         });
-    });
+        menu.addSubMenu ("In Gruppe", groups);
+    }
+
+    menu.addItem ("Nach oben", idle, false, [this] { session.edit ([id = trackID] (Song& s) { s.stepTrack (id, -1); }); });
+    menu.addItem ("Nach unten", idle, false, [this] { session.edit ([id = trackID] (Song& s) { s.stepTrack (id, 1); }); });
     menu.addSeparator();
-    menu.addItem (utf8 ("Spur löschen"), idle, false, [this]
+    menu.addItem (utf8 (isGroup ? "Gruppe auflösen, Spuren bleiben" : "Spur löschen"), idle, false, [this]
     {
         const auto id = trackID; // the edit may delete this header
         session.edit ([id] (Song& s) { s.removeTrack (id); });
     });
+
+    if (isGroup)
+        menu.addItem (utf8 ("Gruppe mit allen Spuren löschen"), idle, false, [this]
+        {
+            session.edit ([id = trackID] (Song& s)
+            {
+                std::vector<juce::int64> members;
+
+                for (const auto& t : s.tracks)
+                    if (t.output == id)
+                        members.push_back (t.id);
+
+                for (const auto member : members)
+                    s.removeTrack (member);
+
+                s.removeTrack (id);
+            });
+        });
+
     menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
 }
 
@@ -349,14 +437,60 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
     }
 }
 
+void TrackHeader::mouseDrag (const juce::MouseEvent& e)
+{
+    if (trackID == Song::masterID || session.isRecording() || e.mods.isPopupMenu() || (e.eventComponent == this && e.getMouseDownY() >= mainHeight) || name.isBeingEdited())
+        return;
+
+    dragging = dragging || std::abs (e.getDistanceFromDragStartY()) > 8;
+
+    if (dragging && onDrag)
+        onDrag (e);
+}
+
+void TrackHeader::mouseUp (const juce::MouseEvent&)
+{
+    if (std::exchange (dragging, false))
+        if (const auto drop = onDrop) // may delete this header
+            drop();
+}
+
+void TrackHeader::FoldButton::paintButton (juce::Graphics& g, bool isOver, bool)
+{
+    const auto area = getLocalBounds().toFloat().withSizeKeepingCentre (9.0f, 9.0f);
+    juce::Path triangle;
+
+    if (getToggleState()) // folded
+        triangle.addTriangle (area.getX() + 1.0f, area.getY(), area.getRight(), area.getCentreY(), area.getX() + 1.0f, area.getBottom());
+    else
+        triangle.addTriangle (area.getX(), area.getY() + 1.0f, area.getRight(), area.getY() + 1.0f, area.getCentreX(), area.getBottom());
+
+    g.setColour (isOver ? Colours::text : Colours::accent);
+    g.fillPath (triangle);
+}
+
 void TrackHeader::paint (juce::Graphics& g)
 {
     g.fillAll (selected ? Colours::panel.brighter (0.08f) : Colours::panel);
 
+    if (inGroup)
+    {
+        g.setColour (Colours::background);
+        g.fillRect (0, 0, indent - 4, getHeight());
+    }
+
+    const int left = inGroup ? indent - 4 : 0;
+
+    if (colour > 0)
+    {
+        g.setColour (Colours::forTrack (colour));
+        g.fillRect (left, 0, 5, getHeight() - 1);
+    }
+
     if (selected)
     {
         g.setColour (Colours::accent);
-        g.fillRect (0, 0, 3, getHeight());
+        g.fillRect (left + (colour > 0 ? 5 : 0), 0, colour > 0 ? 2 : 3, getHeight());
     }
 
     g.setColour (Colours::line);
@@ -389,6 +523,10 @@ void TrackHeader::paint (juce::Graphics& g)
 void TrackHeader::resized()
 {
     auto area = getLocalBounds().withHeight (mainHeight).reduced (8, 5);
+
+    if (inGroup)
+        area.removeFromLeft (indent - 4);
+
     area.removeFromBottom (1);
 
     auto top = area.removeFromTop (22);
@@ -405,6 +543,9 @@ void TrackHeader::resized()
         top.removeFromRight (3);
         takes.setBounds (top.removeFromRight (30));
     }
+
+    if (isGroup)
+        fold.setBounds (top.removeFromLeft (18));
 
     name.setBounds (top);
 

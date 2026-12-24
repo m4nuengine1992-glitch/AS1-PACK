@@ -15,6 +15,12 @@ const juce::Colour background { 0xff171c1f }, panel { 0xff20262a }, lane { 0xff0
                    clip { 0xff3d454a }, clipSelected { 0xff5f6a70 }, wave { 0xffc3ced3 },
                    wine { 0xffb03a58 }, berry { 0xff9d3f7c }, violet { 0xff8a50aa }, plum { 0xff6a589c },
                    accent { 0xffa3adb2 }, onAccent { 0xff14181a }, red { 0xffd92f35 };
+
+// For narrow stripes only. Track::colour counts from 1.
+const std::array<std::pair<const char*, juce::Colour>, 8> tracks { { { "Weinrot", wine }, { "Beere", berry }, { "Violett", violet }, { "Pflaume", plum },
+    { "Dunkles Weinrot", juce::Colour (0xff7d2f42) }, { "Altrosa", juce::Colour (0xffa8788a) }, { "Rauchblau", juce::Colour (0xff566a86) }, { "Stahl", juce::Colour (0xff7f8a90) } } };
+
+inline juce::Colour forTrack (int colour)       { return colour > 0 ? tracks[(size_t) juce::jlimit (1, 8, colour) - 1].second : juce::Colours::transparentBlack; }
 }
 
 /** A level bar. Falls back slowly so short peaks stay visible. */
@@ -37,6 +43,11 @@ public:
     std::function<void()> onSelect;
     std::function<void (juce::Component& button)> onAutomation;
     std::function<void()> onTakes;
+
+    /** While the header is dragged up or down, and when it is let go. */
+    std::function<void (const juce::MouseEvent&)> onDrag;
+    std::function<void()> onDrop;
+    std::function<void (juce::int64)> onMade;       // a copy
     std::function<juce::StringArray()> getInputNames;
 
     juce::int64 getTrackID() const noexcept     { return trackID; }
@@ -52,6 +63,8 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
 
 private:
     void editTrack (const std::function<void (Track&)>&, const juce::String& mergeKey);
@@ -63,8 +76,19 @@ private:
     Session& session;
     PlaybackEngine& engine;
     const juce::int64 trackID;
+    static constexpr int indent = 14;               // of tracks in a group
+    int colour = 0;
+    bool isGroup = false, folded = false, inGroup = false, dragging = false;
     bool selected = false, automatedVolume = false, automatedPan = false;
 
+    /** The little triangle of a group. */
+    struct FoldButton final : public juce::Button
+    {
+        FoldButton() : Button ({}) {}
+        void paintButton (juce::Graphics&, bool isOver, bool isDown) override;
+    };
+
+    FoldButton fold;
     juce::Label name;
     juce::TextButton mute { "M" }, solo { "S" }, arm { "R" }, automation { "A" }, takes, input;
     juce::Label takeName;   // only there while it is being edited

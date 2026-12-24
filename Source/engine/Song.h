@@ -205,6 +205,8 @@ struct Track
     float pan = 0.0f;       // -1 left, 0 centre, 1 right
     bool mute = false, solo = false, armed = false;
     int inputLeft = 0, inputRight = -1; // -1: mono input
+    int colour = 0;                     // 0: none, then one of Colours::tracks
+    bool folded = false;                // groups: their tracks are out of sight
     std::vector<Clip> clips;            // audio tracks
     std::vector<Take> takes;            // what the clips can be put together from, oldest first
     Instrument instrument;
@@ -267,6 +269,21 @@ struct Song : BeatMap // the tempo and its changes
 
     /** Also undoes everything that leads to it. */
     void removeTrack (juce::int64 trackID);
+
+    /** With everything on it, right below. A group takes copies of its tracks along. Returns the new one. */
+    juce::int64 duplicateTrack (juce::int64 trackID);
+
+    /** In front of another one (0: to the end) and into a group (0: none). A group takes its tracks along. */
+    void moveTrack (juce::int64 trackID, juce::int64 beforeID, juce::int64 groupID);
+
+    /** One place up (-1) or down (1), among its neighbours in the group or outside. */
+    void stepTrack (juce::int64 trackID, int direction);
+
+    /** Puts the tracks of every group right below it. */
+    void gatherGroups();
+
+    /** In a group that is folded up. */
+    bool isFolded (const Track&) const noexcept;
 
     Track* findTrack (juce::int64 trackID) noexcept;     // masterID works too
     const Track* findTrack (juce::int64 trackID) const noexcept;
