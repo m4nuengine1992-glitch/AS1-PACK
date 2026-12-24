@@ -91,6 +91,35 @@ Instrument Instrument::makeDrums (int kit)
     return result;
 }
 
+std::array<int, Instrument::numPads> Instrument::getPadOrder() const
+{
+    const bool chopped = ! pads.empty() && pads.front().file != juce::File()
+                         && std::all_of (pads.begin(), pads.end(), [this] (const auto& pad) { return pad.file == juce::File() || pad.file == pads.front().file; })
+                         && std::none_of (pads.begin(), pads.end(), [] (const auto& pad) { return pad.builtIn >= 0; });
+
+    if (chopped)
+        return { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+
+    return { 0, 12, 14, 15,     // kick, 808, impact, noise
+             2, 4, 3, 1,        // snares, clap, rim
+             6, 8, 10, 13,      // hats, crash
+             5, 7, 9, 11 };     // toms, bell
+}
+
+int Instrument::getKit() const
+{
+    if ((int) pads.size() != numPads || pads.front().builtIn < 0)
+        return -1;
+
+    const int kit = pads.front().builtIn / numPads;
+
+    for (int i = 0; i < numPads; ++i)
+        if (pads[(size_t) i].builtIn != kit * numPads + i)
+            return -1;
+
+    return kit;
+}
+
 //==============================================================================
 namespace
 {

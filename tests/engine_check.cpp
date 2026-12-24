@@ -767,6 +767,30 @@ static void checkBeats (const juce::File& folder)
 {
     // 93 BPM: no beat falls on a whole frame.
     const auto drums = Instrument::makeDrums (0);
+
+    {
+        auto order = drums.getPadOrder();
+        check (drums.pads[(size_t) order[1]].name == "808" && drums.pads[(size_t) order[4]].name == "Snare" && drums.pads[(size_t) order[8]].name == "Hi-Hat zu", "Pads sind nach Gruppen geordnet");
+        std::sort (order.begin(), order.end());
+        bool complete = true;
+
+        for (int i = 0; i < Instrument::numPads; ++i)
+            complete = complete && order[(size_t) i] == i;
+
+        check (complete, "Jedes Pad hat genau einen Platz");
+        auto changed = drums;
+        changed.pads[3].builtIn = -1;
+        check (Instrument::makeDrums (2).getKit() == 2 && changed.getKit() == -1, "Kit wird erkannt");
+
+        for (auto& pad : changed.pads)
+        {
+            pad.builtIn = -1;
+            pad.file = juce::File::getCurrentWorkingDirectory().getChildFile ("loop.wav");
+        }
+
+        check (changed.getPadOrder()[1] == 1 && changed.getPadOrder()[15] == 15, "Zerschnittener Sample bleibt in seiner Reihenfolge");
+    }
+
     const PlayableInstrument kit (drums, 44100.0);
     const auto frameOf = [] (double beat) { return (int) std::llround (beat * 60.0 / 93.0 * 44100.0); };
     auto song = beatSong (drums, 4.0, 8.0);

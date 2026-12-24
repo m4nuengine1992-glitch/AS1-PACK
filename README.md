@@ -33,7 +33,7 @@ Maus: Clip ziehen verschiebt ihn (auch auf andere Spuren), am Rand ziehen kürzt
 1. `+ Spur`, dann Drums, Synth oder Sampler. Unten gehen Sounds und Editor auf.
 2. Drums: im Step-Sequencer klicken oder ziehen. Rechtsklick auf einen Schlag wechselt normal, laut, leise.
 3. Melodien: im Piano Roll klicken, dabei ziehen macht die Note länger. Rechtsklick löscht, Strg+Ziehen markiert, Pfeile verschieben die markierten Noten (Umschalt: Oktave). Alt schaltet das Raster kurz aus.
-4. Spielen ohne MIDI-Keyboard: Auf Instrument-Spuren sind A bis L die weißen und W E T Z U O P die schwarzen Tasten, Komma und Punkt wechseln die Oktave. Bei Drums liegt auf jeder dieser Tasten ein Pad. Ein MIDI-Keyboard wird beim Einstecken erkannt.
+4. Spielen ohne MIDI-Keyboard: Auf Instrument-Spuren sind A bis L die weißen und W E T Z U O P die schwarzen Tasten, Komma und Punkt wechseln die Oktave. Drums liegen wie die Pads auf dem Bildschirm auf 1234, QWER, ASDF und YXCV (Aufnahme dort mit Strg+R statt R). Ein MIDI-Keyboard wird beim Einstecken erkannt.
 5. Mit Loop und Aufnahme kommt bei jedem Durchgang dazu, was du spielst. `Tight aufnehmen` legt es direkt aufs Raster.
 6. Pattern in der Übersicht am rechten Rand länger ziehen wiederholt es. Doppelklick auf eine leere Stelle macht ein neues.
 7. Rechtsklick auf einen Audio-Clip: Tempo an den Loop anpassen, in einen Sampler laden oder auf 16 Pads zerschneiden.

@@ -137,7 +137,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     setUpToggle (countInButton, "Vorzähler", "Ein Takt Klick vor der Aufnahme", "countIn", true, [] (bool) {});
     setUpToggle (snapButton, "Raster", "Clips rasten am Raster ein (Alt: kurz aus)", "snap", true, [this] (bool on) { arrange.setSnapping (on); });
 
-    setUpToggle (typingButton, "Tasten spielen", "Auf Drum-, Synth- und Sampler-Spuren spielen die Buchstaben: A bis L sind die weißen Tasten, W E T Z U O P die schwarzen. Komma und Punkt wechseln die Oktave",
+    setUpToggle (typingButton, "Tasten spielen", "Synth und Sampler: A bis L sind die weißen Tasten, W E T Z U O P die schwarzen, Komma und Punkt wechseln die Oktave. Drums: 1234, QWER, ASDF und YXCV liegen genau wie die Pads",
                  "typing", true, [this] (bool) { releaseTypedNotes(); });
     setUpToggle (dockButton, "Editor", "Step-Sequencer, Piano Roll und Sounds zeigen", "dock", true, [this] (bool) { updateDock(); });
     setUp (loopButton, "Loop", "Bereich endlos wiederholen (Strg+L). Bereich: im Lineal mit rechter Maustaste ziehen, sonst zählt der gewählte Clip", [this] { toggleLoop(); });
@@ -201,6 +201,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     arrange.onSelectionChanged = [this] { updateDock(); };
     patternEditor.onClipCreated = [this] (juce::int64 clipID) { arrange.select (arrange.getSelectedTrack(), clipID); };
     patternEditor.onPitchTouched = [this] (int pitch) { instrumentPanel.selectPad (pitch); };
+    instrumentPanel.onPadSelected = [this] (int pad) { patternEditor.selectPad (pad); };
     instrumentPanel.onProblem = [this] (const juce::String& message) { showProblem (message); };
 
     setWantsKeyboardFocus (true);
@@ -720,7 +721,7 @@ void MainComponent::resized()
 
     if (patternEditor.isVisible())
     {
-        auto dock = area.removeFromBottom (juce::jlimit (210, 330, area.getHeight() * 55 / 100));
+        auto dock = area.removeFromBottom (juce::jlimit (210, 380, area.getHeight() * 55 / 100));
         area.removeFromBottom (8);
         instrumentPanel.setBounds (dock.removeFromLeft (400));
         dock.removeFromLeft (8);
@@ -864,13 +865,22 @@ void MainComponent::updateTypedNotes()
     const auto* track = session.getSong().findTrack (arrange.getSelectedTrack());
     const bool drums = track != nullptr && track->instrument.type == Instrument::Type::drums;
 
+    const auto order = drums ? track->instrument.getPadOrder() : std::array<int, Instrument::numPads>();
+
+    // Another kind of track has other keys. What still sounds would never end.
+    if (std::exchange (typingDrums, drums) != drums)
+        releaseTypedNotes();
+
     for (int i = 0; i < (int) typedNotes.size(); ++i)
     {
         auto& pitch = typedNotes[(size_t) i];
-        const bool down = juce::KeyPress::isKeyCurrentlyDown (noteKeys[i]);
+        const bool down = juce::KeyPress::isKeyCurrentlyDown ((drums ? padKeys : noteKeys)[i]);
 
         if (down && pitch < 0 && canTypeNotes() && ! juce::ModifierKeys::currentModifiers.isCommandDown())
-            engine.handleMidi (juce::MidiMessage::noteOn (1, pitch = (drums ? Instrument::firstPadNote : typingBase) + i, 0.8f));
+        {
+            engine.handleMidi (juce::MidiMessage::noteOn (1, pitch = drums ? Instrument::firstPadNote + order[(size_t) i] : typingBase + i, 0.8f));
+            instrumentPanel.selectPad (pitch); // the pad last hit is the one to work on
+        }
         else if (! down && pitch >= 0)
             engine.handleMidi (juce::MidiMessage::noteOff (1, std::exchange (pitch, -1)));
     }
@@ -890,7 +900,9 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     {
         const auto letter = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
 
-        if (noteKeys.containsChar (letter))
+        const bool drums = session.getSong().findTrack (arrange.getSelectedTrack())->instrument.type == Instrument::Type::drums;
+
+        if (letter != 0 && (drums ? padKeys : noteKeys).containsChar (letter))
             return true; // played in keyStateChanged()
 
         if (letter == ',' || letter == '.')
@@ -901,7 +913,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     }
 
     if (key == juce::KeyPress::spaceKey)        { togglePlay(); return true; }
-    if (key == juce::KeyPress ('r'))            { toggleRecord(); return true; }
+    if (key == juce::KeyPress ('r') || ctrl ('r'))            { toggleRecord(); return true; } // R alone is a pad on drum tracks
 
     if (session.isRecording())
         return false;

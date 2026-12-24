@@ -1,5 +1,7 @@
 #include "InstrumentPanel.h"
 
+#include <algorithm>
+
 namespace
 {
 juce::String format (double value, int decimals, const char* unit)
@@ -37,6 +39,7 @@ InstrumentPanel::InstrumentPanel (Session& s, PlaybackEngine& e, juce::File init
     setWantsKeyboardFocus (true); // otherwise a click hands the keys to the next best slider
     title.setColour (juce::Label::textColourId, Colours::text);
     soundButton.onClick = [this] { showSoundMenu(); };
+    padButton.onClick = [this] { showPadMenu(); };
     loadButton.onClick = [this] { chooseSample(); };
     loadButton.setTooltip (utf8 ("Eigene Datei laden. Reinziehen geht auch"));
     oneShot.setTooltip (utf8 ("An: Der Sample läuft durch, egal wie kurz die Note ist"));
@@ -44,7 +47,7 @@ InstrumentPanel::InstrumentPanel (Session& s, PlaybackEngine& e, juce::File init
     oneShot.onClick = [this] { edit ([this] (Instrument& i) { i.sampler.oneShot = oneShot.getToggleState(); }); };
     mono.onClick = [this] { edit ([this] (Instrument& i) { i.sampler.mono = mono.getToggleState(); }); };
 
-    for (auto* component : std::initializer_list<juce::Component*> { &title, &soundButton, &loadButton, &oneShot, &mono })
+    for (auto* component : std::initializer_list<juce::Component*> { &title, &soundButton, &padButton, &loadButton, &oneShot, &mono })
     {
         component->setWantsKeyboardFocus (false);
         addAndMakeVisible (component);
@@ -142,6 +145,7 @@ void InstrumentPanel::buildRows()
     const bool isSampler = shownType == Type::sampler;
     loadButton.setVisible (shownType != Type::synth);
     soundButton.setVisible (! isSampler);
+    padButton.setVisible (shownType == Type::drums);
     oneShot.setVisible (isSampler);
     mono.setVisible (isSampler);
     resized();
@@ -179,11 +183,17 @@ void InstrumentPanel::refresh()
 
     if (shownType == Type::drums)
     {
-        title.setText ("Pad: " + (pad < (int) instrument->pads.size() ? instrument->pads[(size_t) pad].name : juce::String()), juce::dontSendNotification);
-        soundButton.setButtonText (utf8 ("Sounds wählen"));
+        const int kit = instrument->getKit();
+        title.setText (pad < (int) instrument->pads.size() ? instrument->pads[(size_t) pad].name : juce::String(), juce::dontSendNotification);
+        title.setColour (juce::Label::textColourId, getPadColour (getSlot (pad)).brighter (0.3f));
+        soundButton.setButtonText ("Kit: " + juce::String (kit >= 0 ? Instrument::getKitName (kit) : "Eigenes"));
+
+        if (onPadSelected)
+            onPadSelected (pad);
     }
     else if (shownType == Type::sampler)
     {
+        title.setColour (juce::Label::textColourId, Colours::text);
         title.setText (instrument->sampler.file == juce::File() ? juce::String ("Kein Sample geladen") : instrument->sampler.file.getFileNameWithoutExtension(), juce::dontSendNotification);
         oneShot.setToggleState (instrument->sampler.oneShot, juce::dontSendNotification);
         mono.setToggleState (instrument->sampler.mono, juce::dontSendNotification);
@@ -197,6 +207,7 @@ void InstrumentPanel::refresh()
             if (patch == instrument->synth)
                 name = utf8 (presetName);
 
+        title.setColour (juce::Label::textColourId, Colours::text);
         title.setText ("Synth", juce::dontSendNotification);
         soundButton.setButtonText (name);
     }
@@ -216,33 +227,45 @@ void InstrumentPanel::showSoundMenu()
     else
     {
         for (int kit = 0; kit < Instrument::numKits; ++kit)
-            menu.addItem (juce::String ("Ganzes Kit: ") + Instrument::getKitName (kit), [this, kit] { edit ([kit] (Instrument& i) { i = Instrument::makeDrums (kit); }); });
-
-        menu.addSeparator();
-
-        for (int kit = 0; kit < Instrument::numKits; ++kit)
-        {
-            juce::PopupMenu sounds;
-            const auto source = Instrument::makeDrums (kit);
-
-            for (const auto& sound : source.pads)
-                sounds.addItem (sound.name, [this, sound]
-                {
-                    edit ([&] (Instrument& i)
-                    {
-                        auto fresh = sound;
-                        fresh.volume = i.pads[(size_t) pad].volume;
-                        fresh.pan = i.pads[(size_t) pad].pan;
-                        i.pads[(size_t) pad] = fresh;
-                    });
-                    engine.handleMidi (juce::MidiMessage::noteOn (1, Instrument::firstPadNote + pad, 0.8f));
-                });
-
-            menu.addSubMenu (juce::String ("Nur dieses Pad: ") + Instrument::getKitName (kit), sounds);
-        }
+            menu.addItem (Instrument::getKitName (kit), [this, kit] { edit ([kit] (Instrument& i) { i = Instrument::makeDrums (kit); }); });
     }
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (soundButton).withDeletionCheck (*this));
+}
+
+void InstrumentPanel::showPadMenu()
+{
+    juce::PopupMenu menu;
+
+    for (int kit = 0; kit < Instrument::numKits; ++kit)
+    {
+        juce::PopupMenu sounds;
+        const auto source = Instrument::makeDrums (kit);
+        const auto order = source.getPadOrder();
+
+        for (int slot = 0; slot < Instrument::numPads; ++slot)
+        {
+            if (slot > 0 && slot % 4 == 0)
+                sounds.addSeparator();
+
+            const auto sound = source.pads[(size_t) order[(size_t) slot]];
+            sounds.addItem (sound.name, [this, sound]
+            {
+                edit ([&] (Instrument& i)
+                {
+                    auto fresh = sound;
+                    fresh.volume = i.pads[(size_t) pad].volume;
+                    fresh.pan = i.pads[(size_t) pad].pan;
+                    i.pads[(size_t) pad] = fresh;
+                });
+                engine.handleMidi (juce::MidiMessage::noteOn (1, Instrument::firstPadNote + pad, 0.8f));
+            });
+        }
+
+        menu.addSubMenu (juce::String ("Aus Kit ") + Instrument::getKitName (kit), sounds);
+    }
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (padButton).withDeletionCheck (*this));
 }
 
 void InstrumentPanel::chooseSample()
@@ -306,14 +329,17 @@ bool InstrumentPanel::isInterestedInFileDrag (const juce::StringArray&)     { re
 void InstrumentPanel::filesDropped (const juce::StringArray& files, int x, int y)
 {
     // Several files at once fill the pads from the one under the mouse.
-    int target = shownType == Type::drums ? juce::jmax (0, getPadAt ({ x, y })) : 0;
+    const bool drums = shownType == Type::drums;
+    int target = drums ? juce::jmax (0, getSlot (juce::jmax (0, getPadAt ({ x, y })))) : 0;
+    const auto order = getInstrument()->getPadOrder();
 
     for (const auto& path : files)
     {
         if (target >= Instrument::numPads || (shownType == Type::sampler && target > 0))
             break;
 
-        loadSample (juce::File (path), target++);
+        loadSample (juce::File (path), drums ? order[(size_t) target] : 0);
+        ++target;
     }
 }
 
@@ -346,8 +372,15 @@ void InstrumentPanel::updateWave()
     }
 }
 
+int InstrumentPanel::getSlot (int index) const
+{
+    const auto order = getInstrument()->getPadOrder();
+    return (int) (std::find (order.begin(), order.end(), index) - order.begin());
+}
+
 juce::Rectangle<int> InstrumentPanel::getPadBounds (int index) const
 {
+    index = getSlot (index);
     const int width = padArea.getWidth() / 4, height = padArea.getHeight() / 4;
     return juce::Rectangle<int> (padArea.getX() + index % 4 * width, padArea.getY() + index / 4 * height, width, height).reduced (2);
 }
@@ -373,7 +406,7 @@ void InstrumentPanel::mouseDown (const juce::MouseEvent& e)
         refresh();
 
         if (e.mods.isPopupMenu())
-            showSoundMenu();
+            showPadMenu();
 
         return;
     }
@@ -431,15 +464,30 @@ void InstrumentPanel::paint (juce::Graphics& g)
         {
             const auto bounds = getPadBounds (i);
             const auto& p = instrument->pads[(size_t) i];
-            g.setColour (i == soundingPad ? Colours::amber.darker (0.3f) : i == pad ? Colours::clipSelected : Colours::line);
+            const int slot = getSlot (i);
+            const auto colour = getPadColour (slot);
+            g.setColour (i == soundingPad ? colour : Colours::line.interpolatedWith (colour, i == pad ? 0.45f : 0.14f));
             g.fillRoundedRectangle (bounds.toFloat(), 4.0f);
+            g.setColour (colour);
+
+            if (i == pad)
+                g.drawRoundedRectangle (bounds.toFloat().reduced (0.75f), 4.0f, 1.5f);
+            else
+                g.fillRoundedRectangle (bounds.withWidth (4).toFloat(), 2.0f);
+
             g.setColour (Colours::text);
-            g.setFont (juce::FontOptions (12.0f));
-            g.drawFittedText (p.name, bounds.reduced (3, 1).withTrimmedTop (9), juce::Justification::centred, 1);
-            g.setColour (Colours::text.withAlpha (0.55f));
-            g.setFont (juce::FontOptions (10.0f));
-            g.drawText (noteKeys.substring (i, i + 1).toUpperCase(), bounds.reduced (5, 2), juce::Justification::topLeft);
+            g.setFont (juce::FontOptions (13.0f));
+            g.drawFittedText (p.name, bounds.reduced (6, 1).withTrimmedTop (9), juce::Justification::centred, 1);
+            g.setColour (Colours::text.withAlpha (0.6f));
+            g.setFont (juce::FontOptions (11.0f));
+            g.drawText (padKeys.substring (slot, slot + 1).toUpperCase(), bounds.reduced (8, 3), juce::Justification::topLeft);
         }
+
+        // Everything in this box belongs to the selected pad.
+        g.setColour (Colours::background);
+        g.fillRoundedRectangle (padBox.toFloat(), 4.0f);
+        g.setColour (getPadColour (getSlot (pad)));
+        g.fillRoundedRectangle (padBox.withWidth (4).toFloat(), 2.0f);
     }
     else if (shownType == Type::sampler)
     {
@@ -478,26 +526,41 @@ void InstrumentPanel::paint (juce::Graphics& g)
 void InstrumentPanel::resized()
 {
     auto area = getLocalBounds().reduced (8, 6);
-    auto top = area.removeFromTop (24);
-
-    if (loadButton.isVisible())
-    {
-        loadButton.setBounds (top.removeFromRight (100));
-        top.removeFromRight (4);
-    }
-
-    if (soundButton.isVisible())
-        soundButton.setBounds (top.removeFromRight (shownType == Type::synth ? 170 : 116));
-
-    title.setBounds (top);
-    area.removeFromTop (6);
 
     if (shownType == Type::drums)
     {
-        padArea = area.removeFromTop (area.getHeight() - 3 * 22 - 6);
+        // The kit with its pads above, the selected pad below
+        soundButton.setBounds (area.removeFromTop (24).reduced (2, 0));
+        area.removeFromTop (4);
+        padBox = area.removeFromBottom (24 + 3 * 22 + 16).reduced (2, 0);
+        area.removeFromBottom (6);
+        padArea = area;
+        area = padBox.reduced (10, 6);
+        auto top = area.removeFromTop (24);
+        loadButton.setBounds (top.removeFromRight (100));
+        top.removeFromRight (4);
+        padButton.setBounds (top.removeFromRight (116));
+        title.setBounds (top);
+        area.removeFromTop (4);
+    }
+    else
+    {
+        auto top = area.removeFromTop (24);
+
+        if (loadButton.isVisible())
+        {
+            loadButton.setBounds (top.removeFromRight (100));
+            top.removeFromRight (4);
+        }
+
+        if (soundButton.isVisible())
+            soundButton.setBounds (top.removeFromRight (170));
+
+        title.setBounds (top);
         area.removeFromTop (6);
     }
-    else if (shownType == Type::sampler)
+
+    if (shownType == Type::sampler)
     {
         auto toggles = area.removeFromBottom (24);
         oneShot.setBounds (toggles.removeFromLeft (180));

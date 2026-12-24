@@ -9,6 +9,12 @@ juce::String getNoteName (int pitch)
     return juce::String (names[pitch % 12]) + juce::String (pitch / 12 - 2); // middle C is C3
 }
 
+juce::Colour getPadColour (int slot)
+{
+    static const juce::Colour colours[] { juce::Colour (0xffd0574f), juce::Colour (0xffd9a441), juce::Colour (0xff4fada3), juce::Colour (0xff9a83d0) };
+    return colours[juce::jlimit (0, 3, slot / 4)];
+}
+
 namespace
 {
 juce::Colour getNoteColour (float velocity)
@@ -106,8 +112,24 @@ juce::Rectangle<int> StepGrid::getCell (int row, int step) const
 {
     const auto edge = [] (int size, int index, int count) { return (int) ((juce::int64) size * index / count); };
     const int width = getWidth() - nameWidth, count = getNumSteps();
-    return juce::Rectangle<int>::leftTopRightBottom (nameWidth + edge (width, step, count), edge (getHeight(), row, Instrument::numPads),
-                                                     nameWidth + edge (width, step + 1, count), edge (getHeight(), row + 1, Instrument::numPads));
+    const int height = getHeight() - headerHeight - 3 * groupGap, top = headerHeight + row / 4 * groupGap;
+    return juce::Rectangle<int>::leftTopRightBottom (nameWidth + edge (width, step, count), top + edge (height, row, Instrument::numPads),
+                                                     nameWidth + edge (width, step + 1, count), top + edge (height, row + 1, Instrument::numPads));
+}
+
+int StepGrid::getRowAt (int y) const
+{
+    for (int row = 0; row < Instrument::numPads; ++row)
+        if (y < getCell (row, 0).getBottom())
+            return row;
+
+    return Instrument::numPads - 1;
+}
+
+int StepGrid::getPad (int row) const
+{
+    const auto* track = getTrack();
+    return track != nullptr ? track->instrument.getPadOrder()[(size_t) row] : row;
 }
 
 int StepGrid::getPlayheadX (double beat) const
@@ -117,48 +139,80 @@ int StepGrid::getPlayheadX (double beat) const
 
 void StepGrid::paint (juce::Graphics& g)
 {
-    g.fillAll (Colours::lane);
+    g.fillAll (Colours::background);
     const auto* track = getTrack();
 
     if (track == nullptr)
         return;
 
     const auto* clip = getClip();
-    const int numSteps = getNumSteps(), barSteps = session.getSong().beatsPerBar * 4;
-    g.setFont (juce::FontOptions (12.0f));
+    const int numSteps = getNumSteps(), beatsPerBar = session.getSong().beatsPerBar;
+
+    // Where the beats are
+    g.setFont (juce::FontOptions (11.0f));
+
+    for (int step = 0; step < numSteps; step += 4)
+    {
+        const int beat = step / 4, bar = beat / beatsPerBar + 1;
+        const bool isBar = beat % beatsPerBar == 0;
+        const int left = getCell (0, step).getX(), right = getCell (0, juce::jmin (step + 3, numSteps - 1)).getRight();
+
+        if (! isBar && right - left < 30)
+            continue;
+
+        g.setColour (isBar ? Colours::text : Colours::dim);
+        g.drawText (numSteps > beatsPerBar * 4 ? juce::String (bar) + (isBar ? juce::String() : "." + juce::String (beat % beatsPerBar + 1)) : juce::String (beat + 1),
+                    left + 2, 0, juce::jmax (30, right - left), headerHeight - 2, juce::Justification::centredLeft);
+    }
+
+    const auto shape = [&] (int row, int step) { return getCell (row, step).withTrimmedBottom (2).withTrimmedRight (step % 4 == 3 ? 4 : 1); };
 
     for (int row = 0; row < Instrument::numPads; ++row)
     {
+        const int index = getPad (row);
         const auto first = getCell (row, 0);
-        const juce::Rectangle<int> name (0, first.getY(), nameWidth, first.getHeight());
-        g.setColour (soundingPitch == Instrument::firstPadNote + row ? Colours::clipSelected : Colours::panel);
-        g.fillRect (name.withTrimmedBottom (1).withTrimmedRight (2));
-        g.setColour (Colours::dim);
-        g.drawText (noteKeys.substring (row, row + 1).toUpperCase(), name.withWidth (20), juce::Justification::centred);
-        g.setColour (Colours::text);
+        const auto colour = getPadColour (row);
+        const juce::Rectangle<int> name (0, first.getY(), nameWidth - 4, first.getHeight() - 2);
+        const bool selected = index == pad, sounding = soundingPitch == Instrument::firstPadNote + index;
+        const bool used = clip != nullptr && std::any_of (clip->notes.begin(), clip->notes.end(), [&] (const auto& n) { return n.pitch == Instrument::firstPadNote + index && toStep (n) < numSteps; });
 
-        if (row < (int) track->instrument.pads.size())
-            g.drawText (track->instrument.pads[(size_t) row].name, name.withTrimmedLeft (20), juce::Justification::centredLeft);
+        g.setColour (sounding ? colour.darker (0.3f) : selected ? Colours::clip : Colours::panel);
+        g.fillRect (name);
+        g.setColour (colour);
+        g.fillRect (name.withWidth (3));
+        g.setColour (used || selected ? Colours::text : Colours::dim);
+        g.setFont (juce::FontOptions (12.5f, used ? juce::Font::bold : juce::Font::plain));
+
+        if (index < (int) track->instrument.pads.size())
+            g.drawText (track->instrument.pads[(size_t) index].name, name.withTrimmedLeft (10).withTrimmedRight (18), juce::Justification::centredLeft);
+
+        g.setColour (Colours::dim);
+        g.setFont (juce::FontOptions (10.0f));
+        g.drawText (padKeys.substring (row, row + 1).toUpperCase(), name.withTrimmedLeft (name.getWidth() - 16), juce::Justification::centredLeft);
 
         for (int step = 0; step < numSteps; ++step)
         {
-            g.setColour (step % barSteps / 4 % 2 == 0 ? Colours::line : Colours::panel);
-            g.fillRect (getCell (row, step).withTrimmedBottom (1).withTrimmedRight (step % 4 == 3 ? 2 : 1));
+            const auto base = step / 4 % 2 == 0 ? Colours::line : Colours::panel;
+            g.setColour (selected ? base.brighter (0.12f) : base);
+            g.fillRect (shape (row, step));
         }
-    }
 
-    if (clip != nullptr)
-    {
+        if (clip == nullptr)
+            continue;
+
         for (const auto& note : clip->notes)
         {
-            const int row = note.pitch - Instrument::firstPadNote, step = toStep (note);
+            const int step = toStep (note);
 
-            if (! juce::isPositiveAndBelow (row, Instrument::numPads) || ! juce::isPositiveAndBelow (step, numSteps))
+            if (note.pitch != Instrument::firstPadNote + index || ! juce::isPositiveAndBelow (step, numSteps))
                 continue;
 
-            auto cell = getCell (row, step).withTrimmedBottom (1).withTrimmedRight (step % 4 == 3 ? 2 : 1);
-            g.setColour (getNoteColour (note.velocity));
+            // The quieter, the lower the bar
+            const auto cell = shape (row, step);
+            g.setColour (colour.withAlpha (0.3f));
             g.fillRect (cell);
+            g.setColour (note.velocity > 0.9f ? colour.brighter (0.5f) : colour);
+            g.fillRect (cell.withTrimmedTop (juce::roundToInt ((1.0f - juce::jlimit (0.2f, 1.0f, note.velocity * 1.25f)) * (float) cell.getHeight())));
 
             // Not on the grid: show to which side
             if (const double off = note.start * 4.0 - step; std::abs (off) > 0.02)
@@ -173,7 +227,7 @@ void StepGrid::paint (juce::Graphics& g)
     {
         const auto column = getCell (0, juce::jlimit (0, numSteps - 1, (playhead - nameWidth) * numSteps / juce::jmax (1, getWidth() - nameWidth)));
         g.setColour (Colours::text.withAlpha (0.18f));
-        g.fillRect (column.withHeight (getHeight()));
+        g.fillRect (column.withY (headerHeight).withBottom (getHeight()));
     }
 }
 
@@ -182,8 +236,11 @@ void StepGrid::mouseDown (const juce::MouseEvent& e)
     session.finishGesture();
     painting = Paint::none;
     lastRow = lastStep = -1;
-    const int row = juce::jlimit (0, Instrument::numPads - 1, e.y * Instrument::numPads / juce::jmax (1, getHeight()));
-    const int pitch = Instrument::firstPadNote + row;
+
+    if (e.y < headerHeight)
+        return;
+
+    const int pitch = Instrument::firstPadNote + getPad (getRowAt (e.y));
 
     if (onPitchTouched)
         onPitchTouched (pitch);
@@ -230,11 +287,11 @@ void StepGrid::mouseDrag (const juce::MouseEvent& e)
 
 void StepGrid::applyAt (juce::Point<int> point)
 {
-    if (point.x < nameWidth || point.x >= getWidth() || point.y < 0 || point.y >= getHeight())
+    if (point.x < nameWidth || point.x >= getWidth() || point.y < headerHeight || point.y >= getHeight())
         return;
 
     const int numSteps = getNumSteps();
-    const int row = point.y * Instrument::numPads / getHeight(), step = (point.x - nameWidth) * numSteps / (getWidth() - nameWidth);
+    const int row = getRowAt (point.y), step = (point.x - nameWidth) * numSteps / (getWidth() - nameWidth);
 
     // A fast mouse jumps over cells. On the same row they are filled in.
     const bool sameRow = std::exchange (lastRow, row) == row;
@@ -246,7 +303,7 @@ void StepGrid::applyAt (juce::Point<int> point)
     const int first = sameRow ? juce::jmin (from, step) : step, last = sameRow ? juce::jmax (from, step) : step;
     editClip ([&] (Song& song, NoteClip& clip)
     {
-        const int pitch = Instrument::firstPadNote + row;
+        const int pitch = Instrument::firstPadNote + getPad (row);
 
         for (int s = first; s <= last; ++s)
         {

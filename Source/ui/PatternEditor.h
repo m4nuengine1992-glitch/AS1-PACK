@@ -5,6 +5,12 @@
 /** What the letter keys play, from A upwards. Follows a German keyboard. */
 inline const juce::String noteKeys { "awsedftgzhujkolp" };
 
+/** The same for drums: four rows of four, exactly like the pads on screen. */
+inline const juce::String padKeys { "1234qwerasdfyxcv" };
+
+/** Each row of four pads has its colour, on the pads and in the step sequencer. */
+juce::Colour getPadColour (int slot);
+
 juce::String getNoteName (int pitch);
 
 /** What the step sequencer and the piano roll have in common: one pattern on one track. */
@@ -43,21 +49,26 @@ class StepGrid final : public NoteGrid
 public:
     using NoteGrid::NoteGrid;
 
+    void selectPad (int newPad)     { pad = newPad; repaint(); }
+
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
 
 private:
-    static constexpr int nameWidth = 118;
+    static constexpr int nameWidth = 118, headerHeight = 16, groupGap = 5;
 
+    // Rows are in the order of the pads on screen, see Instrument::getPadOrder().
     int getNumSteps() const;
     juce::Rectangle<int> getCell (int row, int step) const;
+    int getRowAt (int y) const;
+    int getPad (int row) const;
     void applyAt (juce::Point<int>);
     int getPlayheadX (double beat) const override;
 
     enum class Paint { none, add, erase };
     Paint painting = Paint::none;
-    int lastRow = -1, lastStep = -1;
+    int lastRow = -1, lastStep = -1, pad = 0;
 };
 
 class PianoGrid final : public NoteGrid,
@@ -121,6 +132,7 @@ public:
     /** clipID 0: nothing selected yet, the first click makes a pattern. */
     void setTarget (juce::int64 trackID, juce::int64 clipID);
     juce::int64 getClipID() const noexcept      { return clipID; }
+    void selectPad (int pad)                    { steps.selectPad (pad); }
     void refresh();
     void update();
 

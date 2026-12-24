@@ -80,6 +80,7 @@ private:
     juce::Rectangle<int> meterArea;
     std::array<int, 16> typedNotes;     // pitch each letter key is holding, -1: none
     int typingBase = 48;
+    bool typingDrums = false;
     juce::MidiDeviceListConnection midiConnection;
     juce::TooltipWindow tooltips { this };
 

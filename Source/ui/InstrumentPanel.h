@@ -10,6 +10,7 @@ public:
     InstrumentPanel (Session&, PlaybackEngine&, juce::File initialFolder);
 
     std::function<void (const juce::String&)> onProblem;
+    std::function<void (int pad)> onPadSelected;
 
     void setTrack (juce::int64 trackID);
     void selectPad (int pitch);
@@ -41,9 +42,11 @@ private:
     void addRow (const juce::String& name, double low, double high, double middle, double step, double normal,
                  std::function<double (const Instrument&)> get, std::function<void (Instrument&, double)> set,
                  std::function<juce::String (double)> toText);
-    void showSoundMenu();
+    void showSoundMenu();   // a whole kit or a synth preset
+    void showPadMenu();     // one sound for the selected pad
     void chooseSample();
     void loadSample (const juce::File&, int pad);
+    int getSlot (int pad) const;
     juce::Rectangle<int> getPadBounds (int pad) const;
     int getPadAt (juce::Point<int>) const;
     void updateWave();
@@ -56,10 +59,10 @@ private:
     int pad = 0, soundingPad = -1, waveDrag = 0;
 
     juce::Label title;
-    juce::TextButton soundButton, loadButton { "Sample laden" };
+    juce::TextButton soundButton, padButton { "Sound tauschen" }, loadButton { "Sample laden" };
     juce::ToggleButton oneShot { utf8 ("Immer ganz abspielen") }, mono { "Einstimmig" };
     std::vector<std::unique_ptr<Row>> rows;
-    juce::Rectangle<int> padArea, waveArea;
+    juce::Rectangle<int> padArea, padBox, waveArea;
 
     juce::File waveFile;
     double waveLength = 0.0;

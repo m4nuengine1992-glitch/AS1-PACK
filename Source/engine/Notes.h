@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_audio_basics/juce_audio_basics.h>
+#include <array>
 #include <vector>
 
 /** A note inside a pattern. Times are beats from the start of the pattern. */
@@ -94,6 +95,13 @@ struct Instrument
 
     static Instrument makeDrums (int kit);
     static const char* getKitName (int kit);
+
+    /** Which pad sits where on screen, top left first: kicks and effects, snares, hats, toms, four of each.
+        Notes and files keep the numbers of the pads. A chopped sample stays in its own order. */
+    std::array<int, numPads> getPadOrder() const;
+
+    /** The kit all pads come from, or -1 if some of them were changed. */
+    int getKit() const;
 
     bool operator== (const Instrument&) const = default;
 };
