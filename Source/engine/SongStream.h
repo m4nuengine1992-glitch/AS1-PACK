@@ -51,7 +51,11 @@ public:
     juce::int64 getEnd() const noexcept     { return end; }
 
     /** Goes to this place. Notes that sound there already are played silently up to it, so the result is the same as having played through. */
-    void seek (juce::int64 frame);
+    void seek (juce::int64 frame)           { startSeek (frame); while (! continueSeek()) {} }
+
+    /** The same in small portions, because long notes take their time. Nothing else may be called until continueSeek() returns true. */
+    void startSeek (juce::int64 frame);
+    bool continueSeek();
 
     /** Goes back to the start of a loop. What still sounds may ring out. */
     void loopTo (juce::int64 frame);
@@ -72,6 +76,7 @@ private:
     std::vector<NoteEvent> events;
     size_t nextEvent = 0;
     juce::int64 end = 0;
+    juce::int64 seekPosition = 0, seekTarget = 0;
     std::vector<ActiveVoice> voices;
 };
 
@@ -99,6 +104,9 @@ public:
     /** Decodes up to one chunk per track. Returns false when there is nothing to do right now. */
     bool fillNextChunk();
     bool isPrimed() const noexcept;
+
+    /** True if every track has audio for the next while. */
+    bool hasReserve (double seconds) const noexcept;
 
     //==============================================================================
     // Audio thread: no locks, no allocation

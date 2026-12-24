@@ -496,6 +496,16 @@ void PlaybackEngine::run()
             busy = true;
         }
 
+        // What is heard right now comes first. An edit can wait a little.
+        bool urgent = false;
+
+        for (auto& stream : streams)
+            if (playing.load() && stream->getID() == adoptedID.load() && ! stream->hasReserve (0.7))
+                urgent = stream->fillNextChunk() || urgent;
+
+        if (urgent)
+            continue;
+
         for (auto& stream : streams)
             busy = stream->fillNextChunk() || busy;
 
@@ -566,7 +576,7 @@ void PlaybackEngine::adoptPending (int numFrames) noexcept
         incoming->skipTo (active->getPosition());
 
         // Better the old version for a few more blocks than a hole.
-        if (activeLevel > 0.0f && ! incoming->canDeliver (numFrames))
+        if (activeLevel > 0.0f && ! incoming->canDeliver (numFrames + (int) (incoming->getRate() * 0.05)))
             return;
     }
 

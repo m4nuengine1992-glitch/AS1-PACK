@@ -63,6 +63,15 @@ juce::File getDataFolder()
     return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("M4NU");
 }
 
+/** How long starting took, in Startzeiten.txt next to the settings. The file only knows the last start. */
+void logStart (const juce::String& step)
+{
+    static const auto begin = juce::Time::getMillisecondCounterHiRes();
+    static juce::String lines;
+    lines << juce::String (juce::Time::getMillisecondCounterHiRes() - begin, 0).paddedLeft (' ', 6) << " ms  " << step << juce::newLine;
+    getDataFolder().getChildFile ("Startzeiten.txt").replaceWithText (lines);
+}
+
 /** Has plugins of its own, so the ones that are playing are left in peace. */
 struct ExportJob final : public juce::ThreadWithProgressWindow
 {
@@ -119,6 +128,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
       browser (session, engine, settings, getDefaultFolder().getChildFile ("Sounds")),
       backups (session, getDataFolder().getChildFile ("Sicherungen"))
 {
+    logStart (juce::String ("Version ") + JUCE_APPLICATION_VERSION_STRING + (sizeof (void*) == 8 ? ", 64 Bit" : ", 32 Bit"));
     typedNotes.fill (-1);
     auto& look = getLookAndFeel();
 
@@ -309,6 +319,30 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     setWantsKeyboardFocus (true);
     engine.setExtraLatency (settings.getDoubleValue ("extraLatencyMs") / 1000.0);
 
+    session.addChangeListener (this);
+    changeListenerCallback (nullptr);
+    const auto screen = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+    setSize (1280, screen != nullptr ? juce::jlimit (560, 860, juce::roundToInt (screen->userBounds.getHeight()) - 60) : 700);
+    startTimerHz (30);
+    logStart (utf8 ("Oberfläche gebaut"));
+
+    // Windows takes its time to look for devices. The window does not have to wait for that.
+    juce::Timer::callAfterDelay (60, [safe = juce::Component::SafePointer (this)]
+    {
+        if (safe == nullptr)
+            return;
+
+        logStart ("Fenster ist da");
+        safe->openAudioDevice();
+        logStart (utf8 ("Audiogerät offen"));
+        safe->openMidiInputs();
+        safe->midiConnection = juce::MidiDeviceListConnection::make ([safe] { if (safe != nullptr) safe->openMidiInputs(); });
+        logStart ("MIDI bereit");
+    });
+}
+
+void MainComponent::openAudioDevice()
+{
     // The key is new because version 0.1 stored a device without inputs.
     const auto savedDevice = settings.getXmlValue ("audioDeviceWithInput");
     auto error = devices.initialise (32, 2, savedDevice.get(), savedDevice == nullptr);
@@ -342,13 +376,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     if (error.isNotEmpty())
         juce::Logger::writeToLog ("Audio device: " + error);
 
-    session.addChangeListener (this);
-    changeListenerCallback (nullptr);
-    const auto screen = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
-    setSize (1280, screen != nullptr ? juce::jlimit (560, 860, juce::roundToInt (screen->userBounds.getHeight()) - 60) : 700);
-    openMidiInputs();
-    midiConnection = juce::MidiDeviceListConnection::make ([this] { openMidiInputs(); });
-    startTimerHz (30);
+    deviceWasOpened = true;
 }
 
 MainComponent::~MainComponent()
@@ -824,6 +852,9 @@ void MainComponent::showDeviceSettings()
 
 void MainComponent::saveDeviceSettings()
 {
+    if (! deviceWasOpened)
+        return;
+
     // A stand-in is not what was chosen, so the usual device is back as soon as it is plugged in.
     if (const auto xml = devices.createStateXml(); xml != nullptr && (standInDevice == nullptr || ! xml->isEquivalentTo (standInDevice.get(), true)))
         settings.setValue ("audioDeviceWithInput", xml.get());
@@ -859,6 +890,9 @@ juce::String MainComponent::describeDevice() const
              + (engine.getPluginLatency() > 0.0 ? " + Plugins " + withComma (1000.0 * engine.getPluginLatency(), 1) + " ms" : juce::String())
              + "  |  Aussetzer: " + juce::String (engine.getUnderrunCount() + deviceXRuns);
     }
+
+    if (! deviceWasOpened)
+        return utf8 ("Audiogerät wird geöffnet...");
 
     return utf8 ("Kein Audiogerät offen. Klick auf Audiogerät und wähl eins aus.");
 }

@@ -64,7 +64,7 @@ void NotePlayer::setNextEvent (juce::int64 frame)
     nextEvent = (size_t) (std::lower_bound (events.begin(), events.end(), frame, [] (const auto& e, auto f) { return e.start < f; }) - events.begin());
 }
 
-void NotePlayer::seek (juce::int64 frame)
+void NotePlayer::startSeek (juce::int64 frame)
 {
     auto from = frame;
 
@@ -74,14 +74,21 @@ void NotePlayer::seek (juce::int64 frame)
 
     voices.clear();
     setNextEvent (from);
-    std::vector<float> nowhere (2048);
+    seekPosition = from;
+    seekTarget = frame;
+}
 
-    while (from < frame)
+bool NotePlayer::continueSeek()
+{
+    if (seekPosition < seekTarget)
     {
-        const int numFrames = (int) juce::jmin ((juce::int64) nowhere.size(), frame - from);
-        render (from, nowhere.data(), nowhere.data(), numFrames);
-        from += numFrames;
+        std::array<float, 2048> nowhere {};
+        const int numFrames = (int) juce::jmin ((juce::int64) nowhere.size(), seekTarget - seekPosition);
+        render (seekPosition, nowhere.data(), nowhere.data(), numFrames);
+        seekPosition += numFrames;
     }
+
+    return seekPosition >= seekTarget;
 }
 
 void NotePlayer::loopTo (juce::int64 frame)
@@ -304,7 +311,7 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
 
     for (auto& track : tracks)
         if (track->notes != nullptr)
-            track->notes->seek (startSong);
+            track->notes->startSeek (startSong);
 }
 
 juce::int64 SongStream::toSongFrame (juce::int64 framePosition) const noexcept
@@ -430,6 +437,12 @@ bool SongStream::fillNextChunk()
         if (track->fifo.getFreeSpace() < numFrames)
             continue;
 
+        if (track->notes != nullptr && ! track->notes->continueSeek())
+        {
+            busy = true;
+            continue;
+        }
+
         render (*track, track->writeFrame, numFrames);
 
         {
@@ -452,10 +465,12 @@ bool SongStream::fillNextChunk()
     return busy;
 }
 
-bool SongStream::isPrimed() const noexcept
+bool SongStream::isPrimed() const noexcept     { return hasReserve (0.25); }
+
+bool SongStream::hasReserve (double seconds) const noexcept
 {
     for (const auto& track : tracks)
-        if (! track->complete.load() && track->fifo.getNumReady() < juce::jmin (track->fifo.getTotalSize() / 2, (int) (rate * 0.25)))
+        if (! track->complete.load() && track->fifo.getNumReady() < juce::jmin (track->fifo.getTotalSize() / 2, (int) (rate * seconds)))
             return false;
 
     return true;

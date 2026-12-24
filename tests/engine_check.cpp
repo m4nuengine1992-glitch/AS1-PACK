@@ -1205,6 +1205,60 @@ static void checkBeats (const juce::File& folder)
         check (maxDifference (live, 0, reference, 0, 60000) < 1.0e-4f && engine.getUnderrunCount() == 0, "Noten aendern waehrend der Wiedergabe knackst nicht");
     }
 
+    {
+        // A big song, changed all the time while it plays: long synth notes, many audio tracks, some of them stretched.
+        Song big;
+        juce::AudioBuffer<float> noise = makeNoise (2, 44100 * 8, 91);
+        const auto file = writeWav (folder, "gross.wav", noise, 44100);
+
+        for (int i = 0; i < 40; ++i)
+        {
+            auto& track = big.addTrack ("Audio");
+            Clip piece;
+            piece.id = big.nextID++;
+            piece.file = file;
+            piece.fileLength = piece.end = 8.0;
+            piece.moveBy (0.01 * i);
+
+            if (i % 5 == 0)
+                piece.stretchBy (1.0 + 0.02 * i, 0.0);
+
+            track.clips.push_back (piece);
+        }
+
+        for (int i = 0; i < 6; ++i)
+        {
+            auto& track = big.addTrack ("Synth");
+            track.instrument = synthPreset (i);
+            auto& pattern = big.addPattern (track, 0.0, 16.0, 0.0);
+            pattern.notes = { makeNote (big, 0.0, 15.0, 36 + i), makeNote (big, 0.0, 15.0, 43 + i), makeNote (big, 0.0, 15.0, 48 + i) };
+        }
+
+        PlaybackEngine engine;
+        engine.setSong (big);
+        waitUntilReady (engine);
+        engine.play();
+        std::vector<float> left (441), right (441);
+        const auto begin = juce::Time::getMillisecondCounterHiRes();
+
+        for (int block = 0; block < 600; ++block)
+        {
+            if (block % 50 == 25)
+            {
+                big.tracks[(size_t) (block % 40)].clips[0].fadeIn += 0.01;
+                engine.setSong (big);
+            }
+
+            processBlock (engine, left.data(), right.data(), 441);
+
+            if (const double early = begin + block * 10.0 - juce::Time::getMillisecondCounterHiRes(); early > 1.0) // like a real device
+                juce::Thread::sleep ((int) early);
+        }
+
+        std::printf ("      Grosses Projekt: Aussetzer %d\n", engine.getUnderrunCount());
+        check (engine.getUnderrunCount() == 0, "Grosses Projekt mit 46 Spuren laeuft beim Bearbeiten ohne Aussetzer");
+    }
+
     // Export
     const auto file = folder.getChildFile ("beat-export.wav");
     const auto report = exportSong (looped, file, { 44100.0, 32 }, noPlugins, [] (double) { return true; });

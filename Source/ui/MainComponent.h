@@ -68,6 +68,7 @@ private:
     void seekToStart();
 
     void showDeviceSettings();
+    void openAudioDevice();
     void saveDeviceSettings();
     juce::StringArray getInputNames() const;
     juce::String describeDevice() const;
@@ -79,6 +80,7 @@ private:
     juce::AudioDeviceManager devices;
     std::unique_ptr<juce::XmlElement> standInDevice; // open because the chosen one is missing
     juce::String missingDevice;
+    bool deviceWasOpened = false;
     PluginLibrary library;
     PlaybackEngine engine;
     DeviceIO output { engine };
