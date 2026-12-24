@@ -55,7 +55,7 @@ private:
     struct Window final : public juce::DocumentWindow
     {
         explicit Window (juce::PropertiesFile& s)
-            : DocumentWindow (juce::String ("M4NU DAW ") + (sizeof (void*) == 8 ? "(64 Bit)" : "(32 Bit)"),
+            : DocumentWindow (juce::String ("AS1 ") + (sizeof (void*) == 8 ? "(64 Bit)" : "(32 Bit)"),
                               juce::Desktop::getInstance().getDefaultLookAndFeel().findColour (ResizableWindow::backgroundColourId),
                               allButtons)
         {

@@ -1,4 +1,4 @@
-Freie Plugins in der M4NU DAW. Diese Texte muessen beim Weitergeben dabei sein.
+Freie Plugins in AS1. Diese Texte muessen beim Weitergeben dabei sein.
 
 ==== Airwindows (Chris Johnson), Fassung von Paul Walker. Airwindows uses the MIT license. ====
 

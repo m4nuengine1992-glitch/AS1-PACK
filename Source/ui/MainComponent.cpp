@@ -568,7 +568,7 @@ void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
 
     if (auto* window = findParentComponentOfClass<juce::DocumentWindow>())
         window->setName ((session.getFile() == juce::File() ? juce::String ("Unbenannt") : session.getFile().getFileNameWithoutExtension())
-                         + (session.hasUnsavedChanges() ? "*" : "") + " - M4NU DAW " + (sizeof (void*) == 8 ? "(64 Bit)" : "(32 Bit)"));
+                         + (session.hasUnsavedChanges() ? "*" : "") + " - AS1 " + (sizeof (void*) == 8 ? "(64 Bit)" : "(32 Bit)"));
 }
 
 juce::File MainComponent::getFolder (const char* key) const
@@ -594,7 +594,7 @@ void MainComponent::showProblem (const juce::String& message)
 {
     ask (juce::MessageBoxOptions()
         .withIconType (juce::MessageBoxIconType::NoIcon)
-        .withTitle ("M4NU DAW")
+        .withTitle ("AS1")
         .withMessage (message)
         .withButton ("OK", 1)
         .withAssociatedComponent (this),
