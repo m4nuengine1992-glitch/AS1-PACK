@@ -30,6 +30,11 @@ struct NoteEvent
     juce::int64 start = 0, end = 0; // frames
     int pitch = 0;
     float velocity = 0.0f;
+    bool slide = false;             // begins while another one is held
+
+    // The run of slides this one belongs to, first note to here
+    juce::int64 runStart = 0;
+    int runLowest = 0;
 };
 
 /** All notes of a track in playing order. */

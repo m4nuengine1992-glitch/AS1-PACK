@@ -947,6 +947,143 @@ static NoteClip patternOf (std::vector<Note> notes, double patternBeats, double 
     return clip;
 }
 
+static void checkGlide (const juce::File& folder)
+{
+    // A bare sine, so the zero crossings tell the pitch.
+    Instrument sine;
+    sine.type = Instrument::Type::synth;
+    sine.synth = SynthPatch::getPresets()[0].second;
+    sine.synth.pitchEnv = sine.synth.drive = 0.0f;
+    sine.synth.cutoff = 16000.0f;
+    sine.synth.sustain = 1.0f;
+    sine.synth.glide = 0.05f;
+
+    const auto frequency = [] (const Buffer& buffer, double from, double seconds)
+    {
+        const float* x = buffer.getReadPointer (0);
+        double first = -1.0, last = 0.0;
+        int count = 0;
+
+        for (int i = (int) (from * 44100.0); i < (int) ((from + seconds) * 44100.0); ++i)
+            if (x[i] < 0.0f && x[i + 1] >= 0.0f)
+            {
+                last = i + x[i] / (double) (x[i] - x[i + 1]);
+                first = count++ == 0 ? last : first;
+            }
+
+        return count > 1 ? (count - 1) * 44100.0 / (last - first) : 0.0;
+    };
+    const auto near = [] (double a, double b) { return std::abs (a - b) < b * 0.01; };
+
+    // 120 BPM: a beat is half a second. The upper note comes and goes while the lower one is held.
+    auto song = beatSong (sine, 4.0, 4.0);
+    song.bpm = 120.0;
+    auto& notes = song.tracks[0].noteClips[0].notes;
+    notes = { makeNote (song, 0.0, 3.0, 57), makeNote (song, 1.0, 1.0, 69) };
+    const auto slide = renderSong (song, 66150);
+    check (near (frequency (slide, 0.1, 0.35), 220.0) && near (frequency (slide, 0.6, 0.35), 440.0) && near (frequency (slide, 1.1, 0.35), 220.0), "Glide: rutscht hoch und wieder zurueck");
+    const double middle = frequency (slide, 0.51, 0.03);
+    check (middle > 240.0 && middle < 420.0, "Glide: dazwischen liegen die Toene dazwischen");
+    float quietest = 1.0f;
+
+    for (int i = 20000; i < 46000; i += 200)
+        quietest = juce::jmin (quietest, slide.getMagnitude (0, i, 400));
+
+    check (quietest > 0.8f * slide.getMagnitude (0, 5000, 5000), "Glide: kein neuer Anschlag, kein Loch");
+
+    bool sameSeek = true;
+
+    for (const double from : { 0.52, 0.7, 1.02, 1.2 })
+        sameSeek = sameSeek && maxDifference (slide, (int) std::llround (from * 44100.0) + 300, renderSong (song, 10000, from, 5), 300, 9000) < 1.0e-5f;
+
+    check (sameSeek, "Glide: Start mittendrin klingt wie durchgespielt");
+
+    // Notes that only touch are new hits, also when swing pushes one into the next.
+    notes = { makeNote (song, 0.0, 0.25, 57), makeNote (song, 0.25, 0.25, 69), makeNote (song, 0.5, 0.25, 57) };
+    song.tracks[0].noteClips[0].swing = 0.5f;
+    const auto events = collectNotes (song.tracks[0], 120.0, 44100.0);
+    check (events.size() == 3 && events[1].end > events[2].start && ! events[1].slide && ! events[2].slide, "Glide: Swing macht aus Anschlaegen keine Slides");
+    juce::Random random (5);
+    song.tracks[0].noteClips[0].swing = 0.0f;
+    NoteTools::humanise (song.tracks[0].noteClips[0], {}, 0.08, 0.2f, random);
+    const auto loose = collectNotes (song.tracks[0], 120.0, 44100.0);
+    check (loose.size() == 3 && ! loose[1].slide && ! loose[2].slide, "Glide: Humanize macht aus Anschlaegen keine Slides");
+
+    // The same with a sample
+    const auto file = folder.getChildFile ("glide.wav");
+    {
+        Buffer tone (2, 44100 * 4);
+
+        for (int i = 0; i < tone.getNumSamples(); ++i)
+            for (int c = 0; c < 2; ++c)
+                tone.setSample (c, i, 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 220.0 * i / 44100.0));
+
+        std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
+        const std::unique_ptr<juce::AudioFormatWriter> writer (juce::WavAudioFormat().createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (2).withBitsPerSample (24)));
+        check (writer != nullptr && writer->writeFromAudioSampleBuffer (tone, 0, tone.getNumSamples()), "Testton geschrieben");
+    }
+    Instrument sampler;
+    sampler.type = Instrument::Type::sampler;
+    sampler.sampler.file = file;
+    sampler.sampler.root = 57;
+    sampler.sampler.glide = 0.05f;
+    song.tracks[0].instrument = sampler;
+    notes = { makeNote (song, 0.0, 3.0, 57), makeNote (song, 1.0, 1.0, 69) };
+    const auto sample = renderSong (song, 66150);
+    check (near (frequency (sample, 0.1, 0.35), 220.0) && near (frequency (sample, 0.6, 0.35), 440.0) && near (frequency (sample, 1.1, 0.35), 220.0), "Glide: geht auch mit eigenem Sample");
+
+    // Played by hand
+    {
+        song.tracks[0].instrument = sine;
+        song.tracks[0].noteClips.clear();
+        PlaybackEngine engine;
+        engine.setSong (song);
+        engine.setLiveTrack (song.tracks[0].id);
+        capture (engine, 4410, 2);
+        engine.handleMidi (juce::MidiMessage::noteOn (1, 57, 0.8f));
+        capture (engine, 11025, 2);
+        engine.handleMidi (juce::MidiMessage::noteOn (1, 69, 0.8f));
+        const auto up = capture (engine, 22050, 2);
+        engine.handleMidi (juce::MidiMessage::noteOff (1, 69));
+        const auto down = capture (engine, 22050, 2);
+        engine.handleMidi (juce::MidiMessage::noteOff (1, 57));
+        const auto off = capture (engine, 44100, 2);
+        check (near (frequency (up, 0.1, 0.35), 440.0) && near (frequency (down, 0.1, 0.35), 220.0) && off.getMagnitude (30000, 14000) < 1.0e-4f, "Glide: geht auch beim Spielen");
+    }
+
+    // Unison and LFO
+    auto wide = beatSong (synthPreset (12), 4.0, 4.0);
+    wide.tracks[0].noteClips[0].notes = { makeNote (wide, 0.0, 3.0, 57) };
+    const auto wall = renderSong (wide, 44100);
+    double left = 0.0, right = 0.0, both = 0.0;
+
+    for (int i = 4000; i < 44100; ++i)
+    {
+        left += juce::square ((double) wall.getSample (0, i));
+        right += juce::square ((double) wall.getSample (1, i));
+        both += (double) wall.getSample (0, i) * wall.getSample (1, i);
+    }
+
+    check (both / std::sqrt (left * right) < 0.9 && left / right > 0.7 && left / right < 1.4, "Unison ist breit und steht in der Mitte");
+
+    // Synced to an eighth: at 120 BPM the volume dips four times a second.
+    auto tremolo = sine;
+    tremolo.synth.glide = 0.0f;
+    tremolo.synth.lfoSync = 4.0f;
+    tremolo.synth.lfoVolume = 1.0f;
+    song.tracks[0].instrument = tremolo;
+    song.tracks[0].noteClips = wide.tracks[0].noteClips;
+    const auto shaking = renderSong (song, 44100);
+    const auto loud = [&] (double at) { return shaking.getMagnitude (0, (int) (at * 44100.0) - 300, 600); };
+    check (loud (0.0625) > 0.1f && loud (0.1875) < 0.05f * loud (0.0625) && loud (0.3125) > 0.1f && loud (0.4375) < 0.05f * loud (0.3125), "LFO laeuft im Songtempo");
+
+    song.tracks[0].instrument = sine;
+    auto& second = song.addTrack ("Sample");
+    second.instrument = sampler;
+    Song loaded;
+    check (Song::fromXml (*song.toXml (folder), folder, loaded).wasOk() && loaded.tracks[0].instrument == sine && loaded.tracks[1].instrument == sampler, "Glide bleibt beim Speichern erhalten");
+}
+
 static void checkNoteTools (const juce::File& folder)
 {
     Song song;
@@ -1735,6 +1872,7 @@ int main()
     checkProject (folder);
     checkCompressedImport (folder);
     checkBeats (folder);
+    checkGlide (folder);
     checkNoteTools (folder);
     checkLivePlaying (folder);
     checkPlugins (folder);

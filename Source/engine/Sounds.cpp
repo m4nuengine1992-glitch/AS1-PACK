@@ -21,25 +21,36 @@ const std::vector<SynthPatch::Parameter>& SynthPatch::getParameters()
     using P = SynthPatch;
     static const std::vector<Parameter> parameters
     {
+        // Oscillators and filter: the left half of the editor
         { "wave1",       "Welle 1",        &P::wave1,       0, 3, 1.5f, 1 },
         { "wave2",       "Welle 2",        &P::wave2,       0, 3, 1.5f, 1 },
         { "mix",         "Mix 1/2",        &P::mix,         0, 1, 0.5f, 0 },
         { "tune2",       "Tonhöhe 2",      &P::tune2,       -24, 24, 0, 1 },
         { "fm",          "FM",             &P::fm,          0, 8, 2, 0 },
         { "spread",      "Breite",         &P::spread,      0, 50, 12, 0 },
+        { "unison",      "Unison",         &P::unison,      1, 7, 4, 1 },
+        { "detune",      "Verstimmung",    &P::detune,      0, 100, 25, 0 },
         { "noise",       "Rauschen",       &P::noise,       0, 1, 0.3f, 0 },
         { "cutoff",      "Filter",         &P::cutoff,      40, 16000, 1000, 0 },
         { "resonance",   "Resonanz",       &P::resonance,   0, 0.95f, 0.45f, 0 },
         { "filterEnv",   "Filter-Hüllk.",  &P::filterEnv,   0, 7, 3.5f, 0 },
         { "filterDecay", "Filter-Decay",   &P::filterDecay, 0.02f, 5, 0.5f, 0 },
+        { "drive",       "Zerre",          &P::drive,       0, 1, 0.4f, 0 },
+
+        // How it moves: the right half
         { "attack",      "Attack",         &P::attack,      0.001f, 3, 0.2f, 0 },
         { "decay",       "Decay",          &P::decay,       0.02f, 8, 0.8f, 0 },
         { "sustain",     "Sustain",        &P::sustain,     0, 1, 0.5f, 0 },
         { "release",     "Release",        &P::release,     0.01f, 5, 0.5f, 0 },
         { "pitchEnv",    "Pitch-Hüllk.",   &P::pitchEnv,    0, 36, 12, 0 },
         { "pitchDecay",  "Pitch-Decay",    &P::pitchDecay,  0.01f, 1, 0.1f, 0 },
-        { "drive",       "Zerre",          &P::drive,       0, 1, 0.4f, 0 },
         { "mono",        "Einstimmig",     &P::mono,        0, 1, 0.5f, 1 },
+        { "glide",       "Glide",          &P::glide,       0, 1, 0.15f, 0 },
+        { "lfoRate",     "LFO-Tempo",      &P::lfoRate,     0.05f, 20, 3, 0 },
+        { "lfoSync",     "LFO im Takt",    &P::lfoSync,     0, (float) lfoBeats.size() - 1, 4, 1 },
+        { "lfoPitch",    "LFO Tonhöhe",    &P::lfoPitch,    0, 12, 1, 0 },
+        { "lfoFilter",   "LFO Filter",     &P::lfoFilter,   0, 5, 2, 0 },
+        { "lfoVolume",   "LFO Lautst.",    &P::lfoVolume,   0, 1, 0.5f, 0 },
         { "volume",      "Lautstärke",     &P::volume,      -40, 6, -10, 0 }
     };
     return parameters;
@@ -47,7 +58,7 @@ const std::vector<SynthPatch::Parameter>& SynthPatch::getParameters()
 
 const std::vector<std::pair<const char*, SynthPatch>>& SynthPatch::getPresets()
 {
-    //                       w1 w2 mix   t2  fm    spr noise cut   res   fenv fdec  att    dec   sus   rel   penv pdec  drive mono vol
+    //                       w1 w2 mix   t2  fm    spr noise cut   res   fenv fdec  att    dec   sus   rel   penv pdec  drive mono vol, glide uni det  rate sync lfo: pitch filter vol
     static const std::vector<std::pair<const char*, SynthPatch>> presets
     {
         { "808 Bass",      { 0, 0, 0,    0,  0,    0,  0,    3000, 0,    0,   0.3f, 0.001f, 4.0f, 0,    0.15f, 14, 0.06f, 0.35f, 1, -4 } },
@@ -59,7 +70,12 @@ const std::vector<std::pair<const char*, SynthPatch>>& SynthPatch::getPresets()
         { "Streicher",     { 2, 2, 0.5f, 12, 0,    18, 0,    1800, 0.1f, 0.6f,1.5f, 0.35f,  2.0f, 0.8f, 0.7f,  0,  0.05f, 0,     0, -15 } },
         { "Kalter Pad",    { 2, 1, 0.6f, -12,0,    28, 0.04f,700,  0.3f, 1.2f,3.0f, 0.9f,   4.0f, 0.8f, 1.8f,  0,  0.05f, 0,     0, -13 } },
         { "Sirenen-Lead",  { 3, 2, 0.4f, 0,  0,    12, 0,    2500, 0.3f, 1.5f,0.3f, 0.01f,  0.6f, 0.8f, 0.2f,  0,  0.05f, 0.3f,  1, -14 } },
-        { "Kirchenorgel",  { 0, 0, 0.45f,12, 0.5f, 6,  0.01f,5000, 0,    0,   0.3f, 0.03f,  1.0f, 1,    0.3f,  0,  0.05f, 0.05f, 0, -13 } }
+        { "Kirchenorgel",  { 0, 0, 0.45f,12, 0.5f, 6,  0.01f,5000, 0,    0,   0.3f, 0.03f,  1.0f, 1,    0.3f,  0,  0.05f, 0.05f, 0, -13 } },
+        { "808 Glide",     { 0, 0, 0,    0,  0,    0,  0,    3000, 0,    0,   0.3f, 0.001f, 5.0f, 0,    0.15f, 14, 0.06f, 0.5f,  1, -5,  0.09f } },
+        { "Wobble-Bass",   { 2, 3, 0.5f, -12,0,    4,  0,    320,  0.6f, 0,   0.3f, 0.003f, 0.8f, 0.9f, 0.1f,  0,  0.05f, 0.45f, 1, -10, 0.06f, 1, 20, 5, 4, 0, 2.5f, 0 } },
+        { "Säge-Wand",     { 2, 2, 0.5f, 12, 0,    10, 0,    3500, 0.1f, 0.8f,1.0f, 0.01f,  1.0f, 0.8f, 0.35f, 0,  0.05f, 0,     0, -15, 0,     7, 35 } },
+        { "Geisterstimme", { 0, 1, 0.2f, 12, 0,    3,  0.01f,2200, 0.2f, 0,   0.3f, 0.12f,  1.0f, 0.9f, 0.5f,  0,  0.05f, 0,     1, -9,  0.25f, 1, 20, 5.5f, 0, 0.35f, 0, 0.15f } },
+        { "Kaputtes Band", { 1, 0, 0.3f, 12, 0.6f, 6,  0.02f,1100, 0.1f, 1.5f,0.8f, 0.004f, 2.5f, 0.2f, 0.5f,  0,  0.05f, 0.25f, 0, -9,  0,     3, 14, 0.7f, 0, 0.3f, 0.3f, 0.1f } }
     };
     return presets;
 }
@@ -420,7 +436,7 @@ Sample SampleStore::load (const juce::File& file, double rate)
 }
 
 //==============================================================================
-PlayableInstrument::PlayableInstrument (const Instrument& instrument, double outputRate)
+PlayableInstrument::PlayableInstrument (const Instrument& instrument, double outputRate, double bpm)
     : type (instrument.type), rate (outputRate), patch (instrument.synth)
 {
     const auto setRegion = [this] (Zone& zone, double start, double end)
@@ -430,7 +446,13 @@ PlayableInstrument::PlayableInstrument (const Instrument& instrument, double out
         zone.end = end > 0.0 ? juce::jlimit (zone.start, length, juce::roundToInt (end * rate)) : length;
     };
 
-    if (type == Instrument::Type::drums)
+    if (type == Instrument::Type::synth)
+    {
+        glide = patch.glide >= 0.001f ? patch.glide : 0.0f;
+        const double beats = SynthPatch::lfoBeats[(size_t) juce::jlimit (0, (int) SynthPatch::lfoBeats.size() - 1, juce::roundToInt (patch.lfoSync))];
+        lfoStep = (beats > 0.0 ? bpm / 60.0 / beats : (double) patch.lfoRate) / rate;
+    }
+    else if (type == Instrument::Type::drums)
     {
         for (const auto& pad : instrument.pads)
         {
@@ -457,7 +479,8 @@ PlayableInstrument::PlayableInstrument (const Instrument& instrument, double out
         zone.attack = s.attack;
         zone.release = s.release;
         zone.oneShot = s.oneShot;
-        zone.group = s.mono ? 1 : 0;
+        glide = s.glide >= 0.001f ? s.glide : 0.0f;
+        zone.group = s.mono || glides() ? 1 : 0;
     }
 }
 
@@ -475,7 +498,7 @@ const PlayableInstrument::Zone* PlayableInstrument::findZone (int pitch) const n
 int PlayableInstrument::getGroup (int pitch) const noexcept
 {
     if (type == Instrument::Type::synth)
-        return patch.mono >= 0.5f ? 1 : 0;
+        return patch.mono >= 0.5f || glides() ? 1 : 0;
 
     const auto* zone = findZone (pitch);
     return zone != nullptr ? zone->group : 0;
@@ -506,7 +529,8 @@ void Voice::start (const PlayableInstrument& newInstrument, int newPitch, float 
 {
     *this = Voice();
     instrument = &newInstrument;
-    pitch = newPitch;
+    pitch = keys[0] = newPitch;
+    numKeys = 1;
     group = newInstrument.getGroup (newPitch);
     chokeLeft = chokeFrames;
     gain = std::pow (juce::jlimit (0.0f, 1.0f, velocity), 1.5f);
@@ -528,7 +552,25 @@ void Voice::start (const PlayableInstrument& newInstrument, int newPitch, float 
         driveGain = 1.0f + p.drive * p.drive * 24.0f;
         driveMakeUp = 1.0f / std::tanh (driveGain);
         noiseState = 0x1234567u + (juce::uint32) newPitch * 7919u;
-        sides[1].phase2 = 0.25; // a little width even in unison
+        sides[1].phase2 = 0.25; // a little width even without spread
+        numExtras = juce::jlimit (0, maxExtra, juce::roundToInt (p.unison) - 1);
+        float power = 1.0f;
+
+        for (int i = 0; i < numExtras; ++i)
+        {
+            // Pairs around the first one: outer ones further off, one up and one down, one left and one right
+            auto& extra = extras[(size_t) i];
+            const double amount = (double) (i / 2 + 1) / (double) ((numExtras + 1) / 2);
+            const bool up = i % 2 == 0;
+            extra.detune = std::pow (2.0, (up ? 0.5 : -0.5) * amount * (double) p.detune / 1200.0);
+            extra.phase1 = std::fmod ((i + 1) * 0.618034, 1.0);
+            extra.phase2 = std::fmod ((i + 1) * 0.381966 + 0.1, 1.0);
+            extra.left = up == (i / 2 % 2 == 0) ? 1.0f : 0.35f;
+            extra.right = 1.35f - extra.left;
+            power += (extra.left * extra.left + extra.right * extra.right) * 0.5f;
+        }
+
+        unisonGain = 1.0f / std::sqrt (power);
         active = true;
         return;
     }
@@ -545,6 +587,58 @@ void Voice::start (const PlayableInstrument& newInstrument, int newPitch, float 
     attackStep = (float) (1.0 / juce::jmax (1.0, zone->attack * rate));
     releaseFactor = factorFor (zone->release, rate);
     active = true;
+}
+
+void Voice::slideTo (int newPitch) noexcept
+{
+    if (numKeys == (int) keys.size())
+    {
+        std::copy (keys.begin() + 1, keys.end(), keys.begin());
+        --numKeys;
+    }
+
+    keys[(size_t) numKeys++] = newPitch;
+    aim();
+}
+
+void Voice::letGo (int key) noexcept
+{
+    for (int i = numKeys; --i >= 0;)
+    {
+        if (keys[(size_t) i] != key)
+            continue;
+
+        std::copy (keys.begin() + i + 1, keys.begin() + numKeys, keys.begin() + i);
+
+        if (--numKeys == 0)
+            released = true;
+        else
+            aim();
+
+        return;
+    }
+}
+
+void Voice::aim() noexcept
+{
+    const double target = keys[(size_t) numKeys - 1] - pitch;
+
+    if (juce::exactlyEqual (target, bendTarget))
+        return;
+
+    bendTarget = target;
+    glideLeft = juce::jmax (1, juce::roundToInt (instrument->glide * instrument->rate / controlInterval));
+    bendStep = (bendTarget - bend) / glideLeft;
+}
+
+/** One control step. Returns true if the pitch moved. */
+bool Voice::moveGlide() noexcept
+{
+    if (glideLeft == 0)
+        return false;
+
+    bend = --glideLeft == 0 ? bendTarget : bend + bendStep;
+    return true;
 }
 
 float Voice::nextChokeGain() noexcept
@@ -573,12 +667,14 @@ void Voice::renderSample (float* left, float* right, int numFrames) noexcept
 {
     const float* in[] { zone->sample->getReadPointer (0), zone->sample->getReadPointer (1) };
     const bool wholeFile = zone->end == zone->sample->getNumSamples();
-    const double fadeLength = 96.0 * ratio;
     float* out[] { left, right };
     const float sideGain[] { zone->left * gain, zone->right * gain };
 
     for (int i = 0; i < numFrames && active; ++i)
     {
+        if (age++ % controlInterval == 0 && moveGlide())
+            ratio = std::pow (2.0, ((pitch - zone->root) + bend + (double) zone->tune) / 12.0);
+
         if (position >= zone->end)
         {
             active = false;
@@ -609,7 +705,7 @@ void Voice::renderSample (float* left, float* right, int numFrames) noexcept
 
         const int index = (int) position;
         const auto t = (float) (position - index);
-        const double remaining = zone->end - position;
+        const double remaining = zone->end - position, fadeLength = 96.0 * ratio;
         const float edge = wholeFile || remaining >= fadeLength ? 1.0f : (float) (remaining / fadeLength); // chops must not click
         const float amount = level * edge * nextChokeGain();
 
@@ -671,7 +767,21 @@ void Voice::renderSynth (float* left, float* right, int numFrames) noexcept
     {
         if (age++ % controlInterval == 0)
         {
-            const double base = 440.0 * std::pow (2.0, (pitch - 69 + (double) pitchLevel) / 12.0);
+            moveGlide();
+            const double lfo = std::sin (2.0 * pi * lfoPhase);
+            lfoPhase += instrument->lfoStep * controlInterval;
+            lfoPhase -= std::floor (lfoPhase);
+            const double base = 440.0 * std::pow (2.0, (pitch - 69 + bend + lfo * (double) p.lfoPitch + (double) pitchLevel) / 12.0);
+
+            if (p.lfoVolume > 0.0f)
+            {
+                const float target = 1.0f - p.lfoVolume * (0.5f - 0.5f * (float) lfo);
+                lfoGain = age == 1 ? target : lfoGain;
+                lfoGainStep = (target - lfoGain) / (float) controlInterval;
+            }
+
+            extraStep1 = base / rate;
+            extraStep2 = extraStep1 * (numExtras > 0 ? std::pow (2.0, (double) p.tune2 / 12.0) : 1.0);
 
             for (size_t side = 0; side < 2; ++side)
             {
@@ -680,7 +790,7 @@ void Voice::renderSynth (float* left, float* right, int numFrames) noexcept
                 step2[side] = juce::jmin (0.45, base / detune * std::pow (2.0, (double) p.tune2 / 12.0) / rate);
             }
 
-            const double frequency = juce::jlimit (20.0, rate * 0.45, (double) p.cutoff * std::pow (2.0, (double) (p.filterEnv * filterLevel)));
+            const double frequency = juce::jlimit (20.0, rate * 0.45, (double) p.cutoff * std::pow (2.0, (double) (p.filterEnv * filterLevel) + lfo * (double) p.lfoFilter));
             g = (float) std::tan (pi * frequency / rate);
             pitchLevel *= pitchFactor;
             filterLevel *= filterFactor;
@@ -711,7 +821,24 @@ void Voice::renderSynth (float* left, float* right, int numFrames) noexcept
 
         noiseState = noiseState * 1664525u + 1013904223u;
         const float hiss = p.noise * ((float) (noiseState >> 8) / 8388608.0f - 1.0f);
-        const float amount = level * gain * nextChokeGain();
+        const float amount = level * gain * lfoGain * nextChokeGain();
+        lfoGain += lfoGainStep;
+        float unison[2] {};
+
+        for (int n = 0; n < numExtras; ++n)
+        {
+            auto& e = extras[(size_t) n];
+            const double first = juce::jmin (0.45, extraStep1 * e.detune), other = juce::jmin (0.45, extraStep2 * e.detune);
+            const double second = oscillator (wave2, e.phase2, other);
+            const double modulation = p.fm > 0.0f ? (double) (p.fm * level) * second / (2.0 * pi) : 0.0;
+            const auto sum = (float) (oscillator (wave1, e.phase1 + modulation, first) * (1.0 - (double) p.mix) + second * (double) p.mix);
+            unison[0] += sum * e.left;
+            unison[1] += sum * e.right;
+            e.phase1 += first;
+            e.phase2 += other;
+            e.phase1 -= std::floor (e.phase1);
+            e.phase2 -= std::floor (e.phase2);
+        }
 
         for (size_t side = 0; side < 2; ++side)
         {
@@ -719,9 +846,9 @@ void Voice::renderSynth (float* left, float* right, int numFrames) noexcept
             const double second = oscillator (wave2, s.phase2, step2[side]);
 
             // FM fades with the note, that is what makes it sound struck.
-            const double bend = p.fm > 0.0f ? (double) (p.fm * level) * second / (2.0 * pi) : 0.0;
-            const double first = oscillator (wave1, s.phase1 + bend, step1[side]);
-            const float x = (float) (first * (1.0 - (double) p.mix) + second * (double) p.mix) + hiss;
+            const double modulation = p.fm > 0.0f ? (double) (p.fm * level) * second / (2.0 * pi) : 0.0;
+            const double first = oscillator (wave1, s.phase1 + modulation, step1[side]);
+            const float x = ((float) (first * (1.0 - (double) p.mix) + second * (double) p.mix) + unison[side]) * unisonGain + hiss;
 
             s.phase1 += step1[side];
             s.phase2 += step2[side];

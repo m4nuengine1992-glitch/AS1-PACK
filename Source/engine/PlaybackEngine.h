@@ -132,6 +132,7 @@ private:
     {
         juce::int64 trackID = 0;
         Instrument source;
+        double bpm = 0.0;
         std::shared_ptr<const PlayableInstrument> instrument;
         std::shared_ptr<ChannelStrip> strip;
         std::atomic<int> voices { 0 };      // still sounding. Written by the audio thread

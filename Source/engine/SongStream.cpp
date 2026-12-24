@@ -29,17 +29,26 @@ std::vector<NoteEvent> collectNotes (const Track& track, double bpm, double rate
     for (const auto& clip : track.noteClips)
         addPlayedBeats (clip, played);
 
+    // Swing pushes a note into the one before. That is not meant as a slide, so it does not count.
+    std::sort (played.begin(), played.end(), [] (const auto& a, const auto& b) { return std::tie (a.start, a.pitch, b.velocity) < std::tie (b.start, b.pitch, a.velocity); });
+    double heldUntil = -1.0, last = -1.0;
+
     std::vector<NoteEvent> events;
     events.reserve (played.size());
     const auto toFrame = [=] (double beats) { return (juce::int64) std::llround (beats * 60.0 / bpm * rate); };
 
     for (const auto& note : played)
-        events.push_back ({ toFrame (note.start), juce::jmax (toFrame (note.start) + 1, toFrame (note.end)), note.pitch, note.velocity });
-
-    std::sort (events.begin(), events.end(), [] (const auto& a, const auto& b)
     {
-        return a.start != b.start ? a.start < b.start : a.pitch != b.pitch ? a.pitch < b.pitch : a.velocity > b.velocity;
-    });
+        NoteEvent event { toFrame (note.start), juce::jmax (toFrame (note.start) + 1, toFrame (note.end)), note.pitch, note.velocity };
+        const double written = note.start - note.late;
+        event.slide = ! events.empty() && written < heldUntil - 0.01 && written > last + 0.01;
+        event.runStart = event.slide ? events.back().runStart : event.start;
+        event.runLowest = event.slide ? juce::jmin (events.back().runLowest, event.pitch) : event.pitch;
+        heldUntil = juce::jmax (event.slide ? heldUntil : 0.0, note.end - note.late);
+        last = written;
+        events.push_back (event);
+    }
+
     return events;
 }
 
@@ -60,7 +69,7 @@ struct SongStream::TrackStream
     struct ActiveVoice
     {
         Voice voice;
-        juce::int64 end = 0;            // song frame of the note-off
+        std::vector<std::pair<juce::int64, int>> keys; // held: song frame of the note-off, pitch
     };
 
     std::vector<ActiveVoice> voices;
@@ -154,14 +163,14 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
         }
         else if (! song.tracks[i].noteClips.empty())
         {
-            instrument = std::make_shared<const PlayableInstrument> (song.tracks[i].instrument, rate);
+            instrument = std::make_shared<const PlayableInstrument> (song.tracks[i].instrument, rate, song.bpm);
             events = collectNotes (song.tracks[i], song.bpm, rate);
 
             for (const auto& clip : song.tracks[i].noteClips)
                 end = juce::jmax (end, toFrame (clip.end * song.getBeatLength()));
 
             for (const auto& event : events)
-                trackEnd = juce::jmax (trackEnd, event.start + instrument->getDuration (event.pitch, event.end - event.start));
+                trackEnd = juce::jmax (trackEnd, event.start + instrument->getDuration (event.runLowest, event.end - event.start));
 
             end = juce::jmax (end, trackEnd);
         }
@@ -191,8 +200,8 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
         auto from = startSong;
 
         for (const auto& event : track->events)
-            if (event.start < startSong && event.start + track->instrument->getDuration (event.pitch, event.end - event.start) > startSong)
-                from = juce::jmin (from, event.start);
+            if (event.start < startSong && event.start + track->instrument->getDuration (event.runLowest, event.end - event.start) > startSong)
+                from = juce::jmin (from, track->instrument->glides() ? event.runStart : event.start);
 
         const auto& events = track->events;
         track->nextEvent = (size_t) (std::lower_bound (events.begin(), events.end(), from, [] (const auto& e, auto frame) { return e.start < frame; }) - events.begin());
@@ -263,7 +272,7 @@ void SongStream::render (TrackStream& track, juce::int64 from, int numFrames)
             for (auto& active : track.voices)
             {
                 active.voice.release();
-                active.end = std::numeric_limits<juce::int64>::max();
+                active.keys.clear();
             }
 
             const auto& events = track.events;
@@ -290,13 +299,25 @@ void SongStream::renderNotes (TrackStream& track, juce::int64 songFrame, int off
             const auto& event = track.events[track.nextEvent];
             const int group = track.instrument->getGroup (event.pitch);
 
+            if (event.slide && track.instrument->glides())
+            {
+                const auto held = std::find_if (track.voices.begin(), track.voices.end(), [&] (const auto& v) { return v.voice.canSlideTo (event.pitch); });
+
+                if (held != track.voices.end())
+                {
+                    held->voice.slideTo (event.pitch);
+                    held->keys.emplace_back (event.end, event.pitch);
+                    continue;
+                }
+            }
+
             for (auto& active : track.voices)
                 if (group != 0 && active.voice.getGroup() == group)
                     active.voice.choke();
 
             auto& active = track.voices.emplace_back();
             active.voice.start (*track.instrument, event.pitch, event.velocity);
-            active.end = event.end;
+            active.keys.emplace_back (event.end, event.pitch);
         }
 
         // Up to the next note-on or note-off
@@ -307,10 +328,17 @@ void SongStream::renderNotes (TrackStream& track, juce::int64 songFrame, int off
 
         for (auto& active : track.voices)
         {
-            if (active.end <= now)
-                active.voice.release();
-            else
-                until = juce::jmin (until, active.end);
+            std::erase_if (active.keys, [&] (const auto& key)
+            {
+                if (key.first > now)
+                    return false;
+
+                active.voice.letGo (key.second);
+                return true;
+            });
+
+            for (const auto& key : active.keys)
+                until = juce::jmin (until, key.first);
         }
 
         const int count = (int) (until - now);

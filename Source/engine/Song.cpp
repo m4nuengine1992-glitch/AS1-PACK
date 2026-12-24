@@ -475,6 +475,7 @@ void writeInstrument (juce::XmlElement& parent, const Instrument& instrument, co
         xml->setAttribute ("tune", exact (s.tune));
         xml->setAttribute ("attack", exact (s.attack));
         xml->setAttribute ("release", exact (s.release));
+        xml->setAttribute ("glide", exact (s.glide));
         xml->setAttribute ("oneShot", s.oneShot ? 1 : 0);
         xml->setAttribute ("mono", s.mono ? 1 : 0);
     }
@@ -530,6 +531,7 @@ Instrument readInstrument (const juce::XmlElement& parent, const juce::File& fol
         s.tune = (float) number (*sampler, "tune", 0.0, -24.0, 24.0);
         s.attack = (float) number (*sampler, "attack", 0.001, 0.001, 5.0);
         s.release = (float) number (*sampler, "release", 0.1, 0.005, 5.0);
+        s.glide = (float) number (*sampler, "glide", 0.0, 0.0, 1.0);
         s.oneShot = sampler->getBoolAttribute ("oneShot");
         s.mono = sampler->getBoolAttribute ("mono");
     }

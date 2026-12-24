@@ -59,6 +59,7 @@ struct SamplerSettings
     double start = 0.0, end = 0.0;
     int root = 60;
     float volume = 0.0f, tune = 0.0f, attack = 0.001f, release = 0.1f;
+    float glide = 0.0f;         // seconds from one pitch to the next while keys overlap. 0: off
     bool oneShot = false, mono = false;
 
     bool operator== (const SamplerSettings&) const = default;
@@ -70,6 +71,12 @@ struct SynthPatch
     float cutoff = 4000, resonance = 0.2f, filterEnv = 0, filterDecay = 0.3f;
     float attack = 0.005f, decay = 0.4f, sustain = 0.7f, release = 0.2f;
     float pitchEnv = 0, pitchDecay = 0.05f, drive = 0, mono = 0, volume = -6;
+    float glide = 0;            // seconds from one pitch to the next while notes overlap. Above 0 the synth plays one note at a time
+    float unison = 1, detune = 20;
+    float lfoRate = 5, lfoSync = 0, lfoPitch = 0, lfoFilter = 0, lfoVolume = 0;
+
+    /** Beats per turn of the LFO for each value of lfoSync. 0: lfoRate counts. */
+    static constexpr std::array<double, 9> lfoBeats { 0.0, 4.0, 2.0, 1.0, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125 };
 
     bool operator== (const SynthPatch&) const = default;
 

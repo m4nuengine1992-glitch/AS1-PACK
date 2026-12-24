@@ -9,9 +9,12 @@ juce::String format (double value, int decimals, const char* unit)
     return juce::String (value, decimals).replaceCharacter ('.', ',') + " " + unit;
 }
 
+const char* const glideTip = "Überlappen sich zwei Noten, rutscht der Ton von der einen zur anderen, ohne neuen Anschlag. Macht den Sound einstimmig";
+
 juce::String toDecibels (double v)     { return v <= -59.9 ? juce::String ("aus") : format (v, 1, "dB"); }
 juce::String toSemitones (double v)    { return format (v, 1, "HT"); }
 juce::String toSeconds (double v)      { return v < 1.0 ? format (v * 1000.0, 0, "ms") : format (v, 2, "s"); }
+juce::String toGlide (double v)        { return v < 0.001 ? juce::String ("aus") : toSeconds (v); }
 juce::String toPercent (double v)      { return format (v * 100.0, 0, "%"); }
 
 /** The unit follows from the name of the setting. */
@@ -20,11 +23,20 @@ juce::String describe (const juce::String& key, double v)
     static const char* waves[] { "Sinus", "Dreieck", "Säge", "Rechteck" };
 
     if (key.startsWith ("wave"))                                        return utf8 (waves[juce::jlimit (0, 3, juce::roundToInt (v))]);
+    static const char* turns[] { "frei", "1 Takt", "1/2", "1/4", "1/8", "1/8 Triole", "1/16", "1/16 Triole", "1/32" };
+
+    if (key == "lfoSync")                                               return turns[juce::jlimit (0, 8, juce::roundToInt (v))];
+    if (key == "lfoRate")                                               return format (v, 2, "Hz");
+    if (key == "lfoPitch")                                              return v < 0.005 ? juce::String ("aus") : format (v, 2, "HT");
+    if (key == "lfoFilter")                                             return v < 0.05 ? juce::String ("aus") : format (v, 1, "Okt.");
+    if (key == "lfoVolume")                                             return v < 0.005 ? juce::String ("aus") : toPercent (v);
+    if (key == "unison")                                                return v < 1.5 ? juce::String ("aus") : format (v, 0, "Stimmen");
+    if (key == "glide")                                                 return toGlide (v);
     if (key == "mono")                                                  return v >= 0.5 ? "an" : "aus";
     if (key == "volume")                                                return toDecibels (v);
     if (key == "cutoff")                                                return format (v, 0, "Hz");
     if (key == "tune2" || key == "pitchEnv")                            return format (v, juce::approximatelyEqual (v, std::round (v)) ? 0 : 1, "HT");
-    if (key == "spread")                                                return format (v, 0, "Cent");
+    if (key == "spread" || key == "detune")                                                return format (v, 0, "Cent");
     if (key == "filterEnv")                                             return format (v, 1, "Okt.");
     if (key == "fm")                                                    return format (v, 2, "");
     if (key == "attack" || key == "release" || key.containsIgnoreCase ("decay")) return toSeconds (v);
@@ -130,6 +142,8 @@ void InstrumentPanel::buildRows()
         addRow (utf8 ("Tonhöhe"), -24.0, 24.0, 0.0, 0.1, 0.0, [] (const Instrument& i) { return i.sampler.tune; }, [] (Instrument& i, double v) { i.sampler.tune = (float) v; }, toSemitones);
         addRow ("Einblenden", 0.001, 5.0, 0.2, 0.0, 0.001, [] (const Instrument& i) { return i.sampler.attack; }, [] (Instrument& i, double v) { i.sampler.attack = (float) v; }, toSeconds);
         addRow ("Ausklang", 0.005, 5.0, 0.3, 0.0, 0.1, [] (const Instrument& i) { return i.sampler.release; }, [] (Instrument& i, double v) { i.sampler.release = (float) v; }, toSeconds);
+        addRow ("Glide", 0.0, 1.0, 0.15, 0.0, 0.0, [] (const Instrument& i) { return i.sampler.glide; }, [] (Instrument& i, double v) { i.sampler.glide = (float) v; }, toGlide);
+        rows.back()->slider.setTooltip (utf8 (glideTip));
     }
     else if (shownType == Type::synth)
     {
@@ -140,6 +154,18 @@ void InstrumentPanel::buildRows()
                     [member = p.value] (const Instrument& i) { return i.synth.*member; },
                     [member = p.value] (Instrument& i, double v) { i.synth.*member = (float) v; },
                     [key = juce::String (p.key)] (double v) { return describe (key, v); });
+
+        for (size_t i = 0; i < rows.size(); ++i)
+        {
+            const juce::String key (SynthPatch::getParameters()[i].key);
+            rows[i]->slider.setTooltip (utf8 (key == "glide"     ? glideTip
+                                            : key == "unison"    ? "Mehr Stimmen übereinander. Macht fett und breit, im Bass lieber aus lassen"
+                                            : key == "detune"    ? "Wie weit die Unison-Stimmen auseinander liegen"
+                                            : key == "lfoSync"   ? "LFO im Songtempo. Bei frei zählt LFO-Tempo"
+                                            : key == "lfoPitch"  ? "Vibrato"
+                                            : key == "lfoFilter" ? "Wobble"
+                                            : key == "lfoVolume" ? "Zittern" : ""));
+        }
     }
 
     const bool isSampler = shownType == Type::sampler;
@@ -585,7 +611,7 @@ void InstrumentPanel::resized()
         auto toggles = area.removeFromBottom (24);
         oneShot.setBounds (toggles.removeFromLeft (180));
         mono.setBounds (toggles);
-        waveArea = area.removeFromTop (juce::jmax (30, area.getHeight() - 5 * 22 - 10));
+        waveArea = area.removeFromTop (juce::jmax (30, area.getHeight() - 6 * 22 - 10));
         area.removeFromTop (6);
     }
 

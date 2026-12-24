@@ -77,12 +77,13 @@ void PlaybackEngine::updateLiveSound()
         live = nullptr;
     }
     else if (current == nullptr || current->trackID != liveTrack || current->source != track->instrument
-              || ! juce::exactlyEqual (current->instrument->rate, sampleRate.load()))
+              || ! juce::exactlyEqual (current->instrument->rate, sampleRate.load()) || ! juce::exactlyEqual (current->bpm, song.bpm))
     {
         auto next = std::make_unique<LiveSound>();
         next->trackID = liveTrack;
         next->source = track->instrument;
-        next->instrument = std::make_shared<const PlayableInstrument> (track->instrument, sampleRate.load());
+        next->bpm = song.bpm;
+        next->instrument = std::make_shared<const PlayableInstrument> (track->instrument, sampleRate.load(), song.bpm);
         next->strip = mixer.getStrips (song)[(size_t) (track - song.tracks.data())];
         liveSounds.push_back (std::move (next));
         live = liveSounds.back().get();
@@ -616,14 +617,33 @@ void PlaybackEngine::playLiveNotes (bool captureNotes, int numFrames) noexcept
         if (event.velocity <= 0.0f)
         {
             for (auto& v : liveVoices)
-                if (v.voice.isActive() && (event.pitch < 0 || v.voice.getPitch() == event.pitch))
+            {
+                if (! v.voice.isActive())
+                    continue;
+
+                if (event.pitch < 0)
                     v.voice.release();
+                else
+                    v.voice.letGo (event.pitch);
+            }
 
             return;
         }
 
         if (sound == nullptr || sound->instrument->type == Instrument::Type::plugin)
             return;
+
+        if (sound->instrument->glides())
+        {
+            for (auto& v : liveVoices)
+            {
+                if (v.sound == sound && v.voice.canSlideTo (event.pitch))
+                {
+                    v.voice.slideTo (event.pitch);
+                    return;
+                }
+            }
+        }
 
         if (const int group = sound->instrument->getGroup (event.pitch); group != 0)
             for (auto& v : liveVoices)

@@ -8,6 +8,7 @@ struct PlayedBeat
     double start = 0.0, end = 0.0;
     int pitch = 60;
     float velocity = 0.8f;
+    double late = 0.0;          // how much of the start is swing
 };
 
 /** Everything a pattern plays from its start to its end, in no particular order. */

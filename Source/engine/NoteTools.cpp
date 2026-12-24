@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 
 namespace
@@ -41,7 +42,7 @@ void addPlayedBeats (const NoteClip& clip, std::vector<PlayedBeat>& result)
 
         for (const auto& note : clip.notes)
         {
-            double start = note.start;
+            double start = note.start, late = 0.0;
 
             if (start >= clip.patternLength - tiny || ! isPlayedByChance (note, origin))
                 continue;
@@ -50,15 +51,15 @@ void addPlayedBeats (const NoteClip& clip, std::vector<PlayedBeat>& result)
             const double sixteenth = std::floor (start * 4.0 + 0.01);
 
             if (clip.swing > 0.0f && std::fmod (sixteenth, 2.0) > 0.5)
-                start += (double) clip.swing * 0.25;
+                late = (double) clip.swing * 0.25;
 
-            start += origin;
+            start += origin + late;
             const int hits = juce::jmax (1, note.rolls);
             const double length = note.length / hits;
 
             for (int hit = 0; hit < hits; ++hit)
                 if (const double from = start + hit * length; from >= clip.start - tiny && from < clip.end - tiny)
-                    result.push_back ({ from, juce::jmin (from + length, clip.end), note.pitch, note.velocity });
+                    result.push_back ({ from, juce::jmin (from + length, clip.end), note.pitch, note.velocity, late });
         }
     }
 }
@@ -252,6 +253,8 @@ IDs arpeggiate (NoteClip& clip, const IDs& ids, Arpeggio pattern, double grid, j
 
 void humanise (NoteClip& clip, const IDs& ids, double beats, float velocity, juce::Random& random)
 {
+    const auto before = clip.notes;
+
     for (auto& note : clip.notes)
     {
         if (! isMeant (ids, note) || note.start >= clip.patternLength - tiny)
@@ -259,6 +262,20 @@ void humanise (NoteClip& clip, const IDs& ids, double beats, float velocity, juc
 
         note.start = juce::jlimit (0.0, juce::jmax (0.0, clip.patternLength - 0.01), note.start + (random.nextDouble() * 2.0 - 1.0) * beats);
         note.velocity = juce::jlimit (0.05f, 1.0f, note.velocity + (random.nextFloat() * 2.0f - 1.0f) * velocity);
+    }
+
+    // Notes that touched still touch, or a glide would take the overlap for a slide.
+    for (size_t i = 0; i < before.size(); ++i)
+    {
+        const double end = before[i].start + before[i].length;
+        double next = std::numeric_limits<double>::max();
+
+        for (size_t j = 0; j < before.size(); ++j)
+            if (j != i && std::abs (before[j].start - end) < 1.0e-6)
+                next = juce::jmin (next, clip.notes[j].start);
+
+        if (next < 1.0e9)
+            clip.notes[i].length = juce::jmax (0.02, next - clip.notes[i].start);
     }
 }
 }
