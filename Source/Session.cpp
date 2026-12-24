@@ -327,6 +327,62 @@ juce::Result Session::glue (std::set<juce::int64>& clipIDs)
     return juce::Result::ok();
 }
 
+juce::Result Session::repair (const juce::File& original, const std::function<bool (juce::AudioBuffer<float>&, double rate)>& change)
+{
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (original));
+
+    if (reader == nullptr || reader->lengthInSamples <= 0)
+        return juce::Result::fail ("Datei fehlt: " + original.getFileName());
+
+    if (reader->lengthInSamples > (juce::int64) (reader->sampleRate * 60.0 * 30.0))
+        return juce::Result::fail (juce::String::fromUTF8 ("Die Aufnahme ist länger als eine halbe Stunde. Kleb erst das Stück, um das es geht, zu einer eigenen Datei zusammen."));
+
+    const double rate = reader->sampleRate;
+    juce::AudioBuffer<float> audio (juce::jlimit (1, 2, (int) reader->numChannels), (int) reader->lengthInSamples);
+    reader->read (&audio, 0, audio.getNumSamples(), 0, true, audio.getNumChannels() > 1);
+    reader.reset();
+
+    if (! change (audio, rate))
+        return juce::Result::ok();
+
+    const auto folder = getAudioFolder();
+
+    if (const auto created = folder.createDirectory(); created.failed())
+        return created;
+
+    const juce::String suffix (" repariert");
+    const auto name = original.getFileNameWithoutExtension();
+    const auto target = folder.getNonexistentChildFile ((name.contains (suffix) ? name.upToLastOccurrenceOf (suffix, false, false) : name) + suffix, ".wav", true);
+    {
+        std::unique_ptr<juce::OutputStream> stream = target.createOutputStream();
+
+        if (stream == nullptr)
+            return juce::Result::fail ("Kann nicht schreiben: " + target.getFullPathName());
+
+        const auto writer = juce::WavAudioFormat().createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (audio.getNumChannels()).withBitsPerSample (32));
+
+        if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples()) || ! writer->flush())
+            return juce::Result::fail ("Kann nicht schreiben: " + target.getFullPathName());
+    }
+
+    finishGesture();
+    edit ([&] (Song& s)
+    {
+        for (auto& track : s.tracks)
+        {
+            for (auto& clip : track.clips)
+                if (clip.file == original)
+                    clip.file = target;
+
+            for (auto& take : track.takes)
+                for (auto& clip : take.clips)
+                    if (clip.file == original)
+                        clip.file = target;
+        }
+    });
+    return juce::Result::ok();
+}
+
 //==============================================================================
 juce::Result Session::startRecording (double startSeconds, bool countIn, juce::int64 preferredTrack)
 {

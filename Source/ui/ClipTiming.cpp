@@ -214,6 +214,7 @@ void ArrangeView::paintTiming (juce::Graphics& g, const Clip& clip, juce::Rectan
 void ArrangeView::addTimingItems (juce::PopupMenu& menu, const Song::Clips& chosen)
 {
     menu.addSeparator();
+    menu.addItem ("Spektrogramm und Reparatur (N)", selection.size() == 1, false, [this] { if (onSpectrum) onSpectrum(); });
     menu.addItem ("Timing zeigen (B)", true, timing, [this] { showTiming (! timing); });
 
     juce::PopupMenu grids;

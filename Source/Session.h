@@ -38,6 +38,10 @@ public:
         a new file with everything that belongs to the clips. The old files stay. ids become the new clips. */
     juce::Result glue (std::set<juce::int64>& clipIDs);
 
+    /** Changes a recording. The result is a new file that takes the old one's place in every clip and take, the old one stays.
+        change returns false if there was nothing to do. It must not change the length. */
+    juce::Result repair (const juce::File&, const std::function<bool (juce::AudioBuffer<float>&, double rate)>& change);
+
     //==============================================================================
     /** Records on all armed tracks, replacing what is there. With punch on, only between the
         punch points. Otherwise from startSeconds, with a count-in of one bar if wanted.

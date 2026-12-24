@@ -268,6 +268,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         addAndMakeVisible (component);
 
     addChildComponent (mixer);
+    addChildComponent (spectrum);
     addChildComponent (browser);
 
     for (auto* component : std::initializer_list<juce::Component*> { &metre, &volume, &tempo })
@@ -287,6 +288,8 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         patternEditor.clearNoteSelection(); // Del and Ctrl+C now mean the clips
         updateDock();
     };
+    arrange.onSpectrum = spectrum.onClose = [this] { showSpectrum (! showsSpectrum); };
+    spectrum.onProblem = [this] (const juce::String& message) { showProblem (message); };
     arrange.onQuestion = [this] (const auto& options, auto answered) { ask (options, std::move (answered)); };
     arrange.onProblem = [this] (const juce::String& message) { showProblem (message); };
     arrange.onSoundDropped = [this] (const NamedSound& sound, juce::int64 trackID) { useSound (sound, trackID); };
@@ -967,6 +970,9 @@ void MainComponent::timerCallback()
         patternEditor.update();
     }
 
+    if (spectrum.isVisible())
+        spectrum.update();
+
     const float left = engine.readPeak (0), right = engine.readPeak (1);
     meter.update (left, right);
     repaint (meterArea);
@@ -1051,6 +1057,12 @@ void MainComponent::resized()
         instrumentPanel.setBounds (dock.removeFromLeft (400));
         dock.removeFromLeft (8);
         patternEditor.setBounds (dock);
+    }
+
+    if (spectrum.isVisible())
+    {
+        spectrum.setBounds (area.removeFromBottom (juce::jlimit (210, 420, area.getHeight() * 55 / 100)));
+        area.removeFromBottom (8);
     }
 
     if (mixer.isVisible())
@@ -1245,10 +1257,27 @@ void MainComponent::toggleLoop()
     });
 }
 
+void MainComponent::showSpectrum (bool shouldShow)
+{
+    showsSpectrum = shouldShow;
+
+    if (shouldShow && mixerButton.getToggleState())
+    {
+        mixerButton.setToggleState (false, juce::dontSendNotification);
+        settings.setValue ("mixer", false);
+    }
+
+    updateDock();
+}
+
 void MainComponent::updateDock()
 {
+    // The last clip that was picked stays until there is another one.
+    const auto& tracks = session.getSong().tracks;
+    const auto isAudio = [&] (juce::int64 id) { return std::any_of (tracks.begin(), tracks.end(), [id] (const auto& t) { return std::any_of (t.clips.begin(), t.clips.end(), [id] (const auto& c) { return c.id == id; }); }); };
+    const auto picked = isAudio (arrange.getSelectedClip()) ? arrange.getSelectedClip() : spectrum.getClipID();
     const auto* track = session.getSong().findTrack (arrange.getSelectedTrack());
-    const bool instrument = track != nullptr && track->isInstrument(), show = instrument && dockButton.getToggleState(), showMixer = mixerButton.getToggleState();
+    const bool instrument = track != nullptr && track->isInstrument(), show = instrument && dockButton.getToggleState(), showMixer = mixerButton.getToggleState(), showPicture = showsSpectrum && ! show && ! showMixer && isAudio (picked);
     mixer.setSelectedTrack (arrange.getSelectedTrack());
 
     if (! session.isRecording())
@@ -1260,9 +1289,13 @@ void MainComponent::updateDock()
         patternEditor.setTarget (track->id, arrange.getCurrentPattern());
     }
 
-    if (show != patternEditor.isVisible() || show != instrumentPanel.isVisible() || showMixer != mixer.isVisible())
+    if (showPicture)
+        spectrum.setTarget (picked);
+
+    if (showPicture != spectrum.isVisible() || show != patternEditor.isVisible() || show != instrumentPanel.isVisible() || showMixer != mixer.isVisible())
     {
         mixer.setVisible (showMixer);
+        spectrum.setVisible (showPicture);
         instrumentPanel.setVisible (show);
         patternEditor.setVisible (show);
         resized();
@@ -1365,6 +1398,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (ctrl ('l'))                             { toggleLoop(); return true; }
     if (key == juce::KeyPress::homeKey)         { seekToStart(); return true; }
     if (key == juce::KeyPress ('s'))            { arrange.splitAtPlayhead(); return true; }
+    if (key == juce::KeyPress::deleteKey && spectrum.isVisible() && spectrum.eraseSelection()) return true;
     if (key == juce::KeyPress::deleteKey)       { arrange.deleteSelection(); return true; }
     if (ctrl ('c') || ctrl ('x'))
     {
@@ -1405,6 +1439,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (ctrl ('o'))                             { chooseProject(); return true; }
     if (ctrl ('i'))                             { chooseImport (false); return true; }
     if (key == juce::KeyPress ('v'))            { arrange.showGainLines (! arrange.showsGainLines()); return true; }
+    if (key == juce::KeyPress ('n'))            { showSpectrum (! showsSpectrum); return true; }
     if (key == juce::KeyPress ('b'))            { arrange.showTiming (! arrange.showsTiming()); return true; }
     if (key == juce::KeyPress ('f'))            { arrange.zoomToFit(); return true; }
 

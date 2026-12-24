@@ -1,6 +1,7 @@
 // Checks the core and the project handling without a window or an audio device.
 
 #include "engine/AudioAnalysis.h"
+#include "engine/AudioRepair.h"
 #include "Session.h"
 #include "engine/Exporter.h"
 #include "engine/NoteTools.h"
@@ -1542,6 +1543,20 @@ static void checkClipTools (const juce::File& folder)
     session.undo();
     check (session.getSong().tracks[0].clips.size() == 2, "Kleben laesst sich zuruecknehmen");
 
+    // A repair takes the place of the recording in every piece of it
+    {
+        const auto original = session.getSong().tracks[0].clips[0].file;
+        const auto wasSize = original.getSize();
+        check (session.repair (original, [] (auto&, double) { return false; }).wasOk() && session.getSong().tracks[0].clips[0].file == original, "Nichts zu reparieren aendert nichts");
+        check (session.repair (original, [] (auto& audio, double) { audio.applyGain (0.5f); return true; }).wasOk(), "Reparieren klappt");
+        const auto repaired = session.getSong().tracks[0].clips[0].file;
+        check (repaired != original && repaired.existsAsFile() && original.getSize() == wasSize, "Die alte Aufnahme bleibt liegen");
+        const auto softer = play (rate * 4);
+        check (maxDifference (softer, 0, before, 0, rate * 4) > 0.01f && softer.getRMSLevel (0, 0, rate * 4) < before.getRMSLevel (0, 0, rate * 4), "Und die neue ist zu hoeren");
+        session.undo();
+        check (session.getSong().tracks[0].clips[0].file == original, "Reparieren laesst sich zuruecknehmen");
+    }
+
     // The volume line sticks to the sound
     {
         Song s;
@@ -1812,6 +1827,123 @@ static void checkTiming (const juce::File& folder)
         second.inverted = true;
         const auto after = AudioAnalysis::comparePhase (second, { first }, formats);
         check (std::abs (after.delay) < 0.00003 && ! after.inverted, "Und behebt beides");
+    }
+}
+
+static void checkRepair()
+{
+    constexpr double rate = 44100.0;
+    const auto clean = makeSyllables ({ { 0.5, 150.0f }, { 0.8, 210.0f }, { 1.6, 120.0f }, { 1.9, 180.0f } }, 3.0, rate);
+    juce::Random random (5);
+    auto voice = clean;
+
+    for (int channel = 0; channel < 2; ++channel)
+        for (int i = 0; i < voice.getNumSamples(); ++i)
+            voice.addSample (channel, i, 0.0003f * (random.nextFloat() - 0.5f));
+
+    // Clicks, in the voice and beside it
+    {
+        auto audio = voice;
+        const std::array<int, 5> places { 10000, 24000, 37000, 60000, 75000 };
+
+        for (size_t i = 0; i < places.size(); ++i)
+            for (int k = 0; k <= (int) i * 5; ++k)
+                for (int channel = 0; channel < 2; ++channel)
+                    audio.addSample (channel, places[i] + k, k % 2 == 0 ? 0.5f : -0.35f);
+
+        const int count = AudioRepair::removeClicks (audio, rate, { 0.0, 1.0e6 });
+        std::cout << "      " << count << " Knackser, groesster Rest " << maxDifference (audio, 0, voice, 0, voice.getNumSamples()) << std::endl;
+        check (count == 5 && maxDifference (audio, 0, voice, 0, voice.getNumSamples()) < 0.05f, "Knackser verschwinden, die Welle geht darunter weiter");
+        auto untouched = voice;
+        check (AudioRepair::removeClicks (untouched, rate, { 0.0, 1.0e6 }) == 0 && juce::exactlyEqual (maxDifference (untouched, 0, voice, 0, voice.getNumSamples()), 0.0f), "Eine saubere Stimme bleibt dabei unangetastet");
+    }
+
+    // Smacks in the pauses
+    {
+        auto audio = voice;
+
+        for (const double place : { 0.2, 1.25, 2.6 })
+        {
+            float last = 0.0f;
+
+            for (int i = 0; i < 500; ++i)
+            {
+                const float noise = random.nextFloat() - 0.5f, value = (noise - last) * 0.04f * std::exp (-(float) i / 120.0f);
+                last = noise;
+
+                for (int channel = 0; channel < 2; ++channel)
+                    audio.addSample (channel, (int) (place * rate) + i, value);
+            }
+        }
+
+        const float before = audio.getMagnitude ((int) (1.25 * rate), 500);
+        const int count = AudioRepair::removeSmacks (audio, rate, { 0.0, 1.0e6 });
+        const float after = audio.getMagnitude ((int) (1.24 * rate), 1500);
+        std::cout << "      " << count << " Schmatzer, Spitze von " << before << " auf " << after << std::endl;
+        check (count == 3 && after < before * 0.15f, "Schmatzer in den Pausen verschwinden");
+        check (juce::exactlyEqual (maxDifference (audio, (int) (0.4 * rate), voice, (int) (0.4 * rate), (int) (0.6 * rate)), 0.0f), "Die Worte bleiben, wie sie sind");
+        auto untouched = voice;
+        check (AudioRepair::removeSmacks (untouched, rate, { 0.0, 1.0e6 }) == 0, "Ohne Schmatzer gibt es keine");
+    }
+
+    // Hum, in a longer recording
+    {
+        voice = makeSyllables ({ { 0.5, 137.0f }, { 0.8, 223.0f }, { 1.6, 171.0f }, { 1.9, 194.0f } }, 3.0, rate);
+        Buffer longer (2, voice.getNumSamples() * 3);
+
+        for (int i = 0; i < 3; ++i)
+            for (int channel = 0; channel < 2; ++channel)
+                longer.copyFrom (channel, i * voice.getNumSamples(), voice, channel, 0, voice.getNumSamples());
+
+        auto audio = longer;
+
+        for (const auto& [frequency, level] : std::initializer_list<std::pair<double, float>> { { 50.02, 0.02f }, { 100.04, 0.01f }, { 150.06, 0.012f }, { 250.1, 0.004f } })
+            for (int channel = 0; channel < 2; ++channel)
+                for (int i = 0; i < audio.getNumSamples(); ++i)
+                    audio.addSample (channel, i, level * (float) std::sin (juce::MathConstants<double>::twoPi * frequency * i / rate));
+
+        const int pause = (int) (2.3 * rate), length = (int) (0.6 * rate);
+        const float before = audio.getRMSLevel (0, pause, length);
+        const auto removed = AudioRepair::removeHum (audio, rate);
+        const float after = audio.getRMSLevel (0, pause, length);
+        std::cout << "      Brummen von " << juce::Decibels::gainToDecibels (before) << " auf " << juce::Decibels::gainToDecibels (after) << " dB, " << removed.size() << " Toene" << std::endl;
+        check (removed.size() >= 4 && removed.size() <= 6 && after < before * 0.03f, "Netzbrummen geht samt Obertoenen weg");
+        const auto level = [&] (const Buffer& b) { return b.getRMSLevel (0, (int) (0.52 * rate), 4000); };
+        check (std::abs (level (audio) / level (longer) - 1.0f) < 0.05f, "Und die Stimme bleibt so laut");
+        auto untouched = longer;
+        check (AudioRepair::removeHum (untouched, rate).empty(), "Eine Stimme ist kein Brummen");
+    }
+
+    // One rectangle of the spectrum
+    {
+        Buffer audio (2, (int) rate * 2);
+
+        for (int channel = 0; channel < 2; ++channel)
+            for (int i = 0; i < audio.getNumSamples(); ++i)
+                audio.setSample (channel, i, (float) (0.2 * std::sin (i * 0.0627) + 0.1 * std::sin (i * 0.4274))); // 440 and 3000 Hz
+
+        auto changed = audio;
+        AudioRepair::change (changed, rate, { 0.8, 1.2, 2000.0, 4500.0 }, -100.0f);
+        const auto at = (int) rate - 2000;
+        float rest = 0.0f;
+
+        for (int i = at; i < at + 4000; ++i)
+            rest = juce::jmax (rest, std::abs (changed.getSample (0, i) - (float) (0.2 * std::sin (i * 0.0627))));
+
+        check (rest < 0.002f, "Im Rechteck ist nur der hohe Ton weg");
+        check (juce::exactlyEqual (maxDifference (changed, 0, audio, 0, (int) (0.75 * rate)), 0.0f) && juce::exactlyEqual (maxDifference (changed, (int) (1.26 * rate), audio, (int) (1.26 * rate), (int) (0.7 * rate)), 0.0f), "Davor und danach bleibt jedes Sample");
+
+        auto bumped = audio;
+
+        for (int channel = 0; channel < 2; ++channel)
+            for (int i = 0; i < 3000; ++i)
+                bumped.addSample (channel, (int) rate + i, 0.5f * (random.nextFloat() - 0.5f));
+
+        const float before = maxDifference (bumped, 0, audio, 0, audio.getNumSamples());
+        AudioRepair::heal (bumped, rate, { 0.99, 1.08, 0.0, 1.0e6 });
+        const float after = maxDifference (bumped, 0, audio, 0, audio.getNumSamples());
+        std::cout << "      Geheilt: Abweichung von " << before << " auf " << after << std::endl;
+        check (after < before * 0.35f, "Heilen holt den Ton unter einer Stoerung hervor");
     }
 }
 
@@ -2809,6 +2941,7 @@ int main()
     checkCrossfades (folder);
     checkClipTools (folder);
     checkTiming (folder);
+    checkRepair();
     checkStretch (folder);
     checkMetronome();
     checkProject (folder);

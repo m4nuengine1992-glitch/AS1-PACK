@@ -5,6 +5,7 @@
 #include "Browser.h"
 #include "InstrumentPanel.h"
 #include "MixerView.h"
+#include "SpectrumEditor.h"
 #include "engine/DeviceIO.h"
 #include "engine/Exporter.h"
 
@@ -45,6 +46,7 @@ private:
     void useSound (const NamedSound&, juce::int64 trackID);
     void toggleLoop();
     void updateDock();
+    void showSpectrum (bool);
 
     /** Letter keys as a small keyboard, if the selected track has an instrument. */
     bool canTypeNotes() const;
@@ -96,6 +98,7 @@ private:
     ArrangeView arrange { session, engine };
     InstrumentPanel instrumentPanel;
     PatternEditor patternEditor { session, engine };
+    SpectrumEditor spectrum { session, engine };
     PluginRack rack { session, engine, library };
     juce::Label busyNotice;
     MixerView mixer { session, engine, rack };
@@ -104,6 +107,7 @@ private:
     LevelMeter meter;
     juce::Rectangle<int> meterArea;
     std::array<int, 16> typedNotes;     // pitch each letter key is holding, -1: none
+    bool showsSpectrum = false;
     int typingBase = 48;
     bool typingDrums = false;
     juce::MidiDeviceListConnection midiConnection;

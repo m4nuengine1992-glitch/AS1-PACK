@@ -48,6 +48,8 @@ Lautstärkelinie: V blendet in allen Audio-Clips eine Linie ein. Klicken und zie
 
 Timing: B zeigt in allen Audio-Clips, wo Silben und Schläge anfangen. Einen Strich ziehen verschiebt nur dieses Wort, der Rest bleibt unverändert; Alt schaltet das Raster dabei ab, Rechtsklick oder Doppelklick auf einen Anker löscht ihn. Per Rechtsklick auf den Clip: Timing aufs Raster (ganz oder nur ein Stück des Weges), Timing angleichen an eine andere Spur (für Doubles), Phase prüfen gegen eine andere Spur und Polarität drehen.
 
+Spektrogramm und Reparatur: N zeigt den gewählten Audio-Clip als Bild, unten tiefe und oben hohe Töne. Knacksern, Schmatzern und Netzbrummen rücken eigene Knöpfe zu Leibe. Ein mit der Maus gezogenes Rechteck lässt sich heilen, leiser machen oder löschen (Umschalt: alle Tonhöhen). Mausrad zoomt, Umschalt+Mausrad scrollt. Jede Reparatur schreibt eine neue Datei, die alte Aufnahme bleibt liegen und Strg+Z holt sie zurück.
+
 Maus: Clip ziehen verschiebt ihn (auch auf andere Spuren), am Rand ziehen kürzt ihn, die Punkte oben in den Ecken sind die Fades. Alt schaltet das Raster kurz aus. Im Lineal: links klicken springt, rechts ziehen setzt den Bereich für Loop und Punch.
 
 ### Beats

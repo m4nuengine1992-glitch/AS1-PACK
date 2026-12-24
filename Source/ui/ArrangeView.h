@@ -20,6 +20,7 @@ public:
     std::function<void (const NamedSound&, juce::int64 trackID)> onSoundDropped;
 
     std::function<void (const juce::String&)> onProblem;
+    std::function<void()> onSpectrum;
     std::function<void (const juce::MessageBoxOptions&, std::function<void (int)> answered)> onQuestion;
 
     /** Another track or clip is selected. */
@@ -30,6 +31,7 @@ public:
 
     void setSnapping (bool shouldSnap) noexcept     { snapping = shouldSnap; }
     juce::int64 getSelectedTrack() const noexcept   { return selectedTrack; }
+    juce::int64 getSelectedClip() const noexcept    { return selectedClip; }
     void select (juce::int64 trackID, juce::int64 clipID);
 
     /** The selected pattern, or the one at the playhead on the selected track. 0: none. */
