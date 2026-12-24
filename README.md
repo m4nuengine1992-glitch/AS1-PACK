@@ -37,6 +37,8 @@ Nochmal: Verhaspelt? P (oder der Knopf `Nochmal` unten) hält das Bisherige als 
 
 Songaufbau: Im Streifen über dem Lineal ziehen macht einen Teil (Intro, Part, Hook). Den Block ziehen schiebt den ganzen Teil auf allen Spuren an eine andere Stelle, mit Strg wird es eine Kopie. An den Rändern ziehen ändert nur die Markierung. Rechtsklick: Kopie, Loop, leerer Platz, umbenennen, löschen.
 
+Verknüpfte Teile: `Verknüpfte Kopie` im Rechtsklick-Menü (oder Strg+Umschalt und ziehen) macht eine Wiederholung, die mitzieht. Änderst du Clips, Noten, Takes oder nimmst in einem davon neu auf, haben es alle, sobald du die Maus loslässt. Die Kette im Block zeigt, wer dazugehört. Automation bleibt bei jedem Teil eigen, damit der letzte Hook lauter sein darf. `Verknüpfung lösen` macht einen Teil selbstständig, eine andere Länge ebenso.
+
 Time-Stretch: Rechtsklick auf einen Audio-Clip. `Diesen Loop ans Tempo anpassen` bringt ihn auf volle Takte, `Folgt dem Tempo` hält ihn beim Tempowechsel im Takt, `Tonhöhe` ändert nur den Ton. Umschalt und am rechten Rand ziehen dehnt frei.
 
 Spuren ordnen: Rechtsklick auf den Spurkopf dupliziert die Spur mit allem (Clips, Takes, Plugins mit ihren Einstellungen), gibt ihr einen Farbstreifen oder steckt sie in eine Gruppe. Eine Gruppe ist Ordner und Mischbus in einem: Das Dreieck klappt sie ein, darunter siehst du weiter, wo etwas liegt. Spurköpfe lassen sich mit der Maus an eine andere Stelle ziehen, auch in eine Gruppe hinein und wieder heraus.

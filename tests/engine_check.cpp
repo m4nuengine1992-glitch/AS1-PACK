@@ -519,6 +519,174 @@ static void checkRecording (const juce::File& folder)
     check (session.startRecording (0.0, false).failed(), "Ohne scharfe Spur keine Aufnahme");
 }
 
+static void checkLinks (const juce::File& folder)
+{
+    // 120 BPM: a hook of one bar (2 seconds) at bars 2, 4 and at the end
+    const int rate = 48000, bar = rate * 2;
+    const auto cut = [] (Song& s, double beat)
+    {
+        std::vector<juce::int64> sounds, patterns;
+
+        for (const auto& track : s.tracks)
+        {
+            for (const auto& clip : track.clips)
+                sounds.push_back (clip.id);
+
+            for (const auto& clip : track.noteClips)
+                patterns.push_back (clip.id);
+        }
+
+        for (const auto id : sounds)
+            s.splitClip (id, s.toSeconds (beat));
+
+        for (const auto id : patterns)
+            s.splitNoteClip (id, beat);
+    };
+    const auto audio = makeNoise (1, bar * 4, 81);
+    PlaybackEngine engine;
+    engine.prepare (rate);
+    Session session (engine, folder.getChildFile ("Verknuepft"));
+    session.importAudio (writeWav (folder, "verknuepft.wav", audio, rate), session.getSong().tracks[1].id, 0.0);
+    juce::int64 hook = 0, second = 0, third = 0, clipID = 0;
+    session.edit ([&] (Song& s)
+    {
+        auto& drums = s.addTrack ("Drums");
+        drums.instrument.type = Instrument::Type::drums;
+        auto& pattern = s.addPattern (drums, 0.0, 16.0, 0.0);
+        pattern.patternLength = 4.0;
+        pattern.notes.push_back ({});
+        hook = s.addSection ("Hook", 4.0, 8.0);
+    });
+    session.edit ([&] (Song& s) { second = s.copySection (hook, 12.0, true); });
+    session.edit ([&] (Song& s) { third = s.copySection (second, 20.0, true); });
+    const auto& song = session.getSong();
+    const auto& find = [&] (juce::int64 id) -> const Section& { return *std::find_if (song.sections.begin(), song.sections.end(), [=] (const auto& x) { return x.id == id; }); };
+    check (song.sections.size() == 3 && find (hook).link != 0 && find (hook).link == find (second).link && find (second).link == find (third).link, "Drei Hooks sind verknuepft");
+
+    // What plays at a time, as gain and place in the file
+    const auto at = [&] (double time)
+    {
+        juce::String result;
+
+        for (const auto& clip : song.tracks[1].clips)
+            if (time > clip.start && time < clip.end)
+                result << juce::String (clip.toFileTime (time), 3) << "/" << juce::String (clip.gain, 1) << (clip.muted ? "m " : " ");
+
+        return result.trim();
+    };
+    const auto countNotes = [&] (double from)
+    {
+        size_t notes = 0;
+
+        for (const auto& clip : song.tracks[2].noteClips)
+            if (clip.start < from + 1.0 && clip.end > from + 1.0)
+                notes += clip.notes.size();
+
+        return notes;
+    };
+    check (at (3.0) == "3.000/0.0" && at (7.0) == at (3.0) && at (11.0) == at (3.0), "Alle drei klingen gleich");
+
+    // Cut the first hook out and make it quieter
+    session.edit ([&] (Song& s)
+    {
+        cut (s, 4.0);
+        cut (s, 8.0);
+
+        for (auto& clip : s.tracks[1].clips)
+            if (clip.start > 1.9 && clip.end < 4.1)
+            {
+                clip.gain = -6.0f;
+                clipID = clip.id;
+            }
+    });
+    check (at (3.0) == "3.000/-6.0" && at (7.0) == at (3.0) && at (11.0) == at (3.0) && at (1.0) == "1.000/0.0" && at (5.0) == "5.000/0.0", "Eine Aenderung kommt in allen an, daneben bleibt alles");
+    session.undo();
+    check (at (3.0) == "3.000/0.0" && at (7.0) == "3.000/0.0" && at (11.0) == "3.000/0.0", "Ein Zurueck nimmt sie ueberall zurueck");
+    session.redo();
+    check (at (3.0) == "3.000/-6.0" && at (11.0) == "3.000/-6.0", "Und Vor bringt sie wieder");
+
+    // Dragging: the others only follow at the end, and the clip in hand keeps its id.
+    for (int i = 1; i <= 10; ++i)
+        session.edit ([&] (Song& s) { s.findClip (clipID)->moveBy (0.05); }, "move");
+
+    check (at (6.2) == "2.200/-6.0", "Beim Ziehen bleiben die anderen noch stehen");
+    session.updateLinks();
+    check (at (3.0) == "2.500/-6.0" && at (7.0) == at (3.0) && at (11.0) == at (3.0) && at (6.2).isEmpty() && at (10.2).isEmpty(), "Losgelassen ziehen alle mit");
+    session.undo();
+    check (at (3.0) == "3.000/-6.0" && at (7.0) == at (3.0) && at (6.2) == "2.200/-6.0", "Auch das ist ein einziger Schritt");
+
+    // Notes, from the last to the others
+    session.edit ([&] (Song& s)
+    {
+        cut (s, 20.0);
+
+        for (auto& clip : s.tracks[2].noteClips)
+            if (clip.start > 19.9 && clip.end < 24.1)
+                clip.notes.push_back ({});
+    });
+    check (countNotes (20.0) == 2 && countNotes (12.0) == 2 && countNotes (4.0) == 2 && countNotes (0.0) == 1 && countNotes (8.0) == 1, "Noten auch, von jedem Hook aus");
+    std::set<juce::int64> ids;
+    size_t clips = 0;
+
+    for (const auto& track : song.tracks)
+    {
+        for (const auto& clip : track.clips)
+            ids.insert (clip.id), ++clips;
+
+        for (const auto& clip : track.noteClips)
+            ids.insert (clip.id), ++clips;
+    }
+
+    check (ids.size() == clips, "Jeder Clip hat seine eigene Nummer");
+
+    // A clip that goes from one hook into the next must not get lost.
+    session.edit ([&] (Song& s)
+    {
+        for (auto& clip : s.tracks[1].clips)
+            if (clip.start > 1.9 && clip.end < 4.1)
+            {
+                clip.end = clip.start + 0.5;
+                clip.moveBy (4.5);
+            }
+    });
+    check (at (2.7).contains ("2.200/-6.0") && at (10.7).contains ("2.200/-6.0") && at (6.7).contains ("2.200/-6.0"), "Von einem Hook in den naechsten gezogen: nichts geht verloren");
+    session.undo();
+
+    // Moving parts and changing the tempo is no change to them.
+    session.edit ([&] (Song& s) { s.moveSection (third, 0.0); });
+    check (at (1.0) == "3.000/-6.0" && at (3.0) == "1.000/0.0" && at (5.0) == at (1.0) && at (9.0) == at (1.0), "Ein verschobener Hook bleibt derselbe");
+    session.undo();
+    const auto beforeTempo = song.tracks[1].clips;
+    session.edit ([] (Song& s) { s.setTempo (100.0); });
+    check (song.tracks[1].clips == beforeTempo && find (hook).link != 0, "Anderes Tempo laesst sie in Ruhe");
+    session.undo();
+
+    // Automation is each one's own.
+    session.edit ([] (Song& s) { s.tracks[1].volumeCurve.points = { { 10.0, 0.0f }, { 10.0, 3.0f }, { 12.0, 3.0f }, { 12.0, 0.0f } }; });
+    check (song.tracks[1].volumeCurve.points.size() == 4, "Automation bleibt eigen");
+
+    const auto project = folder.getChildFile ("Verknuepft" + Session::getExtension());
+    session.save (project);
+    PlaybackEngine otherEngine;
+    Session other (otherEngine, folder);
+    other.open (project);
+    check (other.getSong().sections.size() == 3 && other.getSong().sections[0].link != 0 && other.getSong().sections[0].link == other.getSong().sections[2].link, "Verknuepfungen stehen im Projekt");
+
+    // Standing alone
+    juce::String freed;
+    session.onUnlinked = [&] (const juce::String& names) { freed = names; };
+    session.edit ([&] (Song& s) { s.findSection (second)->link = 0; });
+    session.edit ([&] (Song& s)
+    {
+        for (auto& clip : s.tracks[1].clips)
+            if (clip.start > 1.9 && clip.end < 4.1)
+                clip.muted = true;
+    });
+    check (at (3.0) == "3.000/-6.0m" && at (7.0) == "3.000/-6.0" && at (11.0) == at (3.0) && freed.isEmpty(), "Ein geloester Hook bleibt, wie er ist");
+    session.edit ([&] (Song& s) { auto longer = *s.findSection (third); longer.end += 4.0; s.setSection (longer); });
+    check (freed == "Hook" && ! song.hasLinks() && at (11.0) == at (3.0), "Andere Laenge: steht allein");
+}
+
 static void checkPunchAgain (const juce::File& folder)
 {
     // 120 BPM: one bar is 2 seconds. A voice with a pause a little before the third bar.
@@ -3924,6 +4092,7 @@ int main()
     checkResampling (folder);
     checkRecording (folder);
     checkPunchAgain (folder);
+    checkLinks (folder);
     checkTakes (folder);
     checkSongParts (folder);
     checkClipboard();

@@ -26,18 +26,18 @@ void Session::edit (const std::function<void (Song&)>& change, const juce::Strin
 
     auto before = song;
     change (song);
+    juce::StringArray thawed, freed;
 
-    juce::StringArray thawed;
-
-    // What a frozen track plays is only true as long as nothing in it changes.
     if (! engine.isRecording())
-        for (auto& track : song.tracks)
-            if (const auto* old = track.isFrozen() ? before.findTrack (track.id) : nullptr; old != nullptr && old->frozen == track.frozen)
-                if (! song.playsLike (before, track.id))
-                {
-                    track.thaw();
-                    thawed.add (track.name);
-                }
+    {
+        if (song.hasLinks() && beforeLinks == nullptr)
+            beforeLinks = std::make_unique<Song> (before);
+
+        if (mergeKey.isEmpty())
+            freed = followLinks();
+
+        thawed = thawChanged (before);
+    }
 
     // While recording only the mixer may move. Keep the engine's own version of the clips.
     if (engine.isRecording())
@@ -80,6 +80,56 @@ void Session::edit (const std::function<void (Song&)>& change, const juce::Strin
 
     if (! thawed.isEmpty() && onThawed)
         onThawed (thawed.joinIntoString (", "));
+
+    if (! freed.isEmpty() && onUnlinked)
+        onUnlinked (freed.joinIntoString (", "));
+}
+
+/** What a frozen track plays is only true as long as nothing in it changes. */
+juce::StringArray Session::thawChanged (const Song& before)
+{
+    juce::StringArray thawed;
+
+    for (auto& track : song.tracks)
+        if (const auto* old = track.isFrozen() ? before.findTrack (track.id) : nullptr; old != nullptr && old->frozen == track.frozen)
+            if (! song.playsLike (before, track.id))
+            {
+                track.thaw();
+                thawed.add (track.name);
+            }
+
+    return thawed;
+}
+
+juce::StringArray Session::followLinks()
+{
+    const auto before = std::move (beforeLinks);
+    return before != nullptr ? song.followLinks (*before) : juce::StringArray();
+}
+
+void Session::updateLinks()
+{
+    if (beforeLinks == nullptr || isRecording())
+        return;
+
+    // Belongs to the last step of the history.
+    const auto before = song;
+    const auto freed = followLinks();
+
+    if (song.sections == before.sections && song.hasSameClips (before)
+         && std::equal (song.tracks.begin(), song.tracks.end(), before.tracks.begin(), before.tracks.end(), [] (const auto& a, const auto& b) { return a.noteClips == b.noteClips && a.takes == b.takes; }))
+        return;
+
+    const auto thawed = thawChanged (before);
+    engine.setSong (song);
+    ++changeCount;
+    sendChangeMessage();
+
+    if (! thawed.isEmpty() && onThawed)
+        onThawed (thawed.joinIntoString (", "));
+
+    if (! freed.isEmpty() && onUnlinked)
+        onUnlinked (freed.joinIntoString (", "));
 }
 
 void Session::markAsChanged()
@@ -115,6 +165,7 @@ void Session::redo()
 void Session::replaceSong (Song next, bool resetHistory)
 {
     song = std::move (next);
+    beforeLinks.reset();
     lastMergeKey.clear();
     dirty = ! resetHistory;
     ++changeCount;
@@ -409,6 +460,7 @@ void Session::thawArmedTracks()
 
 juce::Result Session::startRecording (double startSeconds, bool countIn, juce::int64 preferredTrack)
 {
+    updateLinks();
     thawArmedTracks();
     const Track* liveTarget = nullptr;
 

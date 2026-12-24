@@ -94,6 +94,7 @@ void ArrangeView::dragSection (const juce::MouseEvent& e)
         draggedSection.end = juce::jmax (beat, draggedSection.start + step);
 
     copiesSection = e.mods.isCtrlDown();
+    linksSection = e.mods.isShiftDown();
     sectionTarget = findSectionTarget (e.x);
     repaint();
 }
@@ -126,7 +127,7 @@ void ArrangeView::dropSection (Drag action, const juce::MouseEvent& e)
     else if (action == Drag::sectionMove)
     {
         if (e.mods.isCtrlDown())
-            editSections ([&] (Song& s) { s.copySection (section.id, sectionTarget); });
+            editSections ([&] (Song& s) { s.copySection (section.id, sectionTarget, e.mods.isShiftDown()); });
         else if (sectionTarget < section.start - 1.0e-6 || sectionTarget > section.end + 1.0e-6)
             editSections ([&] (Song& s) { s.moveSection (section.id, sectionTarget); });
     }
@@ -180,8 +181,7 @@ void ArrangeView::showSectionMenu (juce::int64 sectionID)
 
     const double bars = (section.end - section.start) / song.getBar (section.start).length;
     menu.addSectionHeader (section.name + ", " + juce::String (bars).replaceCharacter ('.', ',') + (juce::approximatelyEqual (bars, 1.0) ? " Takt" : " Takte"));
-    menu.addItem (utf8 ("Kopie dahinter einfügen"), [this, section] { editSections ([&] (Song& s) { s.copySection (section.id, section.end); }); });
-    menu.addItem ("Kopie ans Ende", [this, section]
+    const auto copyToEnd = [this, section] (bool linked)
     {
         editSections ([&] (Song& s)
         {
@@ -192,9 +192,25 @@ void ArrangeView::showSectionMenu (juce::int64 sectionID)
             for (const auto& other : s.sections)
                 end = juce::jmax (end, other.end);
 
-            s.copySection (section.id, end);
+            s.copySection (section.id, end, linked);
         });
-    });
+    };
+    menu.addItem (utf8 ("Verknüpfte Kopie dahinter"), [this, section] { editSections ([&] (Song& s) { s.copySection (section.id, section.end, true); }); });
+    menu.addItem (utf8 ("Verknüpfte Kopie ans Ende"), [copyToEnd] { copyToEnd (true); });
+
+    if (section.link != 0)
+        menu.addItem (utf8 ("Verknüpfung lösen"), [this, sectionID]
+        {
+            editSections ([=] (Song& s)
+            {
+                if (auto* found = s.findSection (sectionID))
+                    found->link = 0;
+            });
+        });
+
+    menu.addSeparator();
+    menu.addItem (utf8 ("Kopie dahinter einfügen"), [this, section] { editSections ([&] (Song& s) { s.copySection (section.id, section.end); }); });
+    menu.addItem ("Kopie ans Ende", [copyToEnd] { copyToEnd (false); });
     menu.addItem (utf8 ("Leeren Platz dahinter einfügen"), [this, section] { editSections ([&] (Song& s) { s.insertTime (section.end, section.end - section.start); }); });
     menu.addItem ("Als Loop", [this, section]
     {
@@ -228,7 +244,18 @@ void ArrangeView::paintSections (juce::Graphics& g)
         const auto area = juce::Rectangle<int>::leftTopRightBottom (toBeatX (section.start), 1, toBeatX (section.end) - 1, sectionHeight - 1);
         g.setColour (fill);
         g.fillRoundedRectangle (area.toFloat(), 3.0f);
-        const int textX = juce::jmax (area.getX(), strip.getX()) + 8;
+        int textX = juce::jmax (area.getX(), strip.getX()) + 8;
+
+        if (section.link != 0 && area.getRight() - textX > 30)
+        {
+            // Two links of a chain
+            const auto y = (float) area.getCentreY() - 3.5f;
+            g.setColour (Colours::text.withAlpha (0.8f));
+            g.drawRoundedRectangle ((float) textX, y, 10.0f, 7.0f, 3.5f, 1.3f);
+            g.drawRoundedRectangle ((float) textX + 6.5f, y, 10.0f, 7.0f, 3.5f, 1.3f);
+            textX += 22;
+        }
+
         g.setColour (Colours::text);
         g.setFont (juce::FontOptions (13.0f));
         g.drawText (section.name, textX, area.getY(), area.getRight() - textX - 4, area.getHeight(), juce::Justification::centredLeft);
@@ -246,11 +273,11 @@ void ArrangeView::paintSections (juce::Graphics& g)
     {
         const int x = toBeatX (sectionTarget);
         g.setColour (Colours::background);
-        g.fillRect (x, 0, copiesSection ? 96 : 60, sectionHeight);
+        g.fillRect (x, 0, copiesSection ? linksSection ? 150 : 96 : 60, sectionHeight);
         g.setColour (Colours::text);
         g.fillRect (x - 1, 0, 3, sectionHeight);
         g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
-        g.drawText (copiesSection ? "Kopie hierhin" : "Hierhin", x + 6, 0, 120, sectionHeight, juce::Justification::centredLeft);
+        g.drawText (copiesSection ? linksSection ? utf8 ("Verknüpfte Kopie hierhin") : "Kopie hierhin" : "Hierhin", x + 6, 0, 150, sectionHeight, juce::Justification::centredLeft);
     }
 
     if (song.sections.empty() && ! moving)

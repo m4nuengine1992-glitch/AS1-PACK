@@ -442,16 +442,31 @@ juce::int64 Song::addSection (const juce::String& name, double fromBeat, double 
     return id;
 }
 
-juce::int64 Song::copySection (juce::int64 sectionID, double toBeat)
+juce::int64 Song::copySection (juce::int64 sectionID, double toBeat, bool linked)
 {
-    const auto* found = findSection (sectionID);
+    auto* found = findSection (sectionID);
 
     if (found == nullptr)
         return 0;
 
+    if (linked && found->link == 0)
+    {
+        int link = 1;
+
+        for (const auto& other : sections)
+            link = juce::jmax (link, other.link + 1);
+
+        found->link = link;
+    }
+
     const auto section = *found;
     insertPart (copyPart (section.start, section.end), toBeat);
-    return addSection (section.name, toBeat, toBeat + section.end - section.start);
+    const auto made = addSection (section.name, toBeat, toBeat + section.end - section.start);
+
+    if (linked)
+        findSection (made)->link = section.link;
+
+    return made;
 }
 
 void Song::moveSection (juce::int64 sectionID, double toBeat)
@@ -494,4 +509,240 @@ void Song::removeSection (juce::int64 sectionID, bool withContent)
         removeTime (found->start, juce::jmax (found->start, found->end)); // takes the mark along
     else
         std::erase_if (sections, [=] (const auto& s) { return s.id == sectionID; });
+}
+
+//==============================================================================
+namespace
+{
+/** What lies on one track in a part, counted from its start. */
+struct LinkedContent
+{
+    std::vector<Clip> clips;
+    std::vector<std::vector<Clip>> takes;
+    std::vector<NoteClip> noteClips;
+
+    size_t getSize() const noexcept     { return clips.size() + noteClips.size(); }
+};
+
+LinkedContent getContent (const Track& track, const Song& song, const Section& section)
+{
+    juce::int64 ids = 1; // new ones are given when it is put down
+    const double from = song.toSeconds (section.start), to = song.toSeconds (section.end);
+
+    const auto getClips = [&] (const std::vector<Clip>& all)
+    {
+        std::vector<Clip> clips;
+
+        for (const auto& clip : all)
+            if (clip.end > from + tolerance && clip.start < to - tolerance)
+                clips.push_back (clip);
+
+        cutAt (clips, from, ids);
+        cutAt (clips, to, ids);
+        clips = copyRange (clips, from, to);
+
+        // A blend with a clip outside is not part of this. Nor is the bit of it that reaches in.
+        std::erase_if (clips, [&] (const auto& c) { return c.getLength() < 0.012 && (c.start < tolerance || c.end > to - from - tolerance); });
+
+        for (auto& clip : clips)
+        {
+            if (clip.start < tolerance && clip.autoFadeIn)
+                clip.setFadeIn (cutFadeIn);
+
+            if (clip.end > to - from - tolerance && clip.autoFadeOut)
+                clip.setFadeOut (cutFadeOut);
+        }
+
+        return clips;
+    };
+
+    LinkedContent content;
+    content.clips = getClips (track.clips);
+
+    for (const auto& take : track.takes)
+        content.takes.push_back (getClips (take.clips));
+
+    for (const auto& clip : track.noteClips)
+        if (clip.end > section.start + tolerance && clip.start < section.end - tolerance)
+            content.noteClips.push_back (clip);
+
+    cutAt (content.noteClips, section.start, ids);
+    cutAt (content.noteClips, section.end, ids);
+    content.noteClips = copyRange (content.noteClips, section.start, section.end);
+    return content;
+}
+
+bool isSame (double a, double b) noexcept   { return std::abs (a - b) < 1.0e-6; }
+
+bool isSame (Clip a, Clip b)
+{
+    for (auto time : { &Clip::fileStart, &Clip::fileLength, &Clip::start, &Clip::end, &Clip::fadeIn, &Clip::fadeOut })
+    {
+        if (! isSame (a.*time, b.*time))
+            return false;
+
+        a.*time = b.*time;
+    }
+
+    a.id = b.id;
+    return a == b;
+}
+
+bool isSame (NoteClip a, NoteClip b)
+{
+    for (auto beat : { &NoteClip::start, &NoteClip::end, &NoteClip::contentStart })
+    {
+        if (! isSame (a.*beat, b.*beat))
+            return false;
+
+        a.*beat = b.*beat;
+    }
+
+    a.id = b.id;
+
+    for (auto* clip : { &a, &b })
+        for (auto& note : clip->notes)
+            note.id = 0;
+
+    return a == b;
+}
+
+template <typename AnyClip>
+bool isSame (const std::vector<AnyClip>& a, const std::vector<AnyClip>& b)
+{
+    // The order means nothing, and only changes when a clip is put down again.
+    return a.size() == b.size() && std::all_of (a.begin(), a.end(), [&] (const auto& x)
+    {
+        return std::any_of (b.begin(), b.end(), [&] (const auto& y) { return isSame (x, y); });
+    });
+}
+
+bool isSame (const LinkedContent& a, const LinkedContent& b)
+{
+    // Lanes that are empty here do not count, they belong to other parts of the song.
+    const auto getLanes = [] (const LinkedContent& content)
+    {
+        std::vector<const std::vector<Clip>*> lanes;
+
+        for (const auto& take : content.takes)
+            if (! take.empty())
+                lanes.push_back (&take);
+
+        return lanes;
+    };
+    const auto x = getLanes (a), y = getLanes (b);
+    return isSame (a.clips, b.clips) && isSame (a.noteClips, b.noteClips)
+        && std::equal (x.begin(), x.end(), y.begin(), y.end(), [] (const auto* p, const auto* q) { return isSame (*p, *q); });
+}
+}
+
+bool Song::hasLinks() const noexcept
+{
+    return std::any_of (sections.begin(), sections.end(), [] (const auto& s) { return s.link != 0; });
+}
+
+juce::StringArray Song::followLinks (const Song& before)
+{
+    juce::StringArray freed;
+    const auto getLength = [] (const Section& s) { return s.end - s.start; };
+    const auto findOld = [&] (const Section& section) -> const Section*
+    {
+        const auto it = std::find_if (before.sections.begin(), before.sections.end(), [&] (const auto& s) { return s.id == section.id && s.link == section.link; });
+        return it != before.sections.end() ? &*it : nullptr;
+    };
+
+    for (size_t i = 0; i < sections.size(); ++i)
+    {
+        const auto* old = sections[i].link != 0 ? findOld (sections[i]) : nullptr;
+
+        if (old != nullptr && ! isSame (getLength (*old), getLength (sections[i]))
+             && std::any_of (sections.begin(), sections.end(), [&] (const auto& s) { return s.link == sections[i].link && ! isSame (getLength (s), getLength (sections[i])); }))
+        {
+            sections[i].link = 0;
+            freed.add (sections[i].name);
+        }
+    }
+
+    std::set<int> links;
+
+    for (auto& section : sections)
+    {
+        if (section.link != 0 && std::count_if (sections.begin(), sections.end(), [&] (const auto& s) { return s.link == section.link; }) < 2)
+            section.link = 0;
+
+        if (section.link != 0)
+            links.insert (section.link);
+    }
+
+    // With another tempo everything lies elsewhere, without anybody having changed a part.
+    if (! juce::exactlyEqual (bpm, before.bpm) || tempos != before.tempos)
+        return freed;
+
+    for (const int link : links)
+        for (auto& track : tracks)
+        {
+            const auto* oldTrack = before.findTrack (track.id);
+            const Track empty;
+            const Section* source = nullptr;
+            LinkedContent content;
+
+            for (const auto& section : sections)
+                if (const auto* old = section.link == link ? findOld (section) : nullptr)
+                {
+                    auto now = getContent (track, *this, section);
+
+                    // If more than one has changed, nothing may get lost: the fullest one counts.
+                    if (! isSame (now, getContent (oldTrack != nullptr ? *oldTrack : empty, before, *old)) && (source == nullptr || now.getSize() > content.getSize()))
+                    {
+                        source = &section;
+                        content = std::move (now);
+                    }
+                }
+
+            if (source == nullptr)
+                continue;
+
+            const double seconds = toSeconds (source->end) - toSeconds (source->start);
+
+            for (const auto& target : sections)
+            {
+                if (target.link != link || target.id == source->id || isSame (getContent (track, *this, target), content))
+                    continue;
+
+                const auto put = [this] (auto& clips, const auto& pieces, double from, double to)
+                {
+                    ::cutAt (clips, from, nextID);
+                    ::cutAt (clips, to, nextID);
+                    std::erase_if (clips, [=] (const auto& clip) { return isInside (clip, from, to); });
+
+                    for (auto clip : pieces)
+                    {
+                        clip.id = nextID++;
+                        clip.moveBy (from);
+
+                        if constexpr (requires { clip.notes; })
+                            for (auto& note : clip.notes)
+                                note.id = nextID++;
+
+                        clips.push_back (std::move (clip));
+                    }
+                };
+                put (track.noteClips, content.noteClips, target.start, target.end);
+                const double from = toSeconds (target.start), to = toSeconds (target.end);
+
+                if (std::abs (to - from - seconds) > tolerance)
+                    continue; // another tempo there, the sound would not fit
+
+                put (track.clips, content.clips, from, to);
+                join (track.clips);
+
+                for (size_t i = 0; i < track.takes.size(); ++i)
+                {
+                    put (track.takes[i].clips, content.takes[i], from, to);
+                    join (track.takes[i].clips);
+                }
+            }
+        }
+
+    return freed;
 }

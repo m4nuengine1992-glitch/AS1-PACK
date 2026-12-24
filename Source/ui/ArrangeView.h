@@ -266,7 +266,7 @@ private:
 
     Section draggedSection;                                  // as it would be now
     double sectionTarget = 0.0;                              // where it would go, in beats
-    bool copiesSection = false;
+    bool copiesSection = false, linksSection = false;
     juce::Label sectionName;                                 // only there while it is being edited
     juce::int64 renamedSection = 0;
     std::unique_ptr<Song> dragSong;                          // before the tempo was touched

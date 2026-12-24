@@ -190,6 +190,7 @@ struct Section
     juce::int64 id = 0;
     juce::String name;
     double start = 0.0, end = 0.0;
+    int link = 0;                   // parts with the same number share what is on the tracks. 0: stands alone
 
     bool operator== (const Section&) const = default;
 };
@@ -428,9 +429,15 @@ struct Song : BeatMap // the tempo and its changes
     void setSection (const Section&);
 
     /** These move the music along. */
-    juce::int64 copySection (juce::int64 sectionID, double toBeat);
+    juce::int64 copySection (juce::int64 sectionID, double toBeat, bool linked = false);
     void moveSection (juce::int64 sectionID, double toBeat);
     void removeSection (juce::int64 sectionID, bool withContent);
+
+    bool hasLinks() const noexcept;
+
+    /** Brings linked parts in line after a change: where clips, notes or takes on a track differ from before, the others get
+        them too. Automation stays with each part. One that got another length stands alone from now on, their names are returned. */
+    juce::StringArray followLinks (const Song& before);
 
     /** Every audio file the song needs, clips and instruments. */
     void forEachFile (const std::function<void (juce::File&)>&);

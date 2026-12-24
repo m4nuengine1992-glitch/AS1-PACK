@@ -430,6 +430,10 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     {
         tell (names + utf8 (" geändert und dabei aufgetaut."));
     };
+    session.onUnlinked = [this] (const juce::String& names)
+    {
+        tell (names + utf8 (": andere Länge, steht jetzt für sich allein."));
+    };
     arrange.onSpectrum = spectrum.onClose = [this] { showSpectrum (! showsSpectrum); };
     arrange.onFlow = flow.onClose = [this] { showFlow (! flow.isVisible()); };
     flow.onTapping = [this] (bool taps) { engine.setMetronome (! taps && metronomeButton.getToggleState()); };
@@ -1202,7 +1206,10 @@ void MainComponent::timerCallback()
         session.markAsChanged();
 
     if (! isMouseButtonDownAnywhere())
+    {
+        session.updateLinks();
         backups.update();
+    }
 
     // A key that is let go while another window has the focus never reports it.
     if (! juce::Process::isForegroundProcess())

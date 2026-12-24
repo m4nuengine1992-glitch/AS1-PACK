@@ -22,6 +22,12 @@ public:
     /** Ends the current run of merged changes. */
     void finishGesture()                            { lastMergeKey.clear(); }
 
+    /** Linked parts follow a gesture once it is over, not while it goes on. Call regularly when no mouse button is down. */
+    void updateLinks();
+
+    /** Called when parts do not follow the others any more, because their length was changed. */
+    std::function<void (const juce::String& sectionNames)> onUnlinked;
+
     bool canUndo() const noexcept                   { return ! past.empty(); }
     bool canRedo() const noexcept                   { return ! future.empty(); }
     void undo();
@@ -164,6 +170,8 @@ public:
 
 private:
     void replaceSong (Song, bool resetHistory);
+    juce::StringArray thawChanged (const Song& before);
+    juce::StringArray followLinks();
     void addPlayedNotes (bool finishHeldNotes);
     void thawArmedTracks();
 
@@ -186,6 +194,7 @@ private:
     mutable juce::AudioFormatManager formats;
     Song song;
     std::vector<Song> past, future;
+    std::unique_ptr<Song> beforeLinks;      // what linked parts were like when they last agreed. Null: they do
     juce::String lastMergeKey;
     juce::File file;
     bool dirty = false;
