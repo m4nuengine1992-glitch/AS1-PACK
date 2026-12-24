@@ -72,14 +72,17 @@ public:
         juce::int64 getID() const noexcept                      { return id; }
         int getLatency() const noexcept                         { return latency; }
 
+        /** True if it can listen to another track. */
+        bool acceptsSidechain() const noexcept                  { return processor != nullptr && processor->getBusCount (true) > 1; }
+
         /** Null if there is none of that key. */
         juce::AudioProcessorParameter* findParameter (const juce::String& key) const;
         static juce::String getKey (const juce::AudioProcessorParameter&);
 
         std::atomic<bool> bypass { false };
 
-        /** Audio thread. dry is needed if the plugin has latency. Never returns anything but numbers. */
-        void process (float* left, float* right, int numFrames, juce::MidiBuffer&, DelayLine* dry, int dryDelay) noexcept;
+        /** Audio thread. dry is needed if the plugin has latency, side is stereo or null. Never returns anything but numbers. */
+        void process (float* left, float* right, int numFrames, juce::MidiBuffer&, DelayLine* dry, int dryDelay, const float* const* side = nullptr) noexcept;
 
     private:
         friend class PluginHost;
@@ -90,6 +93,7 @@ public:
         void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override;
 
         const juce::int64 id;
+        const bool listens;     // its second input is open
         const juce::String error;
         std::unique_ptr<juce::AudioProcessor> processor;
         juce::AudioBuffer<float> work;

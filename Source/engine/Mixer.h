@@ -26,6 +26,7 @@ struct ChannelStrip
     // Audio thread only. Streams, live notes and the microphone add to these, the mixer empties them.
     std::array<std::array<float, blockSize>, 2> input {};
     juce::MidiBuffer midi;
+    std::array<std::array<float, blockSize>, 2> tap {};     // the last block before the fader, if somebody listens
 
     /** offset is a place in the current block, start and end are stream positions. */
     void startNote (int pitch, float velocity, int offset, juce::int64 start, juce::int64 end) noexcept;
@@ -93,6 +94,12 @@ public:
     /** Call once the audio thread cannot be inside process() with the old graph any more. */
     void releaseOldGraph();
 
+    /** Keeps what this track plays before its fader, for reading from its strip. Counts from the next rebuild on. 0: none. */
+    void setTapped (juce::int64 trackID)        { tapped = trackID; }
+
+    /** Frames a track is late at that point. */
+    int getDeparture (juce::int64 trackID) const;
+
     /** Frames everything comes out late because of plugins. Any thread. */
     int getLatency() const noexcept             { return latency.load(); }
 
@@ -136,6 +143,7 @@ private:
     std::unique_ptr<Graph> newest, old;
     std::atomic<Graph*> graph { nullptr };
     std::atomic<int> latency { 0 };
+    juce::int64 tapped = 0;
     std::array<std::array<float, ChannelStrip::blockSize>, 2> output {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Mixer)

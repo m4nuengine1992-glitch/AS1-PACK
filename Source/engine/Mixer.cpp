@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <set>
 
 namespace
 {
@@ -96,6 +98,11 @@ struct Mixer::Graph
         std::shared_ptr<DelayLine> dry;
         int latency = 0;
         std::vector<Parameter> automation;
+
+        // Listening to another track, which may be later than this one or earlier
+        std::shared_ptr<ChannelStrip> source;
+        std::shared_ptr<DelayLine> hold, sourceLine;
+        int holdDelay = 0, sourceDelay = 0;
     };
 
     struct Route
@@ -115,6 +122,7 @@ struct Mixer::Graph
         std::vector<Route> routes;
         FrameCurve volume, pan;
         int arrival = 0, departure = 0;         // frames late at the input and after the plugins
+        bool tapped = false;                    // somebody needs the sound before the fader
         bool leaving = false;                   // its track is gone, it only fades out
     };
 
@@ -213,8 +221,6 @@ void Mixer::rebuild (const Song& song, const PluginHost& plugins, double rate)
         node.strip = strips[track.id];
         node.volume = FrameCurve (track.volumeCurve, rate);
         node.pan = FrameCurve (track.panCurve, rate);
-        int total = 0;
-
         for (const auto& insert : track.inserts)
         {
             const auto slot = plugins.find (insert.id);
@@ -226,7 +232,6 @@ void Mixer::rebuild (const Song& song, const PluginHost& plugins, double rate)
             plugin.slot = slot;
             plugin.latency = slot->getLatency();
             plugin.dry = getLine ({ insert.id, -2 }, plugin.latency);
-            total += plugin.latency;
 
             for (const auto& automation : insert.automation)
                 if (! automation.curve.isEmpty())
@@ -234,7 +239,6 @@ void Mixer::rebuild (const Song& song, const PluginHost& plugins, double rate)
                         plugin.automation.push_back ({ parameter, FrameCurve (automation.curve, rate) });
         }
 
-        node.departure = total; // the arrival is added below
     };
 
     // Tracks that are gone fade out instead of clicking away.
@@ -258,15 +262,31 @@ void Mixer::rebuild (const Song& song, const PluginHost& plugins, double rate)
             leaving.routes.push_back ({ strips[Song::masterID], nullptr, {}, nullptr, 0 });
         }
 
+    // Whatever feeds a channel comes before it, and so does what its plugins listen to.
+    const auto sidechains = song.getSidechains();
+    std::set<juce::int64> added;
+    const std::function<void (const Track&)> addWithSources = [&] (const Track& track)
+    {
+        if (! added.insert (track.id).second)
+            return;
+
+        for (const auto& other : song.tracks)
+            if (other.output == track.id || std::any_of (other.sends.begin(), other.sends.end(), [&] (const auto& s) { return s.target == track.id; })
+                 || std::any_of (sidechains.begin(), sidechains.end(), [&] (const auto& s) { return s.source == other.id && s.target == track.id; }))
+                addWithSources (other);
+
+        addNode (track);
+    };
+
     for (const auto role : { Track::Role::track, Track::Role::group, Track::Role::effect })
         for (const auto& track : song.tracks)
             if (track.role == role)
-                addNode (track);
+                addWithSources (track);
 
     addNode (song.master);
 
     // Every bus waits for the latest of its sources.
-    std::map<juce::int64, int> arrivals;
+    std::map<juce::int64, int> arrivals, departures;
 
     for (auto& node : next->nodes)
     {
@@ -274,7 +294,29 @@ void Mixer::rebuild (const Song& song, const PluginHost& plugins, double rate)
             continue;
 
         node.arrival = arrivals[node.id];
-        node.departure += node.arrival;
+        node.departure = node.arrival;
+        node.tapped = node.id == tapped || std::any_of (sidechains.begin(), sidechains.end(), [&] (const auto& s) { return s.source == node.id; });
+
+        for (auto& plugin : node.plugins)
+        {
+            const auto listening = std::find_if (sidechains.begin(), sidechains.end(), [&] (const auto& s) { return s.insert == plugin.slot->getID(); });
+
+            if (listening != sidechains.end() && plugin.slot->acceptsSidechain())
+            {
+                // Both have to be equally late here.
+                const int source = departures[listening->source];
+                plugin.source = strips[listening->source];
+                plugin.holdDelay = juce::jmax (0, source - node.departure);
+                node.departure += plugin.holdDelay;
+                plugin.sourceDelay = node.departure - source;
+                plugin.hold = getLine ({ plugin.slot->getID(), -3 }, plugin.holdDelay);
+                plugin.sourceLine = getLine ({ plugin.slot->getID(), -4 }, plugin.sourceDelay);
+            }
+
+            node.departure += plugin.latency;
+        }
+
+        departures[node.id] = node.departure;
 
         const auto feed = [&] (juce::int64 target) { arrivals[target] = juce::jmax (arrivals[target], node.departure); };
         const auto& track = *song.findTrack (node.id);
@@ -320,6 +362,16 @@ void Mixer::rebuild (const Song& song, const PluginHost& plugins, double rate)
     old = std::move (newest);
     newest = std::move (next);
     graph = newest.get();
+}
+
+int Mixer::getDeparture (juce::int64 trackID) const
+{
+    if (newest != nullptr)
+        for (const auto& node : newest->nodes)
+            if (node.id == trackID && ! node.leaving)
+                return node.departure;
+
+    return 0;
 }
 
 void Mixer::releaseOldGraph()
@@ -402,8 +454,31 @@ void Mixer::processNode (Graph& g, size_t index, juce::int64 arrivalFrame, juce:
             automation.parameter->sendValueChangedMessageToListeners (value);
         }
 
-        plugin.slot->process (channels[0], channels[1], numFrames, strip.midi, plugin.dry.get(), plugin.latency);
+        if (plugin.hold != nullptr)
+            plugin.hold->process (channels, channels, numFrames, plugin.holdDelay);
+
+        const float* side[] { nullptr, nullptr };
+
+        if (plugin.source != nullptr)
+        {
+            float* const scratch[] { output[0].data(), output[1].data() };
+            side[0] = plugin.source->tap[0].data();
+            side[1] = plugin.source->tap[1].data();
+
+            if (plugin.sourceLine != nullptr)
+            {
+                plugin.sourceLine->process (side, scratch, numFrames, plugin.sourceDelay);
+                side[0] = scratch[0];
+                side[1] = scratch[1];
+            }
+        }
+
+        plugin.slot->process (channels[0], channels[1], numFrames, strip.midi, plugin.dry.get(), plugin.latency, plugin.source != nullptr ? side : nullptr);
     }
+
+    if (node.tapped)
+        for (size_t channel = 0; channel < 2; ++channel)
+            juce::FloatVectorOperations::copy (strip.tap[channel].data(), channels[channel], numFrames);
 
     // Automation is worked out for the end of the block, the ramps lead there.
     departureFrame += numFrames;

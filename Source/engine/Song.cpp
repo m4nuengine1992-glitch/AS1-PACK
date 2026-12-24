@@ -441,6 +441,13 @@ void Song::removeTrack (juce::int64 trackID)
         if (track.output == trackID)
             track.output = 0;
     }
+
+    forEachChannel ([=] (Track& track)
+    {
+        for (auto& insert : track.inserts)
+            if (insert.sidechain == trackID)
+                insert.sidechain = 0;
+    });
 }
 
 void Song::forEachChannel (const std::function<void (Track&)>& visit)
@@ -928,7 +935,7 @@ bool Track::soundsLike (const Track& other) const noexcept
 {
     return clips == other.clips && noteClips == other.noteClips && instrument == other.instrument
         && std::equal (inserts.begin(), inserts.end(), other.inserts.begin(), other.inserts.end(),
-                       [] (const auto& a, const auto& b) { return a.id == b.id && a.plugin == b.plugin && a.bypass == b.bypass && a.automation == b.automation; });
+                       [] (const auto& a, const auto& b) { return a.id == b.id && a.plugin == b.plugin && a.bypass == b.bypass && a.sidechain == b.sidechain && a.automation == b.automation; });
 }
 
 bool Song::hasSameRouting (const Song& other) const noexcept
@@ -939,7 +946,7 @@ bool Song::hasSameRouting (const Song& other) const noexcept
             && std::equal (a.sends.begin(), a.sends.end(), b.sends.begin(), b.sends.end(),
                            [] (const auto& x, const auto& y) { return x.target == y.target && x.automation == y.automation; })
             && std::equal (a.inserts.begin(), a.inserts.end(), b.inserts.begin(), b.inserts.end(),
-                           [] (const auto& x, const auto& y) { return x.id == y.id && x.automation == y.automation; });
+                           [] (const auto& x, const auto& y) { return x.id == y.id && x.sidechain == y.sidechain && x.automation == y.automation; });
     };
 
     return same (master, other.master) && std::equal (tracks.begin(), tracks.end(), other.tracks.begin(), other.tracks.end(), same);
@@ -1175,6 +1182,9 @@ void writeChannel (juce::XmlElement& t, const Track& track, const std::vector<Tr
         i->setAttribute ("plugin", insert.plugin);
         i->setAttribute ("name", insert.name);
         i->setAttribute ("bypass", insert.bypass ? 1 : 0);
+
+        if (insert.sidechain != 0)
+            i->setAttribute ("sidechain", indexOf (insert.sidechain));
 
         if (! insert.state.isEmpty())
             i->createNewChildElement ("STATE")->addTextElement (insert.state.toBase64Encoding());
@@ -1539,12 +1549,25 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
         }
     }
 
+    const auto readSidechains = [&] (const juce::XmlElement& t, Track& track)
+    {
+        size_t place = 0;
+
+        for (const auto* i : t.getChildWithTagNameIterator ("INSERT"))
+            if (const int source = i->getIntAttribute ("sidechain", -1), number = (int) place++; juce::isPositiveAndBelow (source, (int) song.tracks.size()) && song.tracks[(size_t) source].id != track.id)
+                track.inserts[(size_t) number].sidechain = song.tracks[(size_t) source].id;
+    };
+
+    if (const auto* m = xml.getChildByName ("MASTER"))
+        readSidechains (*m, song.master);
+
     // Only now every track is there. A damaged file must not make circles or lead nowhere.
     size_t index = 0;
 
     for (const auto* t : xml.getChildWithTagNameIterator ("TRACK"))
     {
         auto& track = song.tracks[index++];
+        readSidechains (*t, track);
         const auto find = [&] (int place, Track::Role role) -> juce::int64
         {
             return juce::isPositiveAndBelow (place, (int) song.tracks.size()) && song.tracks[(size_t) place].role == role ? song.tracks[(size_t) place].id : 0;

@@ -133,6 +133,43 @@ int main()
         check (wild.valid, name + "wild verstellt ohne Aussetzer (Spitze " + juce::String (wild.peak, 2) + ")");
     }
 
+    // The compressor: 12 dB over at 4 to 1 leaves 3. And its side chain decides alone.
+    for (const bool sidechain : { false, true })
+    {
+        const auto plugin = createBuiltInPlugin ("compressor");
+
+        if (sidechain)
+        {
+            auto layout = plugin->getBusesLayout();
+            layout.inputBuses.getReference (1) = juce::AudioChannelSet::stereo();
+            check (plugin->setBusesLayout (layout), "Kompressor: Sidechain geht auf");
+        }
+
+        plugin->setRateAndBufferSizeDetails (44100.0, blockSize);
+        plugin->prepareToPlay (44100.0, blockSize);
+        const float loud = juce::Decibels::decibelsToGain (-12.0f);
+        const auto settle = [&] (float own, float other)
+        {
+            juce::AudioBuffer<float> block (sidechain ? 4 : 2, blockSize);
+            juce::MidiBuffer midi;
+
+            for (int position = 0; position < 2 * 44100; position += blockSize)
+            {
+                for (int c = 0; c < block.getNumChannels(); ++c)
+                    juce::FloatVectorOperations::fill (block.getWritePointer (c), c < 2 ? own : other, blockSize);
+
+                plugin->processBlock (block, midi);
+            }
+
+            return juce::Decibels::gainToDecibels (block.getSample (0, blockSize - 1) / own);
+        };
+
+        if (sidechain)
+            check (std::abs (settle (loud, 0.0f)) < 0.05f && std::abs (settle (0.01f, loud) + 9.0f) < 0.1f, "Kompressor: nur die Sidechain drueckt");
+        else
+            check (std::abs (settle (loud, 0.0f) + 9.0f) < 0.1f && std::abs (settle (0.01f, 0.0f)) < 0.05f, "Kompressor: 12 dB drueber, 4 zu 1, 9 dB weg");
+    }
+
     // The voice changer has to hit the pitch, and undo its delay for the original.
     {
         const auto plugin = createBuiltInPlugin ("demon");

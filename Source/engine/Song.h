@@ -156,6 +156,7 @@ struct Insert
     juce::String name;
     bool bypass = false;
     juce::MemoryBlock state;        // as last loaded or saved
+    juce::int64 sidechain = 0;      // the track it listens to, before that one's fader. 0: none
     std::vector<Parameter> automation;
 
     bool operator== (const Insert&) const = default;
@@ -290,6 +291,24 @@ struct Song : BeatMap // the tempo and its changes
 
     /** Puts the tracks of every group right below it. */
     void gatherGroups();
+
+    /** What an insert listens to. */
+    struct Sidechain
+    {
+        juce::int64 insert = 0, source = 0, target = 0; // plugin, track it hears, track it is on
+    };
+
+    /** All side chains that can work. One that would go round in a circle is left out. */
+    std::vector<Sidechain> getSidechains() const;
+
+    /** True if plugins on the target may listen to the source. */
+    bool canListen (juce::int64 target, juce::int64 source) const;
+
+    /** Every track that goes into the sound of this one, before its fader. Not the track itself. */
+    std::set<juce::int64> getSources (juce::int64 trackID) const;
+
+    /** True if a track sounds the same in both songs, before its fader. */
+    bool playsLike (const Song&, juce::int64 trackID) const;
 
     /** In a group that is folded up. */
     bool isFolded (const Track&) const noexcept;

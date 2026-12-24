@@ -244,6 +244,7 @@ const std::vector<BuiltInPlugin>& getBuiltInPlugins()
         std::vector<BuiltInPlugin> made {
             { "hall", "Hall", utf8 ("für Effektspuren"), {}, false, [] { return std::make_unique<Hall>(); } },
             { "delay", "Delay", utf8 ("für Effektspuren, im Takt"), {}, false, [] { return std::make_unique<Echo>(); } } };
+        made.push_back ({ "compressor", "Kompressor", utf8 ("macht Lautes leiser, auch per Sidechain"), {}, false, createCompressor });
         made.push_back ({ "demon", utf8 ("Dämon"), utf8 ("Stimme tiefer oder höher"), {}, false, createDemon });
         addAirwindows (made);
         addMda (made);

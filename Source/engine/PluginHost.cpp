@@ -27,7 +27,7 @@ void DelayLine::process (const float* const* in, float* const* out, int numFrame
 
 //==============================================================================
 PluginHost::Slot::Slot (const Insert& insert, std::unique_ptr<juce::AudioProcessor> p, const juce::String& e)
-    : id (insert.id), error (e), processor (std::move (p))
+    : id (insert.id), listens (insert.sidechain != 0), error (e), processor (std::move (p))
 {
     bypass = insert.bypass;
     wet = insert.bypass ? 0.0f : 1.0f;
@@ -35,7 +35,7 @@ PluginHost::Slot::Slot (const Insert& insert, std::unique_ptr<juce::AudioProcess
     if (processor == nullptr)
         return;
 
-    // Stereo in and out if the plugin can, and nothing on extra buses such as a side chain.
+    // Stereo in and out if the plugin can, and nothing on extra buses, except for a side chain that is used.
     processor->disableNonMainBuses();
     auto layout = processor->getBusesLayout();
 
@@ -46,6 +46,15 @@ PluginHost::Slot::Slot (const Insert& insert, std::unique_ptr<juce::AudioProcess
         layout.outputBuses.getReference (0) = juce::AudioChannelSet::stereo();
 
     processor->setBusesLayout (layout);
+
+    if (listens && layout.inputBuses.size() > 1)
+        for (const auto& channels : { juce::AudioChannelSet::stereo(), juce::AudioChannelSet::mono() })
+        {
+            layout.inputBuses.getReference (1) = channels;
+
+            if (processor->setBusesLayout (layout))
+                break;
+        }
 
     if (! insert.state.isEmpty())
         processor->setStateInformation (insert.state.getData(), (int) insert.state.getSize());
@@ -103,7 +112,7 @@ juce::AudioProcessorParameter* PluginHost::Slot::findParameter (const juce::Stri
 }
 
 void PluginHost::Slot::process (float* left, float* right, int numFrames, juce::MidiBuffer& midi,
-                                DelayLine* dry, int dryDelay) noexcept
+                                DelayLine* dry, int dryDelay, const float* const* side) noexcept
 {
     jassert (numFrames <= blockSize && processor != nullptr);
     const float* const in[] { left, right };
@@ -136,6 +145,23 @@ void PluginHost::Slot::process (float* left, float* right, int numFrames, juce::
         work.copyFrom (0, 0, left, numFrames);
         work.copyFrom (1, 0, right, numFrames);
     }
+
+    if (side != nullptr && listens)
+        if (const auto* bus = processor->getBus (true, 1); bus != nullptr && bus->isEnabled())
+        {
+            const int first = processor->getChannelIndexInProcessBlockBuffer (true, 1, 0);
+
+            if (bus->getNumberOfChannels() == 1)
+            {
+                work.copyFrom (first, 0, side[0], numFrames, 0.5f);
+                work.addFrom (first, 0, side[1], numFrames, 0.5f);
+            }
+            else
+            {
+                work.copyFrom (first, 0, side[0], numFrames);
+                work.copyFrom (first + 1, 0, side[1], numFrames);
+            }
+        }
 
     bool working = false;
 
@@ -251,7 +277,18 @@ bool PluginHost::update (const Song& song)
 
         for (const auto& insert : track.inserts)
         {
-            if (const auto existing = slots.find (insert.id); existing != slots.end())
+            const auto existing = slots.find (insert.id);
+
+            // The second input only opens while a plugin does not run, so it gets loaded anew, with its settings.
+            if (existing != slots.end() && existing->second->acceptsSidechain() && existing->second->listens != (insert.sidechain != 0))
+            {
+                auto& state = keptStates[insert.id];
+                state.reset();
+                existing->second->processor->getStateInformation (state);
+                next[insert.id] = load (insert);
+                changed = true;
+            }
+            else if (existing != slots.end())
             {
                 next[insert.id] = existing->second;
                 existing->second->bypass = insert.bypass;

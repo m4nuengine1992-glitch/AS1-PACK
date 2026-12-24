@@ -3,8 +3,9 @@
 
 #include <algorithm>
 
-ExportReport exportSong (const Song& original, const juce::File& target, const ExportSettings& settings,
-                         PluginHost& plugins, const std::function<bool (double)>& progress)
+/** The whole mix, or what one track plays before its fader. */
+static ExportReport renderToFile (const Song& original, juce::int64 onlyTrack, const juce::File& target, const ExportSettings& settings,
+                                  PluginHost& plugins, const std::function<bool (double)>& progress)
 {
     ExportReport report;
     SourceCache sources;
@@ -19,7 +20,9 @@ ExportReport exportSong (const Song& original, const juce::File& target, const E
 
     Mixer mixer;
     mixer.updateStrips (song, false);
+    mixer.setTapped (onlyTrack);
     mixer.rebuild (song, plugins, settings.sampleRate);
+    const auto tapped = onlyTrack != 0 ? mixer.findStrip (onlyTrack) : nullptr;
     SongStream stream (song, mixer.getStrips (song), sources, settings.sampleRate, 0, 0, 1, false);
 
     if (stream.getEnd() <= 0)
@@ -58,7 +61,7 @@ ExportReport exportSong (const Song& original, const juce::File& target, const E
         // Plugins with latency push everything back. That much is thrown away at the start. Reverbs may ring
         // out at the end, until 0.3 s were silent.
         const bool hasPlugins = song.master.inserts.size() + (size_t) std::count_if (song.tracks.begin(), song.tracks.end(), [] (const auto& t) { return ! t.inserts.empty(); }) > 0;
-        const auto latency = (juce::int64) mixer.getLatency(), end = stream.getEnd() + latency;
+        const auto latency = (juce::int64) (tapped != nullptr ? mixer.getDeparture (onlyTrack) : mixer.getLatency()), end = stream.getEnd() + latency;
         const auto last = end + (hasPlugins ? (juce::int64) (longestTail * settings.sampleRate) : 0);
         const int blockSize = ChannelStrip::blockSize, quietEnough = (int) (0.3 * settings.sampleRate);
         juce::AudioBuffer<float> whole (2, blockSize);
@@ -76,6 +79,10 @@ ExportReport exportSong (const Song& original, const juce::File& target, const E
 
             stream.addTo (0, count, 1.0f, 1.0f, true);
             mixer.process (whole.getWritePointer (0), whole.getWritePointer (1), count, plugins.playHead, [done] (int older) { return done - older; });
+
+            if (tapped != nullptr)
+                for (int channel = 0; channel < 2; ++channel)
+                    whole.copyFrom (channel, 0, tapped->tap[(size_t) channel].data(), count);
 
             const int skipped = (int) juce::jlimit ((juce::int64) 0, (juce::int64) count, latency - done), frames = count - skipped;
             quietFrames = whole.getMagnitude (0, count) < 1.0e-4f ? quietFrames + count : 0;
@@ -113,22 +120,24 @@ ExportReport exportSong (const Song& original, const juce::File& target, const E
     return report;
 }
 
+ExportReport exportSong (const Song& song, const juce::File& target, const ExportSettings& settings,
+                         PluginHost& plugins, const std::function<bool (double)>& progress)
+{
+    return renderToFile (song, 0, target, settings, plugins, progress);
+}
+
 ExportReport exportTrack (const Song& original, juce::int64 trackID, const juce::File& target, double sampleRate,
                           PluginHost& plugins, const std::function<bool (double)>& progress)
 {
-    auto alone = original;
-    std::erase_if (alone.tracks, [=] (const auto& t) { return t.id != trackID; });
+    // Only what it needs, which can be more tracks if a plugin on it listens to them
+    auto part = original;
+    const auto sources = original.getSources (trackID);
+    std::erase_if (part.tracks, [&] (const auto& t) { return t.id != trackID && sources.count (t.id) == 0; });
 
-    if (alone.tracks.empty())
+    if (part.findTrack (trackID) == nullptr)
         return { juce::Result::fail ("Diese Spur gibt es nicht mehr."), 0.0f, {} };
 
-    alone.master = Song().master;
-    auto& track = alone.tracks[0];
-    track.output = 0;
-    track.volume = track.pan = 0.0f;
-    track.volumeCurve = track.panCurve = {};
-    track.mute = track.solo = false;
-    track.sends.clear();
-    track.thaw();
-    return exportSong (alone, target, { sampleRate, 32 }, plugins, progress);
+    part.master = Song().master;
+    part.findTrack (trackID)->thaw();
+    return renderToFile (part, trackID, target, { sampleRate, 32 }, plugins, progress);
 }

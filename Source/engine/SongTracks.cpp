@@ -1,5 +1,7 @@
 #include "Song.h"
 
+#include <map>
+
 // The order of the tracks, and copies of whole ones.
 
 namespace
@@ -95,6 +97,106 @@ void Song::stepTrack (juce::int64 trackID, int direction)
     moveTrack (trackID, next < (std::ptrdiff_t) siblings.size() ? siblings[(size_t) next] : 0, folder);
 }
 
+//==============================================================================
+namespace
+{
+/** True if some of the sound of one track gets into the other one. Side chains count only if they are in the list. */
+bool leadsTo (const Song& song, const std::vector<Song::Sidechain>& sidechains, juce::int64 from, juce::int64 to)
+{
+    std::set<juce::int64> seen { from };
+    std::vector<juce::int64> open { from };
+
+    while (! open.empty())
+    {
+        const auto* track = song.findTrack (open.back());
+        open.pop_back();
+
+        if (track == nullptr)
+            continue;
+
+        if (track->id == to)
+            return true;
+
+        const auto visit = [&] (juce::int64 next) { if (next != 0 && seen.insert (next).second) open.push_back (next); };
+        visit (track->role == Track::Role::track && track->output != 0 ? track->output : track->role == Track::Role::master ? 0 : Song::masterID);
+
+        for (const auto& send : track->sends)
+            visit (send.target);
+
+        for (const auto& sidechain : sidechains)
+            if (sidechain.source == track->id)
+                visit (sidechain.target);
+    }
+
+    return false;
+}
+}
+
+std::vector<Song::Sidechain> Song::getSidechains() const
+{
+    std::vector<Sidechain> result;
+    forEachChannel ([&] (const Track& track)
+    {
+        for (const auto& insert : track.inserts)
+            if (insert.sidechain != 0 && findTrack (insert.sidechain) != nullptr && ! leadsTo (*this, result, track.id, insert.sidechain))
+                result.push_back ({ insert.id, insert.sidechain, track.id });
+    });
+    return result;
+}
+
+bool Song::canListen (juce::int64 target, juce::int64 source) const
+{
+    return source != masterID && ! leadsTo (*this, getSidechains(), target, source);
+}
+
+std::set<juce::int64> Song::getSources (juce::int64 trackID) const
+{
+    const auto sidechains = getSidechains();
+    std::set<juce::int64> result;
+    std::vector<juce::int64> open { trackID };
+
+    while (! open.empty())
+    {
+        const auto target = open.back();
+        open.pop_back();
+
+        for (const auto& track : tracks)
+            if (track.id != trackID && result.count (track.id) == 0
+                 && (track.output == target || std::any_of (track.sends.begin(), track.sends.end(), [=] (const auto& s) { return s.target == target; })
+                      || std::any_of (sidechains.begin(), sidechains.end(), [&] (const auto& s) { return s.source == track.id && s.target == target; })))
+            {
+                result.insert (track.id);
+                open.push_back (track.id);
+            }
+    }
+
+    return result;
+}
+
+bool Song::playsLike (const Song& other, juce::int64 trackID) const
+{
+    const auto *a = findTrack (trackID), *b = other.findTrack (trackID);
+
+    if (a == nullptr || b == nullptr || ! a->soundsLike (*b) || ((a->isInstrument() || ! a->inserts.empty()) && static_cast<const BeatMap&> (*this) != other))
+        return false;
+
+    const auto sources = getSources (trackID);
+
+    return sources == other.getSources (trackID) && std::all_of (sources.begin(), sources.end(), [&] (juce::int64 id)
+    {
+        const auto &x = *findTrack (id), &y = *other.findTrack (id);
+
+        if (! x.soundsLike (y) || x.output != y.output || x.sends != y.sends)
+            return false;
+
+        // A side chain listens before the fader. Behind it, it only matters on the way into another source.
+        const bool goesOn = sources.count (x.output) > 0 || std::any_of (x.sends.begin(), x.sends.end(), [&] (const auto& s) { return sources.count (s.target) > 0; });
+        return ! goesOn || (juce::exactlyEqual (x.volume, y.volume) && juce::exactlyEqual (x.pan, y.pan) && isAudible (x) == other.isAudible (y)
+                             && x.volumeCurve == y.volumeCurve && x.panCurve == y.panCurve);
+    });
+}
+
+//==============================================================================
 juce::int64 Song::duplicateTrack (juce::int64 trackID)
 {
     const auto* original = findTrack (trackID);
@@ -114,11 +216,14 @@ juce::int64 Song::duplicateTrack (juce::int64 trackID)
 
     std::stable_partition (copies.begin(), copies.end(), [=] (const auto& t) { return t.id == trackID; });
     const auto madeID = nextID++;
+    std::map<juce::int64, juce::int64> newIDs;
 
     for (auto& copy : copies)
     {
         const bool isMain = copy.id == trackID;
+        const auto oldID = copy.id;
         copy.id = isMain ? madeID : nextID++;
+        newIDs[oldID] = copy.id;
         copy.output = isMain ? copy.output : madeID;
         copy.armed = false; // the microphone would go to both
 
@@ -143,6 +248,12 @@ juce::int64 Song::duplicateTrack (juce::int64 trackID)
         for (auto& insert : copy.inserts)
             insert.id = nextID++;
     }
+
+    // Inside a copied group the copies listen to each other.
+    for (auto& copy : copies)
+        for (auto& insert : copy.inserts)
+            if (const auto made = newIDs.find (insert.sidechain); made != newIDs.end())
+                insert.sidechain = made->second;
 
     const auto place = std::find_if (tracks.begin(), tracks.end(), [=] (const auto& t) { return t.id == last; });
     tracks.insert (place + 1, copies.begin(), copies.end());

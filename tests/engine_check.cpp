@@ -2928,10 +2928,11 @@ static void checkRealtime (const juce::File& folder)
 /** A plugin whose every move is known: late by a set number of frames, a gain, a tail, or a click for each note. */
 struct TestPlugin final : public juce::AudioProcessor
 {
-    enum class Kind { effect, echo, synth, broken };
+    enum class Kind { effect, echo, synth, broken, minus };
 
     TestPlugin (Kind k, int delay)
-        : AudioProcessor (k == Kind::synth ? BusesProperties().withOutput ("Out", juce::AudioChannelSet::stereo())
+        : AudioProcessor (k == Kind::minus ? BusesProperties().withInput ("In", juce::AudioChannelSet::stereo()).withInput ("Side", juce::AudioChannelSet::stereo(), false).withOutput ("Out", juce::AudioChannelSet::stereo())
+                        : k == Kind::synth ? BusesProperties().withOutput ("Out", juce::AudioChannelSet::stereo())
                                            : BusesProperties().withInput ("In", juce::AudioChannelSet::stereo()).withOutput ("Out", juce::AudioChannelSet::stereo())),
           kind (k), line (juce::jmax (delay, 4096)), frames (delay)
     {
@@ -2965,6 +2966,15 @@ struct TestPlugin final : public juce::AudioProcessor
             }
 
             total += count;
+            return;
+        }
+
+        if (kind == Kind::minus)
+        {
+            if (getBus (true, 1)->isEnabled())
+                for (int c = 0; c < 2; ++c)
+                    audio.addFrom (c, 0, audio, 2 + c, 0, count, -gain->get());
+
             return;
         }
 
@@ -3026,6 +3036,7 @@ static std::unique_ptr<juce::AudioProcessor> makeTestPlugin (const Insert& inser
     if (kind == "late")     return std::make_unique<TestPlugin> (TestPlugin::Kind::effect, delay);
     if (kind == "echo")     return std::make_unique<TestPlugin> (TestPlugin::Kind::echo, delay);
     if (kind == "synth")    return std::make_unique<TestPlugin> (TestPlugin::Kind::synth, 0);
+    if (kind == "minus")    return std::make_unique<TestPlugin> (TestPlugin::Kind::minus, 0);
     if (kind == "broken")   return std::make_unique<TestPlugin> (TestPlugin::Kind::broken, 0);
 
     error = "gibt es nicht";
@@ -3414,6 +3425,83 @@ static void checkFreeze (const juce::File& folder)
     session.stopRecording();
 }
 
+/** The test plugin takes away what it hears, so silence means: the right track, on the very same sample. */
+static void checkSidechain (const juce::File& folder)
+{
+    const double rate = 44100.0;
+    const int length = 44100;
+    const auto file = writeWav (folder, "seite.wav", makeNoise (2, length, 941), rate);
+    PlaybackEngine engine (makeTestPlugin);
+    Session session (engine, folder);
+    session.importAudio (file, session.getSong().tracks[0].id, 0.0);
+    session.importAudio (file, session.getSong().tracks[1].id, 0.0);
+    const auto bass = session.getSong().tracks[0].id, kick = session.getSong().tracks[1].id;
+    juce::int64 minus = 0;
+    session.edit ([&] (Song& s)
+    {
+        s.findTrack (kick)->mute = true;
+        s.findTrack (bass)->inserts = { makeInsert (s, "minus") };
+        minus = s.findTrack (bass)->inserts[0].id;
+    });
+    check (play (engine, 0.0, length).getMagnitude (0, length) > 0.1f, "Ohne Sidechain bleibt die Spur wie sie ist");
+    static_cast<TestPlugin*> (engine.getPlugins().find (minus)->getProcessor())->gain->setValueNotifyingHost (0.5f);
+    session.edit ([&] (Song& s) { s.findTrack (bass)->inserts[0].sidechain = kick; });
+    auto& gain = *static_cast<TestPlugin*> (engine.getPlugins().find (minus)->getProcessor())->gain;
+    check (std::abs (gain.get() - 0.5f) < 1.0e-6f, "Beim Oeffnen der Sidechain bleiben die Einstellungen");
+    gain.setValueNotifyingHost (1.0f);
+    check (play (engine, 0.0, length).getMagnitude (0, length) < 1.0e-6f, "Sidechain hoert die andere Spur samplegenau, auch wenn die stumm ist und weiter unten steht");
+
+    session.edit ([&] (Song& s) { s.findTrack (kick)->inserts = { makeInsert (s, "late:900") }; });
+    check (play (engine, 0.0, length).getMagnitude (0, length) < 1.0e-6f, "Auch wenn die andere Spur spaeter dran ist");
+    session.edit ([&] (Song& s)
+    {
+        s.findTrack (kick)->inserts.clear();
+        auto& inserts = s.findTrack (bass)->inserts;
+        inserts.insert (inserts.begin(), makeInsert (s, "late:1300"));
+    });
+    check (play (engine, 0.0, length).getMagnitude (0, length) < 1.0e-6f, "Und wenn die eigene Spur spaeter dran ist");
+
+    // Frozen, it still has to hear the other one
+    session.edit ([&] (Song& s) { s.findTrack (kick)->clips[0].gain = -6.0f; });
+    const auto before = play (engine, 0.0, length);
+    const auto freeze = [&]
+    {
+        auto song = session.getSong();
+        engine.getPlugins().storeStates (song);
+        PluginHost host (makeTestPlugin);
+        host.prepare (rate, true);
+        host.update (song);
+        juce::File target;
+        return session.makeFreezeFile (*song.findTrack (bass), target).wasOk() && exportTrack (song, bass, target, rate, host, [] (double) { return true; }).result.wasOk()
+                && session.freeze ({ { bass, target } }).wasOk();
+    };
+    const auto isFrozen = [&] { return session.getSong().findTrack (bass)->isFrozen(); };
+    check (freeze() && isFrozen() && maxDifference (play (engine, 0.0, length), 0, before, 1300, length - 1300) < 1.0e-5f, "Eingefroren mit Sidechain klingt es gleich");
+    session.edit ([&] (Song& s) { s.findTrack (kick)->volume = -20.0f; s.findTrack (kick)->mute = false; });
+    check (isFrozen(), "Der Regler der anderen Spur zaehlt nicht");
+    session.edit ([&] (Song& s) { s.findTrack (kick)->clips[0].moveBy (0.1); });
+    check (! isFrozen(), "Schneidet man die andere Spur, taut auch diese auf");
+
+    // No circles
+    const auto& song = session.getSong();
+    check (! song.canListen (kick, bass) && ! song.canListen (bass, bass) && song.canListen (bass, kick) && song.canListen (Song::masterID, kick) && ! song.canListen (kick, Song::masterID), "Im Kreis hoeren geht nicht");
+    session.edit ([&] (Song& s)
+    {
+        const auto group = s.addTrack ("Gruppe", Track::Role::group).id;
+        s.findTrack (bass)->output = group;
+        s.findTrack (bass)->inserts.back().sidechain = group; // cannot work
+    });
+    check (session.getSong().getSidechains().empty() && play (engine, 0.0, length).getMagnitude (0, length) > 0.01f, "Und haengt auch nichts auf");
+    session.undo();
+
+    const auto project = folder.getChildFile ("Seite.m4nu");
+    session.save (project);
+    session.open (project);
+    check (session.getSong().getSidechains().size() == 1 && session.getSong().getSidechains()[0].source == session.getSong().tracks[1].id, "Sidechain gespeichert");
+    session.edit ([&] (Song& s) { s.removeTrack (s.tracks[1].id); });
+    check (session.getSong().tracks[0].inserts.back().sidechain == 0, "Ist die andere Spur weg, hoert keiner mehr zu");
+}
+
 static void checkPluginRecording (const juce::File& folder)
 {
     // The singer hears the beat 1500 frames late because of the master, so the take has to move by as much.
@@ -3491,6 +3579,7 @@ int main()
     checkAutomation (folder);
     checkPluginInstrument (folder);
     checkFreeze (folder);
+    checkSidechain (folder);
     checkPluginExport (folder);
     checkPluginRecording (folder);
     checkRealtime (folder);

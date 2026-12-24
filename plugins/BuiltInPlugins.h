@@ -18,6 +18,7 @@ const std::vector<BuiltInPlugin>& getBuiltInPlugins();
 std::unique_ptr<juce::AudioProcessor> createBuiltInPlugin (const juce::String& key);
 
 std::unique_ptr<juce::AudioProcessor> createDemon();
+std::unique_ptr<juce::AudioProcessor> createCompressor();
 
 // Free plugins of others that are built in, with their licences next to the source.
 void addAirwindows (std::vector<BuiltInPlugin>&);

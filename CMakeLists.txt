@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.22.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.23.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -84,6 +84,7 @@ if(M4NU_BUILD_APP)
     set(M4NU_PLUGIN_SOURCES
         plugins/Airwindows.cpp
         plugins/Demon.cpp
+        plugins/Compressor.cpp
         plugins/BuiltInPlugins.h
         plugins/Mda.cpp
         plugins/PlainEditor.h

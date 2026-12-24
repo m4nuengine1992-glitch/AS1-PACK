@@ -133,7 +133,15 @@ struct FreezeJob final : public juce::ThreadWithProgressWindow
         running.storeStates (song);
         auto needed = song;
         needed.master = Song().master;
-        std::erase_if (needed.tracks, [this] (const auto& t) { return files.count (t.id) == 0; });
+        std::set<juce::int64> used;
+
+        for (const auto& [id, file] : files)
+        {
+            used.insert (id);
+            used.merge (song.getSources (id));
+        }
+
+        std::erase_if (needed.tracks, [&] (const auto& t) { return used.count (t.id) == 0; });
         plugins = std::make_unique<PluginHost> (std::move (factory));
         plugins->prepare (rate, true);
         plugins->update (needed);

@@ -33,7 +33,7 @@ void Session::edit (const std::function<void (Song&)>& change, const juce::Strin
     if (! engine.isRecording())
         for (auto& track : song.tracks)
             if (const auto* old = track.isFrozen() ? before.findTrack (track.id) : nullptr; old != nullptr && old->frozen == track.frozen)
-                if (! track.soundsLike (*old) || ((track.isInstrument() || ! track.inserts.empty()) && static_cast<const BeatMap&> (before) != song))
+                if (! song.playsLike (before, track.id))
                 {
                     track.thaw();
                     thawed.add (track.name);

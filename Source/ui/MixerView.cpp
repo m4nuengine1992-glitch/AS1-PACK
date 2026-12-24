@@ -206,7 +206,8 @@ public:
             const auto& insert = track->inserts[i];
             const auto slot = view.engine.getPlugins().find (insert.id);
             inserts[i]->id = insert.id;
-            inserts[i]->name = insert.name;
+            const auto* source = insert.sidechain != 0 ? song.findTrack (insert.sidechain) : nullptr;
+            inserts[i]->name = (source != nullptr ? source->name + utf8 (" → ") : juce::String()) + insert.name;
             inserts[i]->bypass = insert.bypass || track->isFrozen(); // unloaded
             inserts[i]->failed = slot != nullptr && slot->getProcessor() == nullptr;
             inserts[i]->setTooltip (insert.name + utf8 (". Punkt: an und aus, Name: Fenster, rechte Maustaste: mehr"));
@@ -385,6 +386,21 @@ private:
         juce::PopupMenu menu;
         menu.addItem (utf8 ("Fenster öffnen"), [this, id = row.id] { view.rack.open (id); });
         menu.addItem (row.bypass ? "Einschalten" : "Ausschalten", idle, false, [&row] { row.onSwitch(); });
+
+        if (const auto slot = view.engine.getPlugins().find (row.id); it->sidechain != 0 || (slot != nullptr && slot->acceptsSidechain()))
+        {
+            const auto listenTo = [this, id = row.id] (juce::int64 source) { edit ([=] (Track& t) { if (auto* insert = t.findInsert (id)) insert->sidechain = source; }, {}); view.rack.open (id); }; // its window was closed on the way
+            const auto& song = session.getSong();
+            juce::PopupMenu sources;
+            sources.addItem ("Keiner", idle, it->sidechain == 0, [=] { listenTo (0); });
+
+            for (const auto& other : song.tracks)
+                if (other.id != trackID && (other.id == it->sidechain || song.canListen (trackID, other.id)))
+                    sources.addItem (other.name, idle, other.id == it->sidechain, [=, id = other.id] { listenTo (id); });
+
+            menu.addSubMenu (utf8 ("Sidechain: hört auf"), sources);
+        }
+
         menu.addSeparator();
         menu.addItem ("Nach oben", idle && index > first, false, [=] { swap (index, index - 1); });
         menu.addItem ("Nach unten", idle && index >= first && index + 1 < (int) track->inserts.size(), false, [=] { swap (index, index + 1); });
