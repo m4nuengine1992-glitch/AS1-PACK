@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.23.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.24.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,6 +39,8 @@ set(M4NU_ENGINE_SOURCES
     Source/Session.cpp
     Source/Session.h
     Source/engine/Exporter.cpp
+    Source/engine/Mp3Writer.h
+    Source/engine/Mp3Writer.cpp
     Source/engine/Exporter.h
     Source/engine/Mixer.cpp
     Source/engine/Mixer.h
@@ -130,6 +132,8 @@ if(M4NU_BUILD_APP)
     Source/ui/TempoLane.cpp
     Source/ui/FlowPanel.cpp
     Source/ui/FlowPanel.h
+    Source/ui/ExportPanel.cpp
+    Source/ui/ExportPanel.h
         Source/ui/SpectrumEditor.h
         Source/ui/PatternEditor.h
         Source/ui/PluginRack.cpp

@@ -5,6 +5,7 @@
 #include "engine/AudioRepair.h"
 #include "Session.h"
 #include "engine/Exporter.h"
+#include "engine/Mp3Writer.h"
 #include "engine/NoteTools.h"
 #include "engine/SoundLibrary.h"
 
@@ -3502,6 +3503,147 @@ static void checkSidechain (const juce::File& folder)
     check (session.getSong().tracks[0].inserts.back().sidechain == 0, "Ist die andere Spur weg, hoert keiner mehr zu");
 }
 
+/** Ranges, stems and the other file formats. */
+static void checkExportWays (const juce::File& folder)
+{
+    const double rate = 44100.0;
+    const int length = 2 * 44100;
+    const auto noise = makeNoise (2, length, 951);
+    const auto file = writeWav (folder, "wege.wav", noise, rate);
+    Song song;
+    song.tracks.clear();
+
+    for (const char* name : { "Beat", "Lead", "Double", "Stumm" })
+    {
+        auto& track = song.addTrack (name);
+        Clip clip;
+        clip.id = song.nextID++;
+        clip.file = file;
+        clip.fileLength = clip.end = 2.0;
+        clip.moveBy (0.25 * (double) song.tracks.size());
+        track.clips.push_back (clip);
+    }
+
+    const auto group = song.addTrack ("Gruppe", Track::Role::group).id, effect = song.addTrack ("Echo", Track::Role::effect).id;
+    song.tracks[0].volume = -8.0f;
+    song.tracks[1].output = song.tracks[2].output = group;
+    song.tracks[1].pan = 0.4f;
+    song.tracks[1].inserts = { makeInsert (song, "late:500") };
+    song.tracks[1].sends = { { effect, -6.0f, {} } };
+    song.tracks[2].volume = -12.0f;
+    song.tracks[3].mute = true;
+    song.findTrack (group)->volume = -3.0f;
+    song.findTrack (group)->inserts = { makeInsert (song, "late:300") };
+    song.findTrack (effect)->inserts = { makeInsert (song, "echo:2000") };
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    const auto read = [&] (const juce::File& f)
+    {
+        const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (f));
+        Buffer result (2, reader != nullptr ? (int) reader->lengthInSamples : 0);
+
+        if (reader != nullptr)
+            reader->read (&result, 0, result.getNumSamples(), 0, true, true);
+
+        return result;
+    };
+    const auto always = [] (double) { return true; };
+    const auto load = [&] (const Song& s)
+    {
+        auto host = std::make_unique<PluginHost> (makeTestPlugin);
+        host->prepare (rate, true);
+        host->update (s);
+        return host;
+    };
+
+    ExportSettings settings;
+    settings.bits = 32;
+    const auto mixFile = folder.getChildFile ("wege mix.wav");
+    check (exportSong (song, mixFile, settings, *load (song), always).result.wasOk(), "Mix fuer den Vergleich");
+    const auto mix = read (mixFile);
+
+    // All stems together are the mix
+    const auto target = folder.getChildFile ("Wege Stems");
+    const auto stemSong = makeStemSong (song, false);
+    check (exportStems (stemSong, target, settings, *load (stemSong), always).result.wasOk(), "Stems exportiert");
+    const auto files = target.findChildFiles (juce::File::findFiles, false);
+    check (files.size() == 3 && target.getChildFile ("01 Beat.wav").existsAsFile() && target.getChildFile ("03 Double.wav").existsAsFile(), "Eine Datei je hoerbarer Spur, der Reihe nach");
+    Buffer sum (2, mix.getNumSamples());
+    sum.clear();
+
+    for (const auto& stem : files)
+    {
+        const auto part = read (stem);
+
+        for (int c = 0; c < 2; ++c)
+            sum.addFrom (c, 0, part, c, 0, juce::jmin (part.getNumSamples(), sum.getNumSamples()));
+    }
+
+    check (maxDifference (sum, 0, mix, 0, mix.getNumSamples()) < 1.0e-5f, "Alle Stems zusammen sind der Mix");
+    const auto rawSong = makeStemSong (song, true);
+    const auto rawFolder = folder.getChildFile ("Wege Roh");
+    check (exportStems (rawSong, rawFolder, settings, *load (rawSong), always).result.wasOk(), "Rohe Stems exportiert");
+    const auto raw = read (rawFolder.getChildFile ("02 Lead.wav"));
+    check (raw.getNumSamples() >= length + 22050 && raw.getMagnitude (0, 22050) < 1.0e-7f && maxDifference (raw, 22050, noise, 0, length) < 1.0e-6f, "Roh heisst: genau die Aufnahme, am richtigen Platz");
+
+    // A range is a piece of the whole
+    settings.from = 1.0;
+    settings.to = 1.5;
+    const auto partFile = folder.getChildFile ("wege stueck.wav");
+    exportSong (song, partFile, settings, *load (song), always);
+    const auto part = read (partFile);
+    check (part.getNumSamples() == 22050 && maxDifference (part, 0, mix, 44100, 22050) < 1.0e-6f, "Bereich exportiert, auf das Sample genau");
+    settings.from = settings.to = 0.0;
+
+    settings.format = ExportSettings::Format::flac;
+    settings.bits = 24;
+    const auto flacFile = folder.getChildFile ("wege.flac");
+    song.tracks[1].volume = -12.0f; // room, so nothing clips
+    song.tracks[0].volume = -14.0f;
+    const auto quiet = makeStemSong (song, false);
+    exportSong (quiet, flacFile, settings, *load (quiet), always);
+    settings.format = ExportSettings::Format::wav;
+    exportSong (quiet, mixFile, settings, *load (quiet), always);
+    const auto flac = read (flacFile), same = read (mixFile);
+    check (flac.getNumSamples() == same.getNumSamples() && flac.getNumSamples() > 0 && maxDifference (flac, 0, same, 0, same.getNumSamples()) < 1.0e-7f && flacFile.getSize() < mixFile.getSize(), "FLAC verlustfrei und kleiner");
+
+    if (! Mp3Writer::isAvailable())
+    {
+        settings.format = ExportSettings::Format::mp3;
+        check (exportSong (quiet, folder.getChildFile ("wege.mp3"), settings, *load (quiet), always).result.failed() && ! folder.getChildFile ("wege.mp3").exists(), "Kein MP3-Encoder in diesem System, das wird gesagt");
+        return;
+    }
+
+    // A tone, because that can be recognised after the loss
+    auto tone = noise;
+
+    for (int c = 0; c < 2; ++c)
+        for (int i = 0; i < length; ++i)
+            tone.setSample (c, i, 0.4f * std::sin (0.0627f * (float) i));
+
+    Song simple;
+    simple.tracks.clear();
+    auto& track = simple.addTrack ("Ton");
+    Clip clip;
+    clip.id = simple.nextID++;
+    clip.file = writeWav (folder, "ton fuer mp3.wav", tone, rate);
+    clip.fileLength = clip.end = 2.0;
+    track.clips.push_back (clip);
+
+    for (const double mp3Rate : { 44100.0, 48000.0 })
+    {
+        settings.format = ExportSettings::Format::mp3;
+        settings.sampleRate = mp3Rate;
+        settings.kbps = 320;
+        const auto mp3File = folder.getChildFile ("ton " + juce::String ((int) mp3Rate) + ".mp3");
+        const auto report = exportSong (simple, mp3File, settings, *load (simple), always);
+        const auto mp3 = read (mp3File);
+        const int middle = mp3.getNumSamples() / 2;
+        check (report.result.wasOk() && mp3File.getSize() > 70000 && mp3File.getSize() < 100000 && mp3.getNumSamples() > (int) (1.95 * mp3Rate)
+                 && middle > 8192 && std::abs (mp3.getRMSLevel (0, middle - 4096, 8192) - 0.2828f) < 0.01f, "MP3 mit 320 kbit/s geschrieben und wieder gelesen");
+    }
+}
+
 static void checkPluginRecording (const juce::File& folder)
 {
     // The singer hears the beat 1500 frames late because of the master, so the take has to move by as much.
@@ -3579,6 +3721,7 @@ int main()
     checkAutomation (folder);
     checkPluginInstrument (folder);
     checkFreeze (folder);
+    checkExportWays (folder);
     checkSidechain (folder);
     checkPluginExport (folder);
     checkPluginRecording (folder);

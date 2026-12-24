@@ -38,6 +38,8 @@ Time-Stretch: Rechtsklick auf einen Audio-Clip. `Diesen Loop ans Tempo anpassen`
 
 Spuren ordnen: Rechtsklick auf den Spurkopf dupliziert die Spur mit allem (Clips, Takes, Plugins mit ihren Einstellungen), gibt ihr einen Farbstreifen oder steckt sie in eine Gruppe. Eine Gruppe ist Ordner und Mischbus in einem: Das Dreieck klappt sie ein, darunter siehst du weiter, wo etwas liegt. Spurköpfe lassen sich mit der Maus an eine andere Stelle ziehen, auch in eine Gruppe hinein und wieder heraus.
 
+Exportieren: Strg+E. Fertiger Mix, Stems wie im Mix oder rohe Stems, der ganze Song, der markierte Bereich oder ein Songteil, als WAV, FLAC oder MP3. MP3 schreibt der Encoder, der in Windows steckt; fehlt er, steht MP3 nicht zur Wahl.
+
 Sidechain: Der Kompressor an Bord (und jedes Plugin mit zweitem Eingang) kann auf eine andere Spur hören. Im Mixer Rechtsklick auf das Plugin, "Sidechain: hört auf", dann die Spur wählen. So macht die 808 Platz für die Kick. Liegt die Kick mit anderen Drums auf einer Spur, hilft "Hört nur unter" auf etwa 100 Hz. Gehört wird vor dem Regler: Auch eine stumme Spur kann drücken.
 
 Einfrieren: Rechtsklick auf den Spurkopf, dann "Einfrieren". Die Spur spielt danach eine fertige Datei, ihre Plugins werden entladen und kosten keine Rechenleistung mehr. Lautstärke, Pan und Sends bleiben frei. Sobald du an der Spur etwas änderst oder darauf aufnimmst, taut sie von selbst auf, ein Klick auf "Gefroren" tut dasselbe.
@@ -102,7 +104,7 @@ Einmal pro Minute wird das Projekt nebenbei gesichert. Nach einem Absturz fragt 
   - `Notes`: Noten, Pattern und Instrumente als Daten. `Sounds`: Werksounds, Samples und die Stimmen, die daraus Ton machen.
   - `SongStream`: ein Durchlauf durch den Song ab einer Stelle, alle Spuren vorausberechnet.
   - `PluginHost`: besitzt die laufenden Plugins. `Mixer`: Plugins, Sends, Gruppen, Automation und Latenzausgleich.
-  - `PlaybackEngine`: tauscht Streams, Metronom, Mithören. `Recording`: schreibt Aufnahmen. `Exporter`: WAV-Export.
+  - `PlaybackEngine`: tauscht Streams, Metronom, Mithören. `Recording`: schreibt Aufnahmen. `Exporter`: Mix, Stems und eingefrorene Spuren. `Mp3Writer`: MP3 über Windows.
 - `Source/Session`: das offene Projekt mit Undo, Import, Aufnahme, Speichern.
 - `Source/PluginLibrary`: sucht VST3-Plugins, jedes in einem eigenen Prozess, damit ein kaputtes nichts mitreißt. `Source/BackupKeeper`: die Sicherung nebenbei.
 - `Source/ui/`: Oberfläche.

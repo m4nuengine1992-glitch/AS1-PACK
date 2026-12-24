@@ -75,11 +75,15 @@ void logStart (const juce::String& step)
 /** Has plugins of its own, so the ones that are playing are left in peace. */
 struct ExportJob final : public juce::ThreadWithProgressWindow
 {
-    ExportJob (Song s, const PluginHost& running, PluginHost::Factory factory, const juce::File& f, ExportSettings e, juce::Component* parent, std::function<void (const ExportReport&)> d)
+    ExportJob (Song s, const PluginHost& running, PluginHost::Factory factory, const juce::File& f, ExportPanel::Choice c, juce::Component* parent, std::function<void (const ExportReport&)> d)
         : ThreadWithProgressWindow ("Exportieren", true, true, 10000, "Abbrechen", parent),
-          song (std::move (s)), file (f), settings (e), done (std::move (d))
+          song (std::move (s)), file (f), stems (c.what != ExportPanel::What::mix), settings (c.settings), done (std::move (d))
     {
         running.storeStates (song);
+
+        if (stems)
+            song = makeStemSong (song, c.what == ExportPanel::What::rawStems);
+
         plugins = std::make_unique<PluginHost> (std::move (factory));
         plugins->prepare (settings.sampleRate, true);
         plugins->update (song);
@@ -97,7 +101,7 @@ struct ExportJob final : public juce::ThreadWithProgressWindow
 
     void run() override
     {
-        report = exportSong (song, file, settings, *plugins, [this] (double fraction)
+        report = (stems ? exportStems : exportSong) (song, file, settings, *plugins, [this] (double fraction)
         {
             setProgress (fraction);
             return ! threadShouldExit();
@@ -116,6 +120,7 @@ struct ExportJob final : public juce::ThreadWithProgressWindow
     std::unique_ptr<PluginHost> plugins;
     juce::StringArray missingPlugins;
     const juce::File file;
+    const bool stems;
     const ExportSettings settings;
     const std::function<void (const ExportReport&)> done;
     ExportReport report;
@@ -592,16 +597,6 @@ void MainComponent::launchChooser (int chooserFlags, std::function<void (const j
 
 void MainComponent::showFileMenu()
 {
-    juce::PopupMenu exportMenu;
-    const auto addExport = [&] (const char* name, double rate, int bits)
-    {
-        exportMenu.addItem (utf8 (name), [this, rate, bits] { chooseExport ({ rate, bits }); });
-    };
-    addExport ("44,1 kHz, 16 Bit (Upload, CD)", 44100.0, 16);
-    addExport ("44,1 kHz, 24 Bit", 44100.0, 24);
-    addExport ("48 kHz, 24 Bit (Video)", 48000.0, 24);
-    addExport ("44,1 kHz, 32 Bit Float (zum Weiterbearbeiten)", 44100.0, 32);
-
     juce::PopupMenu menu;
     menu.addItem ("Neues Projekt", [this] { whenSafeToLeave ([this] { engine.stop(); session.newProject(); }); });
     menu.addItem (utf8 ("Neues Projekt: Vocals zuerst"), [this] { whenSafeToLeave ([this] { startWithVocals(); }); });
@@ -611,7 +606,7 @@ void MainComponent::showFileMenu()
     menu.addItem ("Speichern unter...", [this] { save (true); });
     menu.addSeparator();
     menu.addItem ("Audio oder MIDI importieren... (Strg+I)", [this] { chooseImport (false); });
-    menu.addSubMenu ("Als WAV exportieren", exportMenu);
+    menu.addItem ("Exportieren... (Strg+E)", [this] { showExport(); });
     menu.addItem ("Noten als MIDI speichern...", [this] { chooseMidiTarget (0); });
     menu.addSeparator();
     const bool shows = settings.getBoolValue ("showInstalledPlugins");
@@ -870,17 +865,53 @@ void MainComponent::save (bool askForName, std::function<void()> afterwards)
                           });
 }
 
-void MainComponent::chooseExport (ExportSettings exportSettings)
+void MainComponent::showExport()
 {
+    if (session.isRecording())
+        return;
+
+    juce::DialogWindow::LaunchOptions options;
+    options.dialogTitle = "Exportieren";
+    options.dialogBackgroundColour = Colours::background;
+    options.content.setOwned (new ExportPanel (session.getSong(), settings, [this] (const ExportPanel::Choice& choice) { chooseExport (choice); }));
+    options.componentToCentreAround = this;
+    options.useNativeTitleBar = true;
+    options.resizable = false;
+    options.launchAsync();
+}
+
+void MainComponent::chooseExport (const ExportPanel::Choice& choice)
+{
+    const bool stems = choice.what != ExportPanel::What::mix;
+    const juce::String extension (choice.settings.getExtension());
     const auto name = session.getFile() == juce::File() ? juce::String ("Mein Song") : session.getFile().getFileNameWithoutExtension();
-    chooser = std::make_unique<juce::FileChooser> ("Als WAV exportieren", getFolder ("exportFolder").getChildFile (name + ".wav"), "*.wav");
+
+    if (stems)
+    {
+        chooser = std::make_unique<juce::FileChooser> (utf8 ("Wohin mit den Stems? Dort entsteht ein eigener Ordner"), getFolder ("exportFolder"));
+        launchChooser (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this, choice, name] (const juce::FileChooser& c)
+        {
+            if (c.getResult() == juce::File())
+                return;
+
+            settings.setValue ("exportFolder", c.getResult().getFullPathName());
+            startExport (choice, c.getResult().getChildFile (name + (choice.what == ExportPanel::What::stems ? " Stems" : " Stems roh")).getNonexistentSibling());
+        });
+        return;
+    }
+
+    chooser = std::make_unique<juce::FileChooser> ("Song exportieren", getFolder ("exportFolder").getChildFile (name + "." + extension), "*." + extension);
     launchChooser (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
-                          [this, exportSettings] (const juce::FileChooser& c)
+                          [this, choice, extension] (const juce::FileChooser& c)
     {
         if (c.getResult() == juce::File())
             return;
 
-        const auto file = c.getResult().withFileExtension ("wav");
+        // A name may have dots in it. Whatever is added here was not part of the question about overwriting.
+        auto file = c.getResult();
+
+        if (! file.hasFileExtension (extension))
+            file = file.getSiblingFile (file.getFileName() + "." + extension).getNonexistentSibling();
 
         bool used = false;
         auto song = session.getSong();
@@ -893,31 +924,40 @@ void MainComponent::chooseExport (ExportSettings exportSettings)
         }
 
         settings.setValue ("exportFolder", file.getParentDirectory().getFullPathName());
-        exporter = std::make_unique<ExportJob> (session.getSong(), engine.getPlugins(), [this] (const Insert& insert, double rate, int blockSize, juce::String& error) { return library.create (insert, rate, blockSize, error); },
-                                                file, exportSettings, this, [this, file, exportSettings] (const ExportReport& report)
-        {
-            if (report.result.failed())
-            {
-                showProblem (report.result.getErrorMessage());
-                return;
-            }
-
-            const float peak = juce::Decibels::gainToDecibels (report.peak, -100.0f);
-            juce::String message = "Fertig: " + file.getFullPathName() + "\n\nSpitzenpegel: " + withComma (peak, 1) + " dBFS";
-
-            if (peak > 0.0f && exportSettings.bits != 32)
-                message << utf8 ("\n\nÜbersteuert! Zieh den Master um mindestens ") << withComma (std::ceil (peak * 10.0f) / 10.0f, 1) << " dB runter und exportier neu.";
-
-            if (! report.missingFiles.isEmpty())
-                message << utf8 ("\n\nDiese Dateien fehlten und sind still:\n") << report.missingFiles.joinIntoString ("\n");
-
-            if (const auto& missing = static_cast<const ExportJob&> (*exporter).missingPlugins; ! missing.isEmpty())
-                message << utf8 ("\n\nDiese Plugins waren nicht geladen und fehlen im Mix:\n") << missing.joinIntoString ("\n");
-
-            showProblem (message);
-        });
-        exporter->launchThread();
+        startExport (choice, file);
     });
+}
+
+void MainComponent::startExport (const ExportPanel::Choice& choice, const juce::File& file)
+{
+    const bool stems = choice.what != ExportPanel::What::mix;
+    const auto exportSettings = choice.settings;
+    exporter = std::make_unique<ExportJob> (session.getSong(), engine.getPlugins(), [this] (const Insert& insert, double rate, int blockSize, juce::String& error) { return library.create (insert, rate, blockSize, error); },
+                                            file, choice, this, [this, file, exportSettings, stems] (const ExportReport& report)
+    {
+        if (report.result.failed())
+        {
+            showProblem (report.result.getErrorMessage());
+            return;
+        }
+
+        const float peak = juce::Decibels::gainToDecibels (report.peak, -100.0f);
+        juce::String message = "Fertig: " + file.getFullPathName() + "\n\nSpitzenpegel: " + withComma (peak, 1) + " dBFS";
+
+        if (peak > 0.0f && exportSettings.bits != 32 && stems)
+            message << utf8 ("\n\nMindestens ein Stem übersteuert. Nimm WAV mit 32 Bit Float, dann geht nichts verloren.");
+        else if (peak > 0.0f && exportSettings.bits != 32)
+            message << utf8 ("\n\nÜbersteuert! Zieh den Master um mindestens ") << withComma (std::ceil (peak * 10.0f) / 10.0f, 1) << " dB runter und exportier neu.";
+
+        if (! report.missingFiles.isEmpty())
+            message << utf8 ("\n\nDiese Dateien fehlten und sind still:\n") << report.missingFiles.joinIntoString ("\n");
+
+        if (const auto& missing = static_cast<const ExportJob&> (*exporter).missingPlugins; ! missing.isEmpty())
+            message << utf8 ("\n\nDiese Plugins waren nicht geladen und fehlen im Mix:\n") << missing.joinIntoString ("\n");
+
+        showProblem (message);
+    });
+    exporter->launchThread();
 }
 
 //==============================================================================
@@ -1662,6 +1702,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (ctrl ('y'))                             { session.redo(); return true; }
     if (ctrl ('s'))                             { save (false); return true; }
     if (ctrl ('o'))                             { chooseProject(); return true; }
+    if (ctrl ('e'))                             { showExport(); return true; }
     if (ctrl ('i'))                             { chooseImport (false); return true; }
     if (key == juce::KeyPress ('v'))            { arrange.showGainLines (! arrange.showsGainLines()); return true; }
     if (key == juce::KeyPress ('n'))            { showSpectrum (! showsSpectrum); return true; }

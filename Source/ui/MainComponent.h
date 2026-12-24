@@ -6,6 +6,7 @@
 #include "InstrumentPanel.h"
 #include "MixerView.h"
 #include "SpectrumEditor.h"
+#include "ExportPanel.h"
 #include "FlowPanel.h"
 #include "engine/DeviceIO.h"
 #include "engine/Exporter.h"
@@ -64,7 +65,9 @@ private:
     void importFiles (const juce::StringArray&, juce::int64 trackID, double seconds);
     void save (bool askForName, std::function<void()> afterwards = {});
     void freezeTracks (const std::set<juce::int64>& trackIDs);
-    void chooseExport (ExportSettings);
+    void showExport();
+    void chooseExport (const ExportPanel::Choice&);
+    void startExport (const ExportPanel::Choice&, const juce::File&);
 
     void togglePlay();
     void toggleRecord();
