@@ -5,10 +5,10 @@
 #include <juce_audio_devices/juce_audio_devices.h>
 
 /** Connects the playback core to whatever audio device is open. */
-class DeviceOutput final : public juce::AudioIODeviceCallback
+class DeviceIO final : public juce::AudioIODeviceCallback
 {
 public:
-    explicit DeviceOutput (PlaybackEngine& e) : engine (e) {}
+    explicit DeviceIO (PlaybackEngine& e) : engine (e) {}
 
     void audioDeviceAboutToStart (juce::AudioIODevice*) override;
     void audioDeviceStopped() override {}
@@ -22,5 +22,5 @@ private:
     PlaybackEngine& engine;
     std::array<std::array<float, scratchSize>, 2> scratch {};
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DeviceOutput)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DeviceIO)
 };

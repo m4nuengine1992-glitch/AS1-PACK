@@ -1,0 +1,227 @@
+#include "TrackHeader.h"
+
+void LevelMeter::update (float left, float right) noexcept
+{
+    levels[0] = juce::jmax (left, levels[0] * 0.85f);
+    levels[1] = juce::jmax (right, levels[1] * 0.85f);
+}
+
+void LevelMeter::paint (juce::Graphics& g, juce::Rectangle<int> area) const
+{
+    const int barHeight = juce::jmax (1, (area.getHeight() - 1) / 2);
+
+    for (const auto level : levels)
+    {
+        const auto bar = area.removeFromTop (barHeight);
+        area.removeFromTop (1);
+        g.setColour (juce::Colour (0xff101214));
+        g.fillRect (bar);
+
+        const float dB = juce::Decibels::gainToDecibels (level, -60.0f);
+        g.setColour (dB >= 0.0f ? Colours::red : dB > -6.0f ? Colours::amber : Colours::green);
+        g.fillRect (bar.withWidth (juce::roundToInt ((float) bar.getWidth() * juce::jlimit (0.0f, 1.0f, (dB + 60.0f) / 60.0f))));
+    }
+}
+
+//==============================================================================
+TrackHeader::TrackHeader (Session& s, PlaybackEngine& e, juce::int64 id)  : session (s), engine (e), trackID (id)
+{
+    name.setEditable (false, true);
+    name.setColour (juce::Label::textColourId, Colours::text);
+    name.addMouseListener (this, false);
+    name.onTextChange = [this] { editTrack ([this] (Track& t) { t.name = name.getText().trim(); }, {}); };
+
+    mute.setColour (juce::TextButton::buttonOnColourId, Colours::amber.darker (0.4f));
+    solo.setColour (juce::TextButton::buttonOnColourId, Colours::green.darker (0.4f));
+    arm.setColour (juce::TextButton::buttonOnColourId, Colours::red.darker (0.2f));
+    mute.setTooltip ("Stumm");
+    solo.setTooltip ("Nur diese Spur");
+    arm.setTooltip (utf8 ("Auf diese Spur aufnehmen"));
+    mute.onClick  = [this] { editTrack ([] (Track& t) { t.mute = ! t.mute; }, "mute"); session.finishGesture(); };
+    solo.onClick  = [this] { editTrack ([] (Track& t) { t.solo = ! t.solo; }, "solo"); session.finishGesture(); };
+    arm.onClick   = [this] { editTrack ([] (Track& t) { t.armed = ! t.armed; }, {}); };
+    input.onClick = [this] { showInputMenu(); };
+    input.setTooltip ("Eingang dieser Spur");
+
+    volume.setRange (-60.0, 6.0, 0.1);
+    volume.setSkewFactorFromMidPoint (-12.0);
+    volume.setDoubleClickReturnValue (true, 0.0);
+    volume.textFromValueFunction = [] (double v) { return v <= -60.0 ? juce::String ("aus") : juce::String (v, 1).replaceCharacter ('.', ',') + " dB"; };
+    volume.onValueChange = [this] { editTrack ([this] (Track& t) { t.volume = (float) volume.getValue(); }, "volume"); };
+
+    pan.setRange (-1.0, 1.0, 0.01);
+    pan.setDoubleClickReturnValue (true, 0.0);
+    pan.textFromValueFunction = [] (double v)
+    {
+        const int percent = juce::roundToInt (std::abs (v) * 100.0);
+        return percent == 0 ? juce::String ("Mitte") : (v < 0.0 ? "L " : "R ") + juce::String (percent);
+    };
+    pan.setTooltip ("Pan (Doppelklick: Mitte)");
+    volume.setTooltip (utf8 ("Lautstärke (Doppelklick: 0 dB)"));
+    pan.onValueChange = [this] { editTrack ([this] (Track& t) { t.pan = (float) pan.getValue(); }, "pan"); };
+
+    for (auto* slider : { &volume, &pan })
+    {
+        slider->onDragStart = [this] { session.finishGesture(); };
+        slider->onDragEnd = [this] { session.finishGesture(); };
+        slider->setScrollWheelEnabled (false); // the wheel scrolls the arrangement
+        slider->setPopupDisplayEnabled (true, true, nullptr);
+    }
+
+    for (auto* component : std::initializer_list<juce::Component*> { &name, &mute, &solo, &arm, &input, &volume, &pan })
+    {
+        component->setWantsKeyboardFocus (false);
+        addAndMakeVisible (component);
+    }
+}
+
+void TrackHeader::editTrack (const std::function<void (Track&)>& change, const juce::String& mergeKey)
+{
+    session.edit ([&] (Song& song)
+                  {
+                      if (auto* track = song.findTrack (trackID))
+                          change (*track);
+                  },
+                  mergeKey.isEmpty() ? juce::String() : mergeKey + juce::String (trackID));
+}
+
+void TrackHeader::refresh (bool isSelected)
+{
+    const auto* track = session.getSong().findTrack (trackID);
+
+    if (track == nullptr)
+        return;
+
+    selected = isSelected;
+
+    if (! name.isBeingEdited())
+        name.setText (track->name, juce::dontSendNotification);
+
+    mute.setToggleState (track->mute, juce::dontSendNotification);
+    solo.setToggleState (track->solo, juce::dontSendNotification);
+    arm.setToggleState (track->armed, juce::dontSendNotification);
+    volume.setValue (track->volume, juce::dontSendNotification);
+    pan.setValue (track->pan, juce::dontSendNotification);
+    arm.setEnabled (! engine.isRecording());
+    input.setEnabled (! engine.isRecording());
+    input.setButtonText (track->inputRight >= 0 ? "Ein " + juce::String (track->inputLeft + 1) + "/" + juce::String (track->inputRight + 1)
+                                                : "Ein " + juce::String (track->inputLeft + 1));
+    repaint();
+}
+
+void TrackHeader::updateMeters()
+{
+    const auto* track = session.getSong().findTrack (trackID);
+    const float left = engine.readTrackPeak (trackID, 0), right = engine.readTrackPeak (trackID, 1);
+    const float in = engine.readInputPeak (trackID);
+
+    // An armed track shows what comes in, so the level can be set before recording.
+    if (track != nullptr && track->armed)
+        meter.update (in, in);
+    else
+        meter.update (left, right);
+
+    repaint (meterArea);
+}
+
+void TrackHeader::showInputMenu()
+{
+    const auto names = getInputNames ? getInputNames() : juce::StringArray();
+    juce::PopupMenu menu;
+
+    if (names.isEmpty())
+        menu.addItem (utf8 ("Kein Eingang aktiv. Wähl unter Audiogerät dein Mikrofon."), false, false, nullptr);
+
+    for (int i = 0; i < names.size(); ++i)
+        menu.addItem (juce::String (i + 1) + ": " + names[i] + " (Mono)",
+                      [this, i] { editTrack ([i] (Track& t) { t.inputLeft = i; t.inputRight = -1; }, {}); });
+
+    for (int i = 0; i + 1 < names.size(); i += 2)
+        menu.addItem (juce::String (i + 1) + "/" + juce::String (i + 2) + ": Stereo",
+                      [this, i] { editTrack ([i] (Track& t) { t.inputLeft = i; t.inputRight = i + 1; }, {}); });
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (input).withDeletionCheck (*this));
+}
+
+void TrackHeader::showTrackMenu()
+{
+    const bool idle = ! engine.isRecording();
+    juce::PopupMenu menu;
+    menu.addItem ("Umbenennen", [this] { name.showEditor(); });
+    menu.addItem ("Nach oben", idle, false, [this]
+    {
+        session.edit ([this] (Song& s)
+        {
+            for (size_t i = 1; i < s.tracks.size(); ++i)
+                if (s.tracks[i].id == trackID)
+                {
+                    std::swap (s.tracks[i], s.tracks[i - 1]);
+                    break;
+                }
+        });
+    });
+    menu.addItem ("Nach unten", idle, false, [this]
+    {
+        session.edit ([this] (Song& s)
+        {
+            for (size_t i = 0; i + 1 < s.tracks.size(); ++i)
+                if (s.tracks[i].id == trackID)
+                {
+                    std::swap (s.tracks[i], s.tracks[i + 1]);
+                    break;
+                }
+        });
+    });
+    menu.addSeparator();
+    menu.addItem (utf8 ("Spur löschen"), idle, false, [this]
+    {
+        const auto id = trackID; // the edit may delete this header
+        session.edit ([id] (Song& s) { std::erase_if (s.tracks, [id] (const auto& t) { return t.id == id; }); });
+    });
+    menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
+}
+
+void TrackHeader::mouseDown (const juce::MouseEvent& e)
+{
+    if (onSelect)
+        onSelect();
+
+    if (e.mods.isPopupMenu())
+        showTrackMenu();
+}
+
+void TrackHeader::paint (juce::Graphics& g)
+{
+    g.fillAll (selected ? Colours::panel.brighter (0.08f) : Colours::panel);
+
+    if (selected)
+    {
+        g.setColour (Colours::clipSelected);
+        g.fillRect (0, 0, 3, getHeight());
+    }
+
+    g.setColour (Colours::line);
+    g.fillRect (0, getHeight() - 1, getWidth(), 1);
+    meter.paint (g, meterArea);
+}
+
+void TrackHeader::resized()
+{
+    auto area = getLocalBounds().reduced (8, 5);
+    area.removeFromBottom (1);
+
+    auto top = area.removeFromTop (22);
+    arm.setBounds (top.removeFromRight (26));
+    top.removeFromRight (3);
+    solo.setBounds (top.removeFromRight (26));
+    top.removeFromRight (3);
+    mute.setBounds (top.removeFromRight (26));
+    name.setBounds (top);
+
+    area.removeFromTop (3);
+    meterArea = area.removeFromBottom (9);
+    area.removeFromBottom (3);
+    input.setBounds (area.removeFromRight (56).withSizeKeepingCentre (56, 20));
+    pan.setBounds (area.removeFromRight (62));
+    volume.setBounds (area);
+}

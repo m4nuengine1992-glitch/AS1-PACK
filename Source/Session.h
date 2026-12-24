@@ -1,0 +1,74 @@
+#pragma once
+
+#include "engine/PlaybackEngine.h"
+
+#include <juce_events/juce_events.h>
+
+/** The open project: the song, its undo history, its file on disk and the recording in progress.
+    Message thread only. Sends a change message whenever something visible changed. */
+class Session  : public juce::ChangeBroadcaster
+{
+public:
+    /** Audio of projects that were never saved goes into scratchFolder. */
+    Session (PlaybackEngine&, const juce::File& scratchFolder);
+
+    const Song& getSong() const noexcept            { return song; }
+
+    //==============================================================================
+    /** Every change goes through here. Changes in a row with the same key (for example one
+        fader movement) become a single undo step. An empty key never merges. */
+    void edit (const std::function<void (Song&)>&, const juce::String& mergeKey = {});
+
+    /** Ends the current run of merged changes. */
+    void finishGesture()                            { lastMergeKey.clear(); }
+
+    bool canUndo() const noexcept                   { return ! past.empty(); }
+    bool canRedo() const noexcept                   { return ! future.empty(); }
+    void undo();
+    void redo();
+
+    //==============================================================================
+    /** Puts an audio file on a track (trackID 0: a new one). */
+    juce::Result importAudio (const juce::File&, juce::int64 trackID, double startSeconds);
+
+    //==============================================================================
+    /** Records on all armed tracks, replacing what is there. With punch on, only between the
+        punch points. Otherwise from startSeconds, with a count-in of one bar if wanted. */
+    juce::Result startRecording (double startSeconds, bool countIn);
+
+    /** Ends the recording and puts the takes on their tracks. The result carries warnings. */
+    juce::Result stopRecording();
+    double getRecordStart() const noexcept          { return recordFrom; }
+    double getRecordEnd() const noexcept            { return recordTo; }
+
+    //==============================================================================
+    void newProject();
+    juce::Result open (const juce::File&);
+
+    /** Copies all audio the project uses into a folder next to the file, so the project can
+        be moved or uploaded as a whole. Originals stay where they are. */
+    juce::Result save (const juce::File&);
+
+    const juce::File& getFile() const noexcept      { return file; }
+    bool hasUnsavedChanges() const noexcept         { return dirty; }
+    juce::StringArray getMissingFiles() const;
+
+    static juce::String getExtension()              { return ".m4nu"; }
+
+private:
+    void replaceSong (Song, bool resetHistory);
+    juce::File getAudioFolder() const;
+    juce::File getAudioFolderFor (const juce::File& projectFile) const;
+
+    PlaybackEngine& engine;
+    const juce::File scratchFolder;
+    juce::AudioFormatManager formats;
+    Song song;
+    std::vector<Song> past, future;
+    juce::String lastMergeKey;
+    juce::File file;
+    bool dirty = false;
+    double recordFrom = 0.0, recordTo = 0.0;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Session)
+};

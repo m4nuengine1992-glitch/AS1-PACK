@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.1.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -36,12 +36,20 @@ else()
 endif()
 
 set(M4NU_ENGINE_SOURCES
+    Source/Session.cpp
+    Source/Session.h
+    Source/engine/Exporter.cpp
+    Source/engine/Exporter.h
     Source/engine/PlaybackEngine.cpp
     Source/engine/PlaybackEngine.h
-    Source/engine/PlaybackStream.cpp
-    Source/engine/PlaybackStream.h
+    Source/engine/Recording.cpp
+    Source/engine/Recording.h
     Source/engine/Resampler.cpp
-    Source/engine/Resampler.h)
+    Source/engine/Resampler.h
+    Source/engine/Song.cpp
+    Source/engine/Song.h
+    Source/engine/SongStream.cpp
+    Source/engine/SongStream.h)
 
 if(M4NU_BUILD_APP)
     juce_add_gui_app(M4NUDAW
@@ -53,12 +61,14 @@ if(M4NU_BUILD_APP)
     target_sources(M4NUDAW PRIVATE
         ${M4NU_ENGINE_SOURCES}
         Source/Main.cpp
-        Source/engine/DeviceOutput.cpp
-        Source/engine/DeviceOutput.h
+        Source/engine/DeviceIO.cpp
+        Source/engine/DeviceIO.h
         Source/ui/MainComponent.cpp
         Source/ui/MainComponent.h
-        Source/ui/WaveformView.cpp
-        Source/ui/WaveformView.h)
+        Source/ui/ArrangeView.cpp
+        Source/ui/ArrangeView.h
+        Source/ui/TrackHeader.cpp
+        Source/ui/TrackHeader.h)
     target_include_directories(M4NUDAW PRIVATE Source)
 
     target_compile_definitions(M4NUDAW PRIVATE
@@ -83,6 +93,7 @@ if(BUILD_TESTING)
         JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
     target_link_libraries(daw_engine_check PRIVATE
         juce::juce_audio_formats
+        juce::juce_events
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
     add_test(NAME DAW.Engine COMMAND daw_engine_check)

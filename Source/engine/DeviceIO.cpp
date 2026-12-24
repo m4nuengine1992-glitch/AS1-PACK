@@ -1,17 +1,19 @@
-#include "DeviceOutput.h"
+#include "DeviceIO.h"
 
-void DeviceOutput::audioDeviceAboutToStart (juce::AudioIODevice* device)
+void DeviceIO::audioDeviceAboutToStart (juce::AudioIODevice* device)
 {
-    engine.prepare (device->getCurrentSampleRate());
+    engine.prepare (device->getCurrentSampleRate(),
+                    device->getInputLatencyInSamples() + device->getOutputLatencyInSamples());
 }
 
-void DeviceOutput::audioDeviceIOCallbackWithContext (const float* const*, int, float* const* outputs, int numOutputs,
+void DeviceIO::audioDeviceIOCallbackWithContext (const float* const* inputs, int numInputs,
+                                                 float* const* outputs, int numOutputs,
                                                      int numFrames, const juce::AudioIODeviceCallbackContext&)
 {
     for (int offset = 0; offset < numFrames; offset += scratchSize)
     {
         const int frames = juce::jmin (scratchSize, numFrames - offset);
-        engine.process (scratch[0].data(), scratch[1].data(), frames);
+        engine.process (inputs, numInputs, offset, scratch[0].data(), scratch[1].data(), frames);
 
         int used = 0;
 
