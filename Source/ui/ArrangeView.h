@@ -59,7 +59,7 @@ public:
     void itemDropped (const SourceDetails&) override;
 
 private:
-    enum class Drag { none, seek, range, move, trimStart, trimEnd, fadeIn, fadeOut, point };
+    enum class Drag { none, seek, range, move, trimStart, trimEnd, fadeIn, fadeOut, point, take };
 
     struct Hit
     {
@@ -67,7 +67,7 @@ private:
         Drag action = Drag::none;
     };
 
-    static constexpr int headerWidth = 250, rulerHeight = 30, trackHeight = 78, barSize = 12;
+    static constexpr int headerWidth = 250, rulerHeight = 30, trackHeight = TrackHeader::mainHeight, takeHeight = TrackHeader::takeHeight, barSize = 12;
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void scrollBarMoved (juce::ScrollBar*, double) override;
@@ -76,7 +76,12 @@ private:
 
     double toTime (int x) const                 { return scrollSeconds + (x - headerWidth) / pixelsPerSecond; }
     int toX (double seconds) const              { return headerWidth + juce::roundToInt (juce::jlimit (-1.0e8, 1.0e8, (seconds - scrollSeconds) * pixelsPerSecond)); }
-    int trackAt (int y) const                   { return y < rulerHeight ? -1 : (y - rulerHeight + scrollY) / trackHeight; }
+    int trackAt (int y) const;
+    int getRowY (int row) const                 { return rulerHeight + rowTops[juce::jmin ((size_t) row, rowTops.size() - 1)] - scrollY; } // a new track may not have its row yet
+    int getRowHeight (int row) const            { return getRowY (row + 1) - getRowY (row); }
+
+    /** The take under the mouse, as its number in the track's list. -1: none. */
+    int takeAt (juce::Point<int>) const;
     juce::Rectangle<int> getLanes() const;
     juce::Rectangle<int> getClipBounds (double start, double end, int trackIndex) const;
     double getGrid() const;
@@ -85,6 +90,8 @@ private:
 
     void paintRuler (juce::Graphics&);
     void paintClip (juce::Graphics&, const Clip&, juce::Rectangle<int>);
+    void paintWave (juce::Graphics&, const Clip&, juce::Rectangle<int> area, juce::Rectangle<int> visible);
+    void paintTakes (juce::Graphics&, const Track&, int row);
     void paintPattern (juce::Graphics&, const Track&, const NoteClip&, juce::Rectangle<int>);
     void dragPattern (const juce::MouseEvent&);
     CurveID getShownCurve (int row) const;
@@ -106,6 +113,9 @@ private:
     juce::Component headerArea;
     std::vector<std::unique_ptr<TrackHeader>> headers;      // like the tracks. The master comes last if its automation is shown
     std::map<juce::int64, CurveID> shownCurves;              // by track
+    std::set<juce::int64> shownTakes;
+    std::map<juce::int64, size_t> takeCounts;                // at the last look
+    std::vector<int> rowTops { 0 };                          // and where the last one ends
     juce::ScrollBar horizontal { false }, vertical { true };
 
     juce::AudioFormatManager formats;
@@ -123,6 +133,7 @@ private:
     bool draggingPattern = false;
     double dragTime = 0.0;
     int dragTrack = 0, dragIndex = -1;
+    juce::Range<double> swiped;                              // over a take
     bool pointIsNew = false;
     Curve dragCurve;
 

@@ -27,6 +27,8 @@ Nötig: Visual Studio 2022 (Desktopentwicklung mit C++) und CMake 3.22 oder neue
 | F | Alles zeigen (nur auf Audiospuren) |
 | Strg+Mausrad / Umschalt+Mausrad | Zoom / seitlich scrollen |
 
+Takes: Jede Aufnahme bleibt erhalten, auch wenn du drüber aufnimmst. Mit Loop an wird jeder Durchgang ein eigener Take. Der Knopf T an der Spur klappt sie auf: über ein Stück wischen nimmt genau das Stück, Doppelklick nimmt den ganzen Take, Rechtsklick benennt um oder löscht.
+
 Maus: Clip ziehen verschiebt ihn (auch auf andere Spuren), am Rand ziehen kürzt ihn, die Punkte oben in den Ecken sind die Fades. Alt schaltet das Raster kurz aus. Im Lineal: links klicken springt, rechts ziehen setzt den Bereich für Loop und Punch.
 
 ### Beats

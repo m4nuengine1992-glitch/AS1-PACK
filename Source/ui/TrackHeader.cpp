@@ -62,6 +62,23 @@ TrackHeader::TrackHeader (Session& s, PlaybackEngine& e, juce::int64 id)  : sess
     automation.setColour (juce::TextButton::buttonOnColourId, Colours::clipSelected);
     automation.onClick = [this] { if (onAutomation) onAutomation (automation); };
     input.setTooltip ("Eingang dieser Spur");
+    takes.setTooltip ("Takes zeigen: alle Aufnahmen dieser Spur, zum Aussuchen und Zusammensetzen");
+    takes.setColour (juce::TextButton::buttonOnColourId, Colours::clipSelected);
+    takes.onClick = [this] { if (onTakes) onTakes(); };
+    takeName.setColour (juce::Label::textColourId, Colours::text);
+    takeName.onEditorHide = [this]
+    {
+        takeName.setVisible (false);
+        const auto text = takeName.getText().trim();
+
+        if (const int index = std::exchange (renamedTake, -1); index >= 0 && text.isNotEmpty())
+            editTakes ([&] (Track& t, Song&)
+            {
+                if (index < (int) t.takes.size())
+                    t.takes[(size_t) index].name = text;
+            });
+    };
+    addChildComponent (takeName);
 
     volume.setRange (-60.0, 6.0, 0.1);
     volume.setSkewFactorFromMidPoint (-12.0);
@@ -88,7 +105,7 @@ TrackHeader::TrackHeader (Session& s, PlaybackEngine& e, juce::int64 id)  : sess
         slider->setPopupDisplayEnabled (true, true, nullptr);
     }
 
-    for (auto* component : std::initializer_list<juce::Component*> { &name, &mute, &solo, &arm, &automation, &input, &volume, &pan })
+    for (auto* component : std::initializer_list<juce::Component*> { &name, &mute, &solo, &arm, &automation, &takes, &input, &volume, &pan })
     {
         component->setWantsKeyboardFocus (false);
         addAndMakeVisible (component);
@@ -132,6 +149,14 @@ void TrackHeader::refresh (bool isSelected)
         pan.setValue (track->pan, juce::dontSendNotification);
 
     arm.setVisible (! track->isBus());
+    takes.setButtonText ("T" + juce::String (track->takes.size()));
+
+    if (const bool visible = ! track->takes.empty(); visible != takes.isVisible())
+    {
+        takes.setVisible (visible);
+        resized();
+    }
+
     solo.setVisible (track->role != Track::Role::master);
     arm.setEnabled (! session.isRecording());
     input.setEnabled (! session.isRecording() && ! track->isInstrument() && ! track->isBus());
@@ -192,6 +217,71 @@ void TrackHeader::showInputMenu()
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (input).withDeletionCheck (*this));
 }
 
+//==============================================================================
+void TrackHeader::editTakes (const std::function<void (Track&, Song&)>& change)
+{
+    session.edit ([&] (Song& song)
+    {
+        if (auto* track = song.findTrack (trackID))
+            change (*track, song);
+    });
+}
+
+void TrackHeader::useTake (int index)
+{
+    if (! session.isRecording())
+        editTakes ([index] (Track& t, Song& s)
+        {
+            if (juce::isPositiveAndBelow (index, (int) t.takes.size()))
+                t.useTake ((size_t) index, 0.0, 1.0e9, s.nextID);
+        });
+}
+
+void TrackHeader::showTakeMenu (int index)
+{
+    const auto* track = session.getSong().findTrack (trackID);
+
+    if (track == nullptr || ! juce::isPositiveAndBelow (index, (int) track->takes.size()) || session.isRecording())
+        return;
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader (track->takes[(size_t) index].name);
+    menu.addItem ("Ganz benutzen (Doppelklick)", [this, index] { useTake (index); });
+    menu.addItem ("Umbenennen", [this, index]
+    {
+        const auto* t = session.getSong().findTrack (trackID);
+
+        if (t == nullptr || index >= (int) t->takes.size())
+            return;
+
+        renamedTake = index;
+        takeName.setText (t->takes[(size_t) index].name, juce::dontSendNotification);
+        takeName.setBounds (getTakeArea (index).reduced (18, 3));
+        takeName.setVisible (true);
+        takeName.showEditor();
+    });
+    menu.addSeparator();
+    menu.addItem (utf8 ("Aus der Liste löschen"), [this, index]
+    {
+        editTakes ([index] (Track& t, Song&)
+        {
+            if (index < (int) t.takes.size())
+                t.takes.erase (t.takes.begin() + index);
+        });
+    });
+    menu.addItem (utf8 ("Alle unbenutzten Takes löschen"), [this]
+    {
+        editTakes ([] (Track& t, Song&)
+        {
+            std::erase_if (t.takes, [&t] (const auto& take)
+            {
+                return std::none_of (t.clips.begin(), t.clips.end(), [&take] (const auto& clip) { return take.isPlayedBy (clip); });
+            });
+        });
+    });
+    menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
+}
+
 void TrackHeader::showTrackMenu()
 {
     if (trackID == Song::masterID)
@@ -238,8 +328,17 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
     if (onSelect)
         onSelect();
 
-    if (e.mods.isPopupMenu())
+    if (const int take = e.eventComponent == this && e.y >= mainHeight ? (e.y - mainHeight) / takeHeight : -1; take >= 0)
+    {
+        if (e.mods.isPopupMenu())
+            showTakeMenu (take);
+        else if (e.getNumberOfClicks() == 2)
+            useTake (take);
+    }
+    else if (e.mods.isPopupMenu())
+    {
         showTrackMenu();
+    }
 }
 
 void TrackHeader::paint (juce::Graphics& g)
@@ -255,11 +354,33 @@ void TrackHeader::paint (juce::Graphics& g)
     g.setColour (Colours::line);
     g.fillRect (0, getHeight() - 1, getWidth(), 1);
     meter.paint (g, meterArea);
+
+    const auto* track = session.getSong().findTrack (trackID);
+
+    if (track == nullptr || getHeight() <= mainHeight)
+        return;
+
+    g.setFont (juce::FontOptions (13.0f));
+
+    for (int i = 0; i < (int) track->takes.size(); ++i)
+    {
+        const auto& take = track->takes[(size_t) i];
+        const auto area = getTakeArea (i);
+        const bool plays = std::any_of (track->clips.begin(), track->clips.end(), [&take] (const auto& clip) { return take.isPlayedBy (clip); });
+        g.setColour (Colours::line);
+        g.fillRect (area.withHeight (1));
+        g.setColour (plays ? Colours::text : Colours::dim);
+
+        if (plays)
+            g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre ({ 12.0f, (float) area.getCentreY() }));
+
+        g.drawText (take.name, area.withTrimmedLeft (22).withTrimmedRight (8), juce::Justification::centredLeft);
+    }
 }
 
 void TrackHeader::resized()
 {
-    auto area = getLocalBounds().reduced (8, 5);
+    auto area = getLocalBounds().withHeight (mainHeight).reduced (8, 5);
     area.removeFromBottom (1);
 
     auto top = area.removeFromTop (22);
@@ -270,6 +391,13 @@ void TrackHeader::resized()
     mute.setBounds (top.removeFromRight (26));
     top.removeFromRight (3);
     automation.setBounds (top.removeFromRight (26));
+
+    if (takes.isVisible())
+    {
+        top.removeFromRight (3);
+        takes.setBounds (top.removeFromRight (30));
+    }
+
     name.setBounds (top);
 
     area.removeFromTop (3);

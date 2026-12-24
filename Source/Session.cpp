@@ -33,6 +33,7 @@ void Session::edit (const std::function<void (Song&)>& change, const juce::Strin
             if (const auto* old = before.findTrack (track.id))
             {
                 track.clips = old->clips;
+                track.takes = old->takes;
                 track.noteClips = old->noteClips;
             }
 
@@ -42,7 +43,7 @@ void Session::edit (const std::function<void (Song&)>& change, const juce::Strin
             if (track.armed)
                 track.eraseRange (recordFrom, recordTo, playing.nextID);
 
-        playing.loop = false;
+        playing.loop = recordsLoop;
         engine.setSong (playing);
     }
     else
@@ -229,8 +230,16 @@ juce::Result Session::startRecording (double startSeconds, bool countIn, juce::i
     double playFrom = startSeconds, countInEnd = -openEnd;
     recordFrom = startSeconds;
     recordTo = openEnd;
+    recordsLoop = song.hasLoop() && ! punching;
 
-    if (punching)
+    if (recordsLoop)
+    {
+        recordFrom = song.punchIn;
+        recordTo = song.punchOut;
+        playFrom = countIn ? recordFrom - song.getBarLength() : recordFrom;
+        countInEnd = countIn ? recordFrom : -openEnd;
+    }
+    else if (punching)
     {
         recordFrom = song.punchIn;
         recordTo = song.punchOut;
@@ -273,7 +282,7 @@ juce::Result Session::startRecording (double startSeconds, bool countIn, juce::i
     if (inputs.empty())
         return juce::Result::fail (utf8 ("Keine Spur ist scharf. Klick bei der Spur, auf die du aufnehmen willst, auf R."));
 
-    playing.loop = false; // a take needs one straight run
+    playing.loop = recordsLoop;
     const auto result = engine.startRecording (playing, inputs, playFrom, countInEnd);
     sendChangeMessage();
     return result;
@@ -387,7 +396,7 @@ juce::Result Session::stopRecording()
 
     const auto takes = engine.stopRecording();
     juce::String warnings;
-    std::vector<std::pair<juce::int64, Clip>> newClips;
+    std::vector<std::pair<juce::int64, std::vector<Clip>>> recorded;
 
     for (const auto& take : takes)
     {
@@ -405,11 +414,28 @@ juce::Result Session::stopRecording()
             warnings << utf8 ("Die Festplatte war zu langsam, in der Aufnahme fehlen ")
                      << juce::roundToInt (1000.0 * (double) take.lostFrames / engine.getSampleRate()) << " ms: " << take.file.getFileName() << "\n";
 
-        if (clip.end - clip.start > 0.01)
-            newClips.emplace_back (take.trackID, clip);
+        std::vector<Clip> passes;
+
+        // In a loop, the file runs straight on. Every pass is the same file, moved back to the start of the loop.
+        const double rate = engine.getSampleRate();
+        const double loopLength = (double) (std::llround (recordTo * rate) - std::llround (recordFrom * rate)) / rate;
+
+        do
+        {
+            if (clip.end - clip.start > (passes.empty() ? 0.01 : juce::jmin (0.5, loopLength * 0.5))) // the last one is often just the way to the stop button
+                passes.push_back (clip);
+
+            clip.fileStart -= loopLength;
+            clip.start = juce::jmax (recordFrom, clip.fileStart);
+            clip.end = juce::jmin (recordTo, clip.fileStart + take.length);
+        }
+        while (recordsLoop && clip.end > clip.start);
+
+        if (! passes.empty())
+            recorded.emplace_back (take.trackID, std::move (passes));
     }
 
-    if (newClips.empty())
+    if (recorded.empty())
     {
         engine.setSong (song); // brings back what was muted for the recording
         sendChangeMessage();
@@ -418,15 +444,17 @@ juce::Result Session::stopRecording()
     {
         edit ([&] (Song& s)
         {
-            for (auto& [trackID, clip] : newClips)
+            for (const auto& [trackID, passes] : recorded)
             {
+                // The last complete pass plays, usually it is the one after which the singer was content.
+                size_t best = 0;
+
+                for (size_t i = 1; i < passes.size(); ++i)
+                    if (passes[i].getLength() > passes[best].getLength() - 0.05)
+                        best = i;
+
                 if (auto* track = s.findTrack (trackID))
-                {
-                    track->eraseRange (clip.start, clip.end, s.nextID);
-                    clip.id = s.nextID++;
-                    clip.constrain();
-                    track->clips.push_back (clip);
-                }
+                    track->addRecording (passes, best, s.nextID);
             }
         });
     }

@@ -51,6 +51,78 @@ void Track::eraseRange (double from, double to, juce::int64& nextID)
     clips = std::move (kept);
 }
 
+size_t Track::addTake (Clip clip, juce::int64& nextID)
+{
+    clip.id = nextID++;
+    juce::String title;
+
+    for (int number = (int) takes.size() + 1; title.isEmpty(); ++number)
+        if (const auto wanted = "Take " + juce::String (number); std::none_of (takes.begin(), takes.end(), [&] (const auto& t) { return t.name == wanted; }))
+            title = wanted;
+
+    takes.push_back ({ title, clip });
+    return takes.size() - 1;
+}
+
+void Track::useTake (size_t index, double from, double to, juce::int64& nextID)
+{
+    const auto take = takes[index];
+    auto piece = take.clip;
+    piece.id = nextID++;
+    piece.start = juce::jmax (from, take.clip.start);
+    piece.end = juce::jmin (to, take.clip.end);
+    piece.fadeIn = piece.fadeOut = Song::shortFade;
+
+    if (piece.getLength() < 0.01)
+        return;
+
+    eraseRange (piece.start, piece.end, nextID);
+
+    // Next to the same take there is no cut to hear, so there should be none.
+    std::erase_if (clips, [&] (const auto& clip)
+    {
+        if (! take.isPlayedBy (clip))
+            return false;
+
+        if (std::abs (clip.end - piece.start) < 1.0e-6)
+        {
+            piece.start = clip.start;
+            piece.fadeIn = clip.fadeIn;
+            return true;
+        }
+
+        if (std::abs (clip.start - piece.end) < 1.0e-6)
+        {
+            piece.end = clip.end;
+            piece.fadeOut = clip.fadeOut;
+            return true;
+        }
+
+        return false;
+    });
+
+    piece.constrain();
+    clips.push_back (piece);
+}
+
+void Track::addRecording (const std::vector<Clip>& passes, size_t passToPlay, juce::int64& nextID)
+{
+    const auto& played = passes[passToPlay];
+
+    for (const auto& clip : std::vector<Clip> (clips))
+        if (clip.end > played.start && clip.start < played.end
+             && std::none_of (takes.begin(), takes.end(), [&] (const auto& take) { return take.isPlayedBy (clip); }))
+            addTake (clip, nextID);
+
+    size_t index = 0;
+
+    for (size_t i = 0; i < passes.size(); ++i)
+        if (const auto added = addTake (passes[i], nextID); i == passToPlay)
+            index = added;
+
+    useTake (index, played.start, played.end, nextID);
+}
+
 Insert* Track::findInsert (juce::int64 insertID) noexcept
 {
     const auto it = std::find_if (inserts.begin(), inserts.end(), [=] (const auto& i) { return i.id == insertID; });
@@ -336,6 +408,9 @@ void Song::forEachFile (const std::function<void (juce::File&)>& visit)
     {
         for (auto& clip : track.clips)
             visit (clip.file);
+
+        for (auto& take : track.takes)
+            visit (take.clip.file);
 
         for (auto& pad : track.instrument.pads)
             if (pad.file != juce::File())
@@ -656,6 +731,38 @@ void readChannel (const juce::XmlElement& t, Track& track, juce::int64& nextID)
             insert.automation.push_back ({ p->getStringAttribute ("key"), p->getStringAttribute ("name"), readCurve (p->getChildByName ("VALUE"), 0.0, 1.0) });
     }
 }
+
+void writeClip (juce::XmlElement& c, const Clip& clip, const juce::File& projectFolder)
+{
+    c.setAttribute ("file", toPath (clip.file, projectFolder));
+    c.setAttribute ("fileStart", exact (clip.fileStart));
+    c.setAttribute ("fileLength", exact (clip.fileLength));
+    c.setAttribute ("start", exact (clip.start));
+    c.setAttribute ("end", exact (clip.end));
+    c.setAttribute ("fadeIn", exact (clip.fadeIn));
+    c.setAttribute ("fadeOut", exact (clip.fadeOut));
+}
+
+/** Without a file, the clip has no length. */
+Clip readClip (const juce::XmlElement& c, const juce::File& projectFolder, juce::int64& nextID)
+{
+    Clip clip;
+    const auto path = c.getStringAttribute ("file");
+
+    if (path.isEmpty())
+        return clip;
+
+    clip.id = nextID++;
+    clip.file = fromPath (path, projectFolder);
+    clip.fileStart = number (c, "fileStart", 0.0, -longest, longest);
+    clip.fileLength = number (c, "fileLength", 0.0, 0.0, longest);
+    clip.start = number (c, "start", 0.0, 0.0, longest);
+    clip.end = number (c, "end", 0.0, 0.0, longest);
+    clip.fadeIn = number (c, "fadeIn", 0.0, 0.0, longest);
+    clip.fadeOut = number (c, "fadeOut", 0.0, 0.0, longest);
+    clip.constrain();
+    return clip;
+}
 }
 
 std::unique_ptr<juce::XmlElement> Song::toXml (const juce::File& projectFolder) const
@@ -689,15 +796,13 @@ std::unique_ptr<juce::XmlElement> Song::toXml (const juce::File& projectFolder) 
         t->setAttribute ("inputRight", track.inputRight);
 
         for (const auto& clip : track.clips)
+            writeClip (*t->createNewChildElement ("CLIP"), clip, projectFolder);
+
+        for (const auto& take : track.takes)
         {
-            auto* c = t->createNewChildElement ("CLIP");
-            c->setAttribute ("file", toPath (clip.file, projectFolder));
-            c->setAttribute ("fileStart", exact (clip.fileStart));
-            c->setAttribute ("fileLength", exact (clip.fileLength));
-            c->setAttribute ("start", exact (clip.start));
-            c->setAttribute ("end", exact (clip.end));
-            c->setAttribute ("fadeIn", exact (clip.fadeIn));
-            c->setAttribute ("fadeOut", exact (clip.fadeOut));
+            auto* c = t->createNewChildElement ("TAKE");
+            c->setAttribute ("name", take.name);
+            writeClip (*c, take.clip, projectFolder);
         }
 
         writeInstrument (*t, track.instrument, projectFolder);
@@ -770,26 +875,12 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
         track.inputRight = juce::jmax (-1, t->getIntAttribute ("inputRight", -1));
 
         for (const auto* c : t->getChildWithTagNameIterator ("CLIP"))
-        {
-            const auto path = c->getStringAttribute ("file");
-
-            if (path.isEmpty())
-                continue;
-
-            Clip clip;
-            clip.id = song.nextID++;
-            clip.file = fromPath (path, projectFolder);
-            clip.fileStart = number (*c, "fileStart", 0.0, -longest, longest);
-            clip.fileLength = number (*c, "fileLength", 0.0, 0.0, longest);
-            clip.start = number (*c, "start", 0.0, 0.0, longest);
-            clip.end = number (*c, "end", 0.0, 0.0, longest);
-            clip.fadeIn = number (*c, "fadeIn", 0.0, 0.0, longest);
-            clip.fadeOut = number (*c, "fadeOut", 0.0, 0.0, longest);
-            clip.constrain();
-
-            if (clip.getLength() > 0.0)
+            if (const auto clip = readClip (*c, projectFolder, song.nextID); clip.getLength() > 0.0)
                 track.clips.push_back (clip);
-        }
+
+        for (const auto* c : t->getChildWithTagNameIterator ("TAKE"))
+            if (const auto clip = readClip (*c, projectFolder, song.nextID); clip.getLength() > 0.0)
+                track.takes.push_back ({ c->getStringAttribute ("name"), clip });
 
         track.instrument = readInstrument (*t, projectFolder);
 

@@ -100,6 +100,7 @@ private:
     juce::File file;
     bool dirty = false;
     double recordFrom = 0.0, recordTo = 0.0;
+    bool recordsLoop = false;               // every pass becomes a take
 
     juce::uint32 changeCount = 0;
 

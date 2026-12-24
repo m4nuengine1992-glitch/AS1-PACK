@@ -26,20 +26,28 @@ struct LevelMeter
     void paint (juce::Graphics&, juce::Rectangle<int>) const;
 };
 
-/** Name, mixer and input of one track. */
+/** Name, mixer and input of one track. Below that, a row for each take if they are shown. */
 class TrackHeader final : public juce::Component
 {
 public:
+    static constexpr int mainHeight = 78, takeHeight = 30;
+
     TrackHeader (Session&, PlaybackEngine&, juce::int64 trackID);
 
     std::function<void()> onSelect;
     std::function<void (juce::Component& button)> onAutomation;
+    std::function<void()> onTakes;
     std::function<juce::StringArray()> getInputNames;
 
     juce::int64 getTrackID() const noexcept     { return trackID; }
     void refresh (bool isSelected);
     void setAutomationShown (bool shown)        { automation.setToggleState (shown, juce::dontSendNotification); }
+    void setTakesShown (bool shown)             { takes.setToggleState (shown, juce::dontSendNotification); }
     void updateMeters();
+
+    /** Lets the whole take play. */
+    void useTake (int index);
+    void showTakeMenu (int index);
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -49,6 +57,8 @@ private:
     void editTrack (const std::function<void (Track&)>&, const juce::String& mergeKey);
     void showInputMenu();
     void showTrackMenu();
+    void editTakes (const std::function<void (Track&, Song&)>&);
+    juce::Rectangle<int> getTakeArea (int index) const  { return { 0, mainHeight + index * takeHeight, getWidth(), takeHeight }; }
 
     Session& session;
     PlaybackEngine& engine;
@@ -56,7 +66,9 @@ private:
     bool selected = false, automatedVolume = false, automatedPan = false;
 
     juce::Label name;
-    juce::TextButton mute { "M" }, solo { "S" }, arm { "R" }, automation { "A" }, input;
+    juce::TextButton mute { "M" }, solo { "S" }, arm { "R" }, automation { "A" }, takes, input;
+    juce::Label takeName;   // only there while it is being edited
+    int renamedTake = -1;
     juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
     juce::Slider pan { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
     LevelMeter meter;

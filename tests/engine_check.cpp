@@ -515,6 +515,91 @@ static void checkRecording (const juce::File& folder)
     check (session.startRecording (0.0, false).failed(), "Ohne scharfe Spur keine Aufnahme");
 }
 
+static void checkTakes (const juce::File& folder)
+{
+    const int latency = 700, rate = 48000;
+    const auto beat = makeNoise (1, rate * 3, 57);
+    PlaybackEngine engine;
+    Session session (engine, folder.getChildFile ("Takes"));
+    engine.prepare (rate, latency);
+    Loopback device (engine, latency);
+    session.importAudio (writeWav (folder, "takebeat.wav", beat, rate), session.getSong().tracks[0].id, 0.0);
+
+    // What was on the track before must not get lost.
+    session.importAudio (writeWav (folder, "old.wav", makeNoise (1, rate * 2, 58), rate), session.getSong().tracks[1].id, 0.0);
+    session.edit ([] (Song& s) { s.tracks[1].mute = true; s.loop = true; s.punchIn = 0.5; s.punchOut = 1.0; });
+
+    // Round and round: each pass has to be on the beat like the first.
+    check (session.startRecording (0.2, false).wasOk(), "Aufnahme im Loop startet");
+
+    while (! engine.isReady())
+    {
+        device.run (64);
+        juce::Thread::sleep (1);
+    }
+
+    juce::Thread::sleep (50);
+    device.run (24000 * 3 + 9000);
+    session.edit ([] (Song& s) { s.tracks[0].volume = 0.0f; }, "volume"); // the mixer may move meanwhile
+    device.run (3000);
+    check (session.stopRecording().wasOk(), "Aufnahme im Loop stoppt");
+
+    {
+        const auto& track = session.getSong().tracks[1];
+        check (track.takes.size() == 4 && track.takes[0].name == "Take 1" && track.takes[0].clip.file.getFileName() == "old.wav", "Jeder Durchgang ist ein Take, das Alte auch");
+        bool exact = track.takes.size() == 4;
+
+        for (size_t i = 1; exact && i < 4; ++i)
+        {
+            const auto& clip = track.takes[i].clip;
+            const auto take = readWav (clip.file);
+            const int offset = (int) std::llround ((clip.start - clip.fileStart) * rate);
+            exact = juce::exactlyEqual (clip.start, 0.5) && std::abs (clip.end - 1.0) < 1.0e-9
+                     && juce::exactlyEqual (maxDifference (take, offset + 300, beat, 24300, 23000, 0), 0.0f);
+        }
+
+        check (exact, "Alle Durchgaenge sitzen samplegenau");
+        const auto playing = std::find_if (track.clips.begin(), track.clips.end(), [] (const auto& c) { return juce::exactlyEqual (c.start, 0.5); });
+        check (track.clips.size() == 3 && playing != track.clips.end() && track.takes.size() == 4 && track.takes[3].isPlayedBy (*playing), "Der letzte ganze Durchgang spielt");
+    }
+
+    // Putting one line together from several takes
+    const auto use = [&] (size_t take, double from, double to) { session.edit ([=] (Song& s) { s.tracks[1].useTake (take, from, to, s.nextID); }); };
+    const auto playingAt = [&] (double time)
+    {
+        const auto& track = session.getSong().tracks[1];
+        int found = -1;
+
+        for (const auto& clip : track.clips)
+            if (time >= clip.start && time < clip.end)
+                for (size_t i = 0; i < track.takes.size(); ++i)
+                    if (track.takes[i].isPlayedBy (clip))
+                        found = found < 0 ? (int) i : 99;
+
+        return found;
+    };
+    use (1, 0.6, 0.7);
+    check (playingAt (0.55) == 3 && playingAt (0.65) == 1 && playingAt (0.75) == 3 && session.getSong().tracks[1].clips.size() == 5, "Ein Stueck aus einem anderen Take");
+    use (1, 0.7, 5.0);
+    check (playingAt (0.65) == 1 && playingAt (0.95) == 1 && playingAt (1.05) == 0 && session.getSong().tracks[1].clips.size() == 4, "Zwei Stuecke aus demselben Take wachsen zusammen");
+    use (3, 0.0, 100.0);
+    check (playingAt (0.55) == 3 && playingAt (0.95) == 3 && session.getSong().tracks[1].clips.size() == 3, "Ein ganzer Take");
+    use (0, 0.0, 100.0);
+    check (session.getSong().tracks[1].clips.size() == 1 && playingAt (0.7) == 0 && session.getSong().tracks[1].takes.size() == 4, "Zurueck zum alten, nichts ist weg");
+
+    // Saving takes them along, played or not.
+    const auto project = folder.getChildFile ("Takeprojekt" + Session::getExtension());
+    session.save (project);
+    const auto saved = session.getSong().tracks[1].takes;
+    PlaybackEngine second;
+    Session other (second, folder);
+    check (other.open (project).wasOk() && other.getSong().tracks[1].takes.size() == 4, "Takes stehen im Projekt");
+
+    if (const auto& loaded = other.getSong().tracks[1].takes; loaded.size() == 4)
+        check (loaded[2].name == "Take 3" && loaded[2].clip.file.existsAsFile() && loaded[2].clip.file.isAChildOf (folder.getChildFile ("Takeprojekt Audio"))
+                 && juce::exactlyEqual (loaded[2].clip.fileStart, saved[2].clip.fileStart), "Und ihre Dateien liegen im Projektordner");
+}
+
 static void checkMetronome()
 {
     const int rate = 48000;
@@ -1936,6 +2021,7 @@ int main()
     checkClips (folder);
     checkResampling (folder);
     checkRecording (folder);
+    checkTakes (folder);
     checkMetronome();
     checkProject (folder);
     checkCompressedImport (folder);

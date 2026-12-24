@@ -26,6 +26,18 @@ struct Clip
     bool operator== (const Clip&) const = default;
 };
 
+/** One recording, kept whole whatever happens to the clips that play. Where clip says it was sung. */
+struct Take
+{
+    juce::String name;
+    Clip clip;
+
+    /** True if this clip plays the take, at the place where it was sung. */
+    bool isPlayedBy (const Clip& other) const noexcept  { return other.file == clip.file && juce::exactlyEqual (other.fileStart, clip.fileStart); }
+
+    bool operator== (const Take&) const = default;
+};
+
 /** A line of automation. Times are seconds. Volumes are in dB, plugin values go from 0 to 1. */
 struct Curve
 {
@@ -106,6 +118,7 @@ struct Track
     bool mute = false, solo = false, armed = false;
     int inputLeft = 0, inputRight = -1; // -1: mono input
     std::vector<Clip> clips;            // audio tracks
+    std::vector<Take> takes;            // what the clips can be put together from, oldest first
     Instrument instrument;
     std::vector<NoteClip> noteClips;    // instrument tracks
 
@@ -129,6 +142,15 @@ struct Track
 
     /** Removes everything in a time range, cutting clips that reach into it. */
     void eraseRange (double from, double to, juce::int64& nextID);
+
+    /** Keeps a recording. Returns the number it got in takes. */
+    size_t addTake (Clip, juce::int64& nextID);
+
+    /** Lets a take play in a time range instead of what was there. */
+    void useTake (size_t index, double from, double to, juce::int64& nextID);
+
+    /** Puts one of several passes through a loop into place, and keeps all of them. What played there before is kept too. */
+    void addRecording (const std::vector<Clip>& passes, size_t passToPlay, juce::int64& nextID);
 };
 
 /** The whole project as plain data. Copying it is how undo works. */
