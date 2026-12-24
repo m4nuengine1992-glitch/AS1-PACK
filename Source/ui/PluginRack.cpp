@@ -140,7 +140,9 @@ void PluginRack::add (juce::int64 trackID, const PluginLibrary::Entry& entry)
         }
     });
     juce::MouseCursor::hideWaitCursor();
-    open (made);
+
+    if (! takeBackIfBroken (made, entry.name))
+        open (made);
 }
 
 juce::int64 PluginRack::addInstrumentTrack (const PluginLibrary::Entry& entry)
@@ -161,8 +163,28 @@ juce::int64 PluginRack::addInstrumentTrack (const PluginLibrary::Entry& entry)
         made = track.id;
     });
     juce::MouseCursor::hideWaitCursor();
+
+    if (takeBackIfBroken (insert, entry.name))
+        return 0;
+
     open (insert);
     return made;
+}
+
+bool PluginRack::takeBackIfBroken (juce::int64 insertID, const juce::String& name)
+{
+    const auto slot = engine.getPlugins().find (insertID);
+
+    if (slot == nullptr || slot->getProcessor() != nullptr || ! library.isExternalAllowed())
+        return false;
+
+    const auto error = slot->getError();
+    session.undo();
+
+    if (onProblem)
+        onProblem (name + utf8 (" lässt sich nicht laden und wurde wieder von der Spur genommen.\n\n") + error);
+
+    return true;
 }
 
 juce::int64 PluginRack::addEffectTrack (const juce::String& plugin, const juce::String& name)

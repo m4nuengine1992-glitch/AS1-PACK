@@ -345,15 +345,29 @@ juce::File MainComponent::getFolder (const char* key) const
     return juce::File (settings.getValue (key, getDefaultFolder().getFullPathName()));
 }
 
+void MainComponent::ask (const juce::MessageBoxOptions& options, std::function<void (int)> answered)
+{
+    // A plugin window in front of the question would leave everything blocked with no button to press.
+    rack.setDialogOpen (true);
+    juce::AlertWindow::showAsync (options, [safe = juce::Component::SafePointer<MainComponent> (this), answered] (int result)
+    {
+        if (safe == nullptr)
+            return;
+
+        safe->rack.setDialogOpen (false);
+        answered (result);
+    });
+}
+
 void MainComponent::showProblem (const juce::String& message)
 {
-    juce::AlertWindow::showAsync (juce::MessageBoxOptions()
-                                      .withIconType (juce::MessageBoxIconType::NoIcon)
-                                      .withTitle ("M4NU DAW")
-                                      .withMessage (message)
-                                      .withButton ("OK", 1)
-                                      .withAssociatedComponent (this),
-                                  nullptr);
+    ask (juce::MessageBoxOptions()
+        .withIconType (juce::MessageBoxIconType::NoIcon)
+        .withTitle ("M4NU DAW")
+        .withMessage (message)
+        .withButton ("OK", 1)
+        .withAssociatedComponent (this),
+        [] (int) {});
 }
 
 void MainComponent::launchChooser (int chooserFlags, std::function<void (const juce::FileChooser&)> chosen)
@@ -401,24 +415,24 @@ void MainComponent::whenSafeToLeave (std::function<void()> action)
         return;
     }
 
-    juce::AlertWindow::showAsync (juce::MessageBoxOptions()
-                                      .withIconType (juce::MessageBoxIconType::NoIcon)
-                                      .withTitle ("Ungespeichert")
-                                      .withMessage (utf8 ("Das Projekt hat ungespeicherte Änderungen."))
-                                      .withButton ("Speichern", 1)
-                                      .withButton ("Verwerfen", 2)
-                                      .withButton ("Abbrechen", 0)
-                                      .withAssociatedComponent (this),
-                                  [safe = juce::Component::SafePointer<MainComponent> (this), action] (int result)
-                                  {
-                                      if (safe == nullptr)
-                                          return;
+    ask (juce::MessageBoxOptions()
+        .withIconType (juce::MessageBoxIconType::NoIcon)
+        .withTitle ("Ungespeichert")
+        .withMessage (utf8 ("Das Projekt hat ungespeicherte Änderungen."))
+        .withButton ("Speichern", 1)
+        .withButton ("Verwerfen", 2)
+        .withButton ("Abbrechen", 0)
+        .withAssociatedComponent (this),
+        [safe = juce::Component::SafePointer<MainComponent> (this), action] (int result)
+        {
+            if (safe == nullptr)
+                return;
 
-                                      if (result == 1)
-                                          safe->save (false, action);
-                                      else if (result == 2)
-                                          action();
-                                  });
+            if (result == 1)
+                safe->save (false, action);
+            else if (result == 2)
+                action();
+        });
 }
 
 void MainComponent::openFile (const juce::File& file)
@@ -879,7 +893,11 @@ void MainComponent::showTrackMenu()
     });
 
     juce::PopupMenu plugins, effects;
-    rack.addToMenu (plugins, true, [this] (const auto& entry) { arrange.select (rack.addInstrumentTrack (entry), 0); });
+    rack.addToMenu (plugins, true, [this] (const auto& entry)
+    {
+        if (const auto made = rack.addInstrumentTrack (entry); made != 0)
+            arrange.select (made, 0);
+    });
     menu.addSubMenu ("Plugin-Instrument (VST3)", plugins);
     menu.addSeparator();
     menu.addItem ("Gruppe (mehrere Spuren zusammen regeln)", [this]
@@ -928,42 +946,42 @@ void MainComponent::offerBackup()
     if (file == juce::File())
         return;
 
-    juce::AlertWindow::showAsync (juce::MessageBoxOptions()
-                                      .withIconType (juce::MessageBoxIconType::NoIcon)
-                                      .withTitle ("Sicherung gefunden")
-                                      .withMessage (utf8 ("Die DAW wurde beim letzten Mal nicht sauber beendet. Es gibt eine Sicherung von ")
-                                                    + file.getLastModificationTime().formatted ("%d.%m.%Y, %H:%M") + " Uhr.\n\n"
-                                                    + utf8 ("Stürzt die DAW dabei wieder ab, nimm \"Ohne VST3\". Die Plugins kannst du danach einzeln per Klick laden."))
-                                      .withButton ("Wiederherstellen", 1)
-                                      .withButton ("Ohne VST3", 2)
-                                      .withButton ("Verwerfen", 3)
-                                      .withAssociatedComponent (this),
-                                  [safe = juce::Component::SafePointer<MainComponent> (this), file] (int result)
-                                  {
-                                      if (safe == nullptr)
-                                          return;
+    ask (juce::MessageBoxOptions()
+        .withIconType (juce::MessageBoxIconType::NoIcon)
+        .withTitle ("Sicherung gefunden")
+        .withMessage (utf8 ("Die DAW wurde beim letzten Mal nicht sauber beendet. Es gibt eine Sicherung von ")
+                          + file.getLastModificationTime().formatted ("%d.%m.%Y, %H:%M") + " Uhr.\n\n"
+                          + utf8 ("Stürzt die DAW dabei wieder ab, nimm \"Ohne VST3\". Die Plugins kannst du danach einzeln per Klick laden."))
+        .withButton ("Wiederherstellen", 1)
+        .withButton ("Ohne VST3", 2)
+        .withButton ("Verwerfen", 3)
+        .withAssociatedComponent (this),
+        [safe = juce::Component::SafePointer<MainComponent> (this), file] (int result)
+        {
+            if (safe == nullptr)
+                return;
 
-                                      if (result == 3)
-                                      {
-                                          safe->backups.discardLeftOver();
-                                          return;
-                                      }
+            if (result == 3)
+            {
+                safe->backups.discardLeftOver();
+                return;
+            }
 
-                                      if (result != 1 && result != 2)
-                                          return; // asked again next time
+            if (result != 1 && result != 2)
+                return; // asked again next time
 
-                                      safe->engine.stop();
-                                      safe->library.setExternalAllowed (result == 1);
+            safe->engine.stop();
+            safe->library.setExternalAllowed (result == 1);
 
-                                      if (const auto opened = safe->session.openBackup (file); opened.failed())
-                                      {
-                                          safe->showProblem (opened.getErrorMessage());
-                                          return;
-                                      }
+            if (const auto opened = safe->session.openBackup (file); opened.failed())
+            {
+                safe->showProblem (opened.getErrorMessage());
+                return;
+            }
 
-                                      safe->backups.keepLeftOverUntilNextWrite();
-                                      safe->arrange.zoomToFit();
-                                  });
+            safe->backups.keepLeftOverUntilNextWrite();
+            safe->arrange.zoomToFit();
+        });
 }
 
 void MainComponent::toggleLoop()

@@ -1,3 +1,4 @@
+#include "PluginCheck.h"
 #include "ui/MainComponent.h"
 
 class DawApplication final : public juce::JUCEApplication
@@ -15,6 +16,9 @@ public:
             return;
         }
 
+        if (check = PluginCheck::make (getCommandLineParameterArray(), [] { quit(); }); check != nullptr)
+            return;
+
         juce::PropertiesFile::Options options;
         options.applicationName = "M4NU DAW";
         options.filenameSuffix = ".settings";
@@ -31,11 +35,18 @@ public:
 
     void systemRequestedQuit() override
     {
+        if (window == nullptr)
+        {
+            quit();
+            return;
+        }
+
         window->getMain().whenSafeToLeave ([] { quit(); });
     }
 
     void shutdown() override
     {
+        check.reset();
         window.reset();
         settings.reset();
     }
@@ -63,6 +74,7 @@ private:
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Window)
     };
 
+    std::unique_ptr<PluginCheck> check;
     std::unique_ptr<juce::PropertiesFile> settings;
     std::unique_ptr<Window> window;
 };

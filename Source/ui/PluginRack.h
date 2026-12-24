@@ -23,7 +23,7 @@ public:
     /** Puts a plugin at the end of a track and opens it. */
     void add (juce::int64 trackID, const PluginLibrary::Entry&);
 
-    /** A new track that a plugin plays. Returns its id. */
+    /** A new track that a plugin plays. Returns its id, or 0 if the plugin did not load. */
     juce::int64 addInstrumentTrack (const PluginLibrary::Entry&);
 
     /** An effect track with a plugin from on board, or none. Returns its id. */
@@ -44,6 +44,9 @@ private:
     struct Window;
 
     static Insert makeInsert (const PluginLibrary::Entry&, Song&);
+
+    /** Undoes adding a plugin that turns out not to load, and says why. */
+    bool takeBackIfBroken (juce::int64 insertID, const juce::String& name);
 
     Session& session;
     PlaybackEngine& engine;

@@ -65,6 +65,7 @@ private:
     void saveDeviceSettings();
     juce::StringArray getInputNames() const;
     juce::String describeDevice() const;
+    void ask (const juce::MessageBoxOptions&, std::function<void (int)> answered);
     void showProblem (const juce::String&);
     juce::File getFolder (const char* key) const;
 

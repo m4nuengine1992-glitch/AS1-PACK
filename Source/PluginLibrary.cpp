@@ -7,7 +7,37 @@
 
 namespace
 {
+juce::String utf8 (const char* text)        { return juce::String::fromUTF8 (text); }
+
 const juce::String scanArgument { "--scan-plugin" };
+
+/** Why a VST3 file cannot be used, as far as the system knows. */
+juce::String getReason (const juce::String& path)
+{
+   #if JUCE_WINDOWS
+    juce::File library (path);
+
+    if (library.isDirectory())
+        library = library.getChildFile (sizeof (void*) == 8 ? "Contents/x86_64-win" : "Contents/x86-win").getChildFile (library.getFileName());
+
+    if (! library.existsAsFile())
+        return utf8 ("Für ") + (sizeof (void*) == 8 ? "64" : "32") + " Bit ist nichts dabei: " + library.getFullPathName();
+
+    if (auto* module = LoadLibraryExW (library.getFullPathName().toWideCharPointer(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH))
+    {
+        FreeLibrary (module);
+        return utf8 ("Das Plugin selbst bricht den Start ab. Meistens fehlt dann die Freischaltung, etwa iLok oder das Konto beim Hersteller.");
+    }
+
+    const auto code = GetLastError();
+    wchar_t text[512] {};
+    FormatMessageW (FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, code, 0, text, 511, nullptr);
+    return "Windows sagt: " + juce::String (text).trim() + " (" + juce::String ((int) code) + ")\n" + library.getFullPathName();
+   #else
+    return utf8 ("Das Plugin bricht den Start ab: ") + path;
+   #endif
+}
+
 constexpr int longestScanMs = 60000;
 
 juce::int64 getTime (const juce::String& path)      { return juce::File (path).getLastModificationTime().toMilliseconds(); }
@@ -251,5 +281,10 @@ std::unique_ptr<juce::AudioProcessor> PluginLibrary::create (const Insert& inser
         return nullptr;
     }
 
-    return formats.createPluginInstance (wanted, rate, blockSize, error);
+    auto plugin = formats.createPluginInstance (wanted, rate, blockSize, error);
+
+    if (plugin == nullptr) // JUCE only says that it did not work
+        error = getReason (wanted.fileOrIdentifier);
+
+    return plugin;
 }
