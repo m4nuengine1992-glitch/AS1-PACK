@@ -551,8 +551,9 @@ static void checkProject (const juce::File& folder)
     const auto audio = makeNoise (2, 44100 * 2, 61);
     const auto project = folder.getChildFile ("Projekt").getChildFile ("Mein Song" + Session::getExtension());
     project.getParentDirectory().createDirectory();
-    PlaybackEngine engine;
-    Session session (engine, folder.getChildFile ("Aufnahmen"));
+    auto firstEngine = std::make_unique<PlaybackEngine>();
+    auto firstSession = std::make_unique<Session> (*firstEngine, folder.getChildFile ("Aufnahmen"));
+    auto& session = *firstSession;
     const auto source = writeWav (folder, juce::String::fromUTF8 ("Bö's \"Beat\" & Co.wav").replaceCharacter ('"', '_'), audio, 44100.0);
 
     session.importAudio (source, 0, 1.0 / 3.0);
@@ -571,23 +572,32 @@ static void checkProject (const juce::File& folder)
     const auto exported = [&] (const Song& song, int bits)
     {
         const auto file = folder.getChildFile ("export.wav");
+        file.deleteFile(); // a failed export must not be mistaken for a good one
         const auto report = exportSong (song, file, { 44100.0, bits }, [] (double) { return true; });
         check (report.result.wasOk() && report.missingFiles.isEmpty(), "Export");
         return readWav (file);
     };
 
     // Moving the whole folder has to be enough to take a project elsewhere.
-    const auto before = exported (session.getSong(), 32);
+    const auto original = session.getSong();
+    const auto before = exported (original, 32);
     const auto elsewhere = folder.getChildFile ("Umgezogen");
-    project.getParentDirectory().moveFileTo (elsewhere);
-    source.deleteFile();
+    firstSession.reset(); // Windows does not move a folder while one of its files is open
+    firstEngine.reset();
+    check (project.getParentDirectory().moveFileTo (elsewhere) && source.deleteFile(), "Nach dem Schliessen ist keine Datei mehr gesperrt");
 
+    PlaybackEngine engine;
     Session second (engine, folder.getChildFile ("Aufnahmen"));
-    check (second.open (elsewhere.getChildFile (project.getFileName())).wasOk() && second.getMissingFiles().isEmpty(), "Verschobenes Projekt oeffnen");
+    const bool opened = second.open (elsewhere.getChildFile (project.getFileName())).wasOk() && second.getMissingFiles().isEmpty();
+    check (opened, "Verschobenes Projekt oeffnen");
+
+    if (! opened)
+        return;
+
     const auto after = exported (second.getSong(), 32);
     check (before.getNumSamples() == after.getNumSamples() && juce::exactlyEqual (maxDifference (before, 0, after, 0, before.getNumSamples()), 0.0f),
            "Geladenes Projekt klingt bitgleich");
-    check (second.getSong().tracks[2].name == session.getSong().tracks[2].name && juce::exactlyEqual (second.getSong().bpm, 87.3), "Namen und Tempo bleiben");
+    check (second.getSong().tracks[2].name == original.tracks[2].name && juce::exactlyEqual (second.getSong().bpm, 87.3), "Namen und Tempo bleiben");
 
     const auto text = folder.getChildFile ("kaputt.m4nu");
     text.replaceWithText ("das ist kein projekt");

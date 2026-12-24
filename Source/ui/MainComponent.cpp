@@ -581,7 +581,7 @@ juce::String MainComponent::describeDevice() const
         const auto latency = 1000.0 * (device->getInputLatencyInSamples() + device->getOutputLatencyInSamples()) / rate;
         return "Raus: " + device->getName() + "  |  Rein: " + (getInputNames().isEmpty() ? juce::String ("kein Mikrofon") : setup.inputDeviceName)
              + "  |  " + withComma (rate / 1000.0, 1) + " kHz  |  Latenz " + withComma (latency, 1) + " ms"
-             + "  |  Aussetzer: " + juce::String (engine.getUnderrunCount() + juce::jmax (0, devices.getXRunCount()));
+             + "  |  Aussetzer: " + juce::String (engine.getUnderrunCount() + deviceXRuns);
     }
 
     return utf8 ("Kein Audiogerät offen. Klick auf Audiogerät und wähl eins aus.");
@@ -604,6 +604,14 @@ void MainComponent::timerCallback()
             showProblem (utf8 ("Das Audiogerät ist mitten in der Aufnahme ausgefallen. Was bis dahin kam, liegt auf der Spur."));
         }
     }
+
+    // Drivers often count a dropout while starting up. Only those during playback matter.
+    const int xRuns = devices.getXRunCount();
+
+    if (engine.isPlaying() && xRuns > lastDeviceXRuns)
+        deviceXRuns += xRuns - lastDeviceXRuns;
+
+    lastDeviceXRuns = xRuns;
 
     playButton.setButtonText (engine.isPlaying() ? "Stopp" : "Play");
     timeLabel.setText (formatTime (position) + "  " + formatBars (position, session.getSong()), juce::dontSendNotification);

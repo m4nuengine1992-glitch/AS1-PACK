@@ -64,6 +64,7 @@ private:
     juce::TooltipWindow tooltips { this };
 
     double recordingRate = 0.0;
+    int lastDeviceXRuns = 0, deviceXRuns = 0;
     std::unique_ptr<juce::FileChooser> chooser;
     std::unique_ptr<juce::ThreadWithProgressWindow> exporter;
 
