@@ -51,7 +51,9 @@ private:
     void showFileMenu();
     void openProject (const juce::File&);
     void chooseProject();
-    void chooseAudio();
+    void chooseImport (bool onlyMidi);
+    void importMidi (const juce::File&, juce::int64 trackID, double seconds);
+    void chooseMidiTarget (juce::int64 clipID);      // 0: the whole song
     void importFiles (const juce::StringArray&, juce::int64 trackID, double seconds);
     void save (bool askForName, std::function<void()> afterwards = {});
     void chooseExport (ExportSettings);
@@ -71,6 +73,8 @@ private:
 
     juce::PropertiesFile& settings;
     juce::AudioDeviceManager devices;
+    std::unique_ptr<juce::XmlElement> standInDevice; // open because the chosen one is missing
+    juce::String missingDevice;
     PluginLibrary library;
     PlaybackEngine engine;
     DeviceIO output { engine };

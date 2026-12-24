@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TrackHeader.h"
+#include "engine/NoteTools.h"
 
 /** What the letter keys play, from A upwards. Follows a German keyboard. */
 inline const juce::String noteKeys { "awsedftgzhujkolp" };
@@ -32,7 +33,8 @@ protected:
     const NoteClip* getClip() const;
     double getPatternLength() const;    // beats, also when there is no pattern yet
     void editClip (const std::function<void (Song&, NoteClip&)>&);
-    void playNote (int pitch, float velocity);  // 0: off
+    void playNote (int pitch, float velocity)   { playNotes ({ pitch }, velocity); }
+    void playNotes (const std::vector<int>& pitches, float velocity);  // 0: off
     virtual int getPlayheadX (double beat) const = 0;
     virtual void targetChanged() {}
     void mouseUp (const juce::MouseEvent&) override;
@@ -40,7 +42,8 @@ protected:
     Session& session;
     PlaybackEngine& engine;
     juce::int64 trackID = 0, clipID = 0;
-    int playhead = -1, soundingPitch = -1;
+    int playhead = -1, soundingPitch = -1;      // of a chord the lowest
+    std::vector<int> soundingPitches;
 };
 
 /** 16 pads, one column per 16th. */
@@ -64,6 +67,7 @@ private:
     int getRowAt (int y) const;
     int getPad (int row) const;
     void applyAt (juce::Point<int>);
+    void showStepMenu (int pitch, int step);
     int getPlayheadX (double beat) const override;
 
     enum class Paint { none, add, erase };
@@ -79,6 +83,8 @@ public:
 
     void setGrid (double beats) noexcept        { grid = beats; repaint(); }
     const std::vector<juce::int64>& getSelection() const noexcept   { return selection; }
+    void setSelection (std::vector<juce::int64> ids)                { selection = std::move (ids); repaint(); }
+    void setChord (int newChord) noexcept       { chord = newChord; }
     bool deleteSelection();
     bool selectAll();
     bool transposeSelection (int semitones);
@@ -103,6 +109,7 @@ private:
     juce::Rectangle<int> getBounds (const Note&) const;
     const Note* findNoteAt (juce::Point<int>) const;
     bool isSelected (juce::int64 noteID) const;
+    int getScale() const;                       // 0 if it does not apply here
     void eraseAt (juce::Point<int>);
     void setVelocityAt (juce::Point<int>);
     void scrollBarMoved (juce::ScrollBar*, double) override;
@@ -110,7 +117,7 @@ private:
     void targetChanged() override;
 
     juce::ScrollBar scrollBar { true };
-    int scrollY = 0;
+    int scrollY = 0, middlePitch = -1, chord = 0;
     double grid = 0.25, lastLength = 0.25;
     std::vector<juce::int64> selection;
     Drag drag = Drag::none;
@@ -128,6 +135,8 @@ public:
 
     std::function<void (juce::int64 clipID)> onClipCreated;
     std::function<void (int pitch)> onPitchTouched;
+    std::function<void()> onLoadMidi;
+    std::function<void (bool wholeSong)> onSaveMidi;
 
     /** clipID 0: nothing selected yet, the first click makes a pattern. */
     void setTarget (juce::int64 trackID, juce::int64 clipID);
@@ -147,6 +156,12 @@ private:
     void setPatternBars (int bars);
     void showGrid (bool steps);
     double getGrid() const;
+    void editClip (const std::function<void (Song&, NoteClip&)>&);
+    void editSelected (const std::function<void (Note&)>&);
+    void refreshNoteControls();
+    void showArpeggioMenu();
+    void showHumaniseMenu();
+    void showMidiMenu();
 
     Session& session;
     PlaybackEngine& engine;
@@ -155,7 +170,9 @@ private:
 
     juce::TextButton stepsButton { "Steps" }, rollButton { "Piano Roll" }, quantiseButton { "Quantisieren" }, recordGridButton;
     juce::ComboBox length, grid;
-    juce::Label title, swingLabel;
+    juce::TextButton fitButton { "Anpassen" }, arpeggioButton { "Arpeggio" }, humaniseButton { "Humanize" }, midiButton { "MIDI" };
+    juce::ComboBox scaleRoot, scale, chord, rolls, chance;
+    juce::Label title, swingLabel, stepHint;
     juce::Slider swing { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     StepGrid steps;
     PianoGrid roll;

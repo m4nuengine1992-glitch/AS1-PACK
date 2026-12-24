@@ -144,6 +144,7 @@ struct Song
     Track master;                           // only its mixer side is used
     double bpm = 120.0;
     int beatsPerBar = 4;
+    int scaleRoot = 0, scale = 0;           // what the piano roll holds notes to, see NoteTools::getScales()
     bool punch = false, loop = false;
     double punchIn = 0.0, punchOut = 0.0;   // the marked range, used by punch and loop
     juce::int64 nextID = 1;

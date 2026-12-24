@@ -1,4 +1,5 @@
 #include "Song.h"
+#include "NoteTools.h"
 
 #include <algorithm>
 #include <cmath>
@@ -657,6 +658,13 @@ std::unique_ptr<juce::XmlElement> Song::toXml (const juce::File& projectFolder) 
     xml->setAttribute ("version", 3);
     xml->setAttribute ("bpm", exact (bpm));
     xml->setAttribute ("beatsPerBar", beatsPerBar);
+
+    if (scale > 0)
+    {
+        xml->setAttribute ("scale", NoteTools::getScales()[(size_t) scale].key);
+        xml->setAttribute ("scaleRoot", scaleRoot);
+    }
+
     xml->setAttribute ("punch", punch ? 1 : 0);
     xml->setAttribute ("loop", loop ? 1 : 0);
     xml->setAttribute ("punchIn", exact (punchIn));
@@ -704,6 +712,12 @@ std::unique_ptr<juce::XmlElement> Song::toXml (const juce::File& projectFolder) 
                 n->setAttribute ("length", exact (note.length));
                 n->setAttribute ("pitch", note.pitch);
                 n->setAttribute ("velocity", exact (note.velocity));
+
+                if (note.rolls > 1)
+                    n->setAttribute ("rolls", note.rolls);
+
+                if (note.chance < 1.0f)
+                    n->setAttribute ("chance", exact (note.chance));
             }
         }
     }
@@ -722,6 +736,11 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
     Song song;
     song.bpm = number (xml, "bpm", 120.0, 20.0, 400.0);
     song.beatsPerBar = juce::jlimit (1, 16, xml.getIntAttribute ("beatsPerBar", 4));
+    song.scaleRoot = juce::jlimit (0, 11, xml.getIntAttribute ("scaleRoot"));
+
+    for (int i = 0; i < (int) NoteTools::getScales().size(); ++i)
+        if (xml.getStringAttribute ("scale") == NoteTools::getScales()[(size_t) i].key)
+            song.scale = i;
 
     if (const auto* m = xml.getChildByName ("MASTER"))
         readChannel (*m, song.master, song.nextID);
@@ -786,6 +805,8 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
                 note.length = number (*n, "length", 0.25, 0.01, 4096.0);
                 note.pitch = juce::jlimit (0, 127, n->getIntAttribute ("pitch", 60));
                 note.velocity = (float) number (*n, "velocity", 0.8, 0.0, 1.0);
+                note.rolls = juce::jlimit (1, Note::maxRolls, n->getIntAttribute ("rolls", 1));
+                note.chance = (float) number (*n, "chance", 1.0, 0.0, 1.0);
                 clip.notes.push_back (note);
             }
 

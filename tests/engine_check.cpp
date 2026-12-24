@@ -2,6 +2,7 @@
 
 #include "Session.h"
 #include "engine/Exporter.h"
+#include "engine/NoteTools.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -936,6 +937,191 @@ static void checkBeats (const juce::File& folder)
     check (juce::exactlyEqual (loose.notes[0].start, 0.25) && juce::exactlyEqual (loose.notes[1].start, 1.25) && juce::exactlyEqual (loose.notes[2].start, 0.0), "Quantisieren");
 }
 
+//==============================================================================
+static NoteClip patternOf (std::vector<Note> notes, double patternBeats, double clipBeats)
+{
+    NoteClip clip;
+    clip.patternLength = patternBeats;
+    clip.end = clipBeats;
+    clip.notes = std::move (notes);
+    return clip;
+}
+
+static void checkNoteTools (const juce::File& folder)
+{
+    Song song;
+    const auto play = [] (const NoteClip& clip)
+    {
+        std::vector<PlayedBeat> played;
+        addPlayedBeats (clip, played);
+        std::sort (played.begin(), played.end(), [] (const auto& a, const auto& b) { return a.start < b.start || (! (b.start < a.start) && a.pitch < b.pitch); });
+        return played;
+    };
+    const auto near = [] (double a, double b) { return std::abs (a - b) < 1.0e-6; };
+
+    // Rolls
+    auto hat = makeNote (song, 1.0, 0.5, 42);
+    hat.rolls = 4;
+    const auto roll = play (patternOf ({ hat }, 4.0, 8.0));
+    bool even = roll.size() == 8;
+
+    for (size_t i = 0; even && i < 8; ++i)
+        even = near (roll[i].start, (i < 4 ? 1.0 : 5.0) + 0.125 * (double) (i % 4)) && near (roll[i].end - roll[i].start, 0.125);
+
+    check (even, "Roll: vier Schlaege gleichmaessig in der Laenge der Note, in jeder Wiederholung");
+    check (play (patternOf ({ hat }, 4.0, 1.2)).size() == 2, "Ein Roll endet am Rand des Patterns");
+
+    // Chance
+    auto maybe = makeNote (song, 0.0, 0.25, 36);
+    maybe.chance = 0.25f;
+    const auto quarter = patternOf ({ maybe }, 1.0, 4000.0);
+    const auto hits = play (quarter);
+    check (hits.size() > 900 && hits.size() < 1100, "Zufall 25 %: spielt etwa jedes vierte Mal");
+    auto renamed = quarter;
+    renamed.notes[0].id = 987654;
+    const auto again = play (renamed);
+    check (again.size() == hits.size() && std::equal (hits.begin(), hits.end(), again.begin(), [&] (const auto& a, const auto& b) { return near (a.start, b.start); }),
+           "Zufall faellt bei jedem Abspielen gleich aus, auch nach dem Laden");
+    maybe.chance = 0.0f;
+    check (play (patternOf ({ maybe }, 1.0, 100.0)).empty(), "Zufall 0 %: spielt nie");
+
+    // Scales. Every one, at every root
+    bool scales = true;
+
+    for (int scale = 0; scale < (int) NoteTools::getScales().size(); ++scale)
+        for (int root = 0; root < 12; ++root)
+            for (int pitch = 0; pitch < 128; ++pitch)
+            {
+                const int fitted = NoteTools::toScale (pitch, root, scale), next = NoteTools::moveInScale (pitch, 1, root, scale);
+                scales = scales && juce::isPositiveAndBelow (fitted, 128) && NoteTools::isInScale (fitted, root, scale)
+                         && std::abs (fitted - pitch) <= (pitch < 4 || pitch > 123 ? 4 : 2) && NoteTools::toScale (fitted, root, scale) == fitted
+                         && (next == pitch || (next > pitch && NoteTools::isInScale (next, root, scale)));
+            }
+
+    check (scales, "Tonleitern: jeder Ton landet auf dem naechsten passenden");
+    using Pitches = std::vector<int>;
+    check (NoteTools::getChordPitches (60, 1, 0, 1) == Pitches { 60, 63, 67 } && NoteTools::getChordPitches (63, 1, 0, 1) == Pitches { 63, 67, 70 }
+           && NoteTools::getChordPitches (62, 1, 0, 1) == Pitches { 62, 65, 68 }, "Akkorde passend zu c-Moll: Cm, Es, D vermindert");
+    check (NoteTools::getChordPitches (126, 2, 0, 0) == Pitches { 126 }, "Akkorde bleiben auf der Tastatur");
+
+    auto crooked = patternOf ({ makeNote (song, 0.0, 1.0, 60), makeNote (song, 0.0, 1.0, 61), makeNote (song, 1.0, 1.0, 64) }, 4.0, 4.0);
+    NoteTools::pullIntoScale (crooked, {}, 0, 1);
+    check (crooked.notes.size() == 2 && crooked.notes[1].pitch == 63, "Anpassen: Noten in die Tonleiter, keine doppelt");
+
+    // Arpeggio: two chords, one after the other
+    juce::Random random (1);
+    const auto chords = patternOf ({ makeNote (song, 0.0, 1.0, 67), makeNote (song, 0.0, 1.0, 60), makeNote (song, 0.0, 1.0, 63),
+                                     makeNote (song, 1.0, 1.0, 58), makeNote (song, 1.0, 1.0, 62), makeNote (song, 3.0, 0.5, 36) }, 4.0, 4.0);
+    auto run = chords;
+    const NoteTools::IDs all { run.notes[0].id, run.notes[1].id, run.notes[2].id, run.notes[3].id, run.notes[4].id };
+    const auto made = NoteTools::arpeggiate (run, all, NoteTools::Arpeggio::upAndDown, 0.25, song.nextID, random);
+    Pitches heard;
+
+    for (const auto& note : play (run))
+        heard.push_back (note.pitch);
+
+    check (made.size() == 8 && heard == Pitches { 60, 63, 67, 63, 58, 62, 58, 62, 36 }, "Arpeggio: jeder Akkord wird ein eigener Lauf, der Rest bleibt");
+
+    // Humanise
+    auto loose = chords;
+    NoteTools::humanise (loose, {}, 0.04, 0.1f, random);
+    bool inside = true, moved = false;
+
+    for (size_t i = 0; i < loose.notes.size(); ++i)
+    {
+        const auto& a = loose.notes[i];
+        const auto& b = chords.notes[i];
+        inside = inside && a.start >= 0.0 && std::abs (a.start - b.start) <= 0.04 && std::abs (a.velocity - b.velocity) <= 0.1001f && a.pitch == b.pitch;
+        moved = moved || ! near (a.start, b.start);
+    }
+
+    check (inside && moved, "Humanize bleibt in seinen Grenzen");
+
+    // Project file
+    auto saved = beatSong (Instrument::makeDrums (3), 4.0, 8.0);
+    saved.tracks[0].noteClips[0].notes = { hat, renamed.notes[0] };
+    saved.scale = 3;
+    saved.scaleRoot = 9;
+    Song loaded;
+    check (Song::fromXml (*saved.toXml (folder), folder, loaded).wasOk() && loaded.scale == 3 && loaded.scaleRoot == 9 && loaded.tracks[0].noteClips[0].notes[0].rolls == 4
+           && juce::exactlyEqual (loaded.tracks[0].noteClips[0].notes[1].chance, 0.25f) && loaded.tracks[0].instrument.getKit() == 3, "Projekt merkt sich Tonart, Rolls, Zufall und das ASIS-Kit");
+
+    // MIDI, there and back
+    saved.bpm = 93.0;
+    saved.beatsPerBar = 3;
+    saved.tracks[0].noteClips[0].notes = { hat, makeNote (saved, 0.0, 0.5, 36, 1.0f), makeNote (saved, 0.5, 0.5, 36, 0.5f) };
+    auto& keys = saved.addTrack ("Keys");
+    keys.instrument = synthPreset (5);
+    keys.noteClips.push_back (patternOf ({ makeNote (saved, 0.0, 2.0, 60), makeNote (saved, 2.0, 2.0, 60) }, 4.0, 4.0));
+    const auto file = folder.getChildFile ("lied.mid");
+    MidiFiles::Content content;
+    check (MidiFiles::writeSong (file, saved).wasOk() && MidiFiles::read (file, content).wasOk() && content.parts.size() == 2, "MIDI-Datei schreiben und lesen");
+
+    if (content.parts.size() == 2)
+    {
+        check (std::abs (content.bpm - 93.0) < 0.001 && content.beatsPerBar == 3 && content.parts[0].drums && ! content.parts[1].drums && content.parts[1].name == "Keys",
+               "MIDI: Tempo, Taktart, Drums und Namen");
+        const auto expected = play (saved.tracks[0].noteClips[0]);
+        const auto got = play (patternOf (content.parts[0].notes, 100.0, 100.0));
+        check (expected.size() == 12 && got.size() == 12 && std::equal (expected.begin(), expected.end(), got.begin(), [] (const auto& a, const auto& b)
+               { return a.pitch == b.pitch && std::abs (a.start - b.start) < 0.001 && std::abs (a.end - b.end) < 0.002 && std::abs (a.velocity - b.velocity) < 0.01f; }),
+               "MIDI: jede Note mit Rolls und Wiederholungen am richtigen Platz");
+        check (content.parts[1].notes.size() == 2 && near (content.parts[1].notes[0].length, 2.0), "MIDI: gleiche Toene direkt hintereinander bleiben getrennt");
+
+        Song target;
+        target.beatsPerBar = 3;
+        const auto first = MidiFiles::insert (target, content, 6.0, 0);
+        check (target.tracks.size() == 2 && target.findNoteClip (first) != nullptr && near (target.findNoteClip (first)->start, 6.0) && target.tracks[0].instrument.type == Instrument::Type::drums
+               && near (target.tracks[1].noteClips[0].getLength(), 6.0), "MIDI: jede Stimme bekommt ihre Spur, auf ganze Takte");
+
+        content.parts.erase (content.parts.begin());
+        const auto keysTrack = target.tracks[1].id;
+        MidiFiles::insert (target, content, 12.0, keysTrack);
+        check (target.tracks.size() == 2 && target.tracks[1].noteClips.size() == 2, "MIDI: eine einzelne Stimme passt auf die gewaehlte Spur");
+        MidiFiles::insert (target, content, 9.0, keysTrack);
+        check (target.tracks.size() == 3, "MIDI: wo schon was liegt, kommt eine neue Spur");
+    }
+
+    // Damaged files must not do harm
+    juce::MemoryBlock bytes;
+    file.loadFileAsData (bytes);
+    const auto broken = folder.getChildFile ("kaputt.mid");
+
+    for (int i = 0; i < 2000; ++i)
+    {
+        auto copy = bytes;
+
+        for (int k = 0; k < 4; ++k)
+            copy[random.nextInt ((int) copy.getSize())] = (char) random.nextInt (256);
+
+        copy.setSize ((size_t) random.nextInt ({ 1, (int) copy.getSize() + 1 }));
+        broken.replaceWithData (copy.getData(), copy.getSize());
+        MidiFiles::Content rest;
+
+        if (MidiFiles::read (broken, rest).wasOk())
+        {
+            Song target;
+            MidiFiles::insert (target, rest, 0.0, 0);
+        }
+    }
+
+    check (MidiFiles::read (folder.getChildFile ("gibts nicht.mid"), content).failed(), "Kaputte und fehlende MIDI-Dateien richten nichts an");
+
+    // The new kit
+    bool good = true;
+
+    for (int pad = 0; pad < Instrument::numPads; ++pad)
+        for (const double rate : { 44100.0, 48000.0, 96000.0 })
+        {
+            const auto sample = SampleStore::get().getBuiltIn (3 * Instrument::numPads + pad, rate);
+            const float peak = sample->getMagnitude (0, sample->getNumSamples());
+            good = good && peak > 0.1f && peak < 1.0f;
+        }
+
+    check (good, "ASIS-Kit: alle 16 Sounds da, keiner uebersteuert");
+}
+
+//==============================================================================
 static void checkLivePlaying (const juce::File& folder)
 {
     PlaybackEngine engine;
@@ -1549,6 +1735,7 @@ int main()
     checkProject (folder);
     checkCompressedImport (folder);
     checkBeats (folder);
+    checkNoteTools (folder);
     checkLivePlaying (folder);
     checkPlugins (folder);
     checkAutomation (folder);

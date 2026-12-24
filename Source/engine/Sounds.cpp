@@ -67,7 +67,7 @@ const std::vector<std::pair<const char*, SynthPatch>>& SynthPatch::getPresets()
 //==============================================================================
 const char* Instrument::getKitName (int kit)
 {
-    static const char* names[] { "Hart", "Dreckig", "808" };
+    static const char* names[] { "Hart", "Dreckig", "808", "ASIS" };
     return names[juce::jlimit (0, numKits - 1, kit)];
 }
 
@@ -123,10 +123,114 @@ int Instrument::getKit() const
 //==============================================================================
 namespace
 {
-/** Draws one factory drum. Every kit is the same recipe with different ingredients. */
+/** The drums of ASIS: clean and dry, without any drive. Kick, snare, closed hat and 808 are its originals in
+    the balance of its mixer. It has no others, so the rest are the same four recipes with other numbers. */
+juce::AudioBuffer<float> makeAsisDrum (int pad, double rate)
+{
+    std::vector<double> out;
+    juce::uint64 state = 0x9e3779b97f4a7c15ULL;
+    const double step = 1.0 / rate;
+
+    const auto prepare = [&] (double seconds) { out.assign ((size_t) (seconds * rate), 0.0); };
+    const auto noise = [&]
+    {
+        state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+        return (double) (juce::int32) (state >> 33) / 1073741824.0 - 1.0;
+    };
+
+    const auto addKick = [&] (double pitch, double bend, double fall, double fade, double click)
+    {
+        double phase = 0.0;
+
+        for (size_t i = 0; i < out.size(); ++i)
+        {
+            const double t = (double) i * step;
+            phase += pitch * (1.0 + bend * std::exp (-t * fall)) * step;
+            const double tick = click * std::exp (-t * 600.0) * noise();
+            out[i] += std::sin (2.0 * pi * phase) * std::exp (-t * fade) + tick;
+        }
+    };
+
+    const auto addSnare = [&] (double pitch, double body, double bodyFade, double rattle, double rattleFade)
+    {
+        double phase = 0.0;
+
+        for (size_t i = 0; i < out.size(); ++i)
+        {
+            const double t = (double) i * step;
+            phase += pitch * step;
+            out[i] += body * std::sin (2.0 * pi * phase) * std::exp (-t * bodyFade);
+            out[i] += rattle * noise() * std::exp (-t * rattleFade);
+        }
+    };
+
+    const auto addHat = [&] (double fade, double level = 1.0, double from = 0.0)
+    {
+        double last = 0.0;
+
+        for (auto i = (size_t) (from * rate); i < out.size(); ++i)
+        {
+            const double now = noise();
+            out[i] += level * (now - std::exchange (last, now)) * 0.5 * std::exp (-((double) i * step - from) * fade);
+        }
+    };
+
+    double level = 0.8;
+
+    switch (pad)
+    {
+        case 0:  prepare (0.6);  addKick (48.0, 2.2, 45.0, 9.0, 0.25); break;
+        case 1:  prepare (0.12); addSnare (820.0, 0.8, 90.0, 0.3, 160.0); level = 0.6; break;
+        case 2:  prepare (0.4);  addSnare (190.0, 0.45, 28.0, 0.55, 18.0); level = 0.7; break;
+        case 3:  prepare (0.4);  for (const double at : { 0.0, 0.011, 0.022 }) addHat (140.0, 0.8, at);
+                                 addHat (17.0, 1.0, 0.033); break;
+        case 4:  prepare (0.6);  addSnare (150.0, 0.5, 18.0, 0.55, 10.0); level = 0.7; break;
+        case 5:  prepare (0.8);  addKick (70.0, 0.9, 30.0, 7.0, 0.1); level = 0.7; break;
+        case 6:  prepare (0.15); addHat (70.0); level = 0.5; break;
+        case 7:  prepare (0.7);  addKick (105.0, 0.9, 30.0, 8.0, 0.1); level = 0.7; break;
+        case 8:  prepare (0.08); addHat (160.0); level = 0.5; break;
+        case 9:  prepare (0.6);  addKick (155.0, 0.9, 30.0, 9.0, 0.1); level = 0.7; break;
+        case 10: prepare (0.6);  addHat (11.0); level = 0.45; break;
+        case 11: prepare (0.7);  addKick (562.0, 0.0, 1.0, 11.0, 0.05); addKick (845.0, 0.0, 1.0, 14.0, 0.0); level = 0.3; break;
+        case 12:
+        {
+            prepare (4.0);
+            double phase = 0.0;
+
+            for (size_t i = 0; i < out.size(); ++i)
+            {
+                const double t = (double) i * step;
+                phase += 41.2 * (1.0 + 0.6 * std::exp (-t * 60.0)) * step;
+                out[i] = std::tanh (1.4 * std::sin (2.0 * pi * phase)) * std::exp (-t * 2.4) * juce::jmin (1.0, t / 0.002);
+            }
+
+            level = 0.6;
+            break;
+        }
+        case 13: prepare (2.2);  addHat (2.6); level = 0.45; break;
+        case 14: prepare (2.0);  addKick (34.0, 3.0, 12.0, 2.4, 0.5); addSnare (60.0, 0.0, 1.0, 0.25, 7.0); level = 0.7; break;
+        case 15: prepare (1.5);  addSnare (60.0, 0.0, 1.0, 0.8, 3.5); level = 0.5; break;
+        default: prepare (0.1); break;
+    }
+
+    juce::AudioBuffer<float> result (2, (int) out.size());
+    const double fade = 0.01 * rate;
+
+    for (size_t i = 0; i < out.size(); ++i)
+        for (int c = 0; c < 2; ++c)
+            result.setSample (c, (int) i, (float) (out[i] * level * juce::jmin (1.0, (double) (out.size() - i) / fade)));
+
+    return result;
+}
+
+/** Draws one factory drum. The first three kits are the same recipe with different ingredients. */
 juce::AudioBuffer<float> makeBuiltIn (int index, double rate)
 {
     const int kit = index / Instrument::numPads, pad = index % Instrument::numPads;
+
+    if (kit == 3)
+        return makeAsisDrum (pad, rate);
+
     const bool dirty = kit == 1, soft = kit == 2;
     juce::Random random (1000 + index);
     std::vector<float> out;

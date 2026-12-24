@@ -1,4 +1,5 @@
 #include "SongStream.h"
+#include "NoteTools.h"
 
 #include <algorithm>
 #include <limits>
@@ -23,45 +24,17 @@ std::shared_ptr<juce::AudioFormatReader> SourceCache::get (const juce::File& fil
 //==============================================================================
 std::vector<NoteEvent> collectNotes (const Track& track, double bpm, double rate)
 {
-    std::vector<NoteEvent> events;
-    const auto toFrame = [=] (double beats) { return (juce::int64) std::llround (beats * 60.0 / bpm * rate); };
-    const double tiny = 1.0e-9;
+    std::vector<PlayedBeat> played;
 
     for (const auto& clip : track.noteClips)
-    {
-        if (clip.patternLength <= 0.0)
-            continue;
+        addPlayedBeats (clip, played);
 
-        for (auto pass = std::floor ((clip.start - clip.contentStart) / clip.patternLength + tiny);; pass += 1.0)
-        {
-            const double origin = clip.contentStart + pass * clip.patternLength;
+    std::vector<NoteEvent> events;
+    events.reserve (played.size());
+    const auto toFrame = [=] (double beats) { return (juce::int64) std::llround (beats * 60.0 / bpm * rate); };
 
-            if (origin >= clip.end - tiny)
-                break;
-
-            for (const auto& note : clip.notes)
-            {
-                double start = note.start;
-
-                if (start >= clip.patternLength - tiny)
-                    continue;
-
-                // Every second 16th comes late.
-                const double sixteenth = std::floor (start * 4.0 + 0.01);
-
-                if (clip.swing > 0.0f && std::fmod (sixteenth, 2.0) > 0.5)
-                    start += (double) clip.swing * 0.25;
-
-                start += origin;
-
-                if (start < clip.start - tiny || start >= clip.end - tiny)
-                    continue;
-
-                const auto first = toFrame (start);
-                events.push_back ({ first, juce::jmax (first + 1, toFrame (juce::jmin (start + note.length, clip.end))), note.pitch, note.velocity });
-            }
-        }
-    }
+    for (const auto& note : played)
+        events.push_back ({ toFrame (note.start), juce::jmax (toFrame (note.start) + 1, toFrame (note.end)), note.pitch, note.velocity });
 
     std::sort (events.begin(), events.end(), [] (const auto& a, const auto& b)
     {

@@ -11,6 +11,10 @@ struct Note
     double start = 0.0, length = 0.25;
     int pitch = 60;
     float velocity = 0.8f;      // 0..1
+    int rolls = 1;              // hits within the length of the note
+    float chance = 1.0f;        // 0..1: how often it plays at all
+
+    static constexpr int maxRolls = 16;
 
     bool operator== (const Note&) const = default;
 };
@@ -86,7 +90,7 @@ struct Instrument
 {
     enum class Type { none, drums, sampler, synth, plugin }; // none: an audio track. plugin: the first insert plays the notes
 
-    static constexpr int numPads = 16, firstPadNote = 36, numKits = 3;
+    static constexpr int numPads = 16, firstPadNote = 36, numKits = 4;
 
     Type type = Type::none;
     std::vector<Pad> pads;

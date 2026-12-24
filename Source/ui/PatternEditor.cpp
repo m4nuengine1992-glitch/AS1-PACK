@@ -28,8 +28,29 @@ juce::Colour getNoteColour (const Instrument& instrument, const Note& note)
         colour = getPadColour ((int) (std::find (order.begin(), order.end(), pad) - order.begin()));
     }
 
-    return colour.withAlpha (0.25f + 0.6f * juce::jlimit (0.0f, 1.0f, note.velocity));
+    return colour.withAlpha ((0.25f + 0.6f * juce::jlimit (0.0f, 1.0f, note.velocity)) * (0.4f + 0.6f * note.chance));
 }
+
+/** Rolls as lines, and how often the note plays, if not always. */
+void paintDetails (juce::Graphics& g, const Note& note, juce::Rectangle<int> bounds)
+{
+    g.setColour (Colours::lane);
+
+    for (int hit = 1; hit < note.rolls; ++hit)
+        g.fillRect (bounds.getX() + bounds.getWidth() * hit / note.rolls, bounds.getY() + 1, 1, bounds.getHeight() - 2);
+
+    if (note.chance < 1.0f && bounds.getWidth() >= 16)
+    {
+        g.setColour (Colours::text);
+        g.setFont (juce::FontOptions (10.0f));
+        g.drawText (juce::String (juce::roundToInt (note.chance * 100.0f)) + (bounds.getWidth() >= 28 ? "%" : ""), bounds, juce::Justification::centred, false);
+    }
+}
+
+const std::initializer_list<int> rollCounts { 1, 2, 3, 4, 6, 8 }, chances { 100, 75, 50, 25, 10 };
+
+juce::String getRollName (int count)        { return count == 1 ? juce::String ("Kein Roll") : "Roll " + juce::String (count) + "x"; }
+juce::String getChanceName (int percent)    { return percent == 100 ? juce::String ("Spielt immer") : "Spielt zu " + juce::String (percent) + " %"; }
 
 int toStep (const Note& note)   { return juce::roundToInt (note.start * 4.0); }
 }
@@ -76,13 +97,21 @@ void NoteGrid::editClip (const std::function<void (Song&, NoteClip&)>& change)
     }, "notes" + juce::String (clipID));
 }
 
-void NoteGrid::playNote (int pitch, float velocity)
+void NoteGrid::playNotes (const std::vector<int>& pitches, float velocity)
 {
-    if (soundingPitch >= 0)
-        engine.handleMidi (juce::MidiMessage::noteOff (1, std::exchange (soundingPitch, -1)));
+    for (const int pitch : std::exchange (soundingPitches, {}))
+        engine.handleMidi (juce::MidiMessage::noteOff (1, pitch));
 
-    if (velocity > 0.0f)
-        engine.handleMidi (juce::MidiMessage::noteOn (1, soundingPitch = pitch, velocity));
+    soundingPitch = -1;
+
+    if (velocity <= 0.0f || pitches.empty())
+        return;
+
+    soundingPitches = pitches;
+    soundingPitch = pitches.front();
+
+    for (const int pitch : pitches)
+        engine.handleMidi (juce::MidiMessage::noteOn (1, pitch, velocity));
 }
 
 void NoteGrid::mouseUp (const juce::MouseEvent&)
@@ -222,14 +251,16 @@ void StepGrid::paint (juce::Graphics& g)
             g.fillRect (cell);
             g.setColour (colour.brighter (0.2f));
             g.drawRect (cell);
-            g.setColour (colour.withAlpha (note.velocity > 0.9f ? 1.0f : 0.65f));
+            g.setColour (colour.withAlpha ((note.velocity > 0.9f ? 1.0f : 0.65f) * (0.4f + 0.6f * note.chance)));
             g.fillRect (cell.withTrimmedTop (juce::roundToInt ((1.0f - juce::jlimit (0.2f, 1.0f, note.velocity * 1.25f)) * (float) cell.getHeight())));
+
+            paintDetails (g, note, cell);
 
             // Not on the grid: show to which side
             if (const double off = note.start * 4.0 - step; std::abs (off) > 0.02)
             {
                 g.setColour (Colours::lane);
-                g.fillRect (cell.getCentreX() + juce::roundToInt (off * cell.getWidth()) - 1, cell.getY(), 2, cell.getHeight());
+                g.fillRect (cell.getCentreX() + juce::roundToInt (off * cell.getWidth()) - 1, cell.getBottom() - cell.getHeight() / 3, 2, cell.getHeight() / 3);
             }
         }
     }
@@ -270,16 +301,9 @@ void StepGrid::mouseDown (const juce::MouseEvent& e)
 
     if (e.mods.isPopupMenu())
     {
-        // Normal, loud, quiet and around again
         if (there)
-            editClip ([&] (Song&, NoteClip& c)
-            {
-                for (auto& note : c.notes)
-                    if (isHere (note))
-                        note.velocity = note.velocity > 0.9f ? 0.4f : note.velocity > 0.6f ? 1.0f : 0.8f;
-            });
+            showStepMenu (pitch, step);
 
-        session.finishGesture();
         return;
     }
 
@@ -288,6 +312,58 @@ void StepGrid::mouseDown (const juce::MouseEvent& e)
 
     if (painting == Paint::add && ! engine.isPlaying())
         playNote (pitch, 0.8f);
+}
+
+void StepGrid::showStepMenu (int pitch, int step)
+{
+    const auto isHere = [=] (const Note& n) { return n.pitch == pitch && toStep (n) == step; };
+    Note shown;
+
+    if (const auto* clip = getClip())
+        for (const auto& note : clip->notes)
+            if (isHere (note))
+                shown = note;
+
+    const auto change = [this, isHere, shownClip = clipID] (std::function<void (Note&)> apply)
+    {
+        return [this, isHere, shownClip, apply]
+        {
+            if (clipID != shownClip) // another pattern came up meanwhile
+                return;
+
+            session.finishGesture();
+            editClip ([&] (Song&, NoteClip& clip)
+            {
+                for (auto& note : clip.notes)
+                    if (isHere (note))
+                        apply (note);
+            });
+            session.finishGesture();
+        };
+    };
+
+    juce::PopupMenu menu;
+
+    for (const auto& [name, velocity] : std::initializer_list<std::pair<const char*, float>> { { "Leise", 0.4f }, { "Normal", 0.8f }, { "Hart", 1.0f } })
+        menu.addItem (name, true, std::abs (shown.velocity - velocity) < 0.01f, change ([v = velocity] (Note& note) { note.velocity = v; }));
+
+    menu.addSeparator();
+
+    for (const int count : rollCounts)
+        menu.addItem (getRollName (count), true, shown.rolls == count, change ([count] (Note& note)
+        {
+            note.rolls = count;
+
+            if (count > 1) // drums ignore the length, but a roll fills it
+                note.length = 0.25;
+        }));
+
+    menu.addSeparator();
+
+    for (const int percent : chances)
+        menu.addItem (getChanceName (percent), true, juce::roundToInt (shown.chance * 100.0f) == percent, change ([percent] (Note& note) { note.chance = (float) percent / 100.0f; }));
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
 }
 
 void StepGrid::mouseDrag (const juce::MouseEvent& e)
@@ -376,6 +452,12 @@ bool PianoGrid::isSelected (juce::int64 noteID) const
     return std::find (selection.begin(), selection.end(), noteID) != selection.end();
 }
 
+int PianoGrid::getScale() const
+{
+    const auto* track = getTrack();
+    return track != nullptr && track->instrument.type != Instrument::Type::drums ? session.getSong().scale : 0;
+}
+
 void PianoGrid::targetChanged()
 {
     selection.clear();
@@ -399,13 +481,17 @@ void PianoGrid::targetChanged()
         middle = Instrument::firstPadNote + 8;
     }
 
-    scrollY = (127 - middle) * rowHeight - getNoteArea().getHeight() / 2;
+    middlePitch = middle;
     resized();
 }
 
 void PianoGrid::resized()
 {
     const int visible = juce::jmax (1, getNoteArea().getHeight()), total = 128 * rowHeight;
+
+    if (middlePitch >= 0 && visible > rowHeight) // not before there is any room
+        scrollY = (127 - std::exchange (middlePitch, -1)) * rowHeight - visible / 2;
+
     scrollY = juce::jlimit (0, juce::jmax (0, total - visible), scrollY);
     scrollBar.setBounds (getWidth() - barSize, 0, barSize, getHeight() - velocityHeight);
     scrollBar.setRangeLimits (0.0, total, juce::dontSendNotification);
@@ -446,7 +532,9 @@ void PianoGrid::paint (juce::Graphics& g)
         {
             const bool black = juce::MidiMessage::isMidiNoteBlack (pitch);
             const juce::Rectangle<int> row (area.getX(), toY (pitch), area.getWidth(), rowHeight);
-            g.setColour (black ? Colours::lane : Colours::laneSelected);
+            const int scale = getScale(), root = session.getSong().scaleRoot;
+            const bool bright = scale > 0 ? NoteTools::isInScale (pitch, root, scale) : ! black;
+            g.setColour (! bright ? Colours::lane : scale == 0 ? Colours::laneSelected : pitch % 12 == root ? Colours::panel.brighter (0.12f) : Colours::panel.darker (0.12f));
             g.fillRect (row.withTrimmedBottom (1));
 
             const juce::Rectangle<int> key (0, row.getY(), keyWidth - 2, rowHeight);
@@ -484,6 +572,7 @@ void PianoGrid::paint (juce::Graphics& g)
                 g.fillRect (bounds);
                 g.setColour (isSelected (note.id) ? juce::Colours::white : getNoteColour (track->instrument, note).withAlpha (1.0f).brighter (0.2f));
                 g.drawRect (bounds);
+                paintDetails (g, note, bounds);
             }
         }
 
@@ -637,20 +726,29 @@ void PianoGrid::mouseDown (const juce::MouseEvent& e)
         Note note;
         note.start = std::floor (toBeat (e.x) / (e.mods.isAltDown() ? 0.001 : grid)) * (e.mods.isAltDown() ? 0.001 : grid);
         note.length = lastLength;
-        note.pitch = toPitch (e.y);
+        const int root = session.getSong().scaleRoot, scale = getScale();
+        note.pitch = NoteTools::toScale (toPitch (e.y), root, scale);
 
         if (note.start < 0.0 || note.start >= getPatternLength())
             return;
 
+        const auto* track = getTrack();
+        const bool drums = track != nullptr && track->instrument.type == Instrument::Type::drums;
+        const auto pitches = drums ? std::vector<int> { note.pitch } : NoteTools::getChordPitches (note.pitch, chord, root, scale);
+        selection.clear();
         editClip ([&] (Song& song, NoteClip& clip)
         {
-            note.id = song.nextID++;
-            clip.notes.push_back (note);
+            for (const int pitch : pitches)
+            {
+                note.id = song.nextID++;
+                note.pitch = pitch;
+                clip.notes.push_back (note);
+                selection.push_back (note.id);
+            }
         });
-        selection = { note.id };
-        dragNote = note.id;
+        dragNote = selection.empty() ? 0 : selection.front();
         drag = Drag::resize;
-        playNote (note.pitch, note.velocity);
+        playNotes (pitches, note.velocity);
     }
 
     if (onPitchTouched)
@@ -730,7 +828,7 @@ void PianoGrid::mouseDrag (const juce::MouseEvent& e)
             semitones = juce::jlimit (-note.pitch, 127 - note.pitch, semitones);
         }
 
-        if (const int pitch = original->pitch + semitones; pitch != soundingPitch)
+        if (const int pitch = semitones == 0 ? original->pitch : NoteTools::toScale (original->pitch + semitones, session.getSong().scaleRoot, getScale()); pitch != soundingPitch)
             playNote (pitch, original->velocity);
     }
     else
@@ -740,14 +838,14 @@ void PianoGrid::mouseDrag (const juce::MouseEvent& e)
         lastLength = original->length + beats;
     }
 
-    editClip ([&] (Song&, NoteClip& clip)
+    editClip ([&, scale = getScale()] (Song& song, NoteClip& clip)
     {
         for (const auto& before : dragOriginals)
             for (auto& note : clip.notes)
                 if (note.id == before.id)
                 {
                     note.start = before.start + (drag == Drag::move ? beats : 0.0);
-                    note.pitch = before.pitch + semitones;
+                    note.pitch = semitones == 0 ? before.pitch : NoteTools::toScale (before.pitch + semitones, song.scaleRoot, scale);
                     note.length = juce::jmax (0.02, before.length + (drag == Drag::resize ? beats : 0.0));
                 }
     });
@@ -799,11 +897,11 @@ bool PianoGrid::transposeSelection (int semitones)
             return true;
 
     session.finishGesture();
-    editClip ([&] (Song&, NoteClip& clip)
+    editClip ([&, scale = getScale()] (Song& song, NoteClip& clip)
     {
         for (auto& note : clip.notes)
             if (isSelected (note.id))
-                note.pitch += semitones;
+                note.pitch = std::abs (semitones) == 1 ? NoteTools::moveInScale (note.pitch, semitones, song.scaleRoot, scale) : note.pitch + semitones;
     });
     session.finishGesture();
     return true;
@@ -880,6 +978,71 @@ PatternEditor::PatternEditor (Session& s, PlaybackEngine& e)  : session (s), eng
         }, "swing" + juce::String (clipID));
     };
 
+    //==============================================================================
+    for (int i = 0; i < 12; ++i)
+        scaleRoot.addItem (getNoteName (i).upToFirstOccurrenceOf ("-", false, false), i + 1);
+
+    for (int i = 0; i < (int) NoteTools::getScales().size(); ++i)
+        scale.addItem (utf8 (NoteTools::getScales()[(size_t) i].name), i + 1);
+
+    for (int i = 0; i < (int) NoteTools::getChords().size(); ++i)
+        chord.addItem (utf8 (NoteTools::getChords()[(size_t) i].name), i + 1);
+
+    for (const int count : rollCounts)
+        rolls.addItem (getRollName (count), count);
+
+    for (const int percent : chances)
+        chance.addItem (getChanceName (percent), percent);
+
+    scaleRoot.setTooltip ("Grundton");
+    scale.setTooltip (utf8 ("Tonleiter: Neue und verschobene Noten landen nur auf passenden Tönen. Gilt für den ganzen Song"));
+    scaleRoot.onChange = scale.onChange = [this]
+    {
+        session.edit ([this] (Song& song)
+        {
+            song.scaleRoot = juce::jmax (0, scaleRoot.getSelectedId() - 1);
+            song.scale = juce::jmax (0, scale.getSelectedId() - 1);
+        }, "scale");
+    };
+
+    fitButton.setTooltip (utf8 ("Zieht die markierten Noten in die Tonleiter, ohne Auswahl alle"));
+    fitButton.onClick = [this]
+    {
+        editClip ([this] (Song& song, NoteClip& clip) { NoteTools::pullIntoScale (clip, roll.getSelection(), song.scaleRoot, song.scale); });
+    };
+
+    chord.setSelectedId (1, juce::dontSendNotification);
+    chord.setTooltip ("Was ein Klick in die Piano Roll setzt");
+    chord.onChange = [this] { roll.setChord (juce::jmax (0, chord.getSelectedId() - 1)); };
+
+    rolls.setTextWhenNothingSelected ("Roll");
+    rolls.setTooltip (utf8 ("So oft schlägt die markierte Note in ihrer Länge an"));
+    rolls.onChange = [this] { editSelected ([count = juce::jmax (1, rolls.getSelectedId())] (Note& note) { note.rolls = count; }); };
+
+    chance.setTextWhenNothingSelected ("Zufall");
+    chance.setTooltip (utf8 ("Wie oft die markierte Note bei den Wiederholungen kommt. Jedes Abspielen klingt gleich, auch der Export"));
+    chance.onChange = [this]
+    {
+        if (chance.getSelectedId() > 0)
+            editSelected ([percent = chance.getSelectedId()] (Note& note) { note.chance = (float) percent / 100.0f; });
+    };
+
+    arpeggioButton.setTooltip (utf8 ("Macht aus markierten Akkorden einen Lauf im eingestellten Raster, ohne Auswahl aus allen"));
+    arpeggioButton.onClick = [this] { showArpeggioMenu(); };
+    humaniseButton.setTooltip (utf8 ("Spielt die markierten Noten etwas ungenau, wie von Hand, ohne Auswahl alle"));
+    humaniseButton.onClick = [this] { showHumaniseMenu(); };
+    midiButton.setTooltip ("MIDI-Dateien laden und speichern");
+    midiButton.onClick = [this] { showMidiMenu(); };
+
+    stepHint.setText (utf8 ("Rechtsklick auf einen Step: Lautstärke, Rolls und Zufall"), juce::dontSendNotification);
+    stepHint.setColour (juce::Label::textColourId, Colours::dim);
+
+    for (auto* component : std::initializer_list<juce::Component*> { &scaleRoot, &scale, &fitButton, &chord, &rolls, &chance, &arpeggioButton, &humaniseButton, &midiButton, &stepHint })
+    {
+        component->setWantsKeyboardFocus (false);
+        addAndMakeVisible (component);
+    }
+
     title.setColour (juce::Label::textColourId, Colours::dim);
 
     for (auto* component : std::initializer_list<juce::Component*> { &stepsButton, &rollButton, &length, &grid, &quantiseButton, &recordGridButton, &swingLabel, &swing, &title })
@@ -890,6 +1053,96 @@ PatternEditor::PatternEditor (Session& s, PlaybackEngine& e)  : session (s), eng
 }
 
 double PatternEditor::getGrid() const       { return 1.0 / juce::jmax (1, grid.getSelectedId()); }
+
+void PatternEditor::editClip (const std::function<void (Song&, NoteClip&)>& change)
+{
+    session.finishGesture();
+    session.edit ([&] (Song& song)
+    {
+        if (auto* clip = song.findNoteClip (clipID))
+            change (song, *clip);
+    });
+}
+
+void PatternEditor::editSelected (const std::function<void (Note&)>& change)
+{
+    editClip ([&] (Song&, NoteClip& clip)
+    {
+        for (auto& note : clip.notes)
+            if (const auto& ids = roll.getSelection(); std::find (ids.begin(), ids.end(), note.id) != ids.end())
+                change (note);
+    });
+}
+
+void PatternEditor::showArpeggioMenu()
+{
+    juce::PopupMenu menu;
+
+    for (const auto& [name, pattern] : std::initializer_list<std::pair<const char*, NoteTools::Arpeggio>> { { "Hoch", NoteTools::Arpeggio::up }, { "Runter", NoteTools::Arpeggio::down },
+                                                                                                          { "Hoch und runter", NoteTools::Arpeggio::upAndDown }, { "Durcheinander", NoteTools::Arpeggio::random } })
+        menu.addItem (name, [this, p = pattern]
+        {
+            NoteTools::IDs made;
+            editClip ([&] (Song& song, NoteClip& clip) { made = NoteTools::arpeggiate (clip, roll.getSelection(), p, getGrid(), song.nextID, juce::Random::getSystemRandom()); });
+            roll.setSelection (made);
+        });
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (arpeggioButton).withDeletionCheck (*this));
+}
+
+void PatternEditor::showHumaniseMenu()
+{
+    juce::PopupMenu menu;
+
+    for (const auto& [name, amount] : std::initializer_list<std::pair<const char*, float>> { { "Leicht", 0.25f }, { "Mittel", 0.5f }, { "Betrunken", 1.0f } })
+        menu.addItem (name, [this, a = amount]
+        {
+            editClip ([&] (Song&, NoteClip& clip)
+            {
+                NoteTools::humanise (clip, roll.isVisible() ? roll.getSelection() : NoteTools::IDs(), 0.08 * a, 0.25f * a, juce::Random::getSystemRandom());
+            });
+        });
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (humaniseButton).withDeletionCheck (*this));
+}
+
+void PatternEditor::showMidiMenu()
+{
+    juce::PopupMenu menu;
+    menu.addItem ("MIDI-Datei laden...", [this] { if (onLoadMidi) onLoadMidi(); });
+    menu.addSeparator();
+    menu.addItem ("Dieses Pattern speichern...", clipID != 0, false, [this] { if (onSaveMidi) onSaveMidi (false); });
+    menu.addItem ("Alle Spuren speichern...", [this] { if (onSaveMidi) onSaveMidi (true); });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (midiButton).withDeletionCheck (*this));
+}
+
+void PatternEditor::refreshNoteControls()
+{
+    int count = 0, percent = 0;
+    bool any = false;
+
+    if (const auto* track = session.getSong().findTrack (trackID); track != nullptr && roll.isVisible())
+        for (const auto& clip : track->noteClips)
+            if (clip.id == clipID)
+                for (const auto& note : clip.notes)
+                    if (const auto& ids = roll.getSelection(); std::find (ids.begin(), ids.end(), note.id) != ids.end())
+                    {
+                        const int p = juce::roundToInt (note.chance * 100.0f);
+                        count = any && count != note.rolls ? 0 : note.rolls; // 0: not all the same
+                        percent = any && percent != p ? 0 : p;
+                        any = true;
+                    }
+
+    for (auto* box : { &rolls, &chance })
+        if (box->isEnabled() != any)
+            box->setEnabled (any);
+
+    if (! rolls.isPopupActive() && rolls.getSelectedId() != count)
+        rolls.setSelectedId (count, juce::dontSendNotification);
+
+    if (! chance.isPopupActive() && chance.getSelectedId() != percent)
+        chance.setSelectedId (percent, juce::dontSendNotification);
+}
 
 juce::int64 PatternEditor::createClip()
 {
@@ -988,6 +1241,22 @@ void PatternEditor::refresh()
     steps.setVisible (showSteps);
     roll.setVisible (! showSteps);
     quantiseButton.setEnabled (clip != nullptr);
+
+    const auto& song = session.getSong();
+    scaleRoot.setSelectedId (song.scaleRoot + 1, juce::dontSendNotification);
+    scale.setSelectedId (song.scale + 1, juce::dontSendNotification);
+    scaleRoot.setEnabled (song.scale > 0);
+    fitButton.setEnabled (song.scale > 0 && clip != nullptr);
+    arpeggioButton.setEnabled (clip != nullptr && ! clip->notes.empty());
+    humaniseButton.setEnabled (clip != nullptr && ! clip->notes.empty());
+
+    for (auto* component : std::initializer_list<juce::Component*> { &scaleRoot, &scale, &fitButton, &chord, &arpeggioButton })
+        component->setVisible (! drums);
+
+    rolls.setVisible (! showSteps);
+    chance.setVisible (! showSteps);
+    stepHint.setVisible (showSteps);
+    resized();
     swing.setEnabled (clip != nullptr);
     swing.setValue (clip != nullptr ? clip->swing * 200.0f : 0.0f, juce::dontSendNotification);
     title.setText (clip != nullptr ? juce::String() : juce::String ("Leer: klick rein"), juce::dontSendNotification);
@@ -997,10 +1266,13 @@ void PatternEditor::refresh()
     length.setSelectedId (juce::approximatelyEqual (bars, std::round (bars)) && juce::isPowerOfTwo ((int) bars) && bars <= 8.0 ? (int) bars : 0, juce::dontSendNotification);
     steps.setTarget (trackID, clipID);
     roll.setTarget (trackID, clipID);
+    refreshNoteControls();
 }
 
 void PatternEditor::update()
 {
+    refreshNoteControls();
+
     if (steps.isVisible())
         steps.update();
     else
@@ -1048,6 +1320,15 @@ void PatternEditor::resized()
     place (swingLabel, 46, 0);
     place (swing, 130);
     title.setBounds (top);
+
+    top = area.removeFromTop (26);
+    area.removeFromTop (4);
+
+    for (const auto& [component, width] : std::initializer_list<std::pair<juce::Component*, int>> { { &scaleRoot, 58 }, { &scale, 130 }, { &fitButton, 78 }, { &chord, 140 }, { &rolls, 88 },
+                                                                                                    { &chance, 116 }, { &arpeggioButton, 76 }, { &humaniseButton, 78 }, { &midiButton, 48 }, { &stepHint, 400 } })
+        if (component->isVisible())
+            place (*component, width, 4);
+
     steps.setBounds (area);
     roll.setBounds (area);
 }

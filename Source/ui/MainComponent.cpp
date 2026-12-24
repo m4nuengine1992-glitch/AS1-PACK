@@ -266,6 +266,8 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
 
     arrange.onSelectionChanged = [this] { updateDock(); };
     patternEditor.onClipCreated = [this] (juce::int64 clipID) { arrange.select (arrange.getSelectedTrack(), clipID); };
+    patternEditor.onLoadMidi = [this] { chooseImport (true); };
+    patternEditor.onSaveMidi = [this] (bool wholeSong) { chooseMidiTarget (wholeSong ? 0 : patternEditor.getClipID()); };
     patternEditor.onPitchTouched = [this] (int pitch) { instrumentPanel.selectPad (pitch); };
     instrumentPanel.onPadSelected = [this] (int pad) { patternEditor.selectPad (pad); };
     instrumentPanel.onProblem = rack.onProblem = [this] (const juce::String& message) { showProblem (message); };
@@ -292,10 +294,31 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
 
     // The key is new because version 0.1 stored a device without inputs.
     const auto savedDevice = settings.getXmlValue ("audioDeviceWithInput");
-    auto error = devices.initialise (32, 2, savedDevice.get(), true);
+    auto error = devices.initialise (32, 2, savedDevice.get(), savedDevice == nullptr);
 
-    if (error.isNotEmpty() || devices.getCurrentAudioDevice() == nullptr) // no microphone must not mean no sound
+    if (error.isNotEmpty() || devices.getCurrentAudioDevice() == nullptr)
+    {
+        // The usual device is not there: sound comes from the default one, and no other microphone opens by itself.
         error = devices.initialise (0, 2, nullptr, true);
+
+        if (devices.getCurrentAudioDevice() != nullptr)
+        {
+            // Again with inputs allowed, so that one can be chosen later.
+            juce::XmlElement setup ("DEVICESETUP");
+            setup.setAttribute ("deviceType", devices.getCurrentAudioDeviceType());
+            setup.setAttribute ("audioOutputDeviceName", devices.getAudioDeviceSetup().outputDeviceName);
+            error = devices.initialise (32, 2, &setup, false);
+
+            if (savedDevice != nullptr)
+            {
+                standInDevice = devices.createStateXml();
+                missingDevice = savedDevice->getStringAttribute ("audioInputDeviceName", savedDevice->getStringAttribute ("audioDeviceName"));
+
+                if (missingDevice.isEmpty())
+                    missingDevice = savedDevice->getStringAttribute ("audioOutputDeviceName");
+            }
+        }
+    }
 
     devices.addAudioCallback (&output);
 
@@ -411,8 +434,9 @@ void MainComponent::showFileMenu()
     menu.addItem ("Speichern (Strg+S)", [this] { save (false); });
     menu.addItem ("Speichern unter...", [this] { save (true); });
     menu.addSeparator();
-    menu.addItem ("Audio importieren... (Strg+I)", [this] { chooseAudio(); });
+    menu.addItem ("Audio oder MIDI importieren... (Strg+I)", [this] { chooseImport (false); });
     menu.addSubMenu ("Als WAV exportieren", exportMenu);
+    menu.addItem ("Noten als MIDI speichern...", [this] { chooseMidiTarget (0); });
     menu.addSeparator();
     const bool shows = settings.getBoolValue ("showInstalledPlugins");
     menu.addItem ("Installierte VST3 mit anzeigen", true, shows, [this, shows]
@@ -490,11 +514,12 @@ void MainComponent::chooseProject()
                           });
 }
 
-void MainComponent::chooseAudio()
+void MainComponent::chooseImport (bool onlyMidi)
 {
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
-    chooser = std::make_unique<juce::FileChooser> ("Audio importieren", getFolder ("audioFolder"), formats.getWildcardForAllFormats());
+    chooser = std::make_unique<juce::FileChooser> (onlyMidi ? "MIDI-Datei laden" : "Audio oder MIDI importieren", getFolder (onlyMidi ? "midiFolder" : "audioFolder"),
+                                                   onlyMidi ? juce::String ("*.mid;*.midi") : formats.getWildcardForAllFormats() + ";*.mid;*.midi");
     launchChooser (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
                           [this] (const juce::FileChooser& c)
                           {
@@ -505,15 +530,101 @@ void MainComponent::chooseAudio()
 
                               // An empty selected track is used, otherwise a new one appears.
                               const auto* track = session.getSong().findTrack (arrange.getSelectedTrack());
-                              importFiles (files, track != nullptr && ! track->isInstrument() && track->clips.empty() && files.size() == 1 ? track->id : 0,
+                              importFiles (files, track != nullptr && (track->isInstrument() || track->clips.empty()) && files.size() == 1 ? track->id : 0,
                                            engine.getPositionSeconds());
                           });
+}
+
+void MainComponent::importMidi (const juce::File& file, juce::int64 trackID, double seconds)
+{
+    MidiFiles::Content content;
+
+    if (const auto result = MidiFiles::read (file, content); result.failed())
+    {
+        showProblem (result.getErrorMessage());
+        return;
+    }
+
+    settings.setValue ("midiFolder", file.getParentDirectory().getFullPathName());
+    const bool wasEmpty = juce::approximatelyEqual (session.getSong().getLength(), 0.0);
+    juce::int64 made = 0, track = 0;
+    session.finishGesture();
+    session.edit ([&] (Song& song)
+    {
+        double beat = 0.0;
+
+        if (wasEmpty) // the first one sets the pace
+        {
+            if (content.bpm > 0.0)
+                song.setTempo (std::round (content.bpm * 100.0) / 100.0);
+
+            if (content.beatsPerBar > 0)
+                song.beatsPerBar = content.beatsPerBar;
+        }
+        else
+        {
+            beat = std::floor (juce::jmax (0.0, seconds) / song.getBarLength() + 1.0e-6) * song.beatsPerBar;
+        }
+
+        made = MidiFiles::insert (song, content, beat, trackID);
+
+        for (const auto& t : song.tracks)
+            for (const auto& clip : t.noteClips)
+                if (clip.id == made)
+                    track = t.id;
+    });
+
+    if (wasEmpty)
+        arrange.zoomToFit();
+
+    arrange.select (track, made);
+}
+
+void MainComponent::chooseMidiTarget (juce::int64 clipID)
+{
+    const auto name = session.getFile() == juce::File() ? juce::String ("Mein Song") : session.getFile().getFileNameWithoutExtension();
+    chooser = std::make_unique<juce::FileChooser> ("Als MIDI speichern", getFolder ("midiFolder").getChildFile (name + (clipID != 0 ? " Pattern" : "") + ".mid"), "*.mid");
+    launchChooser (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [this, clipID] (const juce::FileChooser& c)
+    {
+        if (c.getResult() == juce::File())
+            return;
+
+        const auto file = c.getResult().withFileExtension ("mid");
+        auto song = session.getSong();
+        Track* track = nullptr;
+        const auto* clip = clipID != 0 ? song.findNoteClip (clipID, &track) : nullptr;
+
+        if (clipID != 0 && clip == nullptr)
+            return;
+
+        if (const auto result = clip != nullptr ? MidiFiles::writePattern (file, song, *track, *clip) : MidiFiles::writeSong (file, song); result.failed())
+            showProblem (result.getErrorMessage());
+        else
+            settings.setValue ("midiFolder", file.getParentDirectory().getFullPathName());
+    });
 }
 
 void MainComponent::importFiles (const juce::StringArray& files, juce::int64 trackID, double seconds)
 {
     if (session.isRecording() || files.isEmpty())
         return;
+
+    juce::StringArray audio;
+
+    for (const auto& path : files)
+    {
+        if (juce::File (path).hasFileExtension ("mid;midi"))
+            importMidi (juce::File (path), files.size() == 1 ? trackID : 0, seconds);
+        else
+            audio.add (path);
+    }
+
+    if (audio.isEmpty())
+        return;
+
+    if (const auto* track = session.getSong().findTrack (trackID); track != nullptr && track->isInstrument())
+        trackID = 0;
 
     const bool wasEmpty = juce::approximatelyEqual (session.getSong().getLength(), 0.0);
     juce::StringArray problems;
@@ -523,11 +634,11 @@ void MainComponent::importFiles (const juce::StringArray& files, juce::int64 tra
 
     juce::MouseCursor::showWaitCursor();
 
-    for (const auto& path : files)
+    for (const auto& path : audio)
     {
         const juce::File file (path);
 
-        if (const auto result = session.importAudio (file, files.size() == 1 ? trackID : 0, seconds); result.failed())
+        if (const auto result = session.importAudio (file, audio.size() == 1 ? trackID : 0, seconds); result.failed())
             problems.add (result.getErrorMessage());
         else
             settings.setValue ("audioFolder", file.getParentDirectory().getFullPathName());
@@ -696,7 +807,8 @@ void MainComponent::showDeviceSettings()
 
 void MainComponent::saveDeviceSettings()
 {
-    if (const auto xml = devices.createStateXml())
+    // A stand-in is not what was chosen, so the usual device is back as soon as it is plugged in.
+    if (const auto xml = devices.createStateXml(); xml != nullptr && (standInDevice == nullptr || ! xml->isEquivalentTo (standInDevice.get(), true)))
         settings.setValue ("audioDeviceWithInput", xml.get());
 }
 
@@ -725,7 +837,7 @@ juce::String MainComponent::describeDevice() const
         const auto setup = devices.getAudioDeviceSetup();
         const auto rate = device->getCurrentSampleRate();
         const auto latency = 1000.0 * (device->getInputLatencyInSamples() + device->getOutputLatencyInSamples()) / rate;
-        return "Raus: " + device->getName() + "  |  Rein: " + (getInputNames().isEmpty() ? juce::String ("kein Mikrofon") : setup.inputDeviceName)
+        return "Raus: " + device->getName() + "  |  Rein: " + (! getInputNames().isEmpty() ? setup.inputDeviceName : "kein Mikrofon" + (missingDevice.isEmpty() ? juce::String() : ", " + missingDevice + " fehlt"))
              + "  |  " + withComma (rate / 1000.0, 1) + " kHz  |  Latenz " + withComma (latency, 1) + " ms"
              + (engine.getPluginLatency() > 0.0 ? " + Plugins " + withComma (1000.0 * engine.getPluginLatency(), 1) + " ms" : juce::String())
              + "  |  Aussetzer: " + juce::String (engine.getUnderrunCount() + deviceXRuns);
@@ -1152,7 +1264,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (ctrl ('y'))                             { session.redo(); return true; }
     if (ctrl ('s'))                             { save (false); return true; }
     if (ctrl ('o'))                             { chooseProject(); return true; }
-    if (ctrl ('i'))                             { chooseAudio(); return true; }
+    if (ctrl ('i'))                             { chooseImport (false); return true; }
     if (key == juce::KeyPress ('f'))            { arrange.zoomToFit(); return true; }
 
     return false;
