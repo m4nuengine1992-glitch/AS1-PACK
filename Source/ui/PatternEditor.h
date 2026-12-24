@@ -87,6 +87,11 @@ public:
     void setChord (int newChord) noexcept       { chord = newChord; }
     bool deleteSelection();
     bool selectAll();
+
+    /** Copied notes come back at the playhead. */
+    bool copySelection();
+    bool paste();
+    bool duplicateSelection();
     bool transposeSelection (int semitones);
 
     void paint (juce::Graphics&) override;
@@ -111,6 +116,7 @@ private:
     bool isSelected (juce::int64 noteID) const;
     int getScale() const;                       // 0 if it does not apply here
     void eraseAt (juce::Point<int>);
+    void addNotes (std::vector<Note>, double start);
     void setVelocityAt (juce::Point<int>);
     void scrollBarMoved (juce::ScrollBar*, double) override;
     int getPlayheadX (double beat) const override;
@@ -123,6 +129,8 @@ private:
     Drag drag = Drag::none;
     juce::Point<int> dragStart;
     std::vector<Note> dragOriginals;
+    std::vector<Note> clipboard;                // the first one starts at 0
+    double clipboardLength = 0.0;
     juce::int64 dragNote = 0, scrolledTrack = 0;
     juce::Rectangle<int> marquee;
 };
@@ -147,6 +155,11 @@ public:
 
     /** Keys that belong to the notes while some are selected. */
     bool handleKey (const juce::KeyPress&);
+    void clearNoteSelection()       { roll.setSelection ({}); }
+
+    /** For the notes. False if the keys are meant for something else. */
+    bool copyNotes (bool andDelete);
+    bool pasteNotes();
 
     void paint (juce::Graphics&) override;
     void resized() override;

@@ -81,6 +81,7 @@ private:
     std::unique_ptr<juce::XmlElement> standInDevice; // open because the chosen one is missing
     juce::String missingDevice;
     bool deviceWasOpened = false;
+    bool notesCopied = false;               // and not clips
     PluginLibrary library;
     PlaybackEngine engine;
     DeviceIO output { engine };

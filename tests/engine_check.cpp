@@ -702,6 +702,83 @@ static void checkSongParts (const juce::File& folder)
     check (loaded.sections.size() == 2 && loaded.sections[1].name == "Hook" && juce::exactlyEqual (loaded.sections[1].start, 14.0), "Teile stehen im Projekt");
 }
 
+static void checkClipboard()
+{
+    // 120 BPM: a beat is half a second.
+    Song song;
+    const auto a = song.addTrack ("A").id, b = song.addTrack ("B").id;
+    auto& drums = song.addTrack ("Drums");
+    drums.instrument.type = Instrument::Type::drums;
+    const auto d = drums.id;
+    const auto addClip = [&song] (juce::int64 track, double start, double end, bool follows)
+    {
+        Clip clip;
+        clip.id = song.nextID++;
+        clip.file = juce::File::getCurrentWorkingDirectory().getChildFile ("egal.wav");
+        clip.fileLength = 20.0;
+        clip.end = end - start;
+        clip.moveBy (start);
+        clip.followsTempo = follows;
+        song.findTrack (track)->clips.push_back (clip);
+        return clip.id;
+    };
+    const auto first = addClip (a, 2.0, 4.0, false), second = addClip (b, 3.0, 6.0, true);
+    auto& pattern = song.addPattern (*song.findTrack (d), 8.0, 12.0, 8.0);
+    pattern.notes.resize (2);
+    const auto third = pattern.id;
+    const std::set<juce::int64> all { first, second, third };
+    const auto near = [] (double x, double y) { return std::abs (x - y) < 1.0e-9; };
+
+    const auto copy = song.copyClips (all);
+    check (copy.rows.size() == 3 && near (copy.start, 2.0) && near (copy.length, 4.0), "Kopieren nimmt Clips von drei Spuren mit ihrem Abstand mit");
+
+    {
+        auto s = song;
+        const auto made = s.pasteClips (copy, 10.0, a);
+        const auto& t = s.tracks;
+        const auto trackCount = song.tracks.size();
+        const auto* ta = s.findTrack (a); const auto* tb = s.findTrack (b); const auto* td = s.findTrack (d);
+        check (made.size() == 3 && t.size() == trackCount && ta->clips.size() == 2 && near (ta->clips[1].start, 10.0) && near (ta->clips[1].fileStart, 10.0)
+                && near (tb->clips[1].start, 11.0) && near (td->noteClips[1].start, 24.0) && near (td->noteClips[1].contentStart, 24.0), "Einfuegen legt alles mit demselben Abstand auf dieselben Spuren");
+        std::set<juce::int64> ids;
+
+        for (const auto& clip : td->noteClips)
+            for (const auto& note : clip.notes)
+                ids.insert (note.id);
+
+        check (ids.count (td->noteClips[1].notes[0].id) == 1 && td->noteClips[1].notes[0].id != td->noteClips[0].notes[0].id, "Eingefuegte Noten sind eigene Noten");
+    }
+
+    {
+        // Starting at B, the first clip is on B, the second needs another audio track: none is left below, so it gets a new one, its old one is taken.
+        auto s = song;
+        s.pasteClips (copy, 0.0, b);
+        check (s.findTrack (b)->clips.size() == 2 && near (s.findTrack (b)->clips[1].start, 0.0) && s.tracks.size() == song.tracks.size() + 1
+                && s.tracks.back().clips.size() == 1 && s.findTrack (d)->noteClips.size() == 2, "Fehlt eine passende Spur, kommt eine neue dazu");
+    }
+
+    {
+        auto s = song;
+        s.setTempo (60.0);
+        s.pasteClips (copy, 20.0);
+        const auto* tb = s.findTrack (b); const auto* td = s.findTrack (d);
+        check (near (s.findTrack (a)->clips[1].getLength(), 2.0) && near (tb->clips[1].start, 22.0) && near (tb->clips[1].getLength(), 6.0) && near (tb->clips[1].stretch, 2.0)
+                && near (td->noteClips[1].start, 24.0) && near (td->noteClips[1].getLength(), 4.0), "Nach einem Tempowechsel bleibt beim Einfuegen alles auf dem Schlag");
+    }
+
+    {
+        auto s = song;
+        s.moveClips (copy, 5.0, 0);
+        check (near (s.findClip (first)->start, 5.0) && near (s.findClip (second)->start, 6.0) && near (s.findNoteClip (third)->start, 14.0), "Verschieben nimmt die ganze Auswahl mit");
+        s.moveClips (copy, 5.0, 1);
+        check (s.findTrack (a)->clips.size() == 1 && s.findTrack (b)->clips.size() == 1, "Passt die Spur nicht fuer alle, bleiben alle auf ihrer Spur");
+        s.moveClips (s.copyClips ({ first }), 1.0, 1);
+        check (s.findTrack (a)->clips.empty() && s.findTrack (b)->clips.size() == 2 && near (s.findClip (first)->start, 1.0), "Ein Clip wechselt auf die Spur darunter");
+    }
+
+    check (song.copyClips ({ 987654 }).isEmpty() && song.pasteClips ({}, 1.0, a).empty(), "Leere Zwischenablage schadet nicht");
+}
+
 static void checkStretch (const juce::File& folder)
 {
     // Short bursts of a tone every half second
@@ -2287,6 +2364,7 @@ int main()
     checkRecording (folder);
     checkTakes (folder);
     checkSongParts (folder);
+    checkClipboard();
     checkStretch (folder);
     checkMetronome();
     checkProject (folder);

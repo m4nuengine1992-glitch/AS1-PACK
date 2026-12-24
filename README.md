@@ -19,8 +19,10 @@ Nötig: Visual Studio 2022 (Desktopentwicklung mit C++) und CMake 3.22 oder neue
 | Strg+L | Loop an / aus |
 | Pos1 | Zum Anfang |
 | S | Clip am Abspielkopf teilen (nur auf Audiospuren, sonst über das Rechtsklick-Menü) |
-| Entf | Clip löschen |
-| Strg+D | Clip verdoppeln |
+| Entf | Clips löschen |
+| Strg+C / Strg+X / Strg+V | Clips kopieren / ausschneiden / am Abspielkopf einfügen (im Piano Roll: markierte Noten) |
+| Strg+A | Alle Clips auswählen (im Piano Roll: alle Noten) |
+| Strg+D | Clips oder markierte Noten verdoppeln |
 | Strg+Z / Strg+Y | Rückgängig / Wiederholen |
 | Strg+S / Strg+O / Strg+I | Speichern / Öffnen / Audio importieren |
 | F9 | Mixer an / aus |
@@ -32,6 +34,8 @@ Takes: Jede Aufnahme bleibt erhalten, auch wenn du drüber aufnimmst. Mit Loop a
 Songaufbau: Im Streifen über dem Lineal ziehen macht einen Teil (Intro, Part, Hook). Den Block ziehen schiebt den ganzen Teil auf allen Spuren an eine andere Stelle, mit Strg wird es eine Kopie. An den Rändern ziehen ändert nur die Markierung. Rechtsklick: Kopie, Loop, leerer Platz, umbenennen, löschen.
 
 Time-Stretch: Rechtsklick auf einen Audio-Clip. `Diesen Loop ans Tempo anpassen` bringt ihn auf volle Takte, `Folgt dem Tempo` hält ihn beim Tempowechsel im Takt, `Tonhöhe` ändert nur den Ton. Umschalt und am rechten Rand ziehen dehnt frei.
+
+Mehrere Clips: über eine leere Stelle einen Rahmen ziehen oder mit Strg anklicken. Verschieben, kopieren, teilen und löschen gilt dann für alle, auch über mehrere Spuren. Eingefügt wird ab der gewählten Spur; passt eine Spur nicht (Audio, Drums, Melodie), nimmt der Clip die nächste passende oder macht eine neue auf.
 
 Maus: Clip ziehen verschiebt ihn (auch auf andere Spuren), am Rand ziehen kürzt ihn, die Punkte oben in den Ecken sind die Fades. Alt schaltet das Raster kurz aus. Im Lineal: links klicken springt, rechts ziehen setzt den Bereich für Loop und Punch.
 

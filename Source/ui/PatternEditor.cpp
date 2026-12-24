@@ -887,6 +887,97 @@ bool PianoGrid::selectAll()
     return true;
 }
 
+bool PianoGrid::copySelection()
+{
+    const auto* clip = getClip();
+
+    if (clip == nullptr)
+        return false;
+
+    std::vector<Note> notes;
+    std::copy_if (clip->notes.begin(), clip->notes.end(), std::back_inserter (notes), [this] (const auto& n) { return isSelected (n.id); });
+
+    if (notes.empty())
+        return false;
+
+    double from = 1.0e9, to = 0.0;
+
+    for (const auto& note : notes)
+    {
+        from = juce::jmin (from, note.start);
+        to = juce::jmax (to, note.start + note.length);
+    }
+
+    // Notes that were played a bit off the grid stay that way.
+    from = std::floor (from / grid + 1.0e-6) * grid;
+
+    for (auto& note : notes)
+        note.start -= from;
+
+    clipboard = std::move (notes);
+    clipboardLength = juce::jmax (grid, std::ceil ((to - from) / grid - 1.0e-6) * grid);
+    return true;
+}
+
+void PianoGrid::addNotes (std::vector<Note> notes, double start)
+{
+    const double length = getPatternLength();
+    std::erase_if (notes, [&] (const auto& n) { return start + n.start > length - 0.01; });
+
+    if (notes.empty())
+        return;
+
+    session.finishGesture();
+    std::vector<juce::int64> made;
+    editClip ([&] (Song& song, NoteClip& clip)
+    {
+        for (auto note : notes)
+        {
+            note.id = song.nextID++;
+            note.start += start;
+            made.push_back (note.id);
+            clip.notes.push_back (note);
+        }
+    });
+    session.finishGesture();
+    setSelection (std::move (made));
+}
+
+bool PianoGrid::paste()
+{
+    if (clipboard.empty())
+        return false;
+
+    double start = 0.0;
+
+    if (const auto* clip = getClip())
+        if (const double beat = engine.getPositionSeconds() / session.getSong().getBeatLength(); beat >= clip->start - 1.0e-6 && beat < clip->end)
+            start = std::round (std::fmod (juce::jmax (0.0, beat - clip->contentStart), clip->patternLength) / grid) * grid;
+
+    addNotes (clipboard, start);
+    return true;
+}
+
+bool PianoGrid::duplicateSelection()
+{
+    const auto before = clipboard;
+    const double lengthBefore = clipboardLength;
+
+    if (! copySelection())
+        return false;
+
+    double from = 1.0e9;
+
+    for (const auto& note : getClip()->notes)
+        if (isSelected (note.id))
+            from = juce::jmin (from, note.start);
+
+    addNotes (clipboard, std::floor (from / grid + 1.0e-6) * grid + clipboardLength);
+    clipboard = before;
+    clipboardLength = lengthBefore;
+    return true;
+}
+
 bool PianoGrid::transposeSelection (int semitones)
 {
     if (selection.empty() || getClip() == nullptr)
@@ -1290,9 +1381,23 @@ bool PatternEditor::handleKey (const juce::KeyPress& key)
     if (key == juce::KeyPress (juce::KeyPress::upKey, juce::ModifierKeys::shiftModifier, 0))    return roll.transposeSelection (12);
     if (key == juce::KeyPress (juce::KeyPress::downKey, juce::ModifierKeys::shiftModifier, 0))  return roll.transposeSelection (-12);
     if (key == juce::KeyPress ('a', juce::ModifierKeys::commandModifier, 0))                    return roll.selectAll();
+    if (key == juce::KeyPress ('d', juce::ModifierKeys::commandModifier, 0))                    return roll.duplicateSelection();
 
     return false;
 }
+
+bool PatternEditor::copyNotes (bool andDelete)
+{
+    if (! isVisible() || ! roll.isVisible() || ! roll.copySelection())
+        return false;
+
+    if (andDelete)
+        roll.deleteSelection();
+
+    return true;
+}
+
+bool PatternEditor::pasteNotes()        { return isVisible() && roll.isVisible() && roll.paste(); }
 
 void PatternEditor::paint (juce::Graphics& g)
 {

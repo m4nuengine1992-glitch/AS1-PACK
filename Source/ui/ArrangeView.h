@@ -37,6 +37,12 @@ public:
     /** Lets the user choose a line, then shows it in the track's lane. */
     void chooseAutomation (juce::int64 trackID, juce::Component& button);
 
+    /** These return false if there is nothing to do. */
+    bool copySelection();
+    bool cutSelection();
+    bool paste();
+    void selectAllClips();
+
     void splitAtPlayhead();
     void deleteSelection();
     void duplicateSelection();
@@ -59,7 +65,7 @@ public:
     void itemDropped (const SourceDetails&) override;
 
 private:
-    enum class Drag { none, seek, range, move, trimStart, trimEnd, fadeIn, fadeOut, point, take, sectionNew, sectionMove, sectionStart, sectionEnd };
+    enum class Drag { none, seek, range, move, trimStart, trimEnd, fadeIn, fadeOut, point, take, marquee, sectionNew, sectionMove, sectionStart, sectionEnd };
 
     struct Hit
     {
@@ -109,6 +115,10 @@ private:
     void paintTakes (juce::Graphics&, const Track&, int row);
     void paintPattern (juce::Graphics&, const Track&, const NoteClip&, juce::Rectangle<int>);
     void dragPattern (const juce::MouseEvent&);
+    void dragSelection (const juce::MouseEvent&);
+    void dragMarquee (const juce::MouseEvent&);
+    void selectClips (std::set<juce::int64> ids);
+    bool isSelected (juce::int64 clipID) const noexcept     { return selection.count (clipID) > 0; }
     CurveID getShownCurve (int row) const;
     juce::Rectangle<int> getCurveArea (int row) const;
     int findPoint (int row, juce::Point<int>) const;
@@ -118,6 +128,7 @@ private:
     void editCurve (int row, const std::function<void (Curve&)>&, const juce::String& mergeKey);
     void paintCurve (juce::Graphics&, int row);
     void showClipMenu();
+    void showPasteMenu();
     void repeatSelection (int times);
     void addSamplerFromSelection (bool ontoPads);
     juce::AudioThumbnail& getThumbnail (const juce::File&);
@@ -140,7 +151,13 @@ private:
     double pixelsPerSecond = 40.0, scrollSeconds = 0.0;
     int scrollY = 0, playheadX = 0;
     bool snapping = true;
-    juce::int64 selectedTrack = 0, selectedClip = 0;
+    juce::int64 selectedTrack = 0, selectedClip = 0;         // the one that was clicked last
+    std::set<juce::int64> selection;                         // with selectedClip. May hold clips that are gone
+    Song::Clips clipboard, dragClips;
+    juce::Rectangle<int> marquee;                            // on screen
+    std::pair<double, int> marqueeStart;                     // time and height in the whole song
+    std::set<juce::int64> marqueeKept;                       // was selected before
+    bool clickedInSelection = false;
 
     Drag drag = Drag::none;
     Clip dragOriginal;

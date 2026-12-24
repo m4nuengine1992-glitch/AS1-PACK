@@ -3,6 +3,7 @@
 #include "Notes.h"
 
 #include <functional>
+#include <set>
 
 /** A piece of an audio file on a track. All times are seconds on the timeline.
 
@@ -247,6 +248,37 @@ struct Song
     void insertPart (const Part&, double atBeat);           // what comes later moves back
     void insertTime (double atBeat, double beats);
     void removeTime (double fromBeat, double toBeat);       // what comes later moves up
+
+    /** Clips from any tracks, to be put down elsewhere. Times count from the first one on. */
+    struct Clips
+    {
+        struct Row
+        {
+            juce::int64 trackID = 0;
+            juce::String trackName;
+            Instrument instrument;
+            int index = 0;                  // of the track they come from
+            std::vector<Clip> clips;
+            std::vector<NoteClip> noteClips;
+        };
+
+        double bpm = 120.0, start = 0.0, length = 0.0;      // seconds
+        std::vector<Row> rows;                              // from top to bottom, none is empty
+
+        bool isEmpty() const noexcept   { return rows.empty(); }
+
+        /** Keeps the beats, like Song::setTempo(). */
+        void setTempo (double newBpm) noexcept;
+    };
+
+    Clips copyClips (const std::set<juce::int64>& ids) const;
+
+    /** Puts copies down from a time on, the first row on a track and the others below. Each row looks for a track of its
+        kind, a new one if there is none. Without a track everything goes back to where it came from. Returns the new ids. */
+    std::set<juce::int64> pasteClips (Clips, double time, juce::int64 trackID = 0);
+
+    /** Moves the clips themselves, so that the first one starts at a time. All change the track, or none. */
+    void moveClips (const Clips& original, double time, int rowsDown);
 
     Section* findSection (juce::int64 sectionID) noexcept;
     juce::int64 addSection (const juce::String& name, double fromBeat, double toBeat);

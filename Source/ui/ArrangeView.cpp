@@ -78,6 +78,7 @@ void ArrangeView::rebuild()
     {
         selectedTrack = tracks.empty() ? 0 : tracks.front().id;
         selectedClip = 0;
+        selection.clear();
     }
 
     if (! same)
@@ -118,6 +119,10 @@ void ArrangeView::select (juce::int64 trackID, juce::int64 clipID)
 {
     selectedTrack = trackID;
     selectedClip = clipID;
+    selection.clear();
+
+    if (clipID != 0)
+        selection.insert (clipID);
 
     for (auto& header : headers)
         header->refresh (header->getTrackID() == trackID);
@@ -153,20 +158,85 @@ juce::int64 ArrangeView::getCurrentPattern() const
 
 juce::Range<double> ArrangeView::getSelectedRange() const
 {
-    const auto& song = session.getSong();
+    const auto clips = session.getSong().copyClips (selection);
+    return { clips.start, clips.start + clips.length };
+}
 
-    for (const auto& track : song.tracks)
+void ArrangeView::selectClips (std::set<juce::int64> ids)
+{
+    // The track of the first one, unless the selected track has one too.
+    juce::int64 track = 0, clip = 0;
+
+    for (const auto& row : session.getSong().copyClips (ids).rows)
+        if (track == 0 || row.trackID == selectedTrack)
+        {
+            track = row.trackID;
+            clip = row.clips.empty() ? row.noteClips.front().id : row.clips.front().id;
+        }
+
+    select (track != 0 ? track : selectedTrack, clip);
+
+    if (clip != 0)
+        selection = std::move (ids);
+
+    repaint();
+}
+
+void ArrangeView::selectAllClips()
+{
+    std::set<juce::int64> all;
+
+    for (const auto& track : session.getSong().tracks)
     {
         for (const auto& clip : track.clips)
-            if (clip.id == selectedClip)
-                return { clip.start, clip.end };
+            all.insert (clip.id);
 
         for (const auto& clip : track.noteClips)
-            if (clip.id == selectedClip)
-                return { clip.start * song.getBeatLength(), clip.end * song.getBeatLength() };
+            all.insert (clip.id);
     }
 
-    return {};
+    selectClips (std::move (all));
+}
+
+bool ArrangeView::copySelection()
+{
+    auto copy = session.getSong().copyClips (selection);
+
+    if (copy.isEmpty())
+        return false;
+
+    clipboard = std::move (copy);
+    return true;
+}
+
+bool ArrangeView::cutSelection()
+{
+    if (session.isRecording() || ! copySelection())
+        return false;
+
+    deleteSelection();
+    return true;
+}
+
+bool ArrangeView::paste()
+{
+    if (session.isRecording() || clipboard.isEmpty())
+        return false;
+
+    const double time = juce::jmax (0.0, engine.getPositionSeconds());
+    std::set<juce::int64> made;
+    session.finishGesture();
+    session.edit ([&] (Song& s) { made = s.pasteClips (clipboard, time, selectedTrack); });
+
+    if (made.empty())
+        return false;
+
+    selectClips (made);
+
+    if (! engine.isPlaying()) // so the next one comes right after it
+        engine.seek (getSelectedRange().getEnd());
+
+    return true;
 }
 
 void ArrangeView::updateScrollBars()
@@ -396,6 +466,7 @@ void ArrangeView::mouseMove (const juce::MouseEvent& e)
         case Drag::range:
         case Drag::point:
         case Drag::take:
+        case Drag::marquee:
         case Drag::sectionNew:
         case Drag::sectionMove:
         case Drag::sectionStart:
@@ -459,14 +530,55 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
     }
 
     const auto hit = hitTestClip (e.getPosition());
-
-    if (hit.clipID == 0 && getLanes().contains (e.getPosition())) // before the selection: the pattern at the playhead counts
-        engine.seek (juce::jmax (0.0, snap (dragTime, e.mods)));
-
-    select (juce::isPositiveAndBelow (dragTrack, (int) tracks.size()) ? tracks[(size_t) dragTrack].id : selectedTrack, hit.clipID);
+    const auto hitTrack = juce::isPositiveAndBelow (dragTrack, (int) tracks.size()) ? tracks[(size_t) dragTrack].id : selectedTrack;
+    clickedInSelection = false;
 
     if (hit.clipID == 0)
+    {
+        if (getLanes().contains (e.getPosition())) // before the selection: the pattern at the playhead counts
+        {
+            engine.seek (juce::jmax (0.0, snap (dragTime, e.mods)));
+
+            if (e.mods.isPopupMenu())
+            {
+                select (hitTrack, 0);
+                showPasteMenu();
+                return;
+            }
+
+            drag = Drag::marquee;
+            marquee = {};
+            marqueeStart = { dragTime, e.y + scrollY };
+            marqueeKept = e.mods.isCommandDown() ? selection : std::set<juce::int64>();
+        }
+
+        select (hitTrack, 0);
         return;
+    }
+
+    if (e.mods.isCommandDown() && ! e.mods.isPopupMenu())
+    {
+        auto ids = selection;
+
+        if (ids.erase (hit.clipID) > 0)
+        {
+            selectClips (std::move (ids));
+            return;
+        }
+
+        ids.insert (hit.clipID);
+        select (hitTrack, hit.clipID);
+        selection = std::move (ids);
+    }
+    else if (isSelected (hit.clipID)) // one of several: they stay together until the mouse goes up without having moved
+    {
+        clickedInSelection = selection.size() > 1 && ! e.mods.isPopupMenu();
+        auto ids = selection;
+        select (hitTrack, hit.clipID);
+        selection = std::move (ids);
+    }
+    else
+        select (hitTrack, hit.clipID);
 
     if (e.mods.isPopupMenu())
     {
@@ -484,6 +596,7 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
         dragOriginal = *song.findClip (hit.clipID);
 
     drag = hit.action;
+    dragClips = song.copyClips (selection);
 }
 
 void ArrangeView::mouseDoubleClick (const juce::MouseEvent& e)
@@ -775,15 +888,27 @@ void ArrangeView::paintCurve (juce::Graphics& g, int row)
 }
 
 //==============================================================================
+void ArrangeView::showPasteMenu()
+{
+    juce::PopupMenu menu;
+    menu.addItem (utf8 ("Einfügen (Strg+V)"), ! clipboard.isEmpty(), false, [this] { paste(); });
+    menu.addItem (utf8 ("Alle Clips auswählen (Strg+A)"), [this] { selectAllClips(); });
+    menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
+}
+
 void ArrangeView::showClipMenu()
 {
     juce::PopupMenu menu;
+    menu.addItem ("Kopieren (Strg+C)", [this] { copySelection(); });
+    menu.addItem ("Ausschneiden (Strg+X)", [this] { cutSelection(); });
+    menu.addItem (utf8 ("Am Abspielkopf einfügen (Strg+V)"), ! clipboard.isEmpty(), false, [this] { paste(); });
+    menu.addSeparator();
     menu.addItem ("Am Abspielkopf teilen (S)", [this] { splitAtPlayhead(); });
     menu.addItem ("Verdoppeln (Strg+D)", [this] { duplicateSelection(); });
     menu.addItem ("4x hintereinander", [this] { repeatSelection (3); });
     menu.addItem (utf8 ("Löschen (Entf)"), [this] { deleteSelection(); });
 
-    if (auto song = session.getSong(); const auto* clip = song.findClip (selectedClip))
+    if (auto song = session.getSong(); const auto* clip = selection.size() == 1 ? song.findClip (selectedClip) : nullptr)
     {
         juce::PopupMenu tempos;
 
@@ -952,6 +1077,18 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
         return;
     }
 
+    if (drag == Drag::marquee)
+    {
+        dragMarquee (e);
+        return;
+    }
+
+    if (drag == Drag::move)
+    {
+        dragSelection (e);
+        return;
+    }
+
     if (draggingPattern)
     {
         dragPattern (e);
@@ -964,10 +1101,6 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
 
     switch (drag)
     {
-        case Drag::move:
-            changed.moveBy (juce::jmax (0.0, snap (dragOriginal.start + delta, e.mods)) - dragOriginal.start);
-            break;
-
         case Drag::trimStart:
             changed.start = juce::jlimit (0.0, dragOriginal.end - shortest, snap (dragOriginal.start + delta, e.mods));
             break;
@@ -995,8 +1128,10 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
         case Drag::none:
         case Drag::seek:
         case Drag::range:
+        case Drag::move:
         case Drag::point:
         case Drag::take:
+        case Drag::marquee:
         case Drag::sectionNew:
         case Drag::sectionMove:
         case Drag::sectionStart:
@@ -1006,24 +1141,63 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
     }
 
     changed.constrain();
-    const int target = drag == Drag::move ? trackAt (juce::jmax (rulerHeight, e.y)) : -1;
-
     session.edit ([&] (Song& s)
     {
-        Track* owner = nullptr;
-        auto* clip = s.findClip (changed.id, &owner);
-
-        if (clip == nullptr)
-            return;
-
-        *clip = changed;
-
-        if (juce::isPositiveAndBelow (target, (int) s.tracks.size()) && &s.tracks[(size_t) target] != owner && ! s.tracks[(size_t) target].isInstrument() && ! s.tracks[(size_t) target].isBus())
-        {
-            s.removeClip (changed.id);
-            s.tracks[(size_t) target].clips.push_back (changed);
-        }
+        if (auto* clip = s.findClip (changed.id))
+            *clip = changed;
     }, "clip" + juce::String (changed.id));
+}
+
+void ArrangeView::dragSelection (const juce::MouseEvent& e)
+{
+    // The clip under the mouse goes to the grid, the others keep their distance to it.
+    const double grabbed = draggingPattern ? dragPatternOriginal.start * session.getSong().getBeatLength() : dragOriginal.start;
+    const double moved = snap (grabbed + toTime (e.x) - dragTime, e.mods) - grabbed;
+    const int row = trackAt (juce::jmax (rulerHeight, e.y));
+    session.edit ([&] (Song& s) { s.moveClips (dragClips, juce::jmax (0.0, dragClips.start + moved), row >= 0 ? row - dragTrack : 0); }, "move");
+
+    const auto& tracks = session.getSong().tracks;
+    const auto owner = std::find_if (tracks.begin(), tracks.end(), [this] (const auto& t)
+    {
+        const auto isIt = [this] (const auto& clip) { return clip.id == selectedClip; };
+        return std::any_of (t.clips.begin(), t.clips.end(), isIt) || std::any_of (t.noteClips.begin(), t.noteClips.end(), isIt);
+    });
+
+    if (owner != tracks.end() && owner->id != selectedTrack)
+    {
+        selectedTrack = owner->id;
+
+        for (auto& header : headers)
+            header->refresh (header->getTrackID() == selectedTrack);
+    }
+}
+
+void ArrangeView::dragMarquee (const juce::MouseEvent& e)
+{
+    const auto lanes = getLanes();
+    marquee = juce::Rectangle<int> ({ toX (marqueeStart.first), marqueeStart.second - scrollY }, e.getPosition());
+    auto ids = marqueeKept;
+    const auto& tracks = session.getSong().tracks;
+    const double beat = session.getSong().getBeatLength();
+
+    for (int row = 0; row < (int) tracks.size(); ++row)
+    {
+        const auto collect = [&] (const auto& clips, double unit)
+        {
+            for (const auto& clip : clips)
+                if (getClipBounds (clip.start * unit, clip.end * unit, row).intersects (marquee))
+                    ids.insert (clip.id);
+        };
+        collect (tracks[(size_t) row].clips, 1.0);
+        collect (tracks[(size_t) row].noteClips, beat);
+    }
+
+    marquee = marquee.getIntersection (lanes);
+
+    if (ids != selection)
+        selectClips (std::move (ids));
+
+    repaint();
 }
 
 void ArrangeView::dragPattern (const juce::MouseEvent& e)
@@ -1033,38 +1207,15 @@ void ArrangeView::dragPattern (const juce::MouseEvent& e)
     const double beat = session.getSong().getBeatLength(), delta = (toTime (e.x) - dragTime) / beat, shortest = 0.25;
     const auto snapped = [&] (double beats) { return snap (beats * beat, e.mods) / beat; };
 
-    if (drag == Drag::move)
-        changed.moveBy (juce::jmax (0.0, snapped (before.start + delta)) - before.start);
-    else if (drag == Drag::trimStart)
+    if (drag == Drag::trimStart)
         changed.start = juce::jlimit (0.0, before.end - shortest, snapped (before.start + delta));
     else
         changed.end = juce::jmax (before.start + shortest, snapped (before.end + delta));
 
-    const int target = drag == Drag::move ? trackAt (juce::jmax (rulerHeight, e.y)) : -1;
-
     session.edit ([&] (Song& s)
     {
-        Track* owner = nullptr;
-        auto* clip = s.findNoteClip (changed.id, &owner);
-
-        if (clip == nullptr)
-            return;
-
-        *clip = changed;
-
-        // Drums stay with drums, melodies with melodies.
-        if (juce::isPositiveAndBelow (target, (int) s.tracks.size()))
-        {
-            auto& other = s.tracks[(size_t) target];
-            const auto isDrums = [] (const Track& t) { return t.instrument.type == Instrument::Type::drums; };
-
-            if (&other != owner && other.isInstrument() && isDrums (other) == isDrums (*owner))
-            {
-                s.removeClip (changed.id);
-                other.noteClips.push_back (changed);
-                selectedTrack = other.id;
-            }
-        }
+        if (auto* clip = s.findNoteClip (changed.id))
+            *clip = changed;
     }, "clip" + juce::String (changed.id));
 }
 
@@ -1075,6 +1226,11 @@ void ArrangeView::mouseUp (const juce::MouseEvent& e)
 
     if (action >= Drag::sectionNew)
         dropSection (action, e);
+
+    marquee = {};
+
+    if (std::exchange (clickedInSelection, false) && e.getDistanceFromDragStart() < 3)
+        select (selectedTrack, selectedClip);
 
     if (action == Drag::take)
     {
@@ -1129,38 +1285,53 @@ void ArrangeView::zoomToFit()
 //==============================================================================
 void ArrangeView::splitAtPlayhead()
 {
-    const double time = engine.getPositionSeconds();
-    const auto trackID = selectedTrack;
-    auto song = session.getSong();
-    juce::int64 clipID = 0;
+    const double time = engine.getPositionSeconds(), beat = time / session.getSong().getBeatLength();
+    const auto& song = session.getSong();
+    std::set<juce::int64> clips, right;
 
-    // The selected clip if the playhead is on it, otherwise whatever is there on the selected track.
-    if (const auto* clip = song.findClip (selectedClip); clip != nullptr && time > clip->start && time < clip->end)
-        clipID = clip->id;
-    else if (const auto* track = song.findTrack (trackID))
-        for (const auto& c : track->clips)
-            if (time > c.start && time < c.end)
-                clipID = c.id;
+    // The selected clips the playhead is on, otherwise whatever is there on the selected track.
+    for (const bool onlySelected : { true, false })
+    {
+        if (! clips.empty())
+            break;
 
-    if (clipID != 0)
-    {
-        session.edit ([&] (Song& s) { clipID = s.splitClip (clipID, time); });
-        select (selectedTrack, clipID);
+        for (const auto& track : song.tracks)
+        {
+            if (! onlySelected && track.id != selectedTrack)
+                continue;
+
+            for (const auto& clip : track.clips)
+                if (time > clip.start && time < clip.end && (! onlySelected || isSelected (clip.id)))
+                    clips.insert (clip.id);
+
+            for (const auto& clip : track.noteClips)
+                if (beat > clip.start && beat < clip.end && (! onlySelected || isSelected (clip.id)))
+                    clips.insert (clip.id);
+        }
     }
-    else if (const auto pattern = getCurrentPattern(); pattern != 0)
+
+    if (clips.empty() || session.isRecording())
+        return;
+
+    session.edit ([&] (Song& s)
     {
-        juce::int64 right = 0;
-        session.edit ([&] (Song& s) { right = s.splitNoteClip (pattern, time / s.getBeatLength()); });
-        select (selectedTrack, right != 0 ? right : pattern);
-    }
+        for (const auto id : clips)
+            if (const auto made = s.findClip (id) != nullptr ? s.splitClip (id, time) : s.splitNoteClip (id, beat); made != 0)
+                right.insert (made);
+    });
+    selectClips (std::move (right));
 }
 
 void ArrangeView::deleteSelection()
 {
-    if (selectedClip == 0 || session.isRecording())
+    if (selection.empty() || session.isRecording())
         return;
 
-    session.edit ([id = selectedClip] (Song& s) { s.removeClip (id); });
+    session.edit ([this] (Song& s)
+    {
+        for (const auto id : selection)
+            s.removeClip (id);
+    });
     select (selectedTrack, 0);
 }
 
@@ -1168,35 +1339,18 @@ void ArrangeView::duplicateSelection()      { repeatSelection (1); }
 
 void ArrangeView::repeatSelection (int times)
 {
-    if (getSelectedRange().isEmpty())
+    const auto clips = session.getSong().copyClips (selection);
+
+    if (clips.isEmpty() || session.isRecording())
         return;
 
-    auto last = selectedClip;
+    std::set<juce::int64> last;
     session.edit ([&] (Song& s)
     {
-        for (int i = 0; i < times; ++i)
-        {
-            Track* track = nullptr;
-
-            if (const auto* clip = s.findClip (last, &track))
-            {
-                auto copy = *clip;
-                copy.id = s.nextID++;
-                copy.moveBy (clip->getLength());
-                track->clips.push_back (copy);
-                last = copy.id;
-            }
-            else if (const auto* pattern = s.findNoteClip (last, &track))
-            {
-                auto copy = *pattern;
-                copy.id = s.nextID++;
-                copy.moveBy (pattern->getLength());
-                track->noteClips.push_back (copy);
-                last = copy.id;
-            }
-        }
+        for (int i = 1; i <= times; ++i)
+            last = s.pasteClips (clips, clips.start + clips.length * i);
     });
-    select (selectedTrack, last);
+    selectClips (std::move (last));
 }
 
 void ArrangeView::itemDropped (const SourceDetails& details)
@@ -1293,7 +1447,7 @@ void ArrangeView::paintTakes (juce::Graphics& g, const Track& track, int row)
 
 void ArrangeView::paintClip (juce::Graphics& g, const Clip& clip, juce::Rectangle<int> bounds)
 {
-    const bool selected = clip.id == selectedClip;
+    const bool selected = isSelected (clip.id);
     const auto visible = bounds.getIntersection (getLanes()).getIntersection (g.getClipBounds());
 
     if (visible.isEmpty())
@@ -1351,7 +1505,7 @@ void ArrangeView::paintPattern (juce::Graphics& g, const Track& track, const Not
     if (visible.isEmpty())
         return;
 
-    const bool selected = clip.id == selectedClip;
+    const bool selected = isSelected (clip.id);
     const juce::Graphics::ScopedSaveState state (g);
     g.reduceClipRegion (visible);
     g.setColour (Colours::clip.interpolatedWith (Colours::violet, selected ? 0.22f : 0.1f));
@@ -1524,6 +1678,14 @@ void ArrangeView::paint (juce::Graphics& g)
 
 void ArrangeView::paintOverChildren (juce::Graphics& g)
 {
+    if (! marquee.isEmpty())
+    {
+        g.setColour (Colours::text.withAlpha (0.15f));
+        g.fillRect (marquee);
+        g.setColour (Colours::text);
+        g.drawRect (marquee);
+    }
+
     if (playheadX < headerWidth || playheadX >= getWidth() - barSize)
         return;
 

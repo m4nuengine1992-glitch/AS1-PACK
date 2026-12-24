@@ -281,7 +281,11 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
             importFiles (files, trackID, seconds);
     };
 
-    arrange.onSelectionChanged = [this] { updateDock(); };
+    arrange.onSelectionChanged = [this]
+    {
+        patternEditor.clearNoteSelection(); // Del and Ctrl+C now mean the clips
+        updateDock();
+    };
     arrange.onSoundDropped = [this] (const NamedSound& sound, juce::int64 trackID) { useSound (sound, trackID); };
     instrumentPanel.onSoundDropped = [this] (const NamedSound& sound) { useSound (sound, arrange.getSelectedTrack()); };
     browser.onUseFile = [this] (const juce::File& file) { useFile (file, arrange.getSelectedTrack(), engine.getPositionSeconds()); };
@@ -1356,6 +1360,27 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (key == juce::KeyPress::homeKey)         { seekToStart(); return true; }
     if (key == juce::KeyPress ('s'))            { arrange.splitAtPlayhead(); return true; }
     if (key == juce::KeyPress::deleteKey)       { arrange.deleteSelection(); return true; }
+    if (ctrl ('c') || ctrl ('x'))
+    {
+        const bool cut = ctrl ('x');
+
+        if (patternEditor.copyNotes (cut))
+            notesCopied = true;
+        else if (cut ? arrange.cutSelection() : arrange.copySelection())
+            notesCopied = false;
+
+        return true;
+    }
+
+    if (ctrl ('v'))
+    {
+        if (! notesCopied || ! patternEditor.pasteNotes())
+            arrange.paste();
+
+        return true;
+    }
+
+    if (ctrl ('a'))                             { arrange.selectAllClips(); return true; }
     if (ctrl ('d'))                             { arrange.duplicateSelection(); return true; }
     if (ctrl ('z'))                             { session.undo(); return true; }
     if (ctrl ('y'))                             { session.redo(); return true; }
