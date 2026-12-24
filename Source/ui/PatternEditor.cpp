@@ -11,7 +11,7 @@ juce::String getNoteName (int pitch)
 
 juce::Colour getPadColour (int slot)
 {
-    static const juce::Colour colours[] { Colours::amber, Colours::wave, Colours::rust, juce::Colour (0xff84949c) };
+    static const juce::Colour colours[] { juce::Colour (0xffd2622f), juce::Colour (0xffae5029), juce::Colour (0xff8c4124), juce::Colour (0xff6e351f) };
     return colours[juce::jlimit (0, 3, slot / 4)];
 }
 
@@ -19,7 +19,7 @@ namespace
 {
 juce::Colour getNoteColour (float velocity)
 {
-    return Colours::clip.brighter (0.25f).interpolatedWith (Colours::amber.brighter (0.2f), juce::jlimit (0.0f, 1.0f, velocity));
+    return Colours::pattern.interpolatedWith (juce::Colour (0xffd2622f), juce::jlimit (0.0f, 1.0f, velocity));
 }
 
 int toStep (const Note& note)   { return juce::roundToInt (note.start * 4.0); }
@@ -211,7 +211,7 @@ void StepGrid::paint (juce::Graphics& g)
             const auto cell = shape (row, step);
             g.setColour (colour.withAlpha (0.3f));
             g.fillRect (cell);
-            g.setColour (note.velocity > 0.9f ? colour.brighter (0.5f) : colour);
+            g.setColour (note.velocity > 0.9f ? colour.brighter (0.25f) : colour);
             g.fillRect (cell.withTrimmedTop (juce::roundToInt ((1.0f - juce::jlimit (0.2f, 1.0f, note.velocity * 1.25f)) * (float) cell.getHeight())));
 
             // Not on the grid: show to which side

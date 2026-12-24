@@ -13,7 +13,7 @@ const juce::Colour background { 0xff171c1f }, panel { 0xff20262a }, lane { 0xff0
                    line { 0xff2c3235 }, text { 0xffd5d9db }, dim { 0xff8b9296 }, key { 0xff2f3539 }, outline { 0xff54595e },
                    clip { 0xff3d454a }, clipSelected { 0xff5f6a70 }, wave { 0xffc3ced3 },
                    pattern { 0xff57301f }, patternSelected { 0xff8a4326 },
-                   amber { 0xfff47a45 }, onAmber { 0xff231704 }, rust { 0xffb8604a }, red { 0xffd92f35 };
+                   amber { 0xfff47a45 }, onAmber { 0xff231704 }, red { 0xffd92f35 };
 }
 
 /** A level bar. Falls back slowly so short peaks stay visible. */

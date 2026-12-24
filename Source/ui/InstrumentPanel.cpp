@@ -185,7 +185,7 @@ void InstrumentPanel::refresh()
     {
         const int kit = instrument->getKit();
         title.setText (pad < (int) instrument->pads.size() ? instrument->pads[(size_t) pad].name : juce::String(), juce::dontSendNotification);
-        title.setColour (juce::Label::textColourId, getPadColour (getSlot (pad)).brighter (0.3f));
+        title.setColour (juce::Label::textColourId, Colours::text);
         soundButton.setButtonText ("Kit: " + juce::String (kit >= 0 ? Instrument::getKitName (kit) : "Eigenes"));
 
         if (onPadSelected)
