@@ -20,7 +20,7 @@ public:
     std::function<void (const NamedSound&, juce::int64 trackID)> onSoundDropped;
 
     std::function<void (const juce::String&)> onProblem;
-    std::function<void()> onSpectrum;
+    std::function<void()> onSpectrum, onFlow;
     std::function<void (const juce::MessageBoxOptions&, std::function<void (int)> answered)> onQuestion;
 
     /** Another track or clip is selected. */
@@ -262,7 +262,7 @@ private:
     double dragBeat = 0.0, typedTempo = 0.0;
     juce::Range<double> dragBeats, dragTempoRange;
     juce::Label tempoInput;                                  // like sectionName
-    juce::TextButton tempoButton { "Tempospur" };
+    juce::TextButton tempoButton { "Tempospur" }, flowButton { "Beat folgt Stimme" };
     bool pointIsNew = false, gainLines = false, timing = false;
     double draggedMoment = 0.0, draggedFrom = 0.0;           // of the file, and where it was on the timeline
     std::map<juce::String, std::vector<AudioAnalysis::Onset>> onsets;    // by file

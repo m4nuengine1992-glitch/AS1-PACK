@@ -653,12 +653,31 @@ juce::Result Session::stopRecording()
 }
 
 //==============================================================================
-void Session::newProject()
+void Session::newProject (Start start)
 {
     Song empty;
-    empty.addTrack ("Beat");
-    auto& vocals = empty.addTrack ("Vocals");
-    vocals.armed = true;
+
+    if (start == Start::beat)
+        empty.addTrack ("Beat");
+
+    empty.addTrack ("Vocals").armed = true;
+
+    if (start == Start::vocals)
+    {
+        empty.bpm = 90.0;
+        empty.addTrack ("Drums").instrument = Instrument::makeDrums (3);
+
+        for (const auto& [name, preset] : { std::pair { "808", "808 Glide" }, std::pair { "Synth", "Düstere Tasten" } })
+        {
+            auto& instrument = empty.addTrack (name).instrument;
+            instrument.type = Instrument::Type::synth;
+
+            for (const auto& [title, patch] : SynthPatch::getPresets())
+                if (juce::String::fromUTF8 (title) == juce::String::fromUTF8 (preset))
+                    instrument.synth = patch;
+        }
+    }
+
     file = juce::File();
     replaceSong (std::move (empty), true);
     engine.seek (0.0);

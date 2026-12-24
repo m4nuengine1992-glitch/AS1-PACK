@@ -1,6 +1,7 @@
 // Checks the core and the project handling without a window or an audio device.
 
 #include "engine/AudioAnalysis.h"
+#include "engine/FlowGrid.h"
 #include "engine/AudioRepair.h"
 #include "Session.h"
 #include "engine/Exporter.h"
@@ -2531,6 +2532,149 @@ static void checkTempoTrack (const juce::File& folder)
     }
 }
 
+/** The beat goes under a voice that never heard one. */
+static void checkFlowGrid()
+{
+    using namespace FlowGrid;
+    juce::Random random (3);
+
+    // Somebody rapping freely: the tempo sways, syllables on eighths and sixteenths, with holes, a bit off
+    const auto rap = [&] (double bpm, double sway, double off, std::vector<double>& beats)
+    {
+        std::vector<Accent> accents;
+        double time = 1.7;
+
+        for (int beat = 0; beat < 64; ++beat)
+        {
+            const double length = 60.0 / (bpm * (1.0 + sway * std::sin (beat * 0.21)));
+            beats.push_back (time);
+
+            for (int part = 0; part < 4; ++part)
+            {
+                const float chance = part == 0 ? 0.92f : part == 2 ? 0.75f : 0.45f;
+
+                if (random.nextFloat() < chance)
+                    accents.push_back ({ time + length * part / 4.0 + (random.nextDouble() - 0.5) * 2.0 * off, (part == 0 ? (beat % 4 == 0 ? 0.95f : 0.75f) : part == 2 ? 0.5f : 0.3f) + random.nextFloat() * 0.15f });
+            }
+
+            time += length;
+        }
+
+        return accents;
+    };
+    const auto countHits = [] (const std::vector<double>& found, const std::vector<double>& wanted, double reach)
+    {
+        int hits = 0;
+
+        for (const double beat : wanted)
+            hits += std::any_of (found.begin(), found.end(), [&] (double f) { return std::abs (f - beat) < reach; }) ? 1 : 0;
+
+        return hits;
+    };
+
+    for (const auto& [bpm, sway] : std::initializer_list<std::pair<double, double>> { { 88.0, 0.04 }, { 74.0, 0.06 }, { 104.0, 0.03 } })
+    {
+        std::vector<double> beats;
+        const auto accents = rap (bpm, sway, 0.012, beats);
+        const auto found = suggest (accents, 4);
+        const int hits = countHits (found.times, beats, 0.06);
+        std::cout << "      " << bpm << " BPM: " << hits << " von 64 Schlaegen gefunden, " << found.times.size() << " vorgeschlagen, Eins " << found.first << std::endl;
+        check (hits >= 58 && std::abs ((int) found.times.size() - 64) <= 3, "Der Vorschlag findet den Takt im freien Rap");
+        const auto map = makeMap (found, accents, 1.0, 4);
+        int ones = 0;
+
+        for (size_t i = 0; i < beats.size(); i += 4)
+        {
+            const double beat = map.toBeats (beats[i]);
+            ones += std::abs (beat - map.snapToBar (beat)) < 0.12 ? 1 : 0;
+        }
+
+        check (ones >= 14, "Und die Eins");
+    }
+
+    // Tapping: 45 ms late on the whole, uneven, one missed, one hit twice
+    std::vector<double> beats, taps;
+    const auto accents = rap (90.0, 0.05, 0.008, beats);
+
+    for (size_t i = 0; i < beats.size(); ++i)
+        if (i != 20)
+            taps.push_back (beats[i] + 0.045 + (random.nextDouble() - 0.5) * 0.05);
+
+    taps.push_back (taps[30] + 0.07);
+    const auto tapped = fromTaps (taps, accents);
+    check (tapped.times.size() == 64 && tapped.first == 0, "Mittippen: ausgelassene und doppelte Schlaege stoeren nicht");
+
+    if (tapped.times.size() == 64)
+    {
+        const auto map = makeMap (tapped, accents, 1.0, 4), even = makeMap (tapped, accents, 0.0, 4), between = makeMap (tapped, accents, 0.5, 4);
+        const double first = std::round (map.toBeats (beats[0]));
+        std::vector<double> errors;
+
+        for (size_t i = 0; i < beats.size(); ++i)
+            errors.push_back (std::abs (map.toSeconds (first + (double) i) - beats[i]));
+
+        std::sort (errors.begin(), errors.end());
+        std::cout << "      mittlere Abweichung " << errors[32] * 1000.0 << " ms, 9 von 10 unter " << errors[57] * 1000.0 << " ms" << std::endl;
+        check (errors[32] < 0.012 && errors[57] < 0.04 && std::abs (std::fmod (first, 4.0)) < 1.0e-9, "Das Raster liegt genau auf den Silben, die Eins auf dem ersten Tipp");
+        double low = 1000.0, high = 0.0;
+
+        for (double beat = first; beat < first + 63.0; beat += 1.0)
+        {
+            low = juce::jmin (low, even.getTempoAt (beat));
+            high = juce::jmax (high, even.getTempoAt (beat));
+        }
+
+        check (high - low < 0.01 && std::abs (high - 90.0) < 2.0, "Ganz gerade ist es ein festes Tempo");
+        const auto getShaking = [&] (const BeatMap& m)
+        {
+            double sum = 0.0;
+
+            for (double beat = first + 1.0; beat < first + 62.0; beat += 1.0)
+                sum += std::abs (m.getTempoAt (beat) - m.getTempoAt (beat - 1.0));
+
+            return sum;
+        };
+        double furthest = 0.0;
+
+        for (size_t i = 0; i < beats.size(); ++i)
+            furthest = juce::jmax (furthest, std::abs (between.toSeconds (first + (double) i) - beats[i]));
+
+        std::cout << "      Unruhe " << getShaking (map) << " und " << getShaking (between) << " BPM, hoechstens " << furthest * 1000.0 << " ms neben der Stimme" << std::endl;
+        check (getShaking (between) < getShaking (map) * 0.4 && furthest < 0.05, "Dazwischen ist es ruhiger und bleibt trotzdem bei der Stimme");
+        check (std::abs (map.getTempoAt (first + 100.0) - high) < 0.01, "Danach geht es im mittleren Tempo weiter");
+
+        const auto back = fromMap (map, beats[0], beats.back());
+        check (back.times.size() == 64 && back.first == 0 && std::abs (back.times[9] - map.toSeconds (first + 9.0)) < 1.0e-9, "Aus dem Raster kommen die Schlaege zurueck");
+        const auto fast = twice (tapped, 4), slow = half (tapped, 4);
+        check (fast.times.size() == 127 && slow.times.size() == 32 && half (fast, 4).times == tapped.times, "Doppeltes und halbes Tempo");
+    }
+
+    // The clock behind it
+    {
+        PlaybackEngine engine;
+        engine.prepare (48000, 0, 480);
+        engine.setSong (Song());
+        waitUntilReady (engine);
+        engine.seek (3.0);
+        waitUntilReady (engine);
+        engine.play();
+        Buffer out (2, 480);
+
+        for (int i = 0; i < 20; ++i)
+            processBlock (engine, out.getWritePointer (0), out.getWritePointer (1), 480);
+
+        const double heard = engine.getHeardSeconds(); // the last block began at 3.19 and comes out 10 ms later
+        juce::Thread::sleep (25);
+        const double later = engine.getHeardSeconds();
+        check (heard > 3.179 && heard < 3.2 && later - heard > 0.024 && later - heard < 0.06, "Die Uhr fuers Mittippen laeuft zwischen den Bloecken weiter");
+    }
+
+    check (suggest ({}, 4).times.empty() && fromTaps ({ 1.0, 2.0 }, {}).times.empty() && makeMap ({}, {}, 1.0, 4).tempos.empty(), "Ohne Silben oder Tipps passiert nichts");
+    Beats early { { 0.05, 0.65, 1.25, 1.85, 2.45, 3.05 }, 0 };
+    const auto map = makeMap (early, {}, 1.0, 4);
+    check (std::abs (map.toSeconds (std::round (map.toBeats (1.85))) - 1.85) < 1.0e-6, "Auch wenn die Stimme sofort anfaengt");
+}
+
 static void checkLivePlaying (const juce::File& folder)
 {
     PlaybackEngine engine;
@@ -3150,6 +3294,7 @@ int main()
     checkStretch (folder);
     checkMetronome();
     checkTempoTrack (folder);
+    checkFlowGrid();
     checkProject (folder);
     checkCompressedImport (folder);
     checkBeats (folder);
@@ -3163,6 +3308,25 @@ int main()
     checkPluginExport (folder);
     checkPluginRecording (folder);
     checkRealtime (folder);
+    {
+        // Plugins from the very first block on, before there is anything to play
+        Song song;
+        Insert hall;
+        hall.id = song.nextID++;
+        hall.plugin = "m4nu:hall";
+        song.addTrack ("Spur").inserts.push_back (hall);
+
+        for (int i = 0; i < 20; ++i)
+        {
+            PlaybackEngine engine;
+            engine.setSong (song);
+            Buffer out (2, 512);
+            processBlock (engine, out.getWritePointer (0), out.getWritePointer (1), 512);
+        }
+
+        check (true, "Plugins laufen vom ersten Block an");
+    }
+
     check (audioAllocations.load() == 0, "Der Audio-Thread belegt und loescht nie Speicher");
 
     folder.deleteRecursively();

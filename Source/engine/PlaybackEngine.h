@@ -106,6 +106,9 @@ public:
 
     //==============================================================================
     // Called while the audio callback is stopped
+    /** What comes out of the speakers at this very moment, finer than the blocks. For tapping along. */
+    double getHeardSeconds() const noexcept;
+
     void prepare (double sampleRate, int roundTripLatencyFrames = 0, int outputLatencyFrames = 0);
 
     // Audio thread. Overwrites both output channels. inputs[c][inputOffset] is the first frame of this block.
@@ -230,6 +233,7 @@ private:
     std::array<PlayedNote, 4096> playedNotes;
     std::atomic<bool> capturingNotes { false }, runPastEnd { false };
     std::atomic<int> outputLatency { 0 };
+    std::atomic<double> heardOffset { 0.0 };                 // to the clock, in seconds
 
     // Audio thread
     SongStream* active = nullptr;

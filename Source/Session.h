@@ -70,7 +70,14 @@ public:
     double getRecordEnd() const noexcept            { return recordTo; }
 
     //==============================================================================
-    void newProject();
+    /** What a new project begins with. */
+    enum class Start
+    {
+        beat,
+        vocals      // a dry voice first, then the bars bend to it. Drums, bass and synth wait for that
+    };
+
+    void newProject (Start = Start::beat);
     juce::Result open (const juce::File&);
 
     /** Copies all audio the project uses into a folder next to the file, so the project can

@@ -262,6 +262,11 @@ double PlaybackEngine::getPositionSeconds() const noexcept
     return (double) audioFrame.load() / sampleRate.load();
 }
 
+double PlaybackEngine::getHeardSeconds() const noexcept
+{
+    return isPlaying() ? heardOffset.load() + juce::Time::getMillisecondCounterHiRes() * 0.001 : getPositionSeconds();
+}
+
 void PlaybackEngine::prepare (double newRate, int roundTripLatencyFrames, int outputLatencyFrames)
 {
     outputLatency = outputLatencyFrames;
@@ -835,7 +840,10 @@ void PlaybackEngine::processBlock (const float* const* inputs, int numInputs, in
     playLiveNotes (usable && playing.load() && capturingNotes.load(), numFrames);
     mixer.addInputs (inputs, numInputs, inputOffset, numFrames);
 
-    plugins.playHead.beats = &active->getBeats();
+    plugins.playHead.beats = active != nullptr ? &active->getBeats() : nullptr; // right after the start there is nothing yet
+
+    if (usable)
+        heardOffset = (double) (active->toSongFrame (blockStart) - outputLatency.load() - mixer.getLatency()) / sampleRate.load() - juce::Time::getMillisecondCounterHiRes() * 0.001;
     plugins.playHead.info.setIsPlaying (playsNow);
     mixer.process (left, right, numFrames, plugins.playHead, [&] (int framesOlder)
     {

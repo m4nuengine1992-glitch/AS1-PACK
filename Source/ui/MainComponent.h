@@ -6,6 +6,7 @@
 #include "InstrumentPanel.h"
 #include "MixerView.h"
 #include "SpectrumEditor.h"
+#include "FlowPanel.h"
 #include "engine/DeviceIO.h"
 #include "engine/Exporter.h"
 
@@ -99,6 +100,7 @@ private:
     InstrumentPanel instrumentPanel;
     PatternEditor patternEditor { session, engine };
     SpectrumEditor spectrum { session, engine };
+    FlowPanel flow { session, engine };
     PluginRack rack { session, engine, library };
     juce::Label busyNotice;
     MixerView mixer { session, engine, rack };
@@ -107,6 +109,8 @@ private:
     LevelMeter meter;
     juce::Rectangle<int> meterArea;
     std::array<int, 16> typedNotes;     // pitch each letter key is holding, -1: none
+    void showFlow (bool);
+    void startWithVocals();
     void showTempo();                                        // at the playhead
     bool showsSpectrum = false;
     int typingBase = 48;

@@ -38,6 +38,13 @@ Time-Stretch: Rechtsklick auf einen Audio-Clip. `Diesen Loop ans Tempo anpassen`
 
 Tempospur: T (oder der Knopf links über den Spuren) blendet sie ein. Klicken und ziehen setzt einen Tempowechsel, Doppelklick lässt dich den Wert eintippen, Rechtsklick löscht ihn oder wechselt die Taktart. Umschalt macht das Ziehen feiner. Strg und ziehen an einer Taktlinie im Lineal biegt das Raster auf deine Aufnahme: Die Taktlinien daneben bleiben stehen, mit Umschalt dazu wandert alles dahinter mit. Aufnahmen bleiben dabei immer, wie sie sind; Noten, Metronom und Clips mit `Folgt dem Tempo` gehen mit. Das BPM-Feld und die Taktart oben gelten für die Stelle am Abspielkopf.
 
+Beat folgt Stimme (G, oder der Knopf links über den Spuren): Für Vocals, die ohne Klick und ohne Tempo aufgenommen sind. Am schnellsten geht es mit `Datei`, `Neues Projekt: Vocals zuerst`. Dann:
+
+1. Trocken aufnehmen, so wie es kommt.
+2. `Takt vorschlagen` sucht den Takt aus den betonten Silben. Oder `Mittippen`: Die Stimme läuft, du tippst den Takt auf irgendeiner Buchstabentaste und fängst auf der Eins an. Ungenaue, doppelte und ausgelassene Schläge gleicht die DAW aus.
+3. Sitzt die Eins falsch oder ist es doppelt so schnell: `Eins früher`, `Eins später`, `½ Tempo`, `2x Tempo`. Einzelne Taktlinien biegst du mit Strg im Lineal.
+4. Der Regler geht von `Folgt dir` bis `Gerade`. Drums, 808 und Synth laufen auf diesem Raster mit, deine Stimme bleibt unverändert.
+
 Mehrere Clips: über eine leere Stelle einen Rahmen ziehen oder mit Strg anklicken. Verschieben, kopieren, teilen und löschen gilt dann für alle, auch über mehrere Spuren. Eingefügt wird ab der gewählten Spur; passt eine Spur nicht (Audio, Drums, Melodie), nimmt der Clip die nächste passende oder macht eine neue auf.
 
 Clip-Werkzeuge (Rechtsklick auf einen Clip oder eine Auswahl): stumm, Lautstärke, auf -1 dB normalisieren, rückwärts, zusammenkleben. Die Originaldateien bleiben dabei, wie sie sind. Zusammenkleben schreibt bei Audio eine neue Datei mit allen Blenden und Einstellungen.

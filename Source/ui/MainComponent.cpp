@@ -301,6 +301,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
 
     addChildComponent (mixer);
     addChildComponent (spectrum);
+    addChildComponent (flow);
     addChildComponent (browser);
 
     for (auto* component : std::initializer_list<juce::Component*> { &metre, &volume, &tempo })
@@ -321,6 +322,8 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         updateDock();
     };
     arrange.onSpectrum = spectrum.onClose = [this] { showSpectrum (! showsSpectrum); };
+    arrange.onFlow = flow.onClose = [this] { showFlow (! flow.isVisible()); };
+    flow.onTapping = [this] (bool taps) { engine.setMetronome (! taps && metronomeButton.getToggleState()); };
     spectrum.onProblem = [this] (const juce::String& message) { showProblem (message); };
     arrange.onQuestion = [this] (const auto& options, auto answered) { ask (options, std::move (answered)); };
     arrange.onProblem = [this] (const juce::String& message) { showProblem (message); };
@@ -515,6 +518,7 @@ void MainComponent::showFileMenu()
 
     juce::PopupMenu menu;
     menu.addItem ("Neues Projekt", [this] { whenSafeToLeave ([this] { engine.stop(); session.newProject(); }); });
+    menu.addItem (utf8 ("Neues Projekt: Vocals zuerst"), [this] { whenSafeToLeave ([this] { startWithVocals(); }); });
     menu.addItem (utf8 ("Projekt öffnen... (Strg+O)"), [this] { chooseProject(); });
     menu.addSeparator();
     menu.addItem ("Speichern (Strg+S)", [this] { save (false); });
@@ -1010,6 +1014,8 @@ void MainComponent::timerCallback()
     if (spectrum.isVisible())
         spectrum.update();
 
+    flow.update();
+
     const float left = engine.readPeak (0), right = engine.readPeak (1);
     meter.update (left, right);
     repaint (meterArea);
@@ -1099,6 +1105,12 @@ void MainComponent::resized()
     if (spectrum.isVisible())
     {
         spectrum.setBounds (area.removeFromBottom (juce::jlimit (210, 420, area.getHeight() * 55 / 100)));
+        area.removeFromBottom (8);
+    }
+
+    if (flow.isVisible())
+    {
+        flow.setBounds (area.removeFromBottom (76));
         area.removeFromBottom (8);
     }
 
@@ -1294,6 +1306,33 @@ void MainComponent::toggleLoop()
     });
 }
 
+void MainComponent::showFlow (bool shouldShow)
+{
+    flow.setVisible (shouldShow);
+
+    if (shouldShow)
+    {
+        flow.setTrack (arrange.getSelectedTrack());
+        arrange.showTempo (true);
+    }
+
+    resized();
+}
+
+void MainComponent::startWithVocals()
+{
+    engine.stop();
+    session.newProject (Session::Start::vocals);
+
+    // Nothing that gives a tempo while recording
+    for (auto* button : { &metronomeButton, &countInButton })
+        if (button->getToggleState())
+            button->triggerClick();
+
+    showFlow (true);
+    arrange.select (session.getSong().tracks.front().id, 0);
+}
+
 void MainComponent::showTempo()
 {
     const auto& song = session.getSong();
@@ -1328,6 +1367,7 @@ void MainComponent::updateDock()
     const auto* track = session.getSong().findTrack (arrange.getSelectedTrack());
     const bool instrument = track != nullptr && track->isInstrument(), show = instrument && dockButton.getToggleState(), showMixer = mixerButton.getToggleState(), showPicture = showsSpectrum && ! show && ! showMixer && isAudio (picked);
     mixer.setSelectedTrack (arrange.getSelectedTrack());
+    flow.setTrack (arrange.getSelectedTrack());
 
     if (! session.isRecording())
         engine.setLiveTrack (instrument ? track->id : 0);
@@ -1408,6 +1448,7 @@ void MainComponent::updateTypedNotes()
 
 bool MainComponent::keyStateChanged (bool)
 {
+    flow.keysChanged();
     updateTypedNotes();
     return false;
 }
@@ -1415,6 +1456,9 @@ bool MainComponent::keyStateChanged (bool)
 bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
     const auto ctrl = [&key] (char c) { return key == juce::KeyPress (c, juce::ModifierKeys::commandModifier, 0); };
+
+    if (flow.handleKey (key))
+        return true;
 
     if (canTypeNotes() && ! key.getModifiers().isCommandDown() && ! key.getModifiers().isAltDown())
     {
@@ -1490,6 +1534,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (key == juce::KeyPress ('v'))            { arrange.showGainLines (! arrange.showsGainLines()); return true; }
     if (key == juce::KeyPress ('n'))            { showSpectrum (! showsSpectrum); return true; }
     if (key == juce::KeyPress ('b'))            { arrange.showTiming (! arrange.showsTiming()); return true; }
+    if (key == juce::KeyPress ('g'))            { showFlow (! flow.isVisible()); return true; }
     if (key == juce::KeyPress ('t'))            { arrange.showTempo (! arrange.showsTempo()); return true; }
     if (key == juce::KeyPress ('f'))            { arrange.zoomToFit(); return true; }
 

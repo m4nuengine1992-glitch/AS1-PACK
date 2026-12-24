@@ -40,6 +40,11 @@ ArrangeView::ArrangeView (Session& s, PlaybackEngine& e)  : session (s), engine 
     tempoButton.onClick = [this] { showTempo (! showsTempo()); };
     addAndMakeVisible (tempoButton);
 
+    flowButton.setTooltip (utf8 ("Legt den Takt unter eine Stimme, die ohne Klick aufgenommen ist (G)"));
+    flowButton.setWantsKeyboardFocus (false);
+    flowButton.onClick = [this] { if (onFlow) onFlow(); };
+    addAndMakeVisible (flowButton);
+
     session.addChangeListener (this);
     rebuild();
 }
@@ -364,7 +369,8 @@ void ArrangeView::resized()
     horizontal.setBounds (area.removeFromBottom (barSize).withTrimmedLeft (headerWidth).withTrimmedRight (barSize));
     vertical.setBounds (area.removeFromRight (barSize).withTrimmedTop (rulerHeight));
     headerArea.setBounds (area.withTrimmedTop (rulerHeight).withWidth (headerWidth));
-    tempoButton.setBounds (10, sectionHeight + 3, 92, 24);
+    tempoButton.setBounds (10, sectionHeight + 3, 88, 24);
+    flowButton.setBounds (104, sectionHeight + 3, 138, 24);
     updateScrollBars();
 }
 
