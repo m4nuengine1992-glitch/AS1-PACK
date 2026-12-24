@@ -271,7 +271,13 @@ void PluginRack::open (juce::int64 insertID)
     const auto slot = engine.getPlugins().find (insertID);
 
     if (slot == nullptr)
+    {
+        for (const auto& track : session.getSong().tracks)
+            if (track.isFrozen() && std::any_of (track.inserts.begin(), track.inserts.end(), [=] (const auto& insert) { return insert.id == insertID; }) && onProblem)
+                onProblem (utf8 ("Diese Spur ist eingefroren, ihre Plugins sind entladen.\n\nKlick am Spurkopf auf \"Gefroren\", dann taut sie auf."));
+
         return;
+    }
 
     juce::String title;
     session.getSong().forEachChannel ([&] (const Track& track)

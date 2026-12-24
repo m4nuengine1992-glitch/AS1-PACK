@@ -227,8 +227,18 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
         std::vector<ClipSource> clips;
         std::vector<std::pair<const Clip*, std::shared_ptr<Stretcher>>> stretched;
         juce::int64 trackEnd = 0;
+        std::vector<Clip> frozen;
 
-        for (const auto& clip : song.tracks[i].clips)
+        if (song.tracks[i].isFrozen())
+        {
+            auto& whole = frozen.emplace_back();
+            whole.file = song.tracks[i].frozen;
+            whole.fileLength = whole.end = song.tracks[i].frozenLength;
+        }
+
+        const auto& trackClips = song.tracks[i].isFrozen() ? frozen : song.tracks[i].clips;
+
+        for (const auto& clip : trackClips)
         {
             ClipSource c { nullptr, nullptr, nullptr, toFrame (clip.fileStart), toFrame (clip.start), toFrame (clip.end),
                            toFrame (clip.fadeIn), toFrame (clip.fadeOut), clip.fadeInCurve, clip.fadeOutCurve,
@@ -245,7 +255,7 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
             // in the next clip. The start and the end of a file are left as they are.
             const auto goesOn = [&] (bool atStart)
             {
-                return std::any_of (song.tracks[i].clips.begin(), song.tracks[i].clips.end(), [&] (const auto& other)
+                return std::any_of (trackClips.begin(), trackClips.end(), [&] (const auto& other)
                 {
                     return ! other.muted && other.soundsLike (clip)
                             && std::abs (atStart ? other.end - clip.start : other.start - clip.end) < 1.0e-6
@@ -327,7 +337,11 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
         std::shared_ptr<const PlayableInstrument> instrument;
         std::unique_ptr<NotePlayer> notes;
 
-        if (song.tracks[i].playsPlugin())
+        if (song.tracks[i].isFrozen())
+        {
+            // Its notes are in the file already.
+        }
+        else if (song.tracks[i].playsPlugin())
         {
             midiTracks.push_back ({ strips[i], collectNotes (song.tracks[i], song, rate) });
 

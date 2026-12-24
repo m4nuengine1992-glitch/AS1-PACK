@@ -184,8 +184,10 @@ void TrackHeader::refresh (bool isSelected)
 
     solo.setVisible (track->role != Track::Role::master);
     arm.setEnabled (! session.isRecording());
-    input.setEnabled (! session.isRecording() && ! track->isInstrument() && ! track->isBus());
-    input.setButtonText (track->role == Track::Role::group ? juce::String ("Gruppe")
+    input.setEnabled (! session.isRecording() && (track->isFrozen() || (! track->isInstrument() && ! track->isBus())));
+    input.setTooltip (utf8 (track->isFrozen() ? "Diese Spur ist eingefroren: Sie spielt eine fertige Datei, ihre Plugins sind entladen. Klick taut sie auf" : "Eingang dieser Spur"));
+    input.setButtonText (track->isFrozen() ? juce::String ("Gefroren")
+                       : track->role == Track::Role::group ? juce::String ("Gruppe")
                        : track->role == Track::Role::effect ? juce::String ("Effekt")
                        : track->role == Track::Role::master ? juce::String ("Master")
                        : track->playsPlugin() ? juce::String ("Plugin")
@@ -225,6 +227,12 @@ void TrackHeader::updateMeters()
 
 void TrackHeader::showInputMenu()
 {
+    if (const auto* track = session.getSong().findTrack (trackID); track != nullptr && track->isFrozen())
+    {
+        session.thaw ({ trackID });
+        return;
+    }
+
     const auto names = getInputNames ? getInputNames() : juce::StringArray();
     juce::PopupMenu menu;
 
@@ -388,6 +396,23 @@ void TrackHeader::showTrackMenu()
         });
         menu.addSubMenu ("In Gruppe", groups);
     }
+
+    std::set<juce::int64> warm, frozen;
+
+    for (const auto& t : session.getSong().tracks)
+        if (t.id == trackID || (isGroup && t.output == trackID))
+        {
+            if (t.isFrozen())
+                frozen.insert (t.id);
+            else if (! t.isBus() && ! (t.clips.empty() && t.noteClips.empty()))
+                warm.insert (t.id);
+        }
+
+    if (frozen.empty() || ! warm.empty())
+        menu.addItem (isGroup ? "Alle Spuren einfrieren" : "Einfrieren", idle && ! warm.empty(), false, [this, warm] { if (onFreeze) onFreeze (warm); });
+
+    if (! frozen.empty())
+        menu.addItem (isGroup ? "Alle Spuren auftauen" : "Auftauen", idle, false, [this, frozen] { session.thaw (frozen); });
 
     menu.addItem ("Nach oben", idle, false, [this] { session.edit ([id = trackID] (Song& s) { s.stepTrack (id, -1); }); });
     menu.addItem ("Nach unten", idle, false, [this] { session.edit ([id = trackID] (Song& s) { s.stepTrack (id, 1); }); });

@@ -217,6 +217,15 @@ struct Track
     std::vector<Send> sends;
     Curve volumeCurve, panCurve;
 
+    juce::File frozen;                  // the sound up to the fader, plays instead of the clips, notes and plugins
+    double frozenLength = 0.0;
+
+    bool isFrozen() const noexcept      { return frozen != juce::File(); }
+
+    /** True if everything that went into the frozen sound is still the same. */
+    bool soundsLike (const Track&) const noexcept;
+    void thaw()                         { frozen = juce::File(); frozenLength = 0.0; }
+
     bool isBus() const noexcept             { return role != Role::track; }
     bool playsPlugin() const noexcept       { return instrument.type == Instrument::Type::plugin; }
     Insert* findInsert (juce::int64 insertID) noexcept;

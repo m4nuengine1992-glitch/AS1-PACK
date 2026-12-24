@@ -246,6 +246,9 @@ bool PluginHost::update (const Song& song)
 
     song.forEachChannel ([&] (const Track& track)
     {
+        if (track.isFrozen())
+            return;
+
         for (const auto& insert : track.inserts)
         {
             if (const auto existing = slots.find (insert.id); existing != slots.end())
@@ -290,6 +293,9 @@ void PluginHost::retryFailed (const Song& song)
 {
     song.forEachChannel ([&] (const Track& track)
     {
+        if (track.isFrozen())
+            return;
+
         for (const auto& insert : track.inserts)
             if (auto& slot = slots[insert.id]; slot == nullptr || slot->processor == nullptr)
                 slot = load (insert);

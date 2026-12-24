@@ -112,3 +112,23 @@ ExportReport exportSong (const Song& original, const juce::File& target, const E
 
     return report;
 }
+
+ExportReport exportTrack (const Song& original, juce::int64 trackID, const juce::File& target, double sampleRate,
+                          PluginHost& plugins, const std::function<bool (double)>& progress)
+{
+    auto alone = original;
+    std::erase_if (alone.tracks, [=] (const auto& t) { return t.id != trackID; });
+
+    if (alone.tracks.empty())
+        return { juce::Result::fail ("Diese Spur gibt es nicht mehr."), 0.0f, {} };
+
+    alone.master = Song().master;
+    auto& track = alone.tracks[0];
+    track.output = 0;
+    track.volume = track.pan = 0.0f;
+    track.volumeCurve = track.panCurve = {};
+    track.mute = track.solo = false;
+    track.sends.clear();
+    track.thaw();
+    return exportSong (alone, target, { sampleRate, 32 }, plugins, progress);
+}

@@ -21,6 +21,7 @@ public:
 
     std::function<void (const juce::String&)> onProblem;
     std::function<void()> onSpectrum, onFlow;
+    std::function<void (const std::set<juce::int64>&)> onFreeze;
     std::function<void (const juce::MessageBoxOptions&, std::function<void (int)> answered)> onQuestion;
 
     /** Another track or clip is selected. */

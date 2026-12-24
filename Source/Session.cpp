@@ -27,6 +27,18 @@ void Session::edit (const std::function<void (Song&)>& change, const juce::Strin
     auto before = song;
     change (song);
 
+    juce::StringArray thawed;
+
+    // What a frozen track plays is only true as long as nothing in it changes.
+    if (! engine.isRecording())
+        for (auto& track : song.tracks)
+            if (const auto* old = track.isFrozen() ? before.findTrack (track.id) : nullptr; old != nullptr && old->frozen == track.frozen)
+                if (! track.soundsLike (*old) || ((track.isInstrument() || ! track.inserts.empty()) && static_cast<const BeatMap&> (before) != song))
+                {
+                    track.thaw();
+                    thawed.add (track.name);
+                }
+
     // While recording only the mixer may move. Keep the engine's own version of the clips.
     if (engine.isRecording())
     {
@@ -65,6 +77,9 @@ void Session::edit (const std::function<void (Song&)>& change, const juce::Strin
     dirty = true;
     ++changeCount;
     sendChangeMessage();
+
+    if (! thawed.isEmpty() && onThawed)
+        onThawed (thawed.joinIntoString (", "));
 }
 
 void Session::markAsChanged()
@@ -386,6 +401,16 @@ juce::Result Session::repair (const juce::File& original, const std::function<bo
 //==============================================================================
 juce::Result Session::startRecording (double startSeconds, bool countIn, juce::int64 preferredTrack)
 {
+    // What is about to be recorded has to be heard through the real plugins.
+    std::set<juce::int64> frozen;
+
+    for (const auto& track : song.tracks)
+        if (track.armed && track.isFrozen())
+            frozen.insert (track.id);
+
+    if (! frozen.empty())
+        thaw (frozen);
+
     const Track* liveTarget = nullptr;
 
     for (const auto& track : song.tracks)
@@ -669,6 +694,56 @@ juce::int64 Session::duplicateTrack (juce::int64 trackID)
         made = s.duplicateTrack (trackID);
     });
     return made;
+}
+
+juce::Result Session::makeFreezeFile (const Track& track, juce::File& target) const
+{
+    const auto folder = getAudioFolder();
+    target = folder.getNonexistentChildFile (juce::File::createLegalFileName (track.name) + " eingefroren", ".wav", true);
+    return folder.createDirectory();
+}
+
+juce::Result Session::freeze (const std::map<juce::int64, juce::File>& files)
+{
+    if (isRecording())
+        return juce::Result::fail ("Nicht bei laufender Aufnahme.");
+
+    std::map<juce::int64, double> lengths;
+
+    for (const auto& [id, sound] : files)
+    {
+        const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (sound));
+
+        if (reader == nullptr || reader->lengthInSamples <= 0)
+            return juce::Result::fail ("Datei fehlt: " + sound.getFileName());
+
+        lengths[id] = (double) reader->lengthInSamples / reader->sampleRate;
+    }
+
+    auto now = song;
+    engine.getPlugins().storeStates (now);
+    finishGesture();
+    edit ([&] (Song& s)
+    {
+        for (const auto& [id, sound] : files)
+            if (auto* track = s.findTrack (id))
+            {
+                track->inserts = now.findTrack (id)->inserts; // the plugins are about to go
+                track->frozen = sound;
+                track->frozenLength = lengths[id];
+            }
+    });
+    return juce::Result::ok();
+}
+
+void Session::thaw (const std::set<juce::int64>& trackIDs)
+{
+    edit ([&] (Song& s)
+    {
+        for (const auto id : trackIDs)
+            if (auto* track = s.findTrack (id))
+                track->thaw();
+    });
 }
 
 void Session::newProject (Start start)

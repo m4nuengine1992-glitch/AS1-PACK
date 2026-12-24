@@ -25,4 +25,8 @@ struct ExportReport
 ExportReport exportSong (const Song&, const juce::File&, const ExportSettings&, PluginHost& plugins,
                          const std::function<bool (double)>& progress);
 
+/** Renders one track alone, up to its fader: with instrument, clips and plugins, but without volume, pan, sends and what follows. */
+ExportReport exportTrack (const Song&, juce::int64 trackID, const juce::File&, double sampleRate, PluginHost& plugins,
+                          const std::function<bool (double)>& progress);
+
 constexpr double longestTail = 15.0;

@@ -128,6 +128,7 @@ void ArrangeView::rebuild()
             };
             header->onDrag = [this, id] (const juce::MouseEvent& e) { dragTrackTo (id, e.getEventRelativeTo (this).getPosition()); };
             header->onDrop = [this] { dropTrack(); };
+            header->onFreeze = [this] (const auto& ids) { if (onFreeze) onFreeze (ids); };
             header->onMade = [this] (juce::int64 made) { select (made, 0); };
             headerArea.addAndMakeVisible (*header);
         }
@@ -2185,6 +2186,15 @@ void ArrangeView::paint (juce::Graphics& g)
 
             for (const auto& clip : track.noteClips)
                 g.fillRect (getClipBounds (song.toSeconds (clip.start), song.toSeconds (clip.end), i).withHeight (3));
+        }
+
+        if (track.isFrozen())
+        {
+            // Everything stays visible, but further away. The line shows how far the file goes, with what rings out.
+            g.setColour (Colours::lane.withAlpha (0.55f));
+            g.fillRect (lanes.getX(), getRowY (i), lanes.getWidth(), trackHeight - 1);
+            g.setColour (Colours::wave.withAlpha (0.8f));
+            g.fillRect (getClipBounds (0.0, track.frozenLength, i).removeFromBottom (2));
         }
 
         paintTakes (g, track, i);

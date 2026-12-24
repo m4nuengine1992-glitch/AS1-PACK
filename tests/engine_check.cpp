@@ -3314,6 +3314,106 @@ static void checkPluginExport (const juce::File& folder)
     check (total > length + 3000 && total < length + 3000 + (int) rate, "Export endet, sobald es still ist");
 }
 
+/** Frozen tracks play a file instead of clips, notes and plugins, and it has to sound the same. */
+static void checkFreeze (const juce::File& folder)
+{
+    const double rate = 44100.0;
+    const int length = 44100;
+    const auto noise = makeNoise (2, length, 931);
+    const auto file = writeWav (folder, "eis.wav", noise, rate);
+    PlaybackEngine engine (makeTestPlugin);
+    Session session (engine, folder);
+    session.importAudio (file, session.getSong().tracks[0].id, 0.25);
+    const auto audio = session.getSong().tracks[0].id;
+    juce::int64 synth = 0, plugin = 0, effect = 0;
+    session.edit ([&] (Song& s)
+    {
+        effect = s.addTrack ("Hall", Track::Role::effect).id;
+        auto& t = *s.findTrack (audio);
+        t.inserts = { makeInsert (s, "late:700"), makeInsert (s, "echo:3000") };
+        t.volume = -6.0f;
+        t.pan = 0.3f;
+        t.sends.push_back ({ effect, -9.0f, {} });
+        t.clips[0].setFadeIn (0.1);
+    });
+    session.edit ([&] (Song& s)
+    {
+        auto& t = s.addTrack ("Bass");
+        t.instrument.type = Instrument::Type::synth;
+        t.volume = -3.0f;
+        synth = t.id;
+        s.addPattern (t, 0.0, 4.0, 0.0).notes = { { s.nextID++, 0.0, 1.0, 40, 0.8f }, { s.nextID++, 1.5, 0.5, 52, 0.6f } };
+    });
+    session.edit ([&] (Song& s)
+    {
+        auto& t = s.addTrack ("Klicks");
+        t.instrument.type = Instrument::Type::plugin;
+        t.inserts = { makeInsert (s, "synth") };
+        plugin = t.id;
+        s.addPattern (t, 0.0, 4.0, 0.0).notes = { { s.nextID++, 0.5, 0.5, 60, 0.5f } };
+    });
+
+    static_cast<TestPlugin*> (engine.getPlugins().find (session.getSong().findTrack (audio)->inserts[1].id)->getProcessor())->gain->setValueNotifyingHost (0.4f);
+    const auto before = play (engine, 0.0, 2 * length);
+    const auto freeze = [&] (std::set<juce::int64> ids)
+    {
+        auto song = session.getSong();
+        engine.getPlugins().storeStates (song);
+        PluginHost host (makeTestPlugin);
+        host.prepare (rate, true);
+        host.update (song);
+        std::map<juce::int64, juce::File> files;
+
+        for (const auto id : ids)
+        {
+            juce::File target;
+
+            if (session.makeFreezeFile (*song.findTrack (id), target).failed() || exportTrack (song, id, target, rate, host, [] (double) { return true; }).result.failed())
+                return false;
+
+            files[id] = target;
+        }
+
+        return session.freeze (files).wasOk();
+    };
+    const auto isFrozen = [&] (juce::int64 id) { return session.getSong().findTrack (id)->isFrozen(); };
+    check (freeze ({ audio, synth, plugin }) && isFrozen (audio) && isFrozen (synth) && isFrozen (plugin), "Drei Spuren eingefroren");
+    const auto insert = session.getSong().findTrack (audio)->inserts[1].id;
+    check (engine.getPlugins().find (insert) == nullptr && ! session.getSong().findTrack (audio)->inserts[1].state.isEmpty(), "Die Plugins sind entladen, ihre Einstellungen noch da");
+    // Late plugins are gone, but their delay was already even with the rest.
+    const auto after = play (engine, 0.0, 2 * length);
+    float worst = 1.0f;
+
+    for (const int shift : { 0, 700 })
+        worst = juce::jmin (worst, maxDifference (before, shift, after, 0, 2 * length - 700));
+
+    check (worst < 1.0e-5f, "Eingefroren klingt es genau gleich, auch mit Lautstaerke, Pan und Send");
+
+    session.edit ([&] (Song& s) { s.findTrack (audio)->volume = -12.0f; s.findTrack (audio)->mute = true; });
+    check (isFrozen (audio), "Mischen taut nichts auf");
+    juce::String told;
+    session.onThawed = [&] (const juce::String& name) { told = name; };
+    session.edit ([&] (Song& s) { s.findTrack (audio)->clips[0].moveBy (0.5); });
+    check (! isFrozen (audio) && isFrozen (synth) && told.isNotEmpty() && engine.getPlugins().find (insert) != nullptr, "Wer an der Spur schneidet, taut sie auf");
+    const auto* back = static_cast<TestPlugin*> (engine.getPlugins().find (insert)->getProcessor());
+    check (std::abs (back->gain->get() - 0.4f) < 1.0e-6f, "Das Plugin kommt mit seinen Einstellungen zurueck");
+    session.undo();
+    check (isFrozen (audio) && engine.getPlugins().find (insert) == nullptr, "Zurueck friert wieder ein");
+    session.edit ([] (Song& s) { s.setTempo (100.0); });
+    check (! isFrozen (synth) && ! isFrozen (plugin), "Ein anderes Tempo taut Instrumente auf");
+    session.undo();
+
+    const auto project = folder.getChildFile ("Eis").getChildFile ("eis.m4nu");
+    project.getParentDirectory().createDirectory();
+    check (session.save (project).wasOk() && session.open (project).wasOk() && isFrozen (audio) && session.getSong().findTrack (audio)->frozen.isAChildOf (project.getParentDirectory()), "Eingefroren gespeichert, mit der Datei im Projektordner");
+    session.getSong().findTrack (audio)->frozen.deleteFile();
+    check (session.open (project).wasOk() && ! isFrozen (audio) && isFrozen (synth), "Fehlt die Datei, ist die Spur einfach wieder aufgetaut");
+    session.edit ([&] (Song& s) { for (auto& t : s.tracks) t.armed = t.id == synth; });
+    session.startRecording (0.0, false);
+    check (! isFrozen (synth), "Aufnehmen taut auf");
+    session.stopRecording();
+}
+
 static void checkPluginRecording (const juce::File& folder)
 {
     // The singer hears the beat 1500 frames late because of the master, so the take has to move by as much.
@@ -3390,6 +3490,7 @@ int main()
     checkPlugins (folder);
     checkAutomation (folder);
     checkPluginInstrument (folder);
+    checkFreeze (folder);
     checkPluginExport (folder);
     checkPluginRecording (folder);
     checkRealtime (folder);

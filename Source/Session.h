@@ -80,6 +80,17 @@ public:
     /** With its plugins as they are right now. Returns the new track. */
     juce::int64 duplicateTrack (juce::int64 trackID);
 
+    /** Lets files made by exportTrack() play instead of the tracks. Their plugins are unloaded until something about the
+        track changes or it is thawed. */
+    juce::Result freeze (const std::map<juce::int64, juce::File>&);
+    void thaw (const std::set<juce::int64>& trackIDs);
+
+    /** Where the sound of a track may be written. */
+    juce::Result makeFreezeFile (const Track&, juce::File&) const;
+
+    /** Called when a change to a frozen track has thawed it. */
+    std::function<void (const juce::String& trackName)> onThawed;
+
     void newProject (Start = Start::beat);
     juce::Result open (const juce::File&);
 

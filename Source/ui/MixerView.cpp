@@ -196,7 +196,7 @@ public:
         {
             auto& row = *inserts.emplace_back (std::make_unique<InsertRow>());
             row.onOpen = [this, &row] { view.rack.open (row.id); };
-            row.onSwitch = [this, &row] { edit ([id = row.id] (Track& t) { if (auto* insert = t.findInsert (id)) insert->bypass = ! insert->bypass; }, {}); };
+            row.onSwitch = [this, &row] { if (const auto* own = session.getSong().findTrack (trackID); own != nullptr && own->isFrozen()) view.rack.open (row.id); else edit ([id = row.id] (Track& t) { if (auto* insert = t.findInsert (id)) insert->bypass = ! insert->bypass; }, {}); };
             row.onMenu = [this, &row] { showInsertMenu (row); };
             list.addAndMakeVisible (row);
         }
@@ -207,7 +207,7 @@ public:
             const auto slot = view.engine.getPlugins().find (insert.id);
             inserts[i]->id = insert.id;
             inserts[i]->name = insert.name;
-            inserts[i]->bypass = insert.bypass;
+            inserts[i]->bypass = insert.bypass || track->isFrozen(); // unloaded
             inserts[i]->failed = slot != nullptr && slot->getProcessor() == nullptr;
             inserts[i]->setTooltip (insert.name + utf8 (". Punkt: an und aus, Name: Fenster, rechte Maustaste: mehr"));
             inserts[i]->repaint();

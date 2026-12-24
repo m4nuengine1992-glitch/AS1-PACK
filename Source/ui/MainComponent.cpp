@@ -85,6 +85,9 @@ struct ExportJob final : public juce::ThreadWithProgressWindow
         plugins->update (song);
         song.forEachChannel ([this] (const Track& track)
         {
+            if (track.isFrozen())
+                return;
+
             for (const auto& insert : track.inserts)
                 if (const auto slot = plugins->find (insert.id); ! insert.bypass && (slot == nullptr || slot->getProcessor() == nullptr))
                     missingPlugins.addIfNotAlreadyThere (insert.name);
@@ -116,6 +119,75 @@ struct ExportJob final : public juce::ThreadWithProgressWindow
     const ExportSettings settings;
     const std::function<void (const ExportReport&)> done;
     ExportReport report;
+};
+
+/** Writes tracks into files, one after the other. */
+struct FreezeJob final : public juce::ThreadWithProgressWindow
+{
+    using Files = std::map<juce::int64, juce::File>;
+
+    FreezeJob (Song s, const PluginHost& running, PluginHost::Factory factory, Files f, double sampleRate, juce::Component* parent, std::function<void (const Files&, const juce::Result&)> d)
+        : ThreadWithProgressWindow ("Einfrieren", true, true, 10000, "Abbrechen", parent),
+          song (std::move (s)), files (std::move (f)), rate (sampleRate), done (std::move (d))
+    {
+        running.storeStates (song);
+        auto needed = song;
+        needed.master = Song().master;
+        std::erase_if (needed.tracks, [this] (const auto& t) { return files.count (t.id) == 0; });
+        plugins = std::make_unique<PluginHost> (std::move (factory));
+        plugins->prepare (rate, true);
+        plugins->update (needed);
+
+        for (const auto& track : needed.tracks)
+            for (const auto& insert : track.inserts)
+                if (const auto slot = plugins->find (insert.id); ! insert.bypass && (slot == nullptr || slot->getProcessor() == nullptr))
+                    missing.addIfNotAlreadyThere (insert.name + " (" + track.name + ")");
+    }
+
+    void run() override
+    {
+        double finished = 0.0;
+
+        for (const auto& [id, file] : files)
+        {
+            setStatusMessage (song.findTrack (id)->name);
+            const auto report = exportTrack (song, id, file, rate, *plugins, [&] (double fraction)
+            {
+                setProgress ((finished + fraction) / (double) files.size());
+                return ! threadShouldExit();
+            });
+            result = report.result;
+
+            if (result.wasOk() && ! report.missingFiles.isEmpty())
+                result = juce::Result::fail (utf8 ("Diese Dateien fehlen, eingefroren wären sie still:\n") + report.missingFiles.joinIntoString ("\n"));
+
+            if (result.failed())
+                return;
+
+            finished += 1.0;
+        }
+    }
+
+    void threadComplete (bool cancelled) override
+    {
+        plugins.reset();
+
+        // These were made a moment ago and nothing uses them.
+        if (cancelled || result.failed())
+            for (const auto& [id, file] : files)
+                file.deleteFile();
+
+        if (! cancelled)
+            done (files, result);
+    }
+
+    Song song;
+    const Files files;
+    const double rate;
+    const std::function<void (const Files&, const juce::Result&)> done;
+    std::unique_ptr<PluginHost> plugins;
+    juce::StringArray missing;
+    juce::Result result = juce::Result::ok();
 };
 }
 
@@ -320,6 +392,12 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     {
         patternEditor.clearNoteSelection(); // Del and Ctrl+C now mean the clips
         updateDock();
+    };
+    arrange.onFreeze = [this] (const auto& ids) { freezeTracks (ids); };
+    session.onThawed = [this] (const juce::String& names)
+    {
+        notice = names + utf8 (" geändert und dabei aufgetaut.");
+        noticeEnd = juce::Time::getMillisecondCounterHiRes() + 6000.0;
     };
     arrange.onSpectrum = spectrum.onClose = [this] { showSpectrum (! showsSpectrum); };
     arrange.onFlow = flow.onClose = [this] { showFlow (! flow.isVisible()); };
@@ -835,6 +913,52 @@ void MainComponent::chooseExport (ExportSettings exportSettings)
 }
 
 //==============================================================================
+void MainComponent::freezeTracks (const std::set<juce::int64>& trackIDs)
+{
+    FreezeJob::Files files;
+
+    for (const auto id : trackIDs)
+        if (const auto* track = session.getSong().findTrack (id))
+        {
+            juce::File file;
+
+            if (const auto made = session.makeFreezeFile (*track, file); made.failed())
+            {
+                showProblem (made.getErrorMessage());
+                return;
+            }
+
+            // Tracks of the same name must not share a file.
+            for (int number = 2; std::any_of (files.begin(), files.end(), [&] (const auto& other) { return other.second == file; }); ++number)
+                file = file.getSiblingFile (file.getFileNameWithoutExtension() + " " + juce::String (number) + ".wav").getNonexistentSibling();
+
+            files[id] = file;
+        }
+
+    if (files.empty())
+        return;
+
+    const double rate = engine.getSampleRate() > 0.0 ? engine.getSampleRate() : 44100.0;
+    auto job = std::make_unique<FreezeJob> (session.getSong(), engine.getPlugins(), [this] (const Insert& insert, double r, int blockSize, juce::String& error) { return library.create (insert, r, blockSize, error); },
+                                            files, rate, this, [this] (const auto& made, const juce::Result& result)
+    {
+        const auto frozen = result.wasOk() ? session.freeze (made) : result;
+
+        if (frozen.failed())
+            showProblem (frozen.getErrorMessage());
+    });
+
+    if (! job->missing.isEmpty())
+    {
+        showProblem (utf8 ("Diese Plugins sind nicht geladen und würden im eingefrorenen Ton fehlen:\n") + job->missing.joinIntoString ("\n"));
+        return;
+    }
+
+    exporter = std::move (job);
+    exporter->launchThread();
+}
+
+//==============================================================================
 void MainComponent::seekToStart()
 {
     engine.seek (0.0);
@@ -992,7 +1116,7 @@ void MainComponent::timerCallback()
     showTempo();
     timeLabel.setText (formatTime (position) + "  " + formatBars (position, session.getSong()), juce::dontSendNotification);
     clipLabel.setText (arrange.describeSelection(), juce::dontSendNotification);
-    statusLabel.setText (library.isSearching() ? "Suche Plugins, " + library.getSearchStatus() : describeDevice(), juce::dontSendNotification);
+    statusLabel.setText (juce::Time::getMillisecondCounterHiRes() < noticeEnd ? notice : library.isSearching() ? "Suche Plugins, " + library.getSearchStatus() : describeDevice(), juce::dontSendNotification);
     engine.collectTrackPeaks();
     arrange.update();
 

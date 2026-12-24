@@ -63,6 +63,7 @@ private:
     void chooseMidiTarget (juce::int64 clipID);      // 0: the whole song
     void importFiles (const juce::StringArray&, juce::int64 trackID, double seconds);
     void save (bool askForName, std::function<void()> afterwards = {});
+    void freezeTracks (const std::set<juce::int64>& trackIDs);
     void chooseExport (ExportSettings);
 
     void togglePlay();
@@ -95,6 +96,8 @@ private:
     juce::Slider tempo { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
     juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::ComboBox metre;
+    juce::String notice;            // shown for a moment instead of the state of the device
+    double noticeEnd = 0.0;
     juce::Label timeLabel, tempoLabel, volumeLabel, statusLabel, clipLabel;
     ArrangeView arrange { session, engine };
     InstrumentPanel instrumentPanel;

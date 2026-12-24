@@ -888,6 +888,9 @@ void Song::forEachFile (const std::function<void (juce::File&)>& visit)
 
         if (track.instrument.sampler.file != juce::File())
             visit (track.instrument.sampler.file);
+
+        if (track.isFrozen())
+            visit (track.frozen);
     }
 }
 
@@ -921,11 +924,18 @@ bool Song::isAudible (const Track& track) const noexcept
     return track.output != 0 && std::any_of (tracks.begin(), tracks.end(), [&] (const auto& t) { return t.solo && t.id == track.output; });
 }
 
+bool Track::soundsLike (const Track& other) const noexcept
+{
+    return clips == other.clips && noteClips == other.noteClips && instrument == other.instrument
+        && std::equal (inserts.begin(), inserts.end(), other.inserts.begin(), other.inserts.end(),
+                       [] (const auto& a, const auto& b) { return a.id == b.id && a.plugin == b.plugin && a.bypass == b.bypass && a.automation == b.automation; });
+}
+
 bool Song::hasSameRouting (const Song& other) const noexcept
 {
     const auto same = [] (const Track& a, const Track& b)
     {
-        return a.id == b.id && a.role == b.role && a.output == b.output && a.volumeCurve == b.volumeCurve && a.panCurve == b.panCurve
+        return a.id == b.id && a.role == b.role && a.output == b.output && a.frozen == b.frozen && a.volumeCurve == b.volumeCurve && a.panCurve == b.panCurve
             && std::equal (a.sends.begin(), a.sends.end(), b.sends.begin(), b.sends.end(),
                            [] (const auto& x, const auto& y) { return x.target == y.target && x.automation == y.automation; })
             && std::equal (a.inserts.begin(), a.inserts.end(), b.inserts.begin(), b.inserts.end(),
@@ -945,7 +955,7 @@ bool Song::hasSameClips (const Song& other) const noexcept
         return false;
 
     return std::equal (tracks.begin(), tracks.end(), other.tracks.begin(), other.tracks.end(),
-                       [] (const auto& a, const auto& b) { return a.id == b.id && a.clips == b.clips && a.instrument == b.instrument && a.noteClips == b.noteClips; });
+                       [] (const auto& a, const auto& b) { return a.id == b.id && a.frozen == b.frozen && a.clips == b.clips && a.instrument == b.instrument && a.noteClips == b.noteClips; });
 }
 
 //==============================================================================
@@ -1363,6 +1373,12 @@ std::unique_ptr<juce::XmlElement> Song::toXml (const juce::File& projectFolder) 
         t->setAttribute ("inputLeft", track.inputLeft);
         t->setAttribute ("inputRight", track.inputRight);
 
+        if (track.isFrozen())
+        {
+            t->setAttribute ("frozen", toPath (track.frozen, projectFolder));
+            t->setAttribute ("frozenLength", exact (track.frozenLength));
+        }
+
         for (const auto& clip : track.clips)
             writeClip (*t->createNewChildElement ("CLIP"), clip, projectFolder);
 
@@ -1465,6 +1481,11 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
         track.colour = juce::jlimit (0, 8, t->getIntAttribute ("colour"));
         track.folded = t->getBoolAttribute ("folded");
         track.armed = t->getBoolAttribute ("armed");
+        track.frozen = fromPath (t->getStringAttribute ("frozen"), projectFolder);
+        track.frozenLength = t->getDoubleAttribute ("frozenLength");
+
+        if (! track.frozen.existsAsFile() || ! std::isfinite (track.frozenLength) || track.frozenLength <= 0.0)
+            track.thaw(); // everything it was made from is still there
         track.inputLeft = juce::jmax (0, t->getIntAttribute ("inputLeft"));
         track.inputRight = juce::jmax (-1, t->getIntAttribute ("inputRight", -1));
 
