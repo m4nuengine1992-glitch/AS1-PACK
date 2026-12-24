@@ -32,7 +32,9 @@ TrackHeader::TrackHeader (Session& s, PlaybackEngine& e, juce::int64 id)  : sess
     name.onTextChange = [this] { editTrack ([this] (Track& t) { t.name = name.getText().trim(); }, {}); };
 
     mute.setColour (juce::TextButton::buttonOnColourId, Colours::amber);
+    mute.setColour (juce::TextButton::textColourOnId, Colours::onAmber);
     solo.setColour (juce::TextButton::buttonOnColourId, Colours::wave);
+    solo.setColour (juce::TextButton::textColourOnId, Colours::onAmber);
     arm.setColour (juce::TextButton::buttonOnColourId, Colours::red);
     arm.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
     mute.setTooltip ("Stumm");

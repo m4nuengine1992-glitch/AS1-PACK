@@ -8,7 +8,7 @@ inline const juce::String noteKeys { "awsedftgzhujkolp" };
 /** The same for drums: four rows of four, exactly like the pads on screen. */
 inline const juce::String padKeys { "1234qwerasdfyxcv" };
 
-/** One orange, darker with each row of four pads. The same on the pads and in the step sequencer. */
+/** Each row of four pads has its colour, from wine red to plum. The same on the pads and in the step sequencer. */
 juce::Colour getPadColour (int slot);
 
 juce::String getNoteName (int pitch);

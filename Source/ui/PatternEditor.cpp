@@ -11,15 +11,24 @@ juce::String getNoteName (int pitch)
 
 juce::Colour getPadColour (int slot)
 {
-    static const juce::Colour colours[] { juce::Colour (0xffd2622f), juce::Colour (0xffae5029), juce::Colour (0xff8c4124), juce::Colour (0xff6e351f) };
+    static const juce::Colour colours[] { Colours::wine, Colours::berry, Colours::violet, Colours::plum };
     return colours[juce::jlimit (0, 3, slot / 4)];
 }
 
 namespace
 {
-juce::Colour getNoteColour (float velocity)
+/** Drums have the colour of their pad. The harder the hit, the less transparent. */
+juce::Colour getNoteColour (const Instrument& instrument, const Note& note)
 {
-    return Colours::pattern.interpolatedWith (juce::Colour (0xffd2622f), juce::jlimit (0.0f, 1.0f, velocity));
+    auto colour = Colours::violet;
+
+    if (const int pad = note.pitch - Instrument::firstPadNote; instrument.type == Instrument::Type::drums && juce::isPositiveAndBelow (pad, Instrument::numPads))
+    {
+        const auto order = instrument.getPadOrder();
+        colour = getPadColour ((int) (std::find (order.begin(), order.end(), pad) - order.begin()));
+    }
+
+    return colour.withAlpha (0.25f + 0.6f * juce::jlimit (0.0f, 1.0f, note.velocity));
 }
 
 int toStep (const Note& note)   { return juce::roundToInt (note.start * 4.0); }
@@ -209,9 +218,11 @@ void StepGrid::paint (juce::Graphics& g)
 
             // The quieter, the lower the bar
             const auto cell = shape (row, step);
-            g.setColour (colour.withAlpha (0.3f));
+            g.setColour (colour.withAlpha (0.25f));
             g.fillRect (cell);
-            g.setColour (note.velocity > 0.9f ? colour.brighter (0.25f) : colour);
+            g.setColour (colour.brighter (0.2f));
+            g.drawRect (cell);
+            g.setColour (colour.withAlpha (note.velocity > 0.9f ? 1.0f : 0.65f));
             g.fillRect (cell.withTrimmedTop (juce::roundToInt ((1.0f - juce::jlimit (0.2f, 1.0f, note.velocity * 1.25f)) * (float) cell.getHeight())));
 
             // Not on the grid: show to which side
@@ -469,9 +480,9 @@ void PianoGrid::paint (juce::Graphics& g)
                     continue;
 
                 const auto bounds = getBounds (note).withTrimmedBottom (1);
-                g.setColour (getNoteColour (note.velocity));
+                g.setColour (getNoteColour (track->instrument, note));
                 g.fillRect (bounds);
-                g.setColour (isSelected (note.id) ? juce::Colours::white : Colours::lane);
+                g.setColour (isSelected (note.id) ? juce::Colours::white : getNoteColour (track->instrument, note).withAlpha (1.0f).brighter (0.2f));
                 g.drawRect (bounds);
             }
         }
@@ -505,7 +516,7 @@ void PianoGrid::paint (juce::Graphics& g)
             if (note.start < pattern)
             {
                 const int height = juce::roundToInt (note.velocity * (float) (velocityHeight - 6));
-                g.setColour (isSelected (note.id) ? juce::Colours::white : getNoteColour (note.velocity));
+                g.setColour (isSelected (note.id) ? juce::Colours::white : getNoteColour (track->instrument, note));
                 g.fillRect (toX (note.start), lane.getBottom() - height, 5, height);
             }
 

@@ -6,13 +6,14 @@
 
 inline juce::String utf8 (const char* text)     { return juce::String::fromUTF8 (text); }
 
-// Gunmetal and one orange, the same tones as the V0K4LZ faceplate. Red is for recording and clipping only.
+// Gunmetal and orange like the V0K4LZ faceplate. Everything musical is between wine red and plum, drawn half
+// transparent. Bright red is for recording and clipping only.
 namespace Colours
 {
 const juce::Colour background { 0xff171c1f }, panel { 0xff20262a }, lane { 0xff0f1213 }, laneSelected { 0xff171b1d },
                    line { 0xff2c3235 }, text { 0xffd5d9db }, dim { 0xff8b9296 }, key { 0xff2f3539 }, outline { 0xff54595e },
                    clip { 0xff3d454a }, clipSelected { 0xff5f6a70 }, wave { 0xffc3ced3 },
-                   pattern { 0xff57301f }, patternSelected { 0xff8a4326 },
+                   wine { 0xffb03a58 }, berry { 0xff9d3f7c }, violet { 0xff8a50aa }, plum { 0xff6a589c },
                    amber { 0xfff47a45 }, onAmber { 0xff231704 }, red { 0xffd92f35 };
 }
 

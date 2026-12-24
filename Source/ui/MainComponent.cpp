@@ -100,8 +100,8 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
 
     for (const auto& [id, colour] : std::initializer_list<std::pair<int, juce::Colour>> {
              { juce::ResizableWindow::backgroundColourId, Colours::background },
-             { juce::TextButton::buttonColourId, Colours::key },             { juce::TextButton::buttonOnColourId, Colours::amber },
-             { juce::TextButton::textColourOffId, Colours::text },           { juce::TextButton::textColourOnId, Colours::onAmber },
+             { juce::TextButton::buttonColourId, Colours::key },             { juce::TextButton::buttonOnColourId, Colours::key.interpolatedWith (Colours::amber, 0.25f) },
+             { juce::TextButton::textColourOffId, Colours::text },           { juce::TextButton::textColourOnId, Colours::amber.brighter (0.4f) },
              { juce::ComboBox::backgroundColourId, Colours::key },           { juce::ComboBox::outlineColourId, Colours::outline },
              { juce::ComboBox::textColourId, Colours::text },                { juce::ComboBox::arrowColourId, Colours::dim },
              { juce::Slider::backgroundColourId, Colours::clip },            { juce::Slider::trackColourId, Colours::clip },
