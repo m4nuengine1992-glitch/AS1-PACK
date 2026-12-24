@@ -397,6 +397,9 @@ void TrackHeader::showTrackMenu()
         menu.addSubMenu ("In Gruppe", groups);
     }
 
+    if (addPresetsTo)
+        addPresetsTo (menu);
+
     std::set<juce::int64> warm, frozen;
 
     for (const auto& t : session.getSong().tracks)

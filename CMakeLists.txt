@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.24.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.25.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -38,6 +38,7 @@ endif()
 set(M4NU_ENGINE_SOURCES
     Source/Session.cpp
     Source/Session.h
+    Source/SessionFiles.cpp
     Source/engine/Exporter.cpp
     Source/engine/Mp3Writer.h
     Source/engine/Mp3Writer.cpp
@@ -115,6 +116,7 @@ if(M4NU_BUILD_APP)
         Source/ui/Browser.h
         Source/ui/Automation.h
         Source/ui/MainComponent.cpp
+        Source/ui/ProjectMenus.cpp
         Source/ui/MainComponent.h
         Source/ui/ArrangeView.cpp
         Source/ui/ClipGain.cpp

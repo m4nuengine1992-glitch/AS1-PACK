@@ -57,6 +57,20 @@ private:
 
     void launchChooser (int flags, std::function<void (const juce::FileChooser&)>);
     void showFileMenu();
+    void tell (const juce::String&);    // for a moment, at the bottom
+    void askForName (const juce::String& title, const juce::String& text, const juce::String& proposal, const juce::StringArray& choices,
+                     std::function<void (const juce::String& name, int choice)> answered);
+    void whenFree (const juce::File& target, std::function<void()> write);
+    void askToDelete (const juce::File&, const juce::String& name);
+    void keepVersion();
+    void openVersion (const Session::Version&, bool asNewProject);
+    juce::PopupMenu makeVersionMenu();
+    void startNewProject();
+    void startFrom (const juce::File& projectTemplate);
+    juce::PopupMenu makeTemplateMenu();
+    void savePreset (juce::int64 trackID);
+    void loadPreset (const juce::File&, juce::int64 trackID);
+    void addPresetsTo (juce::PopupMenu&, juce::int64 trackID);  // 0: for a new track
     void openProject (const juce::File&);
     void chooseProject();
     void chooseImport (bool onlyMidi);

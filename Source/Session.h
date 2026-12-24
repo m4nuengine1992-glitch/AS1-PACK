@@ -110,6 +110,43 @@ public:
     /** Brings a backup back, as unsaved changes of the project it came from. */
     juce::Result openBackup (const juce::File&);
 
+    //==============================================================================
+    /** A state of the project that was put aside, in a folder next to it. Its audio is that of the project. */
+    struct Version
+    {
+        juce::File file;
+        juce::String name;
+        juce::Time time;
+    };
+
+    /** The newest one first. */
+    std::vector<Version> getVersions() const;
+
+    /** The project needs a file already. It does not get saved itself. */
+    juce::Result keepVersion (const juce::String& name);
+
+    /** Goes back to a version and keeps what is open now as another one. Or opens it without a file, as something new. */
+    juce::Result openVersion (const juce::File&, bool asNewProject);
+
+    /** Tracks, sounds, plugins and mixer for new projects, with the samples they need. Clips, notes and automation only if wanted. */
+    juce::Result saveTemplate (const juce::File&, bool withContent) const;
+    juce::Result newFromTemplate (const juce::File&);
+
+    /** The instrument and the plugins of a track or the master, to be used elsewhere. */
+    juce::Result savePreset (const juce::File&, juce::int64 trackID) const;
+
+    /** Puts a preset on a track. 0: on a new one, trackID becomes its id. */
+    juce::Result loadPreset (const juce::File&, juce::int64& trackID);
+
+    /** Moves a template or preset to the recycle bin. Samples the open project uses stay. */
+    bool removeStored (const juce::File&) const;
+
+    /** What a name looks like as a file. Empty if nothing is left of it. */
+    static juce::String toFileName (const juce::String& name);
+    static juce::String getVersionExtension()       { return ".m4nustand"; }
+    static juce::String getTemplateExtension()      { return ".m4nuvorlage"; }
+    static juce::String getPresetExtension()        { return ".m4nuspur"; }
+
     juce::StringArray getMissingFiles() const;
 
     /** Goes up with every change. */
@@ -121,7 +158,16 @@ private:
     void replaceSong (Song, bool resetHistory);
     void addPlayedNotes (bool finishHeldNotes);
     juce::File getAudioFolder() const;
-    juce::File getAudioFolderFor (const juce::File& projectFile) const;
+    static juce::File getAudioFolderFor (const juce::File& projectFile);
+    juce::File getVersionFolder() const;
+    juce::Result writeVersion (const juce::String& name, juce::File& kept);
+
+    /** The settings of the plugins are only in the song after this. */
+    Song getSongWithPlugins() const;
+
+    /** Copies what lies elsewhere into the folder and lets the song use the copies. */
+    static juce::Result collectAudio (Song&, const juce::File& folder);
+    static juce::Result writeWithAudio (Song, const juce::File&);
 
     PlaybackEngine& engine;
     const juce::File scratchFolder;

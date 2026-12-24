@@ -134,11 +134,6 @@ void Session::replaceSong (Song next, bool resetHistory)
 }
 
 //==============================================================================
-juce::File Session::getAudioFolderFor (const juce::File& projectFile) const
-{
-    return projectFile.getSiblingFile (projectFile.getFileNameWithoutExtension() + " Audio");
-}
-
 juce::File Session::getAudioFolder() const
 {
     return file == juce::File() ? scratchFolder : getAudioFolderFor (file);
@@ -796,43 +791,9 @@ juce::Result Session::open (const juce::File& projectFile)
 
 juce::Result Session::save (const juce::File& projectFile)
 {
-    const auto folder = getAudioFolderFor (projectFile);
-    std::map<juce::String, juce::File> moved;
-    auto next = song;
-    engine.getPlugins().storeStates (next);
+    auto next = getSongWithPlugins();
 
-    auto result = juce::Result::ok();
-
-    next.forEachFile ([&] (juce::File& used)
-    {
-        if (result.failed() || used.isAChildOf (folder) || ! used.existsAsFile())
-            return;
-
-        auto& copy = moved[used.getFullPathName()];
-
-        if (copy == juce::File())
-        {
-            if (result = folder.createDirectory(); result.failed())
-                return;
-
-            copy = folder.getChildFile (used.getFileName());
-
-            // The same file from an earlier save is reused, another one of that name is not touched.
-            if (copy.existsAsFile() && ! copy.hasIdenticalContentTo (used))
-                copy = copy.getNonexistentSibling();
-
-            if (! copy.existsAsFile() && ! used.copyFileTo (copy))
-            {
-                copy.deleteFile();
-                result = juce::Result::fail ("Kann nicht kopieren (Platte voll?): " + used.getFullPathName());
-                return;
-            }
-        }
-
-        used = copy;
-    });
-
-    if (result.failed())
+    if (const auto result = collectAudio (next, getAudioFolderFor (projectFile)); result.failed())
         return result;
 
     if (! next.toXml (projectFile.getParentDirectory())->writeTo (projectFile)) // replaces the old file in one step
@@ -848,9 +809,7 @@ juce::Result Session::save (const juce::File& projectFile)
 
 bool Session::writeBackup (const juce::File& backup) const
 {
-    auto copy = song;
-    engine.getPlugins().storeStates (copy);
-    const auto xml = copy.toXml ({}); // full paths, so it can lie anywhere
+    const auto xml = getSongWithPlugins().toXml ({}); // full paths, so it can lie anywhere
     xml->setAttribute ("backupOf", file.getFullPathName());
     return backup.getParentDirectory().createDirectory().wasOk() && xml->writeTo (backup);
 }

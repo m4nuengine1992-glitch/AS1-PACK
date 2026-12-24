@@ -3684,6 +3684,146 @@ static void checkPluginRecording (const juce::File& folder)
     check (ok, "Aufnahme wird um die Verzoegerung der Plugins vorgezogen");
 }
 
+static void checkStored (const juce::File& root)
+{
+    std::printf ("Projektstaende, Vorlagen, Spur-Presets\n");
+    const auto folder = root.getChildFile ("ablage");
+    folder.createDirectory();
+    const auto sound = writeWav (folder, "sound.wav", makeNoise (2, 44100, 5), 44100.0);
+    PlaybackEngine engine (makeTestPlugin);
+    Session session (engine, folder.getChildFile ("scratch"));
+    const auto gainOf = [&] (const Track& track, size_t place = 0) -> juce::AudioParameterFloat&
+    {
+        return *static_cast<TestPlugin*> (engine.getPlugins().find (track.inserts[place].id)->getProcessor())->gain;
+    };
+
+    juce::int64 vocals = 0, sampler = 0;
+    session.edit ([&] (Song& s)
+    {
+        s.tracks.clear();
+        s.bpm = 93.0;
+        auto& effect = s.addTrack ("Hall", Track::Role::effect);
+        const auto effectID = effect.id;
+        auto& a = s.addTrack ("Vocals");
+        vocals = a.id;
+        a.volume = -4.0f;
+        a.volumeCurve.points = { { 0.0, -3.0f } };
+        a.sends.push_back ({ effectID, -9.0f, {} });
+        a.inserts.push_back (makeInsert (s, "late:0"));
+        a.inserts[0].automation.push_back ({ "gain", "Gain", {} });
+        a.inserts[0].automation[0].curve.points = { { 0.0, 0.7f } };
+        auto& b = s.addTrack ("Sampler");
+        sampler = b.id;
+        b.instrument.type = Instrument::Type::sampler;
+        b.instrument.sampler.file = sound;
+        s.addPattern (b, 0.0, 4.0, 1.0);
+        s.addSection ("Hook", 0.0, 16.0);
+    });
+    check (session.importAudio (sound, vocals, 0.0).wasOk(), "Audio auf der Spur");
+    check (session.keepVersion ("x").failed(), "Ein Stand braucht ein gespeichertes Projekt");
+
+    // Versions
+    const auto file = folder.getChildFile ("Lied.m4nu");
+    gainOf (*session.getSong().findTrack (vocals)).setValueNotifyingHost (0.25f);
+    check (session.save (file).wasOk() && session.getVersions().empty(), "Gespeichert, noch kein Stand");
+    const auto before = file.loadFileAsString();
+    session.edit ([&] (Song& s) { s.findTrack (vocals)->name = "Erste"; });
+    check (session.keepVersion ("Vor dem Mix: gut?").wasOk() && session.hasUnsavedChanges() && file.loadFileAsString() == before, "Stand festhalten laesst das Projekt in Ruhe");
+    auto versions = session.getVersions();
+    check (versions.size() == 1 && versions[0].name == "Vor dem Mix gut" && std::abs ((juce::Time::getCurrentTime() - versions[0].time).inSeconds()) < 60.0, "Er hat Name und Zeit");
+    const auto first = versions[0].file;
+
+    session.edit ([&] (Song& s) { s.findTrack (vocals)->name = "Zweite"; s.findTrack (vocals)->clips.clear(); });
+    gainOf (*session.getSong().findTrack (vocals)).setValueNotifyingHost (0.9f);
+    check (session.openVersion (first, false).wasOk(), "Zurueck zum Stand");
+    const auto& back = session.getSong().tracks[1];
+    check (back.name == "Erste" && back.clips.size() == 1 && session.getMissingFiles().isEmpty() && juce::approximatelyEqual (gainOf (back).get(), 0.25f)
+            && session.getFile() == file && session.hasUnsavedChanges(), "mit Audio und Plugin-Einstellungen, Datei bleibt dieselbe");
+    versions = session.getVersions();
+    check (versions.size() == 2, "Was offen war, ist auch ein Stand");
+    const auto second = versions[0].file == first ? versions[1].file : versions[0].file;
+    check (session.openVersion (second, false).wasOk() && session.getSong().tracks[1].name == "Zweite" && juce::approximatelyEqual (gainOf (session.getSong().tracks[1]).get(), 0.9f), "und kommt genauso wieder");
+    check (session.getVersions().size() == 2, "Hin und her macht keine doppelten Staende");
+    check (session.openVersion (first, true).wasOk() && session.getFile() == juce::File() && session.getVersions().empty() && session.getMissingFiles().isEmpty(), "Stand als neues Projekt");
+
+    // The whole folder somewhere else
+    const auto moved = root.getChildFile ("umgezogen");
+    check (folder.copyDirectoryTo (moved), "Ordner kopiert");
+    session.open (moved.getChildFile ("Lied.m4nu"));
+    versions = session.getVersions();
+    check (versions.size() == 2 && session.openVersion (versions[0].file, false).wasOk(), "Staende ziehen mit um");
+    bool allThere = true;
+    auto copy = session.getSong();
+    copy.forEachFile ([&] (juce::File& used) { allThere = allThere && used.isAChildOf (moved) && used.existsAsFile(); });
+    check (allThere, "samt ihrem Audio");
+
+    const auto broken = folder.getChildFile ("kaputt.m4nustand");
+    broken.replaceWithText ("nichts");
+    const auto name = session.getSong().tracks[1].name;
+    const auto numVersions = session.getVersions().size();
+    check (session.openVersion (broken, false).failed() && session.getSong().tracks[1].name == name && session.getVersions().size() == numVersions, "Kaputter Stand aendert nichts");
+
+    // Templates
+    session.open (file);
+    gainOf (session.getSong().tracks[1]).setValueNotifyingHost (0.4f);
+    const auto store = root.getChildFile ("Vorlagen");
+    const auto empty = store.getChildFile ("Leer" + Session::getTemplateExtension()), full = store.getChildFile ("Voll" + Session::getTemplateExtension());
+    check (session.saveTemplate (empty, false).wasOk() && session.saveTemplate (full, true).wasOk() && session.getFile() == file && ! session.getSong().tracks[1].clips.empty(), "Vorlagen sichern laesst das Projekt in Ruhe");
+    check (session.newFromTemplate (empty).wasOk() && session.getFile() == juce::File() && ! session.hasUnsavedChanges() && ! session.canUndo(), "Neues Projekt aus einer Vorlage");
+    {
+        const auto& s = session.getSong();
+        const auto& v = s.tracks[1];
+        check (s.tracks.size() == 3 && juce::approximatelyEqual (s.bpm, 93.0) && s.sections.size() == 1 && v.clips.empty() && v.volumeCurve.isEmpty() && v.inserts[0].automation.empty()
+                && s.tracks[2].noteClips.empty(), "ohne Clips, Noten und Automation");
+        check (juce::approximatelyEqual (v.volume, -4.0f) && v.sends.size() == 1 && v.sends[0].target == s.tracks[0].id && juce::approximatelyEqual (gainOf (v).get(), 0.4f), "Mixer, Sends und Plugins stehen");
+        const auto sample = s.tracks[2].instrument.sampler.file;
+        check (sample.existsAsFile() && sample.isAChildOf (store), "Die Vorlage hat ihre eigenen Samples");
+    }
+    check (session.newFromTemplate (full).wasOk() && session.getSong().tracks[1].clips.size() == 1 && session.getSong().tracks[2].noteClips.size() == 1 && session.getMissingFiles().isEmpty(), "Oder mit allem");
+    check (session.newFromTemplate (broken).failed() && session.getSong().tracks.size() == 3, "Kaputte Vorlage aendert nichts");
+
+    // Presets
+    const auto chain = store.getChildFile ("Kette" + Session::getPresetExtension()), instrument = store.getChildFile ("Klang" + Session::getPresetExtension());
+    session.open (file);
+    gainOf (session.getSong().tracks[1]).setValueNotifyingHost (0.6f);
+    check (session.savePreset (chain, session.getSong().tracks[1].id).wasOk() && session.savePreset (instrument, session.getSong().tracks[2].id).wasOk(), "Spur-Presets sichern");
+    juce::int64 made = 0;
+    check (session.loadPreset (chain, made).wasOk() && made != 0, "Neue Spur aus einem Preset");
+    {
+        const auto& t = *session.getSong().findTrack (made);
+        check (t.name == "Kette" && t.clips.empty() && t.sends.empty() && t.inserts.size() == 1 && t.inserts[0].automation.empty() && juce::approximatelyEqual (t.volume, -4.0f)
+                && juce::approximatelyEqual (gainOf (t).get(), 0.6f), "mit denselben Einstellungen");
+    }
+    auto target = session.getSong().tracks[2].id;
+    session.edit ([&] (Song& s) { s.findTrack (target)->volume = -7.0f; });
+    check (session.loadPreset (chain, target).wasOk() && session.getSong().findTrack (target)->instrument.type == Instrument::Type::sampler
+            && session.getSong().findTrack (target)->inserts.size() == 1 && juce::approximatelyEqual (session.getSong().findTrack (target)->volume, -7.0f), "Eine Kette laesst Instrument und Regler stehen");
+    session.undo();
+    check (session.getSong().findTrack (target)->inserts.empty(), "Rueckgaengig");
+    auto audio = session.getSong().tracks[1].id;
+    check (session.loadPreset (instrument, audio).failed() && ! session.getSong().tracks[1].isInstrument(), "Kein Instrument auf eine Spur mit Audio");
+    check (session.loadPreset (instrument, made).wasOk() && session.getSong().findTrack (made)->instrument.sampler.file.isAChildOf (store), "Auf eine leere schon");
+    auto master = Song::masterID;
+    check (session.loadPreset (chain, master).wasOk() && session.getSong().master.inserts.size() == 1 && session.getSong().master.role == Track::Role::master, "Auch auf dem Master");
+    const auto fromMaster = store.getChildFile ("Master" + Session::getPresetExtension());
+    juce::int64 another = 0;
+    check (session.savePreset (fromMaster, Song::masterID).wasOk() && session.loadPreset (fromMaster, another).wasOk() && session.getSong().findTrack (another)->role == Track::Role::track, "und von ihm herunter");
+    juce::int64 none = 0;
+    const auto count = session.getSong().tracks.size();
+    check (session.loadPreset (broken, none).failed() && session.getSong().tracks.size() == count, "Kaputtes Preset aendert nichts");
+
+    // An instrument that is a plugin
+    session.edit ([&] (Song& s)
+    {
+        auto& t = *s.findTrack (another);
+        t.instrument.type = Instrument::Type::plugin;
+        t.inserts = { makeInsert (s, "late:0"), makeInsert (s, "late:0") };
+    });
+    const auto player = session.getSong().findTrack (another)->inserts[0].id;
+    check (session.loadPreset (chain, another).wasOk() && session.getSong().findTrack (another)->inserts.size() == 2 && session.getSong().findTrack (another)->inserts[0].id == player, "Ein Plugin-Instrument bleibt vor der Kette");
+    check (Session::toFileName (" a/b: c... ") == "ab c" && Session::toFileName (" ?. ").isEmpty(), "Namen, die Windows mag");
+}
+
 int main()
 {
     const juce::ScopedJuceInitialiser_GUI messageManager; // change messages need one
@@ -3723,6 +3863,7 @@ int main()
     checkFreeze (folder);
     checkExportWays (folder);
     checkSidechain (folder);
+    checkStored (folder);
     checkPluginExport (folder);
     checkPluginRecording (folder);
     checkRealtime (folder);

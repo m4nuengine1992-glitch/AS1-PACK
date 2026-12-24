@@ -283,6 +283,18 @@ struct Song : BeatMap // the tempo and its changes
     /** With everything on it, right below. A group takes copies of its tracks along. Returns the new one. */
     juce::int64 duplicateTrack (juce::int64 trackID);
 
+    /** Leaves only what a new song can start with: tracks, sounds, plugins, mixer, tempo and the names of the parts. */
+    void removeContent();
+
+    /** A song with one track that has nothing but the instrument, the plugins and the mixer settings of this one. */
+    Song makePreset (juce::int64 trackID) const;
+
+    /** False if it is an instrument and there is audio on the track. */
+    bool canTakePreset (juce::int64 trackID, const Song& preset) const noexcept;
+
+    /** Gives a track the instrument and the plugins of a preset. The fader stays. Effects alone go behind the instrument that is there. */
+    void applyPreset (juce::int64 trackID, const Song& preset);
+
     /** In front of another one (0: to the end) and into a group (0: none). A group takes its tracks along. */
     void moveTrack (juce::int64 trackID, juce::int64 beforeID, juce::int64 groupID);
 

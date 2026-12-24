@@ -259,3 +259,82 @@ juce::int64 Song::duplicateTrack (juce::int64 trackID)
     tracks.insert (place + 1, copies.begin(), copies.end());
     return madeID;
 }
+
+//==============================================================================
+namespace
+{
+/** What only makes sense in the song it was made for */
+void forgetTimeline (Track& track)
+{
+    track.clips.clear();
+    track.takes.clear();
+    track.noteClips.clear();
+    track.volumeCurve = track.panCurve = {};
+    track.thaw();
+
+    for (auto& send : track.sends)
+        send.automation = {};
+
+    for (auto& insert : track.inserts)
+        insert.automation.clear();
+}
+}
+
+void Song::removeContent()
+{
+    forEachChannel ([] (Track& track) { forgetTimeline (track); });
+    punch = loop = false;
+    punchIn = punchOut = 0.0;
+}
+
+Song Song::makePreset (juce::int64 trackID) const
+{
+    Song preset;
+
+    if (const auto* original = findTrack (trackID))
+    {
+        auto& track = preset.tracks.emplace_back (*original);
+        forgetTimeline (track);
+        track.id = preset.nextID++;
+        track.role = track.role == Track::Role::master ? Track::Role::track : track.role;
+        track.output = 0;
+        track.sends.clear();
+        track.mute = track.solo = track.armed = track.folded = false;
+
+        for (auto& insert : track.inserts)
+        {
+            insert.id = preset.nextID++;
+            insert.sidechain = 0;
+        }
+    }
+
+    return preset;
+}
+
+bool Song::canTakePreset (juce::int64 trackID, const Song& preset) const noexcept
+{
+    const auto* track = findTrack (trackID);
+    return track != nullptr && ! preset.tracks.empty()
+        && (! preset.tracks.front().isInstrument() || track->isInstrument() || (! track->isBus() && track->clips.empty() && track->takes.empty()));
+}
+
+void Song::applyPreset (juce::int64 trackID, const Song& preset)
+{
+    if (! canTakePreset (trackID, preset))
+        return;
+
+    auto& track = *findTrack (trackID);
+    const auto& from = preset.tracks.front();
+    const bool keepsInstrument = track.isInstrument() && ! from.isInstrument();
+
+    if (! keepsInstrument)
+        track.instrument = from.instrument;
+
+    track.inserts.resize (keepsInstrument && track.playsPlugin() ? std::min<size_t> (1, track.inserts.size()) : 0);
+
+    for (auto insert : from.inserts)
+    {
+        insert.id = nextID++;
+        track.inserts.push_back (std::move (insert));
+    }
+}

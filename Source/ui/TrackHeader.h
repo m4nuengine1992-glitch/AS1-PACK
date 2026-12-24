@@ -49,6 +49,7 @@ public:
     std::function<void()> onDrop;
     std::function<void (juce::int64)> onMade;       // a copy
     std::function<void (const std::set<juce::int64>&)> onFreeze;
+    std::function<void (juce::PopupMenu&)> addPresetsTo;
     std::function<juce::StringArray()> getInputNames;
 
     juce::int64 getTrackID() const noexcept     { return trackID; }

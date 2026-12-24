@@ -406,11 +406,11 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         patternEditor.clearNoteSelection(); // Del and Ctrl+C now mean the clips
         updateDock();
     };
+    arrange.addPresetsTo = rack.addPresetsTo = [this] (juce::PopupMenu& menu, juce::int64 trackID) { addPresetsTo (menu, trackID); };
     arrange.onFreeze = [this] (const auto& ids) { freezeTracks (ids); };
     session.onThawed = [this] (const juce::String& names)
     {
-        notice = names + utf8 (" geändert und dabei aufgetaut.");
-        noticeEnd = juce::Time::getMillisecondCounterHiRes() + 6000.0;
+        tell (names + utf8 (" geändert und dabei aufgetaut."));
     };
     arrange.onSpectrum = spectrum.onClose = [this] { showSpectrum (! showsSpectrum); };
     arrange.onFlow = flow.onClose = [this] { showFlow (! flow.isVisible()); };
@@ -598,12 +598,13 @@ void MainComponent::launchChooser (int chooserFlags, std::function<void (const j
 void MainComponent::showFileMenu()
 {
     juce::PopupMenu menu;
-    menu.addItem ("Neues Projekt", [this] { whenSafeToLeave ([this] { engine.stop(); session.newProject(); }); });
-    menu.addItem (utf8 ("Neues Projekt: Vocals zuerst"), [this] { whenSafeToLeave ([this] { startWithVocals(); }); });
+    menu.addItem ("Neues Projekt", [this] { whenSafeToLeave ([this] { startNewProject(); }); });
+    menu.addSubMenu ("Neues Projekt aus Vorlage", makeTemplateMenu());
     menu.addItem (utf8 ("Projekt öffnen... (Strg+O)"), [this] { chooseProject(); });
     menu.addSeparator();
     menu.addItem ("Speichern (Strg+S)", [this] { save (false); });
     menu.addItem ("Speichern unter...", [this] { save (true); });
+    menu.addSubMenu (utf8 ("Projektstände"), makeVersionMenu());
     menu.addSeparator();
     menu.addItem ("Audio oder MIDI importieren... (Strg+I)", [this] { chooseImport (false); });
     menu.addItem ("Exportieren... (Strg+E)", [this] { showExport(); });
@@ -1338,6 +1339,7 @@ void MainComponent::showTrackMenu()
         rack.addInstrumentTrack (entry, [this] (juce::int64 made) { arrange.select (made, 0); });
     });
     menu.addSubMenu ("Mehr Instrumente", plugins);
+    addPresetsTo (menu, 0);
     menu.addSeparator();
     menu.addItem ("Gruppe (mehrere Spuren zusammen regeln)", [this]
     {
@@ -1701,6 +1703,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (ctrl ('z'))                             { session.undo(); return true; }
     if (ctrl ('y'))                             { session.redo(); return true; }
     if (ctrl ('s'))                             { save (false); return true; }
+    if (key == juce::KeyPress ('s', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0)) { keepVersion(); return true; }
     if (ctrl ('o'))                             { chooseProject(); return true; }
     if (ctrl ('e'))                             { showExport(); return true; }
     if (ctrl ('i'))                             { chooseImport (false); return true; }

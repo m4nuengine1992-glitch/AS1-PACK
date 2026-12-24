@@ -20,6 +20,7 @@ public:
     std::function<void (const NamedSound&, juce::int64 trackID)> onSoundDropped;
 
     std::function<void (const juce::String&)> onProblem;
+    std::function<void (juce::PopupMenu&, juce::int64 trackID)> addPresetsTo;
     std::function<void()> onSpectrum, onFlow;
     std::function<void (const std::set<juce::int64>&)> onFreeze;
     std::function<void (const juce::MessageBoxOptions&, std::function<void (int)> answered)> onQuestion;

@@ -368,6 +368,13 @@ private:
     void showPluginMenu()
     {
         juce::PopupMenu menu;
+
+        if (view.rack.addPresetsTo)
+        {
+            view.rack.addPresetsTo (menu, trackID);
+            menu.addSeparator();
+        }
+
         view.rack.addToMenu (menu, false, [this] (const auto& entry) { view.rack.add (trackID, entry); });
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (addPlugin).withDeletionCheck (*this));
     }

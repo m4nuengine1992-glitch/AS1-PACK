@@ -14,6 +14,7 @@ public:
     std::function<void (const juce::String&)> onBusy;       // before something slow, and empty after it
     std::function<bool (const juce::KeyPress&)> onKey;      // keys a plugin has no use for
     std::function<void()> onKeyState;
+    std::function<void (juce::PopupMenu&, juce::int64 trackID)> addPresetsTo;
 
     /** Adds what is on board to a menu. If wanted, also a submenu with the VST3 files of this computer. */
     void addToMenu (juce::PopupMenu&, bool instruments, std::function<void (const PluginLibrary::Entry&)> chosen);

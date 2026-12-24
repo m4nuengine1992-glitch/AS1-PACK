@@ -93,9 +93,15 @@ Reglerbewegungen in Plugin-Fenstern gehören nicht zum Undo der DAW, werden aber
 
 Einmal pro Minute wird das Projekt nebenbei gesichert. Nach einem Absturz fragt die DAW beim Start, ob sie die Sicherung zurückholen soll.
 
+### Projektstände, Vorlagen, Presets
+
+- `Datei`, `Projektstände`: Strg+Umschalt+S legt den jetzigen Stand unter einem Namen beiseite, das Projekt läuft normal weiter. Ein Klick bringt ihn zurück. Was dabei gerade offen war, wird vorher selbst als Stand abgelegt. Oder ein Stand wird ein neues Projekt.
+- `Datei`, `Neues Projekt aus Vorlage`: jedes Projekt lässt sich als Vorlage sichern, nur mit Spuren, Sounds, Plugins und Mixer oder mit allem. Eine davon kann bei `Neues Projekt` immer genommen werden.
+- Rechtsklick auf eine Spur oder `+ Plugin` im Mixer, `Eigene Presets`: sichert Instrument und Plugin-Kette einer Spur (auch vom Master) und lädt sie woanders. Lautstärke, Pan und Clips der Spur bleiben dabei stehen. Eine Kette ohne Instrument kommt hinter das Instrument der Spur. `+ Spur`, `Aus eigenem Preset` macht gleich eine neue Spur daraus. Automation, Sends und Sidechain-Wege gehören zum Song und kommen nicht mit.
+
 ## Projekte
 
-`Name.m4nu` ist die Projektdatei, `Name Audio` daneben enthält alle benutzten Audiodateien. Beides zusammen kopieren oder hochladen. Aufnahmen aus nie gespeicherten Projekten liegen in `Musik\M4NU DAW\Aufnahmen`.
+`Name.m4nu` ist die Projektdatei, `Name Audio` daneben enthält alle benutzten Audiodateien. `Name Stände` die Projektstände. Alles zusammen kopieren oder hochladen. Aufnahmen aus nie gespeicherten Projekten liegen in `Musik\M4NU DAW\Aufnahmen`, Vorlagen und Spur-Presets daneben in `Vorlagen` und `Spur-Presets`.
 
 ## Aufbau
 
@@ -105,7 +111,7 @@ Einmal pro Minute wird das Projekt nebenbei gesichert. Nach einem Absturz fragt 
   - `SongStream`: ein Durchlauf durch den Song ab einer Stelle, alle Spuren vorausberechnet.
   - `PluginHost`: besitzt die laufenden Plugins. `Mixer`: Plugins, Sends, Gruppen, Automation und Latenzausgleich.
   - `PlaybackEngine`: tauscht Streams, Metronom, Mithören. `Recording`: schreibt Aufnahmen. `Exporter`: Mix, Stems und eingefrorene Spuren. `Mp3Writer`: MP3 über Windows.
-- `Source/Session`: das offene Projekt mit Undo, Import, Aufnahme, Speichern.
+- `Source/Session`: das offene Projekt mit Undo, Import, Aufnahme, Speichern. `SessionFiles`: Projektstände, Vorlagen und Presets.
 - `Source/PluginLibrary`: sucht VST3-Plugins, jedes in einem eigenen Prozess, damit ein kaputtes nichts mitreißt. `Source/BackupKeeper`: die Sicherung nebenbei.
 - `Source/ui/`: Oberfläche.
 - `plugins/`: Hall und Delay. V0K4LZ und Master Channel sind bewusst nicht dabei, sie bleiben Einzel-Plugins. Dazu freie Plugins anderer, alle unter MIT-Lizenz, die Lizenztexte stehen in `Lizenzen.txt` und müssen beim Weitergeben dabei sein: `airwindows/` (Chris Johnson, Paul Walker), `mda/` (Paul Kellett, M.I. Hollemans), `signalsmith/` (Geraint Luff, steckt im Dämon).

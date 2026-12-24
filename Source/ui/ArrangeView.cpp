@@ -128,6 +128,7 @@ void ArrangeView::rebuild()
             };
             header->onDrag = [this, id] (const juce::MouseEvent& e) { dragTrackTo (id, e.getEventRelativeTo (this).getPosition()); };
             header->onDrop = [this] { dropTrack(); };
+            header->addPresetsTo = [this, id] (juce::PopupMenu& menu) { if (addPresetsTo) addPresetsTo (menu, id); };
             header->onFreeze = [this] (const auto& ids) { if (onFreeze) onFreeze (ids); };
             header->onMade = [this] (juce::int64 made) { select (made, 0); };
             headerArea.addAndMakeVisible (*header);
