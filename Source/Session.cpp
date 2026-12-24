@@ -455,6 +455,7 @@ juce::Result Session::save (const juce::File& projectFile)
     const auto folder = getAudioFolderFor (projectFile);
     std::map<juce::String, juce::File> moved;
     auto next = song;
+    engine.getPlugins().storeStates (next);
 
     auto result = juce::Result::ok();
 

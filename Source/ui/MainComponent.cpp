@@ -202,7 +202,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     volume.setTextValueSuffix (" dB");
     volume.setTextBoxStyle (juce::Slider::TextBoxRight, false, 76, 24);
     volume.onDragStart = volume.onDragEnd = [this] { session.finishGesture(); };
-    volume.onValueChange = [this] { session.edit ([this] (Song& song) { song.masterVolume = (float) volume.getValue(); }, "master"); };
+    volume.onValueChange = [this] { session.edit ([this] (Song& song) { song.master.volume = (float) volume.getValue(); }, "master"); };
     volumeLabel.setText ("Master", juce::dontSendNotification);
     timeLabel.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 22.0f, juce::Font::plain));
 
@@ -271,7 +271,7 @@ void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
     const bool recording = session.isRecording();
     tempo.setValue (song.bpm, juce::dontSendNotification);
     metre.setSelectedId (song.beatsPerBar, juce::dontSendNotification);
-    volume.setValue (song.masterVolume, juce::dontSendNotification);
+    volume.setValue (song.master.volume, juce::dontSendNotification);
     loopButton.setToggleState (song.loop, juce::dontSendNotification);
     punchButton.setToggleState (song.punch, juce::dontSendNotification);
     recordButton.setToggleState (recording, juce::dontSendNotification);

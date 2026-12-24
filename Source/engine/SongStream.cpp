@@ -96,8 +96,6 @@ struct SongStream::TrackStream
     std::atomic<bool> complete { false };
 
     juce::int64 readFrame = 0;          // audio thread
-    float left = 0.0f, right = 0.0f, leftStep = 0.0f, rightStep = 0.0f, leftTarget = 0.0f, rightTarget = 0.0f;
-    int rampLeft = 0;
 
     juce::AbstractFifo fifo;
     juce::AudioBuffer<float> ring;
@@ -174,7 +172,14 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
         std::shared_ptr<const PlayableInstrument> instrument;
         std::vector<NoteEvent> events;
 
-        if (! song.tracks[i].noteClips.empty())
+        if (song.tracks[i].playsPlugin())
+        {
+            midiTracks.push_back ({ strips[i], collectNotes (song.tracks[i], song.bpm, rate) });
+
+            for (const auto& clip : song.tracks[i].noteClips)
+                end = juce::jmax (end, toFrame (clip.end * song.getBeatLength()));
+        }
+        else if (! song.tracks[i].noteClips.empty())
         {
             instrument = std::make_shared<const PlayableInstrument> (song.tracks[i].instrument, rate);
             events = collectNotes (song.tracks[i], song.bpm, rate);
@@ -198,8 +203,6 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
         track->writeFrame = track->readFrame = startPosition;
         track->instrument = std::move (instrument);
         track->events = std::move (events);
-        track->left = track->leftTarget = track->strip->left.load();
-        track->right = track->rightTarget = track->strip->right.load();
         tracks.push_back (std::move (track));
     }
 
@@ -446,8 +449,9 @@ bool SongStream::canDeliver (int numFrames) const noexcept
     return true;
 }
 
-bool SongStream::addTo (float* left, float* right, int numFrames, float startGain, float endGain) noexcept
+bool SongStream::addTo (int offset, int numFrames, float startGain, float endGain, bool withMidi) noexcept
 {
+    jassert (offset + numFrames <= ChannelStrip::blockSize);
     const float fadeStep = numFrames > 0 ? (endGain - startGain) / (float) numFrames : 0.0f;
     bool complete = true;
 
@@ -464,47 +468,58 @@ bool SongStream::addTo (float* left, float* right, int numFrames, float startGai
         if (track.readFrame != position)
             continue;
 
-        const auto& strip = *track.strip;
-        const float newLeft = strip.left.load (std::memory_order_relaxed), newRight = strip.right.load (std::memory_order_relaxed);
-
-        if (! juce::exactlyEqual (newLeft, track.leftTarget) || ! juce::exactlyEqual (newRight, track.rightTarget))
-        {
-            track.leftTarget = newLeft;
-            track.rightTarget = newRight;
-            track.rampLeft = gainRampFrames;
-            track.leftStep = (newLeft - track.left) / (float) gainRampFrames;
-            track.rightStep = (newRight - track.right) / (float) gainRampFrames;
-        }
-
         const auto scope = track.fifo.read (juce::jmin (numFrames, track.fifo.getNumReady()));
-        const int delivered = scope.blockSize1 + scope.blockSize2;
-        const float* inLeft = track.ring.getReadPointer (0);
-        const float* inRight = track.ring.getReadPointer (1);
-        float peakLeft = 0.0f, peakRight = 0.0f;
+        track.readFrame += scope.blockSize1 + scope.blockSize2;
 
-        for (int i = 0; i < delivered; ++i)
+        if (! track.strip->connected.load (std::memory_order_relaxed))
+            continue;
+
+        for (size_t channel = 0; channel < 2; ++channel)
         {
-            if (track.rampLeft > 0)
+            const float* in = track.ring.getReadPointer ((int) channel);
+            float* out = track.strip->input[channel].data() + offset;
+            int i = 0;
+
+            scope.forEach ([&] (int index)
             {
-                --track.rampLeft;
-                track.left  = track.rampLeft == 0 ? track.leftTarget  : track.left + track.leftStep;
-                track.right = track.rampLeft == 0 ? track.rightTarget : track.right + track.rightStep;
-            }
-
-            const int index = i < scope.blockSize1 ? scope.startIndex1 + i : scope.startIndex2 + i - scope.blockSize1;
-            const float fade = startGain + fadeStep * (float) i;
-            const float l = inLeft[index] * track.left * fade, r = inRight[index] * track.right * fade;
-            left[i] += l;
-            right[i] += r;
-            peakLeft = juce::jmax (peakLeft, std::abs (l));
-            peakRight = juce::jmax (peakRight, std::abs (r));
+                out[i] += in[index] * (startGain + fadeStep * (float) i);
+                ++i;
+            });
         }
-
-        track.readFrame += delivered;
-        ChannelStrip::raise (track.strip->peaks[0], peakLeft);
-        ChannelStrip::raise (track.strip->peaks[1], peakRight);
     }
+
+    if (withMidi)
+        for (const auto& track : midiTracks)
+            addMidi (track, offset, numFrames);
 
     position += numFrames;
     return complete;
+}
+
+void SongStream::addMidi (const MidiStream& track, int offset, int numFrames) noexcept
+{
+    auto& strip = *track.strip;
+
+    if (! strip.connected.load (std::memory_order_relaxed))
+        return;
+
+    for (int done = 0; done < numFrames;)
+    {
+        const auto now = position + done;
+        const auto songFrame = toSongFrame (now), untilLoop = getFramesToLoopEnd (now);
+        const int count = (int) juce::jmin ((juce::int64) (numFrames - done), untilLoop);
+
+        auto event = std::lower_bound (track.events.begin(), track.events.end(), songFrame, [] (const auto& e, auto frame) { return e.start < frame; });
+
+        for (; event != track.events.end() && event->start < songFrame + count; ++event)
+        {
+            const auto start = event->start - songFrame;
+            strip.startNote (event->pitch, event->velocity, offset + done + (int) start, now + start,
+                             now + juce::jmin (event->end - songFrame, untilLoop)); // nothing hangs over the end of a loop
+        }
+
+        done += count;
+    }
+
+    strip.endNotes (offset, numFrames, position);
 }

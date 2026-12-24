@@ -15,7 +15,7 @@
 class PlaybackEngine  : private juce::Thread
 {
 public:
-    PlaybackEngine();
+    explicit PlaybackEngine (PluginHost::Factory = {});
     ~PlaybackEngine() override;
 
     //==============================================================================
@@ -23,6 +23,18 @@ public:
 
     /** Takes over a changed song. While playing, the change blends in without a gap. */
     void setSong (const Song&);
+
+    /** The running plugins, for their windows and settings. */
+    PluginHost& getPlugins() noexcept               { return plugins; }
+
+    /** Call regularly: evens out plugins whose latency has changed. */
+    void updatePlugins();
+
+    /** Tries the plugins again that could not be loaded. */
+    void retryPlugins();
+
+    /** Delay that plugins add to everything, evened out between the tracks. */
+    double getPluginLatency() const noexcept        { return mixer.getLatency() / sampleRate.load(); }
 
     void play();
     void stop();
@@ -79,11 +91,11 @@ public:
     float readTrackPeak (juce::int64 trackID, int channel) noexcept;
     float readInputPeak (juce::int64 trackID) noexcept;
 
+    /** Volume (dB) and pan as they are right now, with automation. */
+    std::pair<float, float> getShownLevels (juce::int64 trackID) const noexcept;
+
     /** Extra correction on top of what the driver reports. Positive moves recordings earlier. */
     void setExtraLatency (double seconds) noexcept  { extraLatency = seconds; }
-
-    /** Writes the mixer settings of a song into its channel strips. */
-    static void updateStrips (const Song&, const SongStream::Strips&, bool monitoring);
 
     //==============================================================================
     // Called while the audio callback is stopped
@@ -94,7 +106,7 @@ public:
                   float* left, float* right, int numFrames) noexcept;
 
 private:
-    static constexpr int fadeFrames = 256, maxLiveVoices = 48, liveBlock = 256;
+    static constexpr int fadeFrames = 256, maxLiveVoices = 48;
 
     struct Request
     {
@@ -109,7 +121,7 @@ private:
     void requestJump (double seconds, bool blockOlderStreams);
     void requestUpdate();
     void postRequest (double seconds, bool isJump, bool blockOlderStreams);
-    SongStream::Strips getStripsFor (const Song&);
+    void rebuildMixer();
 
     void updateLiveSound();
 
@@ -144,15 +156,16 @@ private:
     void retire (SongStream*) noexcept;
     bool allRetiredCollected() const noexcept;
     void adoptPending (int numFrames) noexcept;
-    bool render (SongStream&, float& level, float target, float* left, float* right, int numFrames) noexcept;
-    void playLiveNotes (bool captureNotes, float* left, float* right, int numFrames) noexcept;
+    void processBlock (const float* const* inputs, int numInputs, int inputOffset, float* left, float* right, int numFrames) noexcept;
+    bool render (SongStream&, float& level, float target, int numFrames) noexcept;
+    void playLiveNotes (bool captureNotes, int numFrames) noexcept;
     void addClicks (juce::int64 position, float* left, float* right, int numFrames) noexcept;
-    void handleInputs (const float* const* inputs, int numInputs, int offset, float* left, float* right, int numFrames) noexcept;
     bool activeRateMatches() const noexcept;
 
     // Message thread
     Song song;
-    std::map<juce::int64, std::shared_ptr<ChannelStrip>> stripsByTrack;
+    PluginHost plugins;
+    Mixer mixer;                        // its audio side belongs to the audio thread
     std::unique_ptr<Recording> currentRecording;
     bool lastRequestWasJump = true, monitoring = false;
     int latencyFrames = 0;
@@ -202,9 +215,8 @@ private:
     SongStream* incoming = nullptr;     // taken over, waiting for its turn
     SongStream* outgoing = nullptr;     // fading out
     float activeLevel = 0.0f, outgoingLevel = 0.0f;
-    float masterGain = 1.0f;
+    bool wasPlaying = false;
     std::array<LiveVoice, maxLiveVoices> liveVoices;
-    std::array<std::array<float, liveBlock>, 2> liveScratch {};
     std::vector<float> click, accent;   // only written in prepare()
 
     std::atomic<bool> playing { false }, stoppedAtEnd { false }, metronome { false };
@@ -212,7 +224,6 @@ private:
     std::atomic<int> beatsPerBar { 4 };
     std::atomic<juce::int64> audioFrame { 0 }, audioPosition { 0 }; // place in the song, and position of the active stream
     std::atomic<juce::int64> requestedID { 0 }, adoptedID { 0 }, firstPlayableID { 0 };
-    std::atomic<float> gain { 1.0f };
     std::array<std::atomic<float>, 2> peaks {};
     std::atomic<int> underruns { 0 };
 

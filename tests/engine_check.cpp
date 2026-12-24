@@ -32,6 +32,7 @@ void operator delete[] (void* p, std::size_t) noexcept      { if (inAudioCallbac
 
 //==============================================================================
 static int failures = 0;
+static PluginHost noPlugins;
 
 static void check (bool ok, const char* what)
 {
@@ -269,7 +270,7 @@ static void checkMixer (const juce::File& folder)
     song.tracks[1].clips.push_back (makeClip (song, writeWav (folder, "b.wav", b, 44100.0), 3.0));
     song.tracks[1].volume = -6.0f;
     song.tracks[1].pan = 1.0f;
-    song.masterVolume = -3.0f;
+    song.master.volume = -3.0f;
 
     const auto render = [&] (const Song& s)
     {
@@ -573,7 +574,7 @@ static void checkProject (const juce::File& folder)
     {
         const auto file = folder.getChildFile ("export.wav");
         file.deleteFile(); // a failed export must not be mistaken for a good one
-        const auto report = exportSong (song, file, { 44100.0, bits }, [] (double) { return true; });
+        const auto report = exportSong (song, file, { 44100.0, bits }, noPlugins, [] (double) { return true; });
         check (report.result.wasOk() && report.missingFiles.isEmpty(), "Export");
         return readWav (file);
     };
@@ -905,7 +906,7 @@ static void checkBeats (const juce::File& folder)
 
     // Export
     const auto file = folder.getChildFile ("beat-export.wav");
-    const auto report = exportSong (looped, file, { 44100.0, 32 }, [] (double) { return true; });
+    const auto report = exportSong (looped, file, { 44100.0, 32 }, noPlugins, [] (double) { return true; });
     const auto exported = readWav (file);
     check (report.result.wasOk() && exported.getNumSamples() >= length && maxDifference (exported, 0, renderSong (song, length), 0, length) < 1.0e-6f,
            "Export klingt wie die Wiedergabe und ignoriert den Loop");
@@ -1096,6 +1097,419 @@ static void checkRealtime (const juce::File& folder)
     check (result.wasOk() && session.getSong().tracks[1].clips.size() == 1, "Aufnahme dabei ohne Verlust");
 }
 
+//==============================================================================
+/** A plugin whose every move is known: late by a set number of frames, a gain, a tail, or a click for each note. */
+struct TestPlugin final : public juce::AudioProcessor
+{
+    enum class Kind { effect, echo, synth, broken };
+
+    TestPlugin (Kind k, int delay)
+        : AudioProcessor (k == Kind::synth ? BusesProperties().withOutput ("Out", juce::AudioChannelSet::stereo())
+                                           : BusesProperties().withInput ("In", juce::AudioChannelSet::stereo()).withOutput ("Out", juce::AudioChannelSet::stereo())),
+          kind (k), line (juce::jmax (delay, 4096)), frames (delay)
+    {
+        addParameter (gain = new juce::AudioParameterFloat (juce::ParameterID ("gain", 1), "Gain", 0.0f, 1.0f, 1.0f));
+
+        if (kind == Kind::effect)
+            setLatencySamples (delay);
+
+        events.reserve (4096);
+    }
+
+    using AudioProcessor::processBlock;
+
+    void processBlock (juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi) override
+    {
+        const int count = audio.getNumSamples();
+        largestBlock = juce::jmax (largestBlock, count);
+
+        if (kind == Kind::synth)
+        {
+            audio.clear();
+
+            for (const auto metadata : midi)
+            {
+                const auto message = metadata.getMessage();
+                events.push_back ({ total + metadata.samplePosition, message.isNoteOn() ? message.getNoteNumber() : -message.getNoteNumber() });
+
+                if (message.isNoteOn())
+                    for (int c = 0; c < 2; ++c)
+                        audio.setSample (c, metadata.samplePosition, message.getFloatVelocity());
+            }
+
+            total += count;
+            return;
+        }
+
+        if (kind == Kind::broken)
+        {
+            audio.setSample (0, 0, std::numeric_limits<float>::quiet_NaN());
+            return;
+        }
+
+        const float* in[] { audio.getReadPointer (0), audio.getReadPointer (1) };
+        float copies[2][256];
+        float* late[] { copies[0], copies[1] };
+        line.process (in, late, count, frames);
+
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < count; ++i)
+                audio.setSample (c, i, (kind == Kind::echo ? in[c][i] + late[c][i] : late[c][i]) * gain->get());
+    }
+
+    const juce::String getName() const override                     { return "Test"; }
+    void prepareToPlay (double, int) override                       {}
+    void releaseResources() override                                {}
+    double getTailLengthSeconds() const override                    { return 0.0; }
+    bool acceptsMidi() const override                               { return kind == Kind::synth; }
+    bool producesMidi() const override                              { return false; }
+    juce::AudioProcessorEditor* createEditor() override             { return nullptr; }
+    bool hasEditor() const override                                 { return false; }
+    int getNumPrograms() override                                   { return 1; }
+    int getCurrentProgram() override                                { return 0; }
+    void setCurrentProgram (int) override                           {}
+    const juce::String getProgramName (int) override                { return {}; }
+    void changeProgramName (int, const juce::String&) override      {}
+    void getStateInformation (juce::MemoryBlock& state) override    { const float g = gain->get(); state.replaceAll (&g, sizeof (g)); }
+
+    void setStateInformation (const void* data, int size) override
+    {
+        if (size == sizeof (float))
+        {
+            float g;
+            std::memcpy (&g, data, sizeof (g));
+            *gain = g;
+        }
+    }
+
+    const Kind kind;
+    DelayLine line;
+    const int frames;
+    juce::AudioParameterFloat* gain;
+    juce::int64 total = 0;
+    int largestBlock = 0;
+    std::vector<std::pair<juce::int64, int>> events;
+};
+
+static std::unique_ptr<juce::AudioProcessor> makeTestPlugin (const Insert& insert, double, int, juce::String& error)
+{
+    const auto kind = insert.plugin.upToFirstOccurrenceOf (":", false, false);
+    const int delay = insert.plugin.fromFirstOccurrenceOf (":", false, false).getIntValue();
+
+    if (kind == "late")     return std::make_unique<TestPlugin> (TestPlugin::Kind::effect, delay);
+    if (kind == "echo")     return std::make_unique<TestPlugin> (TestPlugin::Kind::echo, delay);
+    if (kind == "synth")    return std::make_unique<TestPlugin> (TestPlugin::Kind::synth, 0);
+    if (kind == "broken")   return std::make_unique<TestPlugin> (TestPlugin::Kind::broken, 0);
+
+    error = "gibt es nicht";
+    return nullptr;
+}
+
+static Insert makeInsert (Song& song, const juce::String& plugin)
+{
+    Insert insert;
+    insert.id = song.nextID++;
+    insert.plugin = plugin;
+    return insert;
+}
+
+static Buffer play (PlaybackEngine& engine, double from, int frames)
+{
+    engine.stop();
+    engine.seek (from);
+    waitUntilReady (engine);
+
+    // Whatever is still in the delay lines
+    Buffer rest (2, 16384);
+    processBlock (engine, rest.getWritePointer (0), rest.getWritePointer (1), rest.getNumSamples());
+    engine.play();
+    return capture (engine, frames);
+}
+
+static void checkPlugins (const juce::File& folder)
+{
+    const double rate = 44100.0;
+    const int length = 44100;
+    const auto noise = makeNoise (2, length * 2, 900);
+    const auto file = writeWav (folder, "plugins.wav", noise, rate);
+    PlaybackEngine engine (makeTestPlugin);
+    Session session (engine, folder);
+    session.importAudio (file, session.getSong().tracks[0].id, 0.0);
+    session.importAudio (file, session.getSong().tracks[1].id, 0.0);
+    const auto first = session.getSong().tracks[0].id, second = session.getSong().tracks[1].id;
+    juce::int64 late = 0, group = 0, effect = 0;
+
+    // Two copies of the same noise, one through a slow plugin. If they are even, they add up to exactly twice the noise.
+    session.edit ([&] (Song& s)
+    {
+        s.findTrack (first)->inserts.push_back (makeInsert (s, "late:1000"));
+        late = s.findTrack (first)->inserts[0].id;
+    });
+    auto doubled = noise;
+    doubled.applyGain (2.0f);
+    auto out = play (engine, 0.0, length);
+    check (maxDifference (out, 1000, doubled, 0, length - 1000) < 1.0e-6f && out.getMagnitude (0, 1000) < 1.0e-6f, "Spur mit traegem Plugin bleibt mit den anderen samplegenau zusammen");
+    check (juce::roundToInt (engine.getPluginLatency() * rate) == 1000, "Die Verzoegerung wird gemeldet");
+
+    session.edit ([&] (Song& s) { s.findTrack (first)->inserts[0].bypass = true; });
+    out = play (engine, 0.0, length);
+    check (maxDifference (out, 1000, doubled, 0, length - 1000) < 1.0e-6f, "Plugin aus: der Zeitpunkt bleibt gleich");
+    session.edit ([&] (Song& s) { s.findTrack (first)->inserts[0].bypass = false; });
+
+    // One track through a group with its own slow plugin, both also into an effect track with another one
+    session.edit ([&] (Song& s)
+    {
+        group = s.addTrack ("Gruppe", Track::Role::group).id;
+        effect = s.addTrack ("Hall", Track::Role::effect).id;
+        s.findTrack (first)->output = group;
+        s.findTrack (group)->inserts.push_back (makeInsert (s, "late:333"));
+        s.findTrack (effect)->inserts.push_back (makeInsert (s, "late:77"));
+        s.findTrack (second)->sends.push_back ({ effect, 0.0f, {} });
+        s.findTrack (group)->sends.push_back ({ effect, 0.0f, {} });
+        s.master.inserts.push_back (makeInsert (s, "late:50"));
+    });
+    const int all = 1000 + 333 + 77 + 50;
+    auto four = noise;
+    four.applyGain (4.0f);
+    out = play (engine, 0.0, length);
+    check (juce::roundToInt (engine.getPluginLatency() * rate) == all && maxDifference (out, all, four, 0, length - all) < 1.0e-5f,
+           "Gruppe, Effektspur und Master mit Plugins: alles samplegenau zusammen");
+
+    session.edit ([&] (Song& s) { s.findTrack (group)->mute = true; });
+    out = play (engine, 0.0, length);
+    check (maxDifference (out, all, doubled, 0, length - all) < 1.0e-5f, "Stumme Gruppe nimmt ihre Spuren und Sends mit");
+    session.edit ([&] (Song& s) { s.findTrack (group)->mute = false; s.findTrack (first)->solo = true; });
+    out = play (engine, 0.0, length);
+    check (maxDifference (out, all, doubled, 0, length - all) < 1.0e-5f, "Solo laesst Gruppe und Effektspur offen");
+    session.edit ([&] (Song& s) { s.findTrack (first)->solo = false; s.findTrack (group)->solo = true; s.findTrack (group)->sends[0].level = Song::silentDb; });
+    out = play (engine, 0.0, length);
+    check (maxDifference (out, all, noise, 0, length - all) < 1.0e-5f, "Solo auf einer Gruppe, Send ganz zu");
+    session.edit ([&] (Song& s) { s.findTrack (group)->solo = false; });
+
+    // Saving and loading
+    session.edit ([&] (Song& s)
+    {
+        auto& insert = s.findTrack (first)->inserts[0];
+        insert.automation.push_back ({ "gain", "Gain", {} });
+        insert.automation[0].curve.points = { { 0.0, 1.0f }, { 0.5, 0.25f } };
+        s.findTrack (second)->volumeCurve.points = { { 0.25, -60.0f }, { 1.0, 0.0f } };
+        s.findTrack (second)->sends[0].automation.points = { { 0.0, -6.0f } };
+        s.findTrack (effect)->inserts.push_back (makeInsert (s, "unbekannt"));
+        s.findTrack (effect)->inserts.back().state.replaceAll ("wichtig", 7);
+    });
+    *static_cast<TestPlugin*> (engine.getPlugins().find (session.getSong().master.inserts[0].id)->getProcessor())->gain = 0.5f;
+    const auto saved = folder.getChildFile ("mix.m4nu");
+    check (session.save (saved).wasOk(), "Projekt mit Plugins speichern");
+    {
+        PlaybackEngine other (makeTestPlugin);
+        Session loaded (other, folder);
+        check (loaded.open (saved).wasOk(), "und wieder laden");
+        const auto& t = loaded.getSong().tracks;
+        const auto* slot = other.getPlugins().find (loaded.getSong().master.inserts[0].id).get();
+        check (t.size() == 4 && t[0].output == t[2].id && t[2].role == Track::Role::group && t[3].role == Track::Role::effect && t[1].sends[0].target == t[3].id
+                && t[0].inserts[0].automation == session.getSong().tracks[0].inserts[0].automation && t[1].volumeCurve == session.getSong().tracks[1].volumeCurve
+                && t[1].sends[0].automation == session.getSong().tracks[1].sends[0].automation, "Wege und Automation sind wieder da");
+        check (slot != nullptr && juce::approximatelyEqual (static_cast<TestPlugin*> (slot->getProcessor())->gain->get(), 0.5f), "Einstellungen der Plugins sind wieder da");
+        check (loaded.save (saved).wasOk() && loaded.getSong().tracks[3].inserts[1].state == juce::MemoryBlock ("wichtig", 7)
+                && other.getPlugins().find (t[3].inserts[1].id)->getError().isNotEmpty(), "Fehlendes Plugin wird gemeldet und behaelt seine Einstellungen");
+    }
+
+    // Removing a plugin and taking that back
+    static_cast<TestPlugin*> (engine.getPlugins().find (late)->getProcessor())->gain->setValueNotifyingHost (0.12f);
+    session.edit ([&] (Song& s) { s.findTrack (first)->inserts.clear(); });
+    const bool gone = engine.getPlugins().find (late) == nullptr;
+    session.undo();
+    check (gone && juce::approximatelyEqual (static_cast<TestPlugin*> (engine.getPlugins().find (late)->getProcessor())->gain->get(), 0.12f), "Geloeschtes Plugin kommt mit seinen Reglern zurueck");
+
+    session.edit ([&] (Song& s) { s.removeTrack (effect); s.removeTrack (group); });
+    check (session.getSong().findTrack (first)->output == 0 && session.getSong().findTrack (second)->sends.empty(), "Geloeschte Gruppe und Effektspur hinterlassen keine losen Enden");
+}
+
+static void checkAutomation (const juce::File& folder)
+{
+    const double rate = 44100.0;
+    const int length = 44100;
+    Buffer ones (2, length * 2);
+
+    for (int c = 0; c < 2; ++c)
+        juce::FloatVectorOperations::fill (ones.getWritePointer (c), 0.5f, ones.getNumSamples());
+
+    PlaybackEngine engine (makeTestPlugin);
+    Session session (engine, folder);
+    session.importAudio (writeWav (folder, "gleich.wav", ones, rate), session.getSong().tracks[0].id, 0.0);
+    session.edit ([&] (Song& s)
+    {
+        s.tracks[0].inserts.push_back (makeInsert (s, "late:2000"));
+        s.tracks[0].volumeCurve.points = { { 0.2, 0.0f }, { 0.7, -20.0f } };
+        s.tracks[0].panCurve.points = { { 0.0, 0.0f }, { 0.8, 0.0f }, { 0.8001, 1.0f } };
+    });
+
+    // The curve must follow the sound, not the clock: everything is 2000 frames late.
+    const auto out = play (engine, 0.0, length);
+    float worst = 0.0f;
+
+    for (int i = 0; i < (int) (0.78 * rate); ++i)
+    {
+        const double time = i / rate, dB = -20.0 * juce::jlimit (0.0, 1.0, (time - 0.2) / 0.5);
+        worst = juce::jmax (worst, std::abs (out.getSample (0, i + 2000) - 0.5f * juce::Decibels::decibelsToGain ((float) dB)));
+    }
+
+    std::printf ("      Abweichung %.5f\n", (double) worst);
+    check (worst < 0.004f, "Lautstaerke-Automation liegt auf dem Ton, auch hinter einem traegen Plugin");
+    check (std::abs (out.getSample (0, (int) (0.85 * rate) + 2000)) < 1.0e-6f && out.getSample (1, (int) (0.85 * rate) + 2000) > 0.04f, "Pan-Automation");
+
+    session.edit ([&] (Song& s)
+    {
+        s.tracks[0].volumeCurve = s.tracks[0].panCurve = {};
+        s.tracks[0].inserts[0].automation.push_back ({ "gain", "Gain", {} });
+        s.tracks[0].inserts[0].automation[0].curve.points = { { 0.0, 1.0f }, { 0.5, 1.0f }, { 0.5, 0.0f } };
+    });
+    const auto stepped = play (engine, 0.0, length);
+    check (std::abs (stepped.getSample (0, 10000) - 0.5f) < 1.0e-5f && std::abs (stepped.getSample (0, (int) (0.5 * rate) + 600)) < 1.0e-5f, "Automation eines Plugin-Reglers");
+
+    session.edit ([] (Song& s) { s.setTempo (60.0); });
+    check (juce::approximatelyEqual (session.getSong().tracks[0].inserts[0].automation[0].curve.points[1].time, 0.5), "Tempo laesst Automation auf Audiospuren in Ruhe");
+}
+
+static void checkPluginInstrument (const juce::File& folder)
+{
+    const double rate = 44100.0;
+    PlaybackEngine engine (makeTestPlugin);
+    Session session (engine, folder);
+    juce::int64 insert = 0;
+    session.edit ([&] (Song& s)
+    {
+        s.tracks.clear();
+        auto& track = s.addTrack ("Synth");
+        track.instrument.type = Instrument::Type::plugin;
+        track.inserts.push_back (makeInsert (s, "synth"));
+        insert = track.inserts[0].id;
+        auto& clip = s.addPattern (track, 0.0, 4.0, 0.0);
+        clip.notes = { { s.nextID++, 0.0, 0.5, 60, 0.5f }, { s.nextID++, 0.5, 0.5, 60, 0.25f }, { s.nextID++, 1.003, 2.0, 64, 0.75f } };
+        track.sends.clear();
+    });
+
+    auto& plugin = *static_cast<TestPlugin*> (engine.getPlugins().find (insert)->getProcessor());
+    const auto out = play (engine, 0.0, 44100);
+    const int third = juce::roundToInt (1.003 * 0.5 * rate);
+    check (out.getSample (0, 0) > 0.49f && std::abs (out.getSample (0, 11025) - 0.25f) < 0.01f && std::abs (out.getSample (0, third) - 0.75f) < 0.01f, "Plugin-Instrument spielt die Noten samplegenau");
+    engine.stop();
+    capture (engine, 512);
+    juce::String order;
+
+    for (const auto& event : plugin.events)
+        order << event.second << " ";
+
+    check (order.trim() == "60 -60 60 -60 64 -64", "Jede Note wird wieder losgelassen, auch bei Stopp");
+    check (plugin.largestBlock <= PluginHost::blockSize, "Bloecke nie groesser als versprochen");
+
+    // In a loop nothing hangs over
+    plugin.events.clear();
+    session.edit ([&] (Song& s) { s.loop = true; s.punchIn = 0.0; s.punchOut = 0.75; });
+    play (engine, 0.0, 88200);
+    engine.stop();
+    capture (engine, 512);
+    int held = 0, starts = 0, most = 0;
+
+    for (const auto& event : plugin.events)
+    {
+        held += event.second > 0 ? 1 : -1;
+        starts += event.second > 0 ? 1 : 0;
+        most = juce::jmax (most, held);
+    }
+
+    check (held == 0 && most == 1 && starts == 8, "Plugin-Instrument in einer Schleife");
+
+    // Played live
+    engine.setLiveTrack (session.getSong().tracks[0].id);
+    plugin.events.clear();
+    engine.handleMidi (juce::MidiMessage::noteOn (1, 70, 0.9f));
+    capture (engine, 512);
+    engine.handleMidi (juce::MidiMessage::noteOff (1, 70));
+    capture (engine, 512);
+    check (plugin.events.size() == 2 && plugin.events[0].second == 70 && plugin.events[1].second == -70, "Plugin-Instrument live gespielt");
+
+    // Broken plugins must not take the song with them
+    session.edit ([&] (Song& s) { s.loop = false; s.tracks[0].inserts.push_back (makeInsert (s, "broken")); });
+    const auto safe = play (engine, 0.0, 22050);
+    check (safe.getSample (0, 0) > 0.49f, "Ein Plugin, das Muell liefert, wird uebergangen");
+}
+
+static void checkPluginExport (const juce::File& folder)
+{
+    const double rate = 44100.0;
+    const int length = 44100;
+    const auto noise = makeNoise (2, length, 901);
+    Song song;
+    auto& track = song.addTrack ("Spur");
+    Clip clip;
+    clip.id = song.nextID++;
+    clip.file = writeWav (folder, "raus.wav", noise, rate);
+    clip.fileLength = clip.end = 1.0;
+    track.clips.push_back (clip);
+    track.inserts.push_back (makeInsert (song, "late:700"));
+    song.master.inserts.push_back (makeInsert (song, "echo:3000"));
+
+    PluginHost host (makeTestPlugin);
+    host.prepare (rate, true);
+    host.update (song);
+    const auto target = folder.getChildFile ("mit plugins.wav");
+    const auto report = exportSong (song, target, { rate, 32 }, host, [] (double) { return true; });
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (target));
+    const int total = (int) reader->lengthInSamples;
+    Buffer result (2, total);
+    reader->read (&result, 0, total, 0, true, true);
+    float worst = 0.0f;
+
+    for (int i = 0; i < length + 3000; ++i)
+        worst = juce::jmax (worst, std::abs (result.getSample (0, i) - (i < length ? noise.getSample (0, i) : 0.0f) - (i >= 3000 ? noise.getSample (0, i - 3000) : 0.0f)));
+
+    check (report.result.wasOk() && worst < 1.0e-6f, "Export: Verzoegerung abgeschnitten, Nachklang komplett drin");
+    check (total > length + 3000 && total < length + 3000 + (int) rate, "Export endet, sobald es still ist");
+}
+
+static void checkPluginRecording (const juce::File& folder)
+{
+    // The singer hears the beat 1500 frames late because of the master, so the take has to move by as much.
+    const double rate = 44100.0;
+    const auto noise = makeNoise (1, 44100, 902);
+    PlaybackEngine engine (makeTestPlugin);
+    Session session (engine, folder);
+    session.edit ([&] (Song& s) { s.master.inserts.push_back (makeInsert (s, "late:1500")); });
+    session.startRecording (0.0, false);
+    waitUntilReady (engine);
+    const float* inputs[] { noise.getReadPointer (0) };
+    Buffer out (2, 441);
+    const auto before = engine.getPositionSeconds();
+
+    for (int i = 0; i + 441 <= 22050; i += 441)
+    {
+        engine.process (inputs, 1, i, out.getWritePointer (0), out.getWritePointer (1), 441);
+        juce::Thread::sleep (2);
+    }
+
+    session.stopRecording();
+    const auto& take = session.getSong().tracks[1].clips;
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (take.empty() ? nullptr : formats.createReaderFor (take[0].file));
+    bool ok = false;
+
+    if (reader != nullptr)
+    {
+        // What came in with the first block belongs 1500 frames before the place the stream was at.
+        const int place = juce::roundToInt ((before - take[0].fileStart) * rate) - 1500;
+        Buffer recorded (2, (int) reader->lengthInSamples);
+        reader->read (&recorded, 0, recorded.getNumSamples(), 0, true, true);
+        const int skipped = juce::jmax (0, -place);
+        ok = maxDifference (recorded, place + skipped, noise, skipped, 15000, 0) < 1.0e-6f;
+    }
+
+    check (ok, "Aufnahme wird um die Verzoegerung der Plugins vorgezogen");
+}
+
 int main()
 {
     const juce::ScopedJuceInitialiser_GUI messageManager; // change messages need one
@@ -1115,6 +1529,11 @@ int main()
     checkCompressedImport (folder);
     checkBeats (folder);
     checkLivePlaying (folder);
+    checkPlugins (folder);
+    checkAutomation (folder);
+    checkPluginInstrument (folder);
+    checkPluginExport (folder);
+    checkPluginRecording (folder);
     checkRealtime (folder);
     check (audioAllocations.load() == 0, "Der Audio-Thread belegt und loescht nie Speicher");
 

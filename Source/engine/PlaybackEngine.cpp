@@ -2,8 +2,10 @@
 
 #include <cmath>
 
-PlaybackEngine::PlaybackEngine()  : juce::Thread ("M4NU disk")
+PlaybackEngine::PlaybackEngine (PluginHost::Factory factory)  : juce::Thread ("M4NU disk"), plugins (std::move (factory))
 {
+    mixer.updateStrips (song, monitoring);
+    rebuildMixer();
     prepare (sampleRate.load());
     requestJump (0.0, true);
     startThread (Priority::high);
@@ -16,45 +18,39 @@ PlaybackEngine::~PlaybackEngine()
 }
 
 //==============================================================================
-SongStream::Strips PlaybackEngine::getStripsFor (const Song& s)
+void PlaybackEngine::rebuildMixer()
 {
-    SongStream::Strips strips;
+    mixer.rebuild (song, plugins, sampleRate.load());
 
-    for (const auto& track : s.tracks)
-    {
-        auto& strip = stripsByTrack[track.id];
+    // Not busy means the audio thread has let go of the old graph and the plugins only it knew.
+    while (audioBusy.load())
+        juce::Thread::yield();
 
-        if (strip == nullptr)
-            strip = std::make_shared<ChannelStrip>();
-
-        strips.push_back (strip);
-    }
-
-    return strips;
+    mixer.releaseOldGraph();
+    plugins.releaseUnused();
 }
 
-void PlaybackEngine::updateStrips (const Song& s, const SongStream::Strips& strips, bool monitor)
+void PlaybackEngine::updatePlugins()
 {
-    for (size_t i = 0; i < s.tracks.size(); ++i)
-    {
-        const auto& track = s.tracks[i];
-        const auto gains = s.getTrackGains (track);
-        strips[i]->left = gains.first;
-        strips[i]->right = gains.second;
-        strips[i]->inputRight = track.armed ? track.inputRight : -1;
-        strips[i]->inputLeft = track.armed ? track.inputLeft : -1;
-        strips[i]->monitor = monitor && track.armed;
-    }
+    if (plugins.updateLatencies())
+        rebuildMixer();
+}
+
+void PlaybackEngine::retryPlugins()
+{
+    plugins.retryFailed (song);
+    rebuildMixer();
 }
 
 void PlaybackEngine::setSong (const Song& newSong)
 {
-    const bool sameClips = song.hasSameClips (newSong);
+    const bool sameClips = song.hasSameClips (newSong), sameRouting = song.hasSameRouting (newSong);
     song = newSong;
-    std::erase_if (stripsByTrack, [this] (const auto& entry) { return song.findTrack (entry.first) == nullptr; });
+    mixer.updateStrips (song, monitoring);
 
-    updateStrips (song, getStripsFor (song), monitoring);
-    gain = juce::Decibels::decibelsToGain (song.masterVolume, Song::silentDb);
+    if (plugins.update (song) || ! sameRouting)
+        rebuildMixer();
+
     bpm = song.bpm;
     beatsPerBar = song.beatsPerBar;
 
@@ -87,7 +83,7 @@ void PlaybackEngine::updateLiveSound()
         next->trackID = liveTrack;
         next->source = track->instrument;
         next->instrument = std::make_shared<const PlayableInstrument> (track->instrument, sampleRate.load());
-        next->strip = getStripsFor (song)[(size_t) (track - song.tracks.data())];
+        next->strip = mixer.getStrips (song)[(size_t) (track - song.tracks.data())];
         liveSounds.push_back (std::move (next));
         live = liveSounds.back().get();
     }
@@ -172,7 +168,7 @@ void PlaybackEngine::startNoteRecording (double startSeconds, double newCountInE
 void PlaybackEngine::setMonitoring (bool shouldMonitor)
 {
     monitoring = shouldMonitor;
-    updateStrips (song, getStripsFor (song), monitoring);
+    mixer.updateStrips (song, monitoring);
 }
 
 void PlaybackEngine::play()
@@ -230,6 +226,8 @@ void PlaybackEngine::prepare (double newRate, int roundTripLatencyFrames, int ou
 
     const auto position = getPositionSeconds();
     sampleRate = newRate;
+    plugins.prepare (newRate);
+    rebuildMixer();
 
     // Streams are rendered for one rate, so the old one is useless now.
     requestJump (position, true);
@@ -253,7 +251,7 @@ void PlaybackEngine::requestUpdate()
 
 void PlaybackEngine::postRequest (double seconds, bool isJump, bool blockOlderStreams)
 {
-    auto strips = getStripsFor (song);
+    auto strips = mixer.getStrips (song);
 
     {
         const std::lock_guard lock (requestLock);
@@ -283,14 +281,15 @@ juce::Result PlaybackEngine::startRecording (const Song& songWhileRecording, con
     jassert (! isRecording());
     playing = false;
 
-    const int latency = latencyFrames + juce::roundToInt (extraLatency * sampleRate.load());
+    // The singer hears the song later by what the plugins need.
+    const int latency = latencyFrames + mixer.getLatency() + juce::roundToInt (extraLatency * sampleRate.load());
     auto next = std::make_unique<Recording> (inputs, sampleRate.load(), latency, requestedID.load() + 1);
 
     if (next->failed())
         return juce::Result::fail ("Die Aufnahmedatei konnte nicht angelegt werden: " + inputs.front().file.getFullPathName());
 
     song = songWhileRecording;
-    updateStrips (song, getStripsFor (song), monitoring);
+    mixer.updateStrips (song, monitoring);
     countInEnd = newCountInEnd;
     requestJump (startSeconds, true); // nothing older may play, or the take would start in the wrong place
 
@@ -329,14 +328,20 @@ std::vector<RecordedTake> PlaybackEngine::stopRecording()
 
 float PlaybackEngine::readTrackPeak (juce::int64 trackID, int channel) noexcept
 {
-    const auto it = stripsByTrack.find (trackID);
-    return it != stripsByTrack.end() ? it->second->peaks[(size_t) channel].exchange (0.0f) : 0.0f;
+    const auto strip = mixer.findStrip (trackID);
+    return strip != nullptr ? strip->peaks[(size_t) channel].exchange (0.0f) : 0.0f;
 }
 
 float PlaybackEngine::readInputPeak (juce::int64 trackID) noexcept
 {
-    const auto it = stripsByTrack.find (trackID);
-    return it != stripsByTrack.end() ? it->second->inputPeak.exchange (0.0f) : 0.0f;
+    const auto strip = mixer.findStrip (trackID);
+    return strip != nullptr ? strip->inputPeak.exchange (0.0f) : 0.0f;
+}
+
+std::pair<float, float> PlaybackEngine::getShownLevels (juce::int64 trackID) const noexcept
+{
+    const auto strip = mixer.findStrip (trackID);
+    return strip != nullptr ? std::pair (strip->shownVolume.load(), strip->shownPan.load()) : std::pair (0.0f, 0.0f);
 }
 
 //==============================================================================
@@ -503,6 +508,10 @@ void PlaybackEngine::adoptPending (int numFrames) noexcept
         retire (active);
     }
 
+    // Notes that are held go on through an edit, but not through a jump.
+    if (! incoming->continuesPrevious() || ! ratesMatch)
+        mixer.releaseNotes();
+
     active = std::exchange (incoming, nullptr);
     activeLevel = 0.0f;
     audioPosition = active->getPosition();
@@ -510,23 +519,23 @@ void PlaybackEngine::adoptPending (int numFrames) noexcept
     adoptedID = active->getID();
 }
 
-bool PlaybackEngine::render (SongStream& stream, float& level, float target,
-                             float* left, float* right, int numFrames) noexcept
+bool PlaybackEngine::render (SongStream& stream, float& level, float target, int numFrames) noexcept
 {
     int done = 0;
     bool complete = true;
+    const bool withMidi = target > 0.0f;
 
     if (! juce::exactlyEqual (level, target))
     {
         const int needed = juce::jmax (1, juce::roundToInt (std::abs (target - level) * (float) fadeFrames));
         done = juce::jmin (needed, numFrames);
         const float end = done == needed ? target : level + (target - level) * (float) done / (float) needed;
-        complete = stream.addTo (left, right, done, level, end);
+        complete = stream.addTo (0, done, level, end, withMidi);
         level = end;
     }
 
     if (level > 0.0f && done < numFrames)
-        complete = stream.addTo (left + done, right + done, numFrames - done, level, level) && complete;
+        complete = stream.addTo (done, numFrames - done, level, level, withMidi) && complete;
 
     return complete;
 }
@@ -562,7 +571,7 @@ void PlaybackEngine::addClicks (juce::int64 position, float* left, float* right,
     }
 }
 
-void PlaybackEngine::playLiveNotes (bool captureNotes, float* left, float* right, int numFrames) noexcept
+void PlaybackEngine::playLiveNotes (bool captureNotes, int numFrames) noexcept
 {
     auto* sound = live.load();
     const auto scope = liveFifo.read (liveFifo.getNumReady());
@@ -575,13 +584,23 @@ void PlaybackEngine::playLiveNotes (bool captureNotes, float* left, float* right
         if (captureNotes && event.pitch >= 0)
         {
             // What the player heard when hitting the key left here one output latency earlier.
-            const auto late = juce::jlimit (0.0, 200.0, now - event.time) * 0.001 * rate + outputLatency.load();
+            const auto late = juce::jlimit (0.0, 200.0, now - event.time) * 0.001 * rate + outputLatency.load() + mixer.getLatency();
             const auto position = active->getPosition() - (juce::int64) late;
             const auto written = playedFifo.write (1);
 
             if (written.blockSize1 + written.blockSize2 > 0)
                 playedNotes[(size_t) (written.blockSize1 > 0 ? written.startIndex1 : written.startIndex2)]
                     = { position, active->toSongFrame (position), event.pitch, event.velocity };
+        }
+
+        if (sound != nullptr && sound->instrument->type == Instrument::Type::plugin)
+        {
+            if (event.pitch < 0)
+                sound->strip->midi.addEvent (juce::MidiMessage::allNotesOff (1), 0);
+            else if (event.velocity > 0.0f)
+                sound->strip->midi.addEvent (juce::MidiMessage::noteOn (1, event.pitch, event.velocity), 0);
+            else
+                sound->strip->midi.addEvent (juce::MidiMessage::noteOff (1, event.pitch), 0);
         }
 
         if (event.velocity <= 0.0f)
@@ -593,7 +612,7 @@ void PlaybackEngine::playLiveNotes (bool captureNotes, float* left, float* right
             return;
         }
 
-        if (sound == nullptr)
+        if (sound == nullptr || sound->instrument->type == Instrument::Type::plugin)
             return;
 
         if (const int group = sound->instrument->getGroup (event.pitch); group != 0)
@@ -618,71 +637,15 @@ void PlaybackEngine::playLiveNotes (bool captureNotes, float* left, float* right
         }
     });
 
-    for (int done = 0; done < numFrames;)
+    for (auto& v : liveVoices)
     {
-        const int count = juce::jmin (liveBlock, numFrames - done);
-
-        for (auto& v : liveVoices)
-        {
-            if (v.sound == nullptr)
-                continue;
-
-            float* scratch[] { liveScratch[0].data(), liveScratch[1].data() };
-            juce::FloatVectorOperations::clear (scratch[0], count);
-            juce::FloatVectorOperations::clear (scratch[1], count);
-            v.voice.render (scratch[0], scratch[1], count);
-
-            const float gains[] { v.sound->strip->left.load(), v.sound->strip->right.load() };
-            float* outputs[] { left + done, right + done };
-
-            for (size_t side = 0; side < 2; ++side)
-            {
-                juce::FloatVectorOperations::addWithMultiply (outputs[side], scratch[side], gains[side], count);
-                const auto range = juce::FloatVectorOperations::findMinAndMax (scratch[side], count);
-                ChannelStrip::raise (v.sound->strip->peaks[side], juce::jmax (-range.getStart(), range.getEnd()) * gains[side]);
-            }
-
-            if (! v.voice.isActive())
-                --std::exchange (v.sound, nullptr)->voices;
-        }
-
-        done += count;
-    }
-}
-
-void PlaybackEngine::handleInputs (const float* const* inputs, int numInputs, int offset,
-                                   float* left, float* right, int numFrames) noexcept
-{
-    if (active == nullptr)
-        return;
-
-    for (const auto& strip : active->getStrips())
-    {
-        const auto channel = [&] (int index) -> const float*
-        {
-            return index >= 0 && index < numInputs && inputs[index] != nullptr ? inputs[index] + offset : nullptr;
-        };
-
-        const float* inLeft = channel (strip->inputLeft.load());
-        const float* inRight = channel (strip->inputRight.load());
-
-        if (inLeft == nullptr)
+        if (v.sound == nullptr)
             continue;
 
-        if (inRight == nullptr)
-            inRight = inLeft;
+        v.voice.render (v.sound->strip->input[0].data(), v.sound->strip->input[1].data(), numFrames);
 
-        for (const float* in : { inLeft, inRight })
-        {
-            const auto range = juce::FloatVectorOperations::findMinAndMax (in, numFrames);
-            ChannelStrip::raise (strip->inputPeak, juce::jmax (-range.getStart(), range.getEnd()));
-        }
-
-        if (strip->monitor.load())
-        {
-            juce::FloatVectorOperations::addWithMultiply (left, inLeft, strip->left.load(), numFrames);
-            juce::FloatVectorOperations::addWithMultiply (right, inRight, strip->right.load(), numFrames);
-        }
+        if (! v.voice.isActive())
+            --std::exchange (v.sound, nullptr)->voices;
     }
 }
 
@@ -690,19 +653,23 @@ void PlaybackEngine::process (const float* const* inputs, int numInputs, int inp
                               float* left, float* right, int numFrames) noexcept
 {
     const juce::ScopedNoDenormals noDenormals;
-
-    juce::FloatVectorOperations::clear (left, numFrames);
-    juce::FloatVectorOperations::clear (right, numFrames);
-
-    if (numFrames <= 0)
-        return;
-
     audioBusy = true;
+
+    // Plugins get blocks of a size they were prepared for.
+    for (int done = 0; done < numFrames; done += ChannelStrip::blockSize)
+        processBlock (inputs, numInputs, inputOffset + done, left + done, right + done, juce::jmin (ChannelStrip::blockSize, numFrames - done));
+
+    audioBusy = false;
+}
+
+void PlaybackEngine::processBlock (const float* const* inputs, int numInputs, int inputOffset,
+                                   float* left, float* right, int numFrames) noexcept
+{
     adoptPending (numFrames);
 
     if (outgoing != nullptr)
     {
-        render (*outgoing, outgoingLevel, 0.0f, left, right, numFrames);
+        render (*outgoing, outgoingLevel, 0.0f, numFrames);
 
         if (outgoingLevel <= 0.0f)
             retire (std::exchange (outgoing, nullptr));
@@ -715,8 +682,16 @@ void PlaybackEngine::process (const float* const* inputs, int numInputs, int inp
         activeLevel = 0.0f;
 
     auto* currentTake = recording.load();
+    const bool playsNow = usable && playing.load();
+    const auto blockStart = usable ? active->getPosition() : 0;
+    int clickFrames = 0;
 
-    if (usable && playing.load())
+    if (! playsNow && wasPlaying)
+        mixer.releaseNotes();
+
+    wasPlaying = playsNow;
+
+    if (playsNow)
     {
         const auto position = active->getPosition();
         const auto end = active->getEnd();
@@ -730,15 +705,10 @@ void PlaybackEngine::process (const float* const* inputs, int numInputs, int inp
         if (currentTake != nullptr && active->getID() >= currentTake->getFirstStreamID())
             currentTake->capture (inputs, numInputs, inputOffset, numFrames, position);
 
-        if (! render (*active, activeLevel, 1.0f, left, right, frames))
+        if (! render (*active, activeLevel, 1.0f, frames))
             ++underruns;
 
-        for (int done = 0; done < frames;)
-        {
-            const int count = (int) juce::jmin ((juce::int64) (frames - done), active->getFramesToLoopEnd (position + done));
-            addClicks (active->toSongFrame (position + done), left + done, right + done, count);
-            done += count;
-        }
+        clickFrames = frames;
 
         if (reachesEnd)
         {
@@ -754,7 +724,7 @@ void PlaybackEngine::process (const float* const* inputs, int numInputs, int inp
     }
     else if (activeLevel > 0.0f)
     {
-        render (*active, activeLevel, 0.0f, left, right, numFrames);
+        render (*active, activeLevel, 0.0f, numFrames);
     }
 
     if (usable)
@@ -763,28 +733,33 @@ void PlaybackEngine::process (const float* const* inputs, int numInputs, int inp
         audioFrame = active->toSongFrame (active->getPosition());
     }
 
-    playLiveNotes (usable && playing.load() && capturingNotes.load(), left, right, numFrames);
-    handleInputs (inputs, numInputs, inputOffset, left, right, numFrames);
+    playLiveNotes (usable && playing.load() && capturingNotes.load(), numFrames);
+    mixer.addInputs (inputs, numInputs, inputOffset, numFrames);
 
-    const float target = gain.load();
+    plugins.playHead.info.setBpm (bpm.load());
+    plugins.playHead.info.setTimeSignature (juce::AudioPlayHead::TimeSignature { beatsPerBar.load(), 4 });
+    plugins.playHead.info.setIsPlaying (playsNow);
+    mixer.process (left, right, numFrames, plugins.playHead, [&] (int framesOlder)
+    {
+        return usable ? active->toSongFrame (blockStart - framesOlder) : 0;
+    });
+
+    // The clicks have to wait for the plugins like everything else.
+    const int late = mixer.getLatency();
+
+    for (int done = 0; done < clickFrames;)
+    {
+        const auto position = blockStart + done - late;
+        const int count = (int) juce::jmin ((juce::int64) (clickFrames - done), active->getFramesToLoopEnd (position));
+        addClicks (active->toSongFrame (position), left + done, right + done, count);
+        done += count;
+    }
+
     float* outputs[] { left, right };
 
     for (size_t channel = 0; channel < 2; ++channel)
     {
-        if (! juce::exactlyEqual (masterGain, target))
-        {
-            for (int i = 0; i < numFrames; ++i)
-                outputs[channel][i] *= masterGain + (target - masterGain) * (float) (i + 1) / (float) numFrames;
-        }
-        else if (! juce::exactlyEqual (target, 1.0f))
-        {
-            juce::FloatVectorOperations::multiply (outputs[channel], target, numFrames);
-        }
-
         const auto range = juce::FloatVectorOperations::findMinAndMax (outputs[channel], numFrames);
         ChannelStrip::raise (peaks[channel], juce::jmax (-range.getStart(), range.getEnd()));
     }
-
-    masterGain = target;
-    audioBusy = false;
 }

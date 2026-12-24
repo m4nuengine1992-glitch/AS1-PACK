@@ -1,7 +1,7 @@
 #pragma once
 
+#include "Mixer.h"
 #include "Resampler.h"
-#include "Song.h"
 #include "Sounds.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -9,22 +9,6 @@
 #include <atomic>
 #include <map>
 #include <memory>
-
-/** The live mixer settings of one track. The message thread writes them, the audio thread reads. */
-struct ChannelStrip
-{
-    std::atomic<float> left { 1.0f }, right { 1.0f };
-    std::atomic<int> inputLeft { -1 }, inputRight { -1 };   // -1: not armed / mono
-    std::atomic<bool> monitor { false };
-    std::array<std::atomic<float>, 2> peaks {};
-    std::atomic<float> inputPeak { 0.0f };
-
-    static void raise (std::atomic<float>& peak, float level) noexcept
-    {
-        if (level > peak.load (std::memory_order_relaxed))
-            peak.store (level, std::memory_order_relaxed);
-    }
-};
 
 /** Opens each audio file once. Belongs to a single thread. */
 class SourceCache
@@ -54,7 +38,7 @@ std::vector<NoteEvent> collectNotes (const Track&, double bpm, double rate);
 /** One uninterrupted run through the song, starting at a fixed position.
 
     The disk thread decodes, resamples and fades every track ahead into its own ring buffer,
-    the audio thread applies the mixer and adds them up. A seek or an edit never changes a
+    the audio thread hands them to the mixer. Notes for plugin instruments go along as MIDI. A seek or an edit never changes a
     stream: it builds a new one.
 
     getPosition() counts output frames and only ever goes up. toSongFrame() turns that into a
@@ -63,7 +47,7 @@ std::vector<NoteEvent> collectNotes (const Track&, double bpm, double rate);
 class SongStream
 {
 public:
-    using Strips = std::vector<std::shared_ptr<ChannelStrip>>; // one per track, in song order
+    using Strips = Mixer::Strips;
 
     SongStream (const Song&, const Strips&, SourceCache&, double outputRate,
                 juce::int64 startSongFrame, juce::int64 startPosition, juce::int64 streamID, bool continuesPrevious);
@@ -83,9 +67,9 @@ public:
     void skipTo (juce::int64 frame) noexcept;
     bool canDeliver (int numFrames) const noexcept;
 
-    /** Adds the mix to left/right with a linear gain ramp and always moves on by numFrames.
-        Returns false if the disk had not delivered in time. */
-    bool addTo (float* left, float* right, int numFrames, float startGain, float endGain) noexcept;
+    /** Adds every track to the input of its channel strip, from offset on, with a linear gain ramp.
+        Always moves on by numFrames. Returns false if the disk had not delivered in time. */
+    bool addTo (int offset, int numFrames, float startGain, float endGain, bool withMidi) noexcept;
 
     juce::int64 getPosition() const noexcept        { return position; }
 
@@ -105,7 +89,7 @@ public:
     bool continuesPrevious() const noexcept         { return continues; }
 
 private:
-    static constexpr int chunkSize = 2048, gainRampFrames = 512;
+    static constexpr int chunkSize = 2048;
 
     struct ClipSource
     {
@@ -115,6 +99,15 @@ private:
     };
 
     struct TrackStream;
+
+    /** Notes for a plugin instrument. */
+    struct MidiStream
+    {
+        std::shared_ptr<ChannelStrip> strip;
+        std::vector<NoteEvent> events;
+    };
+
+    void addMidi (const MidiStream&, int offset, int numFrames) noexcept;
 
     void render (TrackStream&, juce::int64 position, int numFrames);
     void renderClips (TrackStream&, juce::int64 songFrame, int offset, int numFrames);
@@ -131,6 +124,7 @@ private:
     juce::int64 end = 0;
     juce::int64 position;   // audio thread once the stream has been handed over
     std::vector<std::unique_ptr<TrackStream>> tracks;
+    std::vector<MidiStream> midiTracks;
     juce::AudioBuffer<float> chunk, clipChunk, source;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SongStream)

@@ -1,0 +1,495 @@
+#include "Mixer.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace
+{
+constexpr int gainRampFrames = 512;
+
+/** A curve with its times in frames. */
+struct FrameCurve
+{
+    FrameCurve() = default;
+
+    FrameCurve (const Curve& curve, double rate)  : frames (curve)
+    {
+        for (auto& point : frames.points)
+            point.time *= rate;
+    }
+
+    bool isEmpty() const noexcept                                       { return frames.isEmpty(); }
+    float getValue (juce::int64 frame) const noexcept                   { return frames.getValue ((double) frame, 0.0f); }
+
+    Curve frames;
+};
+
+float toGain (float dB) noexcept    { return juce::Decibels::decibelsToGain (dB, Song::silentDb); }
+}
+
+//==============================================================================
+ChannelStrip::ChannelStrip()
+{
+    midi.ensureSize (16384); // more than any block will ever need
+    noteEnds.fill (silent);
+}
+
+void ChannelStrip::Ramp::moveTo (float newTarget, int frames) noexcept
+{
+    if (framesLeft < 0)
+    {
+        value = target = newTarget;
+        framesLeft = 0;
+    }
+    else if (! juce::exactlyEqual (newTarget, target))
+    {
+        target = newTarget;
+        framesLeft = frames;
+        step = (target - value) / (float) frames;
+    }
+}
+
+void ChannelStrip::startNote (int pitch, float velocity, int offset, juce::int64 start, juce::int64 end) noexcept
+{
+    // Whatever ends by now goes first, and the same key has to come up before it goes down again.
+    for (size_t i = 0; i < noteEnds.size(); ++i)
+        if (noteEnds[i] <= start || ((int) i == pitch && noteEnds[i] != silent))
+        {
+            midi.addEvent (juce::MidiMessage::noteOff (1, (int) i), juce::jlimit (0, offset, offset - (int) juce::jmin ((juce::int64) offset, start - noteEnds[i])));
+            noteEnds[i] = silent;
+        }
+
+    midi.addEvent (juce::MidiMessage::noteOn (1, pitch, juce::jmax (0.01f, velocity)), offset);
+    noteEnds[(size_t) pitch] = end;
+}
+
+void ChannelStrip::endNotes (int offset, int numFrames, juce::int64 position) noexcept
+{
+    for (size_t pitch = 0; pitch < noteEnds.size(); ++pitch)
+        if (noteEnds[pitch] < position + numFrames)
+        {
+            midi.addEvent (juce::MidiMessage::noteOff (1, (int) pitch), offset + (int) juce::jmax ((juce::int64) 0, noteEnds[pitch] - position));
+            noteEnds[pitch] = silent;
+        }
+}
+
+void ChannelStrip::releaseNotes() noexcept
+{
+    for (size_t pitch = 0; pitch < noteEnds.size(); ++pitch)
+        if (std::exchange (noteEnds[pitch], silent) != silent)
+            midi.addEvent (juce::MidiMessage::noteOff (1, (int) pitch), 0);
+}
+
+//==============================================================================
+struct Mixer::Graph
+{
+    struct Parameter
+    {
+        juce::AudioProcessorParameter* parameter = nullptr;
+        FrameCurve curve;
+        float last = -1.0f;
+    };
+
+    struct Plugin
+    {
+        std::shared_ptr<PluginHost::Slot> slot;
+        std::shared_ptr<DelayLine> dry;
+        int latency = 0;
+        std::vector<Parameter> automation;
+    };
+
+    struct Route
+    {
+        std::shared_ptr<ChannelStrip> target;
+        std::shared_ptr<SendLevel> level;       // null: the main way, at full level
+        FrameCurve automation;
+        std::shared_ptr<DelayLine> line;
+        int delay = 0;
+    };
+
+    struct Node
+    {
+        juce::int64 id = 0;
+        std::shared_ptr<ChannelStrip> strip;
+        std::vector<Plugin> plugins;
+        std::vector<Route> routes;
+        FrameCurve volume, pan;
+        int arrival = 0, departure = 0;         // frames late at the input and after the plugins
+        bool leaving = false;                   // its track is gone, it only fades out
+    };
+
+    using LineKey = std::pair<juce::int64, juce::int64>;
+
+    std::vector<Node> nodes;                    // sources before what they feed, the master last
+    std::map<LineKey, std::shared_ptr<DelayLine>> lines;
+    double rate = 44100.0;
+};
+
+Mixer::Mixer() = default;
+
+Mixer::~Mixer()
+{
+    graph = nullptr;
+}
+
+//==============================================================================
+Mixer::Strips Mixer::getStrips (const Song& song)
+{
+    Strips result;
+
+    song.forEachChannel ([&] (const Track& track)
+    {
+        auto& strip = strips[track.id];
+
+        if (strip == nullptr)
+            strip = std::make_shared<ChannelStrip>();
+
+        if (track.role != Track::Role::master)
+            result.push_back (strip);
+
+        for (const auto& send : track.sends)
+            if (auto& level = sendLevels[{ track.id, send.target }]; level == nullptr)
+                level = std::make_shared<SendLevel>();
+    });
+
+    return result;
+}
+
+std::shared_ptr<ChannelStrip> Mixer::findStrip (juce::int64 trackID) const
+{
+    const auto it = strips.find (trackID);
+    return it != strips.end() ? it->second : nullptr;
+}
+
+void Mixer::updateStrips (const Song& song, bool monitoring)
+{
+    getStrips (song);
+    std::erase_if (strips, [&] (const auto& entry) { return song.findTrack (entry.first) == nullptr; });
+
+    song.forEachChannel ([&] (const Track& track)
+    {
+        auto& strip = *strips[track.id];
+        strip.gain = toGain (track.volume);
+        strip.pan = track.pan;
+        strip.audible = song.isAudible (track);
+        strip.inputRight = track.armed ? track.inputRight : -1;
+        strip.inputLeft = track.armed && ! track.isInstrument() && ! track.isBus() ? track.inputLeft : -1;
+        strip.monitor = monitoring && track.armed;
+
+        for (const auto& send : track.sends)
+            sendLevels[{ track.id, send.target }]->gain = toGain (send.level);
+    });
+}
+
+void Mixer::rebuild (const Song& song, const PluginHost& plugins, double rate)
+{
+    jassert (old == nullptr);
+    getStrips (song);
+    auto next = std::make_unique<Graph>();
+    next->rate = rate;
+
+    const auto getLine = [&] (Graph::LineKey key, int delay) -> std::shared_ptr<DelayLine>
+    {
+        if (delay <= 0)
+            return nullptr;
+
+        auto& line = next->lines[key];
+
+        // The one in use goes on, so what is in it does not get lost.
+        if (newest != nullptr && juce::exactlyEqual (newest->rate, rate))
+            if (const auto existing = newest->lines.find (key); existing != newest->lines.end() && existing->second->canHold (delay))
+                line = existing->second;
+
+        if (line == nullptr)
+            line = std::make_shared<DelayLine> (delay);
+
+        return line;
+    };
+
+    const auto addNode = [&] (const Track& track)
+    {
+        auto& node = next->nodes.emplace_back();
+        node.id = track.id;
+        node.strip = strips[track.id];
+        node.volume = FrameCurve (track.volumeCurve, rate);
+        node.pan = FrameCurve (track.panCurve, rate);
+        int total = 0;
+
+        for (const auto& insert : track.inserts)
+        {
+            const auto slot = plugins.find (insert.id);
+
+            if (slot == nullptr || slot->getProcessor() == nullptr)
+                continue;
+
+            auto& plugin = node.plugins.emplace_back();
+            plugin.slot = slot;
+            plugin.latency = slot->getLatency();
+            plugin.dry = getLine ({ insert.id, -2 }, plugin.latency);
+            total += plugin.latency;
+
+            for (const auto& automation : insert.automation)
+                if (! automation.curve.isEmpty())
+                    if (auto* parameter = slot->findParameter (automation.key))
+                        plugin.automation.push_back ({ parameter, FrameCurve (automation.curve, rate) });
+        }
+
+        node.departure = total; // the arrival is added below
+    };
+
+    // Tracks that are gone fade out instead of clicking away.
+    if (newest != nullptr)
+        for (auto& node : newest->nodes)
+        {
+            if (song.findTrack (node.id) != nullptr && strips[node.id] == node.strip)
+                continue;
+
+            if (node.leaving)
+            {
+                node.strip->connected = false;
+                continue;
+            }
+
+            node.strip->audible = false;
+            auto& leaving = next->nodes.emplace_back();
+            leaving.id = node.id;
+            leaving.strip = node.strip;
+            leaving.leaving = true;
+            leaving.routes.push_back ({ strips[Song::masterID], nullptr, {}, nullptr, 0 });
+        }
+
+    for (const auto role : { Track::Role::track, Track::Role::group, Track::Role::effect })
+        for (const auto& track : song.tracks)
+            if (track.role == role)
+                addNode (track);
+
+    addNode (song.master);
+
+    // Every bus waits for the latest of its sources.
+    std::map<juce::int64, int> arrivals;
+
+    for (auto& node : next->nodes)
+    {
+        if (node.leaving)
+            continue;
+
+        node.arrival = arrivals[node.id];
+        node.departure += node.arrival;
+
+        const auto feed = [&] (juce::int64 target) { arrivals[target] = juce::jmax (arrivals[target], node.departure); };
+        const auto& track = *song.findTrack (node.id);
+
+        if (track.role != Track::Role::master)
+            feed (track.output != 0 ? track.output : Song::masterID);
+
+        for (const auto& send : track.sends)
+            feed (send.target);
+    }
+
+    for (auto& node : next->nodes)
+    {
+        if (node.leaving)
+            continue;
+
+        const auto& track = *song.findTrack (node.id);
+        const auto addRoute = [&] (juce::int64 target, std::shared_ptr<SendLevel> level, const Curve& curve)
+        {
+            if (strips.find (target) == strips.end())
+                return;
+
+            const int delay = arrivals[target] - node.departure;
+            node.routes.push_back ({ strips[target], std::move (level), FrameCurve (curve, rate), getLine ({ node.id, level == nullptr ? target : target + (1LL << 40) }, delay), delay });
+        };
+
+        if (track.role != Track::Role::master)
+            addRoute (track.output != 0 ? track.output : Song::masterID, nullptr, {});
+
+        for (const auto& send : track.sends)
+            addRoute (send.target, sendLevels[{ track.id, send.target }], send.automation);
+
+        node.strip->connected = true;
+    }
+
+    std::erase_if (sendLevels, [&] (const auto& entry)
+    {
+        const auto* track = song.findTrack (entry.first.first);
+        return track == nullptr || std::none_of (track->sends.begin(), track->sends.end(), [&] (const auto& s) { return s.target == entry.first.second; });
+    });
+
+    latency = next->nodes.back().departure;
+    old = std::move (newest);
+    newest = std::move (next);
+    graph = newest.get();
+}
+
+void Mixer::releaseOldGraph()
+{
+    old.reset();
+}
+
+//==============================================================================
+size_t Mixer::getNumNodes (const Graph& g) noexcept                     { return g.nodes.size(); }
+int Mixer::getArrival (const Graph& g, size_t node) noexcept            { return g.nodes[node].arrival; }
+int Mixer::getDeparture (const Graph& g, size_t node) noexcept          { return g.nodes[node].departure; }
+
+void Mixer::addInputs (const float* const* inputs, int numInputs, int inputOffset, int numFrames) noexcept
+{
+    auto* current = graph.load();
+
+    if (current == nullptr)
+        return;
+
+    for (auto& node : current->nodes)
+    {
+        auto& strip = *node.strip;
+        const auto channel = [&] (int index) -> const float*
+        {
+            return index >= 0 && index < numInputs && inputs[index] != nullptr ? inputs[index] + inputOffset : nullptr;
+        };
+
+        const float* left = channel (strip.inputLeft.load());
+        const float* right = channel (strip.inputRight.load());
+
+        if (left == nullptr)
+            continue;
+
+        if (right == nullptr)
+            right = left;
+
+        for (const float* in : { left, right })
+        {
+            const auto range = juce::FloatVectorOperations::findMinAndMax (in, numFrames);
+            ChannelStrip::raise (strip.inputPeak, juce::jmax (-range.getStart(), range.getEnd()));
+        }
+
+        if (strip.monitor.load())
+        {
+            juce::FloatVectorOperations::add (strip.input[0].data(), left, numFrames);
+            juce::FloatVectorOperations::add (strip.input[1].data(), right, numFrames);
+        }
+    }
+}
+
+void Mixer::releaseNotes() noexcept
+{
+    if (auto* current = graph.load())
+        for (auto& node : current->nodes)
+            node.strip->releaseNotes();
+}
+
+void Mixer::processNode (Graph& g, size_t index, juce::int64 arrivalFrame, juce::int64 departureFrame, SongPlayHead& playHead, int numFrames) noexcept
+{
+    auto& node = g.nodes[index];
+    auto& strip = *node.strip;
+    float* const channels[] { strip.input[0].data(), strip.input[1].data() };
+
+    if (! node.plugins.empty())
+    {
+        const double seconds = (double) arrivalFrame / g.rate;
+        playHead.info.setTimeInSamples (arrivalFrame);
+        playHead.info.setTimeInSeconds (seconds);
+        playHead.info.setPpqPosition (seconds * playHead.info.getBpm().orFallback (120.0) / 60.0);
+    }
+
+    for (auto& plugin : node.plugins)
+    {
+        for (auto& automation : plugin.automation)
+        {
+            const float value = juce::jlimit (0.0f, 1.0f, automation.curve.getValue (arrivalFrame));
+
+            if (std::abs (value - automation.last) < 1.0e-5f)
+                continue;
+
+            automation.last = value;
+            automation.parameter->setValue (value);
+            automation.parameter->sendValueChangedMessageToListeners (value);
+        }
+
+        plugin.slot->process (channels[0], channels[1], numFrames, strip.midi, plugin.dry.get(), plugin.latency);
+    }
+
+    // Automation is worked out for the end of the block, the ramps lead there.
+    departureFrame += numFrames;
+
+    // Fader and balance. The centre leaves the material untouched, and no side ever gets louder.
+    const float gain = node.volume.isEmpty() ? strip.gain.load (std::memory_order_relaxed) : toGain (node.volume.getValue (departureFrame));
+    const float pan = node.pan.isEmpty() ? strip.pan.load (std::memory_order_relaxed) : juce::jlimit (-1.0f, 1.0f, node.pan.getValue (departureFrame));
+    const float open = strip.audible.load (std::memory_order_relaxed) ? 1.0f : 0.0f;
+    const float targets[] { open * gain * juce::jmin (1.0f, 1.0f - pan), open * gain * juce::jmin (1.0f, 1.0f + pan) };
+    const int rampFrames = node.volume.isEmpty() && node.pan.isEmpty() ? gainRampFrames : numFrames;
+    strip.shownVolume.store (juce::Decibels::gainToDecibels (gain, Song::silentDb), std::memory_order_relaxed);
+    strip.shownPan.store (pan, std::memory_order_relaxed);
+
+    for (size_t channel = 0; channel < 2; ++channel)
+    {
+        auto& ramp = strip.ramps[channel];
+        ramp.moveTo (targets[channel], rampFrames);
+        float* samples = channels[channel];
+
+        if (ramp.framesLeft > 0)
+        {
+            for (int i = 0; i < numFrames; ++i)
+                samples[i] *= ramp.next();
+        }
+        else if (! juce::exactlyEqual (ramp.value, 1.0f))
+        {
+            juce::FloatVectorOperations::multiply (samples, ramp.value, numFrames);
+        }
+
+        const auto range = juce::FloatVectorOperations::findMinAndMax (samples, numFrames);
+        ChannelStrip::raise (strip.peaks[channel], juce::jmax (-range.getStart(), range.getEnd()));
+    }
+
+    for (auto& route : node.routes)
+    {
+        const float* source[] { channels[0], channels[1] };
+        float* const scratch[] { output[0].data(), output[1].data() };
+
+        if (route.line != nullptr)
+        {
+            route.line->process (source, scratch, numFrames, route.delay);
+            source[0] = scratch[0];
+            source[1] = scratch[1];
+        }
+
+        auto& target = route.target->input;
+
+        if (route.level == nullptr)
+        {
+            for (size_t channel = 0; channel < 2; ++channel)
+                juce::FloatVectorOperations::add (target[channel].data(), source[channel], numFrames);
+
+            continue;
+        }
+
+        auto& ramp = route.level->ramp;
+
+        if (route.automation.isEmpty())
+            ramp.moveTo (route.level->gain.load (std::memory_order_relaxed), gainRampFrames);
+        else
+            ramp.moveTo (toGain (route.automation.getValue (departureFrame)), numFrames);
+
+        for (int i = 0; i < numFrames; ++i)
+        {
+            const float level = ramp.next();
+            target[0][(size_t) i] += source[0][i] * level;
+            target[1][(size_t) i] += source[1][i] * level;
+        }
+    }
+
+    if (index + 1 == g.nodes.size())
+    {
+        juce::FloatVectorOperations::copy (output[0].data(), channels[0], numFrames);
+        juce::FloatVectorOperations::copy (output[1].data(), channels[1], numFrames);
+    }
+
+    juce::FloatVectorOperations::clear (channels[0], ChannelStrip::blockSize);
+    juce::FloatVectorOperations::clear (channels[1], ChannelStrip::blockSize);
+    strip.midi.clear();
+}
+
+void Mixer::takeMaster (float* left, float* right, int numFrames) noexcept
+{
+    juce::FloatVectorOperations::copy (left, output[0].data(), numFrames);
+    juce::FloatVectorOperations::copy (right, output[1].data(), numFrames);
+}

@@ -26,9 +26,80 @@ struct Clip
     bool operator== (const Clip&) const = default;
 };
 
+/** A line of automation. Times are seconds. Volumes are in dB, plugin values go from 0 to 1. */
+struct Curve
+{
+    struct Point
+    {
+        double time = 0.0;
+        float value = 0.0f;
+
+        bool operator== (const Point&) const = default;
+    };
+
+    std::vector<Point> points;      // in order
+
+    bool isEmpty() const noexcept   { return points.empty(); }
+
+    /** Straight lines between the points, flat before the first and after the last. */
+    float getValue (double time, float fallback) const noexcept;
+
+    /** Returns the index of the new point. */
+    size_t add (Point);
+
+    bool operator== (const Curve&) const = default;
+};
+
+/** A plugin on a track. The running plugin itself lives in the PluginHost. */
+struct Insert
+{
+    struct Parameter
+    {
+        juce::String key, name;
+        Curve curve;
+
+        bool operator== (const Parameter&) const = default;
+    };
+
+    juce::int64 id = 0;
+    juce::String plugin;            // "m4nu:..." for the ones on board, otherwise a juce::PluginDescription as XML
+    juce::String name;
+    bool bypass = false;
+    juce::MemoryBlock state;        // as last loaded or saved
+    std::vector<Parameter> automation;
+
+    bool operator== (const Insert&) const = default;
+};
+
+/** A copy of a track's signal, after its fader, for an effect track. */
+struct Send
+{
+    juce::int64 target = 0;
+    float level = -12.0f;           // dB
+    Curve automation;
+
+    bool operator== (const Send&) const = default;
+};
+
+/** Says which curve is meant. */
+struct CurveID
+{
+    enum class Kind { none, volume, pan, send, parameter };
+
+    Kind kind = Kind::none;
+    juce::int64 target = 0;         // the effect track of a send, or the insert of a parameter
+    juce::String parameter;
+
+    bool operator== (const CurveID&) const = default;
+};
+
 struct Track
 {
+    /** Tracks feed the master or a group, groups the master. Effect tracks get their signal from sends. */
+    enum class Role { track, group, effect, master };
+
     juce::int64 id = 0;
+    Role role = Role::track;
     juce::String name;
     float volume = 0.0f;    // dB, -60 and below is silent
     float pan = 0.0f;       // -1 left, 0 centre, 1 right
@@ -37,6 +108,22 @@ struct Track
     std::vector<Clip> clips;            // audio tracks
     Instrument instrument;
     std::vector<NoteClip> noteClips;    // instrument tracks
+
+    juce::int64 output = 0;             // the group this track feeds, 0: the master
+    std::vector<Insert> inserts;        // with a plugin instrument, the first one is the instrument
+    std::vector<Send> sends;
+    Curve volumeCurve, panCurve;
+
+    bool isBus() const noexcept             { return role != Role::track; }
+    bool playsPlugin() const noexcept       { return instrument.type == Instrument::Type::plugin; }
+    Insert* findInsert (juce::int64 insertID) noexcept;
+    Send* findSend (juce::int64 target) noexcept;
+
+    /** Null if there is no such curve (yet). */
+    const Curve* findCurve (const CurveID&) const noexcept;
+
+    /** Creates the entry if needed. Null if the send or insert is gone. parameterName is for a new entry. */
+    Curve* getCurve (const CurveID&, const juce::String& parameterName = {});
 
     bool isInstrument() const noexcept      { return instrument.type != Instrument::Type::none; }
 
@@ -49,17 +136,24 @@ struct Song
 {
     static constexpr float silentDb = -60.0f;
     static constexpr double shortFade = 0.005;
+    static constexpr juce::int64 masterID = -1;
 
-    std::vector<Track> tracks;
-    float masterVolume = 0.0f;
+    Song();
+
+    std::vector<Track> tracks;              // groups and effect tracks too
+    Track master;                           // only its mixer side is used
     double bpm = 120.0;
     int beatsPerBar = 4;
     bool punch = false, loop = false;
     double punchIn = 0.0, punchOut = 0.0;   // the marked range, used by punch and loop
     juce::int64 nextID = 1;
 
-    Track& addTrack (const juce::String& name);
-    Track* findTrack (juce::int64 trackID) noexcept;
+    Track& addTrack (const juce::String& name, Track::Role = Track::Role::track);
+
+    /** Also undoes everything that leads to it. */
+    void removeTrack (juce::int64 trackID);
+
+    Track* findTrack (juce::int64 trackID) noexcept;     // masterID works too
     const Track* findTrack (juce::int64 trackID) const noexcept;
     Clip* findClip (juce::int64 clipID, Track** owner = nullptr) noexcept;
 
@@ -90,11 +184,18 @@ struct Song
     double getBeatLength() const noexcept   { return 60.0 / bpm; }
     double getBarLength() const noexcept    { return getBeatLength() * beatsPerBar; }
 
-    /** Final gain of a track per channel, with mute and solo applied. */
-    std::pair<float, float> getTrackGains (const Track&) const noexcept;
+    /** False if the track is muted, or another one is on solo. Groups and effects stay open for what feeds them. */
+    bool isAudible (const Track&) const noexcept;
+
+    /** Calls the function for every track and the master. */
+    void forEachChannel (const std::function<void (Track&)>&);
+    void forEachChannel (const std::function<void (const Track&)>&) const;
 
     /** True if both would play the same audio, whatever the mixer says. */
     bool hasSameClips (const Song&) const noexcept;
+
+    /** True if the signal takes the same way through the same plugins with the same automation. */
+    bool hasSameRouting (const Song&) const noexcept;
 
     /** Files are stored relative to the project folder where possible. */
     std::unique_ptr<juce::XmlElement> toXml (const juce::File& projectFolder) const;

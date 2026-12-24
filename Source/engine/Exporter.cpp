@@ -1,8 +1,10 @@
 #include "Exporter.h"
-#include "PlaybackEngine.h"
+#include "SongStream.h"
+
+#include <algorithm>
 
 ExportReport exportSong (const Song& original, const juce::File& target, const ExportSettings& settings,
-                         const std::function<bool (double)>& progress)
+                         PluginHost& plugins, const std::function<bool (double)>& progress)
 {
     ExportReport report;
     SourceCache sources;
@@ -15,13 +17,10 @@ ExportReport exportSong (const Song& original, const juce::File& target, const E
             report.missingFiles.addIfNotAlreadyThere (file.getFileName());
     });
 
-    SongStream::Strips strips;
-
-    for (size_t i = 0; i < song.tracks.size(); ++i)
-        strips.push_back (std::make_shared<ChannelStrip>());
-
-    PlaybackEngine::updateStrips (song, strips, false);
-    SongStream stream (song, strips, sources, settings.sampleRate, 0, 0, 1, false);
+    Mixer mixer;
+    mixer.updateStrips (song, false);
+    mixer.rebuild (song, plugins, settings.sampleRate);
+    SongStream stream (song, mixer.getStrips (song), sources, settings.sampleRate, 0, 0, 1, false);
 
     if (stream.getEnd() <= 0)
     {
@@ -56,21 +55,37 @@ ExportReport exportSong (const Song& original, const juce::File& target, const E
             return report;
         }
 
-        const float master = juce::Decibels::decibelsToGain (song.masterVolume, Song::silentDb);
-        const int blockSize = 4096;
-        juce::AudioBuffer<float> block (2, blockSize);
+        // Plugins with latency push everything back. That much is thrown away at the start. Reverbs may ring
+        // out at the end, until 0.3 s were silent.
+        const bool hasPlugins = song.master.inserts.size() + (size_t) std::count_if (song.tracks.begin(), song.tracks.end(), [] (const auto& t) { return ! t.inserts.empty(); }) > 0;
+        const auto latency = (juce::int64) mixer.getLatency(), end = stream.getEnd() + latency;
+        const auto last = end + (hasPlugins ? (juce::int64) (longestTail * settings.sampleRate) : 0);
+        const int blockSize = ChannelStrip::blockSize, quietEnough = (int) (0.3 * settings.sampleRate);
+        juce::AudioBuffer<float> whole (2, blockSize);
         juce::Random random (1);
+        int quietFrames = 0;
+        plugins.playHead.info.setBpm (song.bpm);
+        plugins.playHead.info.setTimeSignature (juce::AudioPlayHead::TimeSignature { song.beatsPerBar, 4 });
+        plugins.playHead.info.setIsPlaying (true);
 
-        for (juce::int64 done = 0; done < stream.getEnd();)
+        for (juce::int64 done = 0; done < last && (done < end || quietFrames < quietEnough);)
         {
-            const int frames = (int) juce::jmin ((juce::int64) blockSize, stream.getEnd() - done);
+            const int count = (int) juce::jmin ((juce::int64) blockSize, (done < end ? end : last) - done);
 
-            while (! stream.canDeliver (frames))
+            while (! stream.canDeliver (count))
                 stream.fillNextChunk();
 
-            block.clear();
-            stream.addTo (block.getWritePointer (0), block.getWritePointer (1), frames, 1.0f, 1.0f);
-            block.applyGain (0, frames, master);
+            stream.addTo (0, count, 1.0f, 1.0f, true);
+            mixer.process (whole.getWritePointer (0), whole.getWritePointer (1), count, plugins.playHead, [done] (int older) { return done - older; });
+
+            const int skipped = (int) juce::jlimit ((juce::int64) 0, (juce::int64) count, latency - done), frames = count - skipped;
+            quietFrames = whole.getMagnitude (0, count) < 1.0e-4f ? quietFrames + count : 0;
+            done += count;
+
+            if (frames == 0)
+                continue;
+
+            juce::AudioBuffer<float> block (whole.getArrayOfWritePointers(), 2, skipped, frames);
             report.peak = juce::jmax (report.peak, block.getMagnitude (0, frames));
 
             if (settings.bits == 16) // triangular dither, one step either way
@@ -85,9 +100,7 @@ ExportReport exportSong (const Song& original, const juce::File& target, const E
                 return report;
             }
 
-            done += frames;
-
-            if (! progress ((double) done / (double) stream.getEnd()))
+            if (! progress (juce::jmin (1.0, (double) done / (double) end)))
             {
                 report.result = juce::Result::fail ("Abgebrochen.");
                 return report;

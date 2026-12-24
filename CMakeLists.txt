@@ -40,9 +40,13 @@ set(M4NU_ENGINE_SOURCES
     Source/Session.h
     Source/engine/Exporter.cpp
     Source/engine/Exporter.h
+    Source/engine/Mixer.cpp
+    Source/engine/Mixer.h
     Source/engine/Notes.h
     Source/engine/PlaybackEngine.cpp
     Source/engine/PlaybackEngine.h
+    Source/engine/PluginHost.cpp
+    Source/engine/PluginHost.h
     Source/engine/Recording.cpp
     Source/engine/Recording.h
     Source/engine/Resampler.cpp
@@ -100,6 +104,7 @@ if(BUILD_TESTING)
         JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
     target_link_libraries(daw_engine_check PRIVATE
         juce::juce_audio_formats
+        juce::juce_audio_processors_headless
         juce::juce_events
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)

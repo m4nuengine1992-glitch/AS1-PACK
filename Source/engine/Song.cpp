@@ -50,17 +50,133 @@ void Track::eraseRange (double from, double to, juce::int64& nextID)
     clips = std::move (kept);
 }
 
+Insert* Track::findInsert (juce::int64 insertID) noexcept
+{
+    const auto it = std::find_if (inserts.begin(), inserts.end(), [=] (const auto& i) { return i.id == insertID; });
+    return it != inserts.end() ? &*it : nullptr;
+}
+
+Send* Track::findSend (juce::int64 target) noexcept
+{
+    const auto it = std::find_if (sends.begin(), sends.end(), [=] (const auto& s) { return s.target == target; });
+    return it != sends.end() ? &*it : nullptr;
+}
+
+const Curve* Track::findCurve (const CurveID& curveID) const noexcept
+{
+    switch (curveID.kind)
+    {
+        case CurveID::Kind::volume:     return &volumeCurve;
+        case CurveID::Kind::pan:        return &panCurve;
+        case CurveID::Kind::send:
+            for (const auto& send : sends)
+                if (send.target == curveID.target)
+                    return &send.automation;
+
+            return nullptr;
+
+        case CurveID::Kind::parameter:
+            for (const auto& insert : inserts)
+                if (insert.id == curveID.target)
+                    for (const auto& p : insert.automation)
+                        if (p.key == curveID.parameter)
+                            return &p.curve;
+
+            return nullptr;
+
+        case CurveID::Kind::none:
+        default:                        return nullptr;
+    }
+}
+
+Curve* Track::getCurve (const CurveID& curveID, const juce::String& parameterName)
+{
+    if (const auto* found = findCurve (curveID))
+        return const_cast<Curve*> (found);
+
+    if (curveID.kind == CurveID::Kind::parameter)
+        if (auto* insert = findInsert (curveID.target))
+            return &insert->automation.emplace_back (Insert::Parameter { curveID.parameter, parameterName, {} }).curve;
+
+    return nullptr;
+}
+
 //==============================================================================
-Track& Song::addTrack (const juce::String& name)
+float Curve::getValue (double time, float fallback) const noexcept
+{
+    if (points.empty())
+        return fallback;
+
+    const auto next = std::upper_bound (points.begin(), points.end(), time, [] (double t, const auto& p) { return t < p.time; });
+
+    if (next == points.begin())
+        return next->value;
+
+    const auto& before = *(next - 1);
+
+    if (next == points.end() || next->time <= before.time)
+        return before.value;
+
+    return before.value + (next->value - before.value) * (float) ((time - before.time) / (next->time - before.time));
+}
+
+size_t Curve::add (Point point)
+{
+    const auto at = std::upper_bound (points.begin(), points.end(), point, [] (const auto& a, const auto& b) { return a.time < b.time; });
+    return (size_t) (points.insert (at, point) - points.begin());
+}
+
+//==============================================================================
+Song::Song()
+{
+    master.id = masterID;
+    master.role = Track::Role::master;
+    master.name = "Master";
+}
+
+Track& Song::addTrack (const juce::String& name, Track::Role role)
 {
     auto& track = tracks.emplace_back();
     track.id = nextID++;
     track.name = name;
+    track.role = role;
     return track;
+}
+
+void Song::removeTrack (juce::int64 trackID)
+{
+    std::erase_if (tracks, [=] (const auto& t) { return t.id == trackID; });
+
+    for (auto& track : tracks)
+    {
+        std::erase_if (track.sends, [=] (const auto& s) { return s.target == trackID; });
+
+        if (track.output == trackID)
+            track.output = 0;
+    }
+}
+
+void Song::forEachChannel (const std::function<void (Track&)>& visit)
+{
+    for (auto& track : tracks)
+        visit (track);
+
+    visit (master);
+}
+
+void Song::forEachChannel (const std::function<void (const Track&)>& visit) const
+{
+    for (const auto& track : tracks)
+        visit (track);
+
+    visit (master);
 }
 
 Track* Song::findTrack (juce::int64 trackID) noexcept
 {
+    if (trackID == masterID)
+        return &master;
+
     const auto it = std::find_if (tracks.begin(), tracks.end(), [=] (const auto& t) { return t.id == trackID; });
     return it != tracks.end() ? &*it : nullptr;
 }
@@ -151,6 +267,30 @@ void Song::setTempo (double newBpm)
 {
     punchIn *= bpm / newBpm;
     punchOut *= bpm / newBpm;
+
+    // Automation on note tracks belongs to the notes.
+    const auto stretch = [factor = bpm / newBpm] (Curve& curve)
+    {
+        for (auto& point : curve.points)
+            point.time *= factor;
+    };
+
+    for (auto& track : tracks)
+    {
+        if (! track.isInstrument())
+            continue;
+
+        stretch (track.volumeCurve);
+        stretch (track.panCurve);
+
+        for (auto& send : track.sends)
+            stretch (send.automation);
+
+        for (auto& insert : track.inserts)
+            for (auto& parameter : insert.automation)
+                stretch (parameter.curve);
+    }
+
     bpm = newBpm;
 }
 
@@ -220,16 +360,33 @@ double Song::getLength() const noexcept
     return length;
 }
 
-std::pair<float, float> Song::getTrackGains (const Track& track) const noexcept
+bool Song::isAudible (const Track& track) const noexcept
 {
-    const bool anySolo = std::any_of (tracks.begin(), tracks.end(), [] (const auto& t) { return t.solo; });
+    if (track.mute)
+        return false;
 
-    if (track.mute || (anySolo && ! track.solo))
-        return { 0.0f, 0.0f };
+    if (track.solo || track.role == Track::Role::effect || track.role == Track::Role::master
+         || std::none_of (tracks.begin(), tracks.end(), [] (const auto& t) { return t.solo; }))
+        return true;
 
-    // Balance: the centre leaves the material untouched, and no side ever gets louder.
-    const float gain = juce::Decibels::decibelsToGain (track.volume, silentDb);
-    return { gain * juce::jmin (1.0f, 1.0f - track.pan), gain * juce::jmin (1.0f, 1.0f + track.pan) };
+    if (track.role == Track::Role::group)
+        return std::any_of (tracks.begin(), tracks.end(), [&] (const auto& t) { return t.solo && t.output == track.id; });
+
+    return track.output != 0 && std::any_of (tracks.begin(), tracks.end(), [&] (const auto& t) { return t.solo && t.id == track.output; });
+}
+
+bool Song::hasSameRouting (const Song& other) const noexcept
+{
+    const auto same = [] (const Track& a, const Track& b)
+    {
+        return a.id == b.id && a.role == b.role && a.output == b.output && a.volumeCurve == b.volumeCurve && a.panCurve == b.panCurve
+            && std::equal (a.sends.begin(), a.sends.end(), b.sends.begin(), b.sends.end(),
+                           [] (const auto& x, const auto& y) { return x.target == y.target && x.automation == y.automation; })
+            && std::equal (a.inserts.begin(), a.inserts.end(), b.inserts.begin(), b.inserts.end(),
+                           [] (const auto& x, const auto& y) { return x.id == y.id && x.automation == y.automation; });
+    };
+
+    return same (master, other.master) && std::equal (tracks.begin(), tracks.end(), other.tracks.begin(), other.tracks.end(), same);
 }
 
 bool Song::hasSameClips (const Song& other) const noexcept
@@ -320,6 +477,10 @@ void writeInstrument (juce::XmlElement& parent, const Instrument& instrument, co
         xml->setAttribute ("oneShot", s.oneShot ? 1 : 0);
         xml->setAttribute ("mono", s.mono ? 1 : 0);
     }
+    else if (instrument.type == Type::plugin)
+    {
+        parent.createNewChildElement ("PLUGIN");
+    }
     else if (instrument.type == Type::synth)
     {
         auto* xml = parent.createNewChildElement ("SYNTH");
@@ -379,29 +540,135 @@ Instrument readInstrument (const juce::XmlElement& parent, const juce::File& fol
             instrument.synth.*parameter.value = (float) number (*synth, parameter.key, instrument.synth.*parameter.value, parameter.low, parameter.high);
     }
 
+    if (parent.getChildByName ("PLUGIN") != nullptr)
+        instrument.type = Instrument::Type::plugin;
+
     return instrument;
+}
+
+void writeCurve (juce::XmlElement& parent, const char* name, const Curve& curve)
+{
+    if (curve.isEmpty())
+        return;
+
+    auto* xml = parent.createNewChildElement (name);
+
+    for (const auto& point : curve.points)
+    {
+        auto* p = xml->createNewChildElement ("POINT");
+        p->setAttribute ("time", exact (point.time));
+        p->setAttribute ("value", exact (point.value));
+    }
+}
+
+Curve readCurve (const juce::XmlElement* xml, double low, double high)
+{
+    Curve curve;
+
+    if (xml != nullptr)
+        for (const auto* p : xml->getChildWithTagNameIterator ("POINT"))
+            curve.add ({ number (*p, "time", 0.0, 0.0, longest), (float) number (*p, "value", 0.0, low, high) });
+
+    return curve;
+}
+
+const char* const roleNames[] { "track", "group", "effect", "master" };
+
+/** Everything the mixer needs. Other tracks are named by their place in the list, because ids are new after loading. */
+void writeChannel (juce::XmlElement& t, const Track& track, const std::vector<Track>& tracks)
+{
+    const auto indexOf = [&] (juce::int64 trackID)
+    {
+        return (int) (std::find_if (tracks.begin(), tracks.end(), [=] (const auto& other) { return other.id == trackID; }) - tracks.begin());
+    };
+
+    t.setAttribute ("volume", exact (track.volume));
+    t.setAttribute ("pan", exact (track.pan));
+    t.setAttribute ("mute", track.mute ? 1 : 0);
+
+    if (track.isBus())
+        t.setAttribute ("role", roleNames[(int) track.role]);
+
+    if (track.output != 0)
+        t.setAttribute ("output", indexOf (track.output));
+
+    writeCurve (t, "VOLUME", track.volumeCurve);
+    writeCurve (t, "PAN", track.panCurve);
+
+    for (const auto& send : track.sends)
+    {
+        auto* s = t.createNewChildElement ("SEND");
+        s->setAttribute ("target", indexOf (send.target));
+        s->setAttribute ("level", exact (send.level));
+        writeCurve (*s, "LEVEL", send.automation);
+    }
+
+    for (const auto& insert : track.inserts)
+    {
+        auto* i = t.createNewChildElement ("INSERT");
+        i->setAttribute ("plugin", insert.plugin);
+        i->setAttribute ("name", insert.name);
+        i->setAttribute ("bypass", insert.bypass ? 1 : 0);
+
+        if (! insert.state.isEmpty())
+            i->createNewChildElement ("STATE")->addTextElement (insert.state.toBase64Encoding());
+
+        for (const auto& parameter : insert.automation)
+        {
+            if (parameter.curve.isEmpty())
+                continue;
+
+            auto* p = i->createNewChildElement ("PARAMETER");
+            p->setAttribute ("key", parameter.key);
+            p->setAttribute ("name", parameter.name);
+            writeCurve (*p, "VALUE", parameter.curve);
+        }
+    }
+}
+
+void readChannel (const juce::XmlElement& t, Track& track, juce::int64& nextID)
+{
+    track.volume = (float) number (t, "volume", 0.0, Song::silentDb, 6.0);
+    track.pan = (float) number (t, "pan", 0.0, -1.0, 1.0);
+    track.mute = t.getBoolAttribute ("mute");
+    track.volumeCurve = readCurve (t.getChildByName ("VOLUME"), Song::silentDb, 6.0);
+    track.panCurve = readCurve (t.getChildByName ("PAN"), -1.0, 1.0);
+
+    for (const auto* i : t.getChildWithTagNameIterator ("INSERT"))
+    {
+        auto& insert = track.inserts.emplace_back();
+        insert.id = nextID++;
+        insert.plugin = i->getStringAttribute ("plugin");
+        insert.name = i->getStringAttribute ("name");
+        insert.bypass = i->getBoolAttribute ("bypass");
+
+        if (const auto* state = i->getChildByName ("STATE"))
+            insert.state.fromBase64Encoding (state->getAllSubText().trim());
+
+        for (const auto* p : i->getChildWithTagNameIterator ("PARAMETER"))
+            insert.automation.push_back ({ p->getStringAttribute ("key"), p->getStringAttribute ("name"), readCurve (p->getChildByName ("VALUE"), 0.0, 1.0) });
+    }
 }
 }
 
 std::unique_ptr<juce::XmlElement> Song::toXml (const juce::File& projectFolder) const
 {
     auto xml = std::make_unique<juce::XmlElement> ("M4NUDAW");
-    xml->setAttribute ("version", 2);
+    xml->setAttribute ("version", 3);
     xml->setAttribute ("bpm", exact (bpm));
     xml->setAttribute ("beatsPerBar", beatsPerBar);
-    xml->setAttribute ("masterVolume", exact (masterVolume));
     xml->setAttribute ("punch", punch ? 1 : 0);
     xml->setAttribute ("loop", loop ? 1 : 0);
     xml->setAttribute ("punchIn", exact (punchIn));
     xml->setAttribute ("punchOut", exact (punchOut));
 
+    writeChannel (*xml->createNewChildElement ("MASTER"), master, tracks);
+
     for (const auto& track : tracks)
     {
         auto* t = xml->createNewChildElement ("TRACK");
         t->setAttribute ("name", track.name);
-        t->setAttribute ("volume", exact (track.volume));
-        t->setAttribute ("pan", exact (track.pan));
-        t->setAttribute ("mute", track.mute ? 1 : 0);
+        writeChannel (*t, track, tracks);
         t->setAttribute ("solo", track.solo ? 1 : 0);
         t->setAttribute ("armed", track.armed ? 1 : 0);
         t->setAttribute ("inputLeft", track.inputLeft);
@@ -449,13 +716,18 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
     if (! xml.hasTagName ("M4NUDAW"))
         return juce::Result::fail ("Das ist kein M4NU-DAW-Projekt.");
 
-    if (xml.getIntAttribute ("version") > 2)
+    if (xml.getIntAttribute ("version") > 3)
         return juce::Result::fail ("Dieses Projekt stammt aus einer neueren Version der DAW.");
 
     Song song;
     song.bpm = number (xml, "bpm", 120.0, 20.0, 400.0);
     song.beatsPerBar = juce::jlimit (1, 16, xml.getIntAttribute ("beatsPerBar", 4));
-    song.masterVolume = (float) number (xml, "masterVolume", 0.0, silentDb, 6.0);
+
+    if (const auto* m = xml.getChildByName ("MASTER"))
+        readChannel (*m, song.master, song.nextID);
+    else // up to version 2
+        song.master.volume = (float) number (xml, "masterVolume", 0.0, silentDb, 6.0);
+
     song.punch = xml.getBoolAttribute ("punch");
     song.loop = xml.getBoolAttribute ("loop");
     song.punchIn = number (xml, "punchIn", 0.0, 0.0, longest);
@@ -464,9 +736,9 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
     for (const auto* t : xml.getChildWithTagNameIterator ("TRACK"))
     {
         auto& track = song.addTrack (t->getStringAttribute ("name"));
-        track.volume = (float) number (*t, "volume", 0.0, silentDb, 6.0);
-        track.pan = (float) number (*t, "pan", 0.0, -1.0, 1.0);
-        track.mute = t->getBoolAttribute ("mute");
+        track.role = t->getStringAttribute ("role") == "group" ? Track::Role::group
+                   : t->getStringAttribute ("role") == "effect" ? Track::Role::effect : Track::Role::track;
+        readChannel (*t, track, song.nextID);
         track.solo = t->getBoolAttribute ("solo");
         track.armed = t->getBoolAttribute ("armed");
         track.inputLeft = juce::jmax (0, t->getIntAttribute ("inputLeft"));
@@ -520,6 +792,28 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
             if (clip.getLength() > 0.0)
                 track.noteClips.push_back (std::move (clip));
         }
+    }
+
+    // Only now every track is there. A damaged file must not make circles or lead nowhere.
+    size_t index = 0;
+
+    for (const auto* t : xml.getChildWithTagNameIterator ("TRACK"))
+    {
+        auto& track = song.tracks[index++];
+        const auto find = [&] (int place, Track::Role role) -> juce::int64
+        {
+            return juce::isPositiveAndBelow (place, (int) song.tracks.size()) && song.tracks[(size_t) place].role == role ? song.tracks[(size_t) place].id : 0;
+        };
+
+        if (track.role == Track::Role::track)
+            track.output = find (t->getIntAttribute ("output", -1), Track::Role::group);
+
+        if (track.role == Track::Role::effect)
+            continue;
+
+        for (const auto* s : t->getChildWithTagNameIterator ("SEND"))
+            if (const auto target = find (s->getIntAttribute ("target", -1), Track::Role::effect); target != 0 && track.findSend (target) == nullptr)
+                track.sends.push_back ({ target, (float) number (*s, "level", -12.0, silentDb, 6.0), readCurve (s->getChildByName ("LEVEL"), silentDb, 6.0) });
     }
 
     result = std::move (song);
