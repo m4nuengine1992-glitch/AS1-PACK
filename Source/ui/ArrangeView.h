@@ -1,6 +1,6 @@
 #pragma once
 
-#include "TrackHeader.h"
+#include "Automation.h"
 
 /** Track headers on the left, ruler and clips on the right. */
 class ArrangeView final : public juce::Component,
@@ -31,6 +31,9 @@ public:
     /** Time range of the selected clip, empty if there is none. */
     juce::Range<double> getSelectedRange() const;
 
+    /** Lets the user choose a line, then shows it in the track's lane. */
+    void chooseAutomation (juce::int64 trackID, juce::Component& button);
+
     void splitAtPlayhead();
     void deleteSelection();
     void duplicateSelection();
@@ -51,7 +54,7 @@ public:
     void filesDropped (const juce::StringArray&, int x, int y) override;
 
 private:
-    enum class Drag { none, seek, range, move, trimStart, trimEnd, fadeIn, fadeOut };
+    enum class Drag { none, seek, range, move, trimStart, trimEnd, fadeIn, fadeOut, point };
 
     struct Hit
     {
@@ -79,6 +82,14 @@ private:
     void paintClip (juce::Graphics&, const Clip&, juce::Rectangle<int>);
     void paintPattern (juce::Graphics&, const Track&, const NoteClip&, juce::Rectangle<int>);
     void dragPattern (const juce::MouseEvent&);
+    CurveID getShownCurve (int row) const;
+    juce::Rectangle<int> getCurveArea (int row) const;
+    int findPoint (int row, juce::Point<int>) const;
+    void startPoint (int row, const juce::MouseEvent&);
+    void dragPoint (const juce::MouseEvent&);
+    void removePoint (int row, int index);
+    void editCurve (int row, const std::function<void (Curve&)>&, const juce::String& mergeKey);
+    void paintCurve (juce::Graphics&, int row);
     void showClipMenu();
     void repeatSelection (int times);
     void addSamplerFromSelection (bool ontoPads);
@@ -88,7 +99,8 @@ private:
     PlaybackEngine& engine;
 
     juce::Component headerArea;
-    std::vector<std::unique_ptr<TrackHeader>> headers;
+    std::vector<std::unique_ptr<TrackHeader>> headers;      // like the tracks. The master comes last if its automation is shown
+    std::map<juce::int64, CurveID> shownCurves;              // by track
     juce::ScrollBar horizontal { false }, vertical { true };
 
     juce::AudioFormatManager formats;
@@ -105,7 +117,9 @@ private:
     NoteClip dragPatternOriginal;
     bool draggingPattern = false;
     double dragTime = 0.0;
-    int dragTrack = 0;
+    int dragTrack = 0, dragIndex = -1;
+    bool pointIsNew = false;
+    Curve dragCurve;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ArrangeView)
 };

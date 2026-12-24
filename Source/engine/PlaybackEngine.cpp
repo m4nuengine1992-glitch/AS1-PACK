@@ -326,10 +326,20 @@ std::vector<RecordedTake> PlaybackEngine::stopRecording()
     return takes;
 }
 
-float PlaybackEngine::readTrackPeak (juce::int64 trackID, int channel) noexcept
+void PlaybackEngine::collectTrackPeaks()
 {
-    const auto strip = mixer.findStrip (trackID);
-    return strip != nullptr ? strip->peaks[(size_t) channel].exchange (0.0f) : 0.0f;
+    trackPeaks.clear();
+    std::as_const (song).forEachChannel ([this] (const Track& track)
+    {
+        if (const auto strip = mixer.findStrip (track.id))
+            trackPeaks[track.id] = { strip->peaks[0].exchange (0.0f), strip->peaks[1].exchange (0.0f) };
+    });
+}
+
+float PlaybackEngine::getTrackPeak (juce::int64 trackID, int channel) const noexcept
+{
+    const auto peak = trackPeaks.find (trackID);
+    return peak != trackPeaks.end() ? peak->second[(size_t) channel] : 0.0f;
 }
 
 float PlaybackEngine::readInputPeak (juce::int64 trackID) noexcept

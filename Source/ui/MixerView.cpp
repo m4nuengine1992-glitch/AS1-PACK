@@ -218,7 +218,7 @@ public:
         while (sends.size() < track->sends.size())
         {
             auto& row = *sends.emplace_back (std::make_unique<SendRow>());
-            row.setColour (juce::Slider::trackColourId, Colours::clip);
+            row.setColour (juce::Slider::trackColourId, Colours::clipSelected);
             row.onDragStart = row.onDragEnd = [this] { session.finishGesture(); };
             row.onValueChange = [this, &row]
             {
@@ -254,7 +254,7 @@ public:
 
     void update()
     {
-        meter.update (view.engine.readTrackPeak (trackID, 0), view.engine.readTrackPeak (trackID, 1));
+        meter.update (view.engine.getTrackPeak (trackID, 0), view.engine.getTrackPeak (trackID, 1));
         repaint (meterArea);
 
         if (automatedVolume || automatedPan)
@@ -323,7 +323,7 @@ public:
         int y = 0;
         const int rows = (int) (inserts.size() + sends.size()) + (addSend.isVisible() ? 2 : 1);
         const int width = area.getWidth() - (rows * rowHeight + 5 > area.getHeight() ? 8 : 0);
-        const auto place = [&] (juce::Component& component) { component.setBounds (0, y, width, rowHeight); y += rowHeight; };
+        const auto place = [&] (juce::Component& component) { component.setBounds (0, y, width, rowHeight - 1); y += rowHeight; };
 
         for (auto& row : inserts)
             place (*row);

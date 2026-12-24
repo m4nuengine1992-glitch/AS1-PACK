@@ -58,18 +58,34 @@ struct DeviceSettings final : public juce::Component
     juce::Slider offset { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
 };
 
+juce::File getDataFolder()
+{
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("M4NU");
+}
+
+/** Has plugins of its own, so the ones that are playing are left in peace. */
 struct ExportJob final : public juce::ThreadWithProgressWindow
 {
-    ExportJob (const Song& s, const juce::File& f, ExportSettings e, juce::Component* parent, std::function<void (const ExportReport&)> d)
+    ExportJob (Song s, const PluginHost& running, PluginHost::Factory factory, const juce::File& f, ExportSettings e, juce::Component* parent, std::function<void (const ExportReport&)> d)
         : ThreadWithProgressWindow ("Exportieren", true, true, 10000, "Abbrechen", parent),
-          song (s), file (f), settings (e), done (std::move (d))
+          song (std::move (s)), file (f), settings (e), done (std::move (d))
     {
+        running.storeStates (song);
+        plugins = std::make_unique<PluginHost> (std::move (factory));
+        plugins->prepare (settings.sampleRate, true);
+        plugins->update (song);
+        song.forEachChannel ([this] (const Track& track)
+        {
+            for (const auto& insert : track.inserts)
+                if (const auto slot = plugins->find (insert.id); ! insert.bypass && (slot == nullptr || slot->getProcessor() == nullptr))
+                    missingPlugins.addIfNotAlreadyThere (insert.name);
+        });
         setStatusMessage (file.getFileName());
     }
 
     void run() override
     {
-        report = exportSong (song, file, settings, plugins, [this] (double fraction)
+        report = exportSong (song, file, settings, *plugins, [this] (double fraction)
         {
             setProgress (fraction);
             return ! threadShouldExit();
@@ -78,11 +94,15 @@ struct ExportJob final : public juce::ThreadWithProgressWindow
 
     void threadComplete (bool cancelled) override
     {
+        plugins.reset();
+
         if (! cancelled)
             done (report);
     }
 
-    const Song song;
+    Song song;
+    std::unique_ptr<PluginHost> plugins;
+    juce::StringArray missingPlugins;
     const juce::File file;
     const ExportSettings settings;
     const std::function<void (const ExportReport&)> done;
@@ -92,8 +112,11 @@ struct ExportJob final : public juce::ThreadWithProgressWindow
 
 //==============================================================================
 MainComponent::MainComponent (juce::PropertiesFile& s)
-    : settings (s), session (engine, getDefaultFolder().getChildFile ("Aufnahmen")),
-      instrumentPanel (session, engine, getFolder ("audioFolder"))
+    : settings (s), library (getDataFolder().getChildFile (sizeof (void*) == 8 ? "Plugins 64 Bit.xml" : "Plugins 32 Bit.xml")),
+      engine ([this] (const Insert& insert, double rate, int blockSize, juce::String& error) { return library.create (insert, rate, blockSize, error); }),
+      session (engine, getDefaultFolder().getChildFile ("Aufnahmen")),
+      instrumentPanel (session, engine, getFolder ("audioFolder")),
+      backups (session, getDataFolder().getChildFile ("Sicherungen"))
 {
     typedNotes.fill (-1);
     auto& look = getLookAndFeel();
@@ -138,7 +161,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     setUp (recordButton, "Aufnahme", "Auf alle Spuren mit R aufnehmen (R)", [this] { toggleRecord(); });
     setUp (undoButton, "Zurück", "Rückgängig (Strg+Z)", [this] { session.undo(); });
     setUp (redoButton, "Vor", "Wiederholen (Strg+Y)", [this] { session.redo(); });
-    setUp (addTrackButton, "+ Spur", "Neue Spur: Audio, Drums, Synth oder Sampler", [this] { showTrackMenu(); });
+    setUp (addTrackButton, "+ Spur", "Neue Spur: Audio, Drums, Synth, Sampler, Plugin, Gruppe oder Effekt", [this] { showTrackMenu(); });
     setUp (deviceButton, "Audiogerät", "Mikrofon, Lautsprecher, Latenz", [this] { showDeviceSettings(); });
 
     const auto setUpToggle = [&] (juce::TextButton& button, const char* text, const char* tooltip, const char* key, bool initially, std::function<void (bool)> apply)
@@ -159,7 +182,25 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
 
     setUpToggle (typingButton, "Tasten spielen", "Synth und Sampler: A bis L sind die weißen Tasten, W E T Z U O P die schwarzen, Komma und Punkt wechseln die Oktave. Drums: 1234, QWER, ASDF und YXCV liegen genau wie die Pads",
                  "typing", true, [this] (bool) { releaseTypedNotes(); });
-    setUpToggle (dockButton, "Editor", "Step-Sequencer, Piano Roll und Sounds zeigen", "dock", true, [this] (bool) { updateDock(); });
+    setUpToggle (dockButton, "Editor", "Step-Sequencer, Piano Roll und Sounds zeigen", "dock", true, [this] (bool on)
+    {
+        if (on)
+        {
+            mixerButton.setToggleState (false, juce::dontSendNotification);
+            settings.setValue ("mixer", false);
+        }
+
+        updateDock();
+    });
+    setUp (mixerButton, "Mixer", "Plugins, Sends, Gruppen und Pegel aller Spuren (F9)", [this]
+    {
+        dockButton.setToggleState (! mixerButton.getToggleState(), juce::dontSendNotification);
+        settings.setValue ("dock", dockButton.getToggleState());
+        settings.setValue ("mixer", mixerButton.getToggleState());
+        updateDock();
+    });
+    mixerButton.setClickingTogglesState (true);
+    mixerButton.setToggleState (settings.getBoolValue ("mixer") && ! dockButton.getToggleState(), juce::dontSendNotification);
     setUp (loopButton, "Loop", "Bereich endlos wiederholen (Strg+L). Bereich: im Lineal mit rechter Maustaste ziehen, sonst zählt der gewählte Clip", [this] { toggleLoop(); });
 
     // Never remembered: through loudspeakers it would howl right at startup.
@@ -209,6 +250,8 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     for (auto* component : std::initializer_list<juce::Component*> { &tempo, &tempoLabel, &metre, &volume, &volumeLabel, &timeLabel, &statusLabel, &arrange, &instrumentPanel, &patternEditor })
         addAndMakeVisible (component);
 
+    addChildComponent (mixer);
+
     for (auto* component : std::initializer_list<juce::Component*> { &metre, &volume, &tempo })
         component->setWantsKeyboardFocus (false);
 
@@ -225,7 +268,12 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     patternEditor.onClipCreated = [this] (juce::int64 clipID) { arrange.select (arrange.getSelectedTrack(), clipID); };
     patternEditor.onPitchTouched = [this] (int pitch) { instrumentPanel.selectPad (pitch); };
     instrumentPanel.onPadSelected = [this] (int pad) { patternEditor.selectPad (pad); };
-    instrumentPanel.onProblem = [this] (const juce::String& message) { showProblem (message); };
+    instrumentPanel.onProblem = rack.onProblem = [this] (const juce::String& message) { showProblem (message); };
+    instrumentPanel.onOpenPlugin = [this] (juce::int64 insertID) { rack.open (insertID); };
+    rack.onKey = [this] (const juce::KeyPress& key) { return keyPressed (key); };
+    rack.onKeyState = [this] { updateTypedNotes(); };
+    mixer.onSelect = [this] (juce::int64 trackID) { arrange.select (trackID, 0); };
+    mixer.onAutomation = [this] (juce::int64 trackID, juce::Component& button) { arrange.chooseAutomation (trackID, button); };
 
     setWantsKeyboardFocus (true);
     engine.setExtraLatency (settings.getDoubleValue ("extraLatencyMs") / 1000.0);
@@ -271,7 +319,11 @@ void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
     const bool recording = session.isRecording();
     tempo.setValue (song.bpm, juce::dontSendNotification);
     metre.setSelectedId (song.beatsPerBar, juce::dontSendNotification);
-    volume.setValue (song.master.volume, juce::dontSendNotification);
+    volume.setEnabled (song.master.volumeCurve.isEmpty());
+
+    if (volume.isEnabled())
+        volume.setValue (song.master.volume, juce::dontSendNotification);
+
     loopButton.setToggleState (song.loop, juce::dontSendNotification);
     punchButton.setToggleState (song.punch, juce::dontSendNotification);
     recordButton.setToggleState (recording, juce::dontSendNotification);
@@ -296,12 +348,22 @@ juce::File MainComponent::getFolder (const char* key) const
 void MainComponent::showProblem (const juce::String& message)
 {
     juce::AlertWindow::showAsync (juce::MessageBoxOptions()
-                                      .withIconType (juce::MessageBoxIconType::WarningIcon)
+                                      .withIconType (juce::MessageBoxIconType::NoIcon)
                                       .withTitle ("M4NU DAW")
                                       .withMessage (message)
                                       .withButton ("OK", 1)
                                       .withAssociatedComponent (this),
                                   nullptr);
+}
+
+void MainComponent::launchChooser (int chooserFlags, std::function<void (const juce::FileChooser&)> chosen)
+{
+    rack.setDialogOpen (true);
+    chooser->launchAsync (chooserFlags, [this, chosen] (const juce::FileChooser& c)
+    {
+        rack.setDialogOpen (false);
+        chosen (c);
+    });
 }
 
 void MainComponent::showFileMenu()
@@ -340,7 +402,7 @@ void MainComponent::whenSafeToLeave (std::function<void()> action)
     }
 
     juce::AlertWindow::showAsync (juce::MessageBoxOptions()
-                                      .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                                      .withIconType (juce::MessageBoxIconType::NoIcon)
                                       .withTitle ("Ungespeichert")
                                       .withMessage (utf8 ("Das Projekt hat ungespeicherte Änderungen."))
                                       .withButton ("Speichern", 1)
@@ -387,7 +449,7 @@ void MainComponent::openProject (const juce::File& file)
 void MainComponent::chooseProject()
 {
     chooser = std::make_unique<juce::FileChooser> (utf8 ("Projekt öffnen"), getFolder ("projectFolder"), "*" + Session::getExtension());
-    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+    launchChooser (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                           [this] (const juce::FileChooser& c)
                           {
                               if (const auto file = c.getResult(); file != juce::File())
@@ -400,7 +462,7 @@ void MainComponent::chooseAudio()
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     chooser = std::make_unique<juce::FileChooser> ("Audio importieren", getFolder ("audioFolder"), formats.getWildcardForAllFormats());
-    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
+    launchChooser (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
                           [this] (const juce::FileChooser& c)
                           {
                               juce::StringArray files;
@@ -475,7 +537,7 @@ void MainComponent::save (bool askForName, std::function<void()> afterwards)
     getDefaultFolder().createDirectory();
     chooser = std::make_unique<juce::FileChooser> ("Projekt speichern", getFolder ("projectFolder").getChildFile ("Mein Song" + Session::getExtension()),
                                                    "*" + Session::getExtension());
-    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+    launchChooser (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
                           [write] (const juce::FileChooser& c)
                           {
                               if (const auto file = c.getResult(); file != juce::File())
@@ -487,7 +549,7 @@ void MainComponent::chooseExport (ExportSettings exportSettings)
 {
     const auto name = session.getFile() == juce::File() ? juce::String ("Mein Song") : session.getFile().getFileNameWithoutExtension();
     chooser = std::make_unique<juce::FileChooser> ("Als WAV exportieren", getFolder ("exportFolder").getChildFile (name + ".wav"), "*.wav");
-    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+    launchChooser (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
                           [this, exportSettings] (const juce::FileChooser& c)
     {
         if (c.getResult() == juce::File())
@@ -506,7 +568,8 @@ void MainComponent::chooseExport (ExportSettings exportSettings)
         }
 
         settings.setValue ("exportFolder", file.getParentDirectory().getFullPathName());
-        exporter = std::make_unique<ExportJob> (session.getSong(), file, exportSettings, this, [this, file, exportSettings] (const ExportReport& report)
+        exporter = std::make_unique<ExportJob> (session.getSong(), engine.getPlugins(), [this] (const Insert& insert, double rate, int blockSize, juce::String& error) { return library.create (insert, rate, blockSize, error); },
+                                                file, exportSettings, this, [this, file, exportSettings] (const ExportReport& report)
         {
             if (report.result.failed())
             {
@@ -522,6 +585,9 @@ void MainComponent::chooseExport (ExportSettings exportSettings)
 
             if (! report.missingFiles.isEmpty())
                 message << utf8 ("\n\nDiese Dateien fehlten und sind still:\n") << report.missingFiles.joinIntoString ("\n");
+
+            if (const auto& missing = static_cast<const ExportJob&> (*exporter).missingPlugins; ! missing.isEmpty())
+                message << utf8 ("\n\nDiese Plugins waren nicht geladen und fehlen im Mix:\n") << missing.joinIntoString ("\n");
 
             showProblem (message);
         });
@@ -628,6 +694,7 @@ juce::String MainComponent::describeDevice() const
         const auto latency = 1000.0 * (device->getInputLatencyInSamples() + device->getOutputLatencyInSamples()) / rate;
         return "Raus: " + device->getName() + "  |  Rein: " + (getInputNames().isEmpty() ? juce::String ("kein Mikrofon") : setup.inputDeviceName)
              + "  |  " + withComma (rate / 1000.0, 1) + " kHz  |  Latenz " + withComma (latency, 1) + " ms"
+             + (engine.getPluginLatency() > 0.0 ? " + Plugins " + withComma (1000.0 * engine.getPluginLatency(), 1) + " ms" : juce::String())
              + "  |  Aussetzer: " + juce::String (engine.getUnderrunCount() + deviceXRuns);
     }
 
@@ -640,6 +707,14 @@ void MainComponent::timerCallback()
 
     session.updateRecording();
     engine.collectLiveSounds();
+    engine.updatePlugins();
+    rack.update();
+
+    if (engine.getPlugins().wasTouched())
+        session.markAsChanged();
+
+    if (! isMouseButtonDownAnywhere())
+        backups.update();
 
     // A key that is let go while another window has the focus never reports it.
     if (! juce::Process::isForegroundProcess())
@@ -669,8 +744,15 @@ void MainComponent::timerCallback()
 
     playButton.setButtonText (engine.isPlaying() ? "Stopp" : "Play");
     timeLabel.setText (formatTime (position) + "  " + formatBars (position, session.getSong()), juce::dontSendNotification);
-    statusLabel.setText (describeDevice(), juce::dontSendNotification);
+    statusLabel.setText (library.isSearching() ? "Suche Plugins, " + library.getSearchStatus() : describeDevice(), juce::dontSendNotification);
+    engine.collectTrackPeaks();
     arrange.update();
+
+    if (mixer.isVisible())
+        mixer.update();
+
+    if (! volume.isEnabled())
+        volume.setValue (engine.getShownLevels (Song::masterID).first, juce::dontSendNotification);
 
     if (patternEditor.isVisible())
     {
@@ -730,6 +812,8 @@ void MainComponent::resized()
     typingButton.setBounds (bottom.removeFromLeft (110));
     bottom.removeFromLeft (5);
     dockButton.setBounds (bottom.removeFromLeft (60));
+    bottom.removeFromLeft (5);
+    mixerButton.setBounds (bottom.removeFromLeft (60));
     bottom.removeFromLeft (8);
     monitorButton.setBounds (bottom.removeFromLeft (80));
     bottom.removeFromLeft (16);
@@ -749,6 +833,12 @@ void MainComponent::resized()
         instrumentPanel.setBounds (dock.removeFromLeft (400));
         dock.removeFromLeft (8);
         patternEditor.setBounds (dock);
+    }
+
+    if (mixer.isVisible())
+    {
+        mixer.setBounds (area.removeFromBottom (juce::jlimit (210, 340, area.getHeight() * 50 / 100)));
+        area.removeFromBottom (8);
     }
 
     arrange.setBounds (area);
@@ -787,6 +877,21 @@ void MainComponent::showTrackMenu()
         instrument.type = Instrument::Type::sampler;
         addInstrumentTrack ("Sampler", instrument);
     });
+
+    juce::PopupMenu plugins, effects;
+    rack.addToMenu (plugins, true, [this] (const auto& entry) { arrange.select (rack.addInstrumentTrack (entry), 0); });
+    menu.addSubMenu ("Plugin-Instrument (VST3)", plugins);
+    menu.addSeparator();
+    menu.addItem ("Gruppe (mehrere Spuren zusammen regeln)", [this]
+    {
+        juce::int64 made = 0;
+        session.edit ([&] (Song& song) { made = song.addTrack ("Gruppe", Track::Role::group).id; });
+        showBusTrack (made);
+    });
+    effects.addItem ("Mit Hall", [this] { showBusTrack (rack.addEffectTrack ("m4nu:hall", "Hall")); });
+    effects.addItem ("Mit Delay", [this] { showBusTrack (rack.addEffectTrack ("m4nu:delay", "Delay")); });
+    effects.addItem ("Leer", [this] { showBusTrack (rack.addEffectTrack ({}, "Effekt")); });
+    menu.addSubMenu (utf8 ("Effektspur (für Sends)"), effects);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (addTrackButton).withDeletionCheck (*this));
 }
 
@@ -805,6 +910,60 @@ void MainComponent::addInstrumentTrack (const juce::String& name, Instrument ins
         made = track.id;
     });
     arrange.select (made, 0);
+}
+
+void MainComponent::showBusTrack (juce::int64 trackID)
+{
+    // It is of no use without the mixer.
+    arrange.select (trackID, 0);
+
+    if (! mixerButton.getToggleState())
+        mixerButton.triggerClick();
+}
+
+void MainComponent::offerBackup()
+{
+    const auto file = backups.getLeftOver();
+
+    if (file == juce::File())
+        return;
+
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                      .withIconType (juce::MessageBoxIconType::NoIcon)
+                                      .withTitle ("Sicherung gefunden")
+                                      .withMessage (utf8 ("Die DAW wurde beim letzten Mal nicht sauber beendet. Es gibt eine Sicherung von ")
+                                                    + file.getLastModificationTime().formatted ("%d.%m.%Y, %H:%M") + " Uhr.\n\n"
+                                                    + utf8 ("Stürzt die DAW dabei wieder ab, nimm \"Ohne VST3\". Die Plugins kannst du danach einzeln per Klick laden."))
+                                      .withButton ("Wiederherstellen", 1)
+                                      .withButton ("Ohne VST3", 2)
+                                      .withButton ("Verwerfen", 3)
+                                      .withAssociatedComponent (this),
+                                  [safe = juce::Component::SafePointer<MainComponent> (this), file] (int result)
+                                  {
+                                      if (safe == nullptr)
+                                          return;
+
+                                      if (result == 3)
+                                      {
+                                          safe->backups.discardLeftOver();
+                                          return;
+                                      }
+
+                                      if (result != 1 && result != 2)
+                                          return; // asked again next time
+
+                                      safe->engine.stop();
+                                      safe->library.setExternalAllowed (result == 1);
+
+                                      if (const auto opened = safe->session.openBackup (file); opened.failed())
+                                      {
+                                          safe->showProblem (opened.getErrorMessage());
+                                          return;
+                                      }
+
+                                      safe->backups.keepLeftOverUntilNextWrite();
+                                      safe->arrange.zoomToFit();
+                                  });
 }
 
 void MainComponent::toggleLoop()
@@ -835,7 +994,8 @@ void MainComponent::toggleLoop()
 void MainComponent::updateDock()
 {
     const auto* track = session.getSong().findTrack (arrange.getSelectedTrack());
-    const bool instrument = track != nullptr && track->isInstrument(), show = instrument && dockButton.getToggleState();
+    const bool instrument = track != nullptr && track->isInstrument(), show = instrument && dockButton.getToggleState(), showMixer = mixerButton.getToggleState();
+    mixer.setSelectedTrack (arrange.getSelectedTrack());
 
     if (! session.isRecording())
         engine.setLiveTrack (instrument ? track->id : 0);
@@ -846,8 +1006,9 @@ void MainComponent::updateDock()
         patternEditor.setTarget (track->id, arrange.getCurrentPattern());
     }
 
-    if (show != patternEditor.isVisible() || show != instrumentPanel.isVisible())
+    if (show != patternEditor.isVisible() || show != instrumentPanel.isVisible() || showMixer != mixer.isVisible())
     {
+        mixer.setVisible (showMixer);
         instrumentPanel.setVisible (show);
         patternEditor.setVisible (show);
         resized();
@@ -938,10 +1099,12 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (key == juce::KeyPress::spaceKey)        { togglePlay(); return true; }
     if (key == juce::KeyPress ('r') || ctrl ('r'))            { toggleRecord(); return true; } // R alone is a pad on drum tracks
 
+    if (key == juce::KeyPress::F9Key)            { mixerButton.triggerClick(); return true; }
+
     if (session.isRecording())
         return false;
 
-    if (patternEditor.handleKey (key))
+    if (patternEditor.isVisible() && patternEditor.handleKey (key))
         return true;
 
     if (ctrl ('l'))                             { toggleLoop(); return true; }

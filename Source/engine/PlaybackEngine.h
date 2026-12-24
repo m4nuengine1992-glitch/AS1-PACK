@@ -88,7 +88,10 @@ public:
 
     /** Highest output level since the last call. */
     float readPeak (int channel) noexcept           { return peaks[(size_t) channel].exchange (0.0f); }
-    float readTrackPeak (juce::int64 trackID, int channel) noexcept;
+
+    /** Highest level of each track between the last two calls of collectTrackPeaks(). */
+    void collectTrackPeaks();
+    float getTrackPeak (juce::int64 trackID, int channel) const noexcept;
     float readInputPeak (juce::int64 trackID) noexcept;
 
     /** Volume (dB) and pan as they are right now, with automation. */
@@ -166,6 +169,7 @@ private:
     Song song;
     PluginHost plugins;
     Mixer mixer;                        // its audio side belongs to the audio thread
+    std::map<juce::int64, std::array<float, 2>> trackPeaks;
     std::unique_ptr<Recording> currentRecording;
     bool lastRequestWasJump = true, monitoring = false;
     int latencyFrames = 0;

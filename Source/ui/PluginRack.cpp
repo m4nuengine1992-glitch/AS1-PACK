@@ -6,7 +6,7 @@ struct PluginRack::Window final : public juce::DocumentWindow
         : DocumentWindow (title, Colours::panel, closeButton), rack (r), insertID (id)
     {
         setUsingNativeTitleBar (true);
-        auto* editor = processor.createEditorIfNeeded();
+        auto* editor = processor.createEditorAndMakeActive();
 
         if (editor == nullptr)
             editor = new juce::GenericAudioProcessorEditor (processor);
@@ -16,7 +16,7 @@ struct PluginRack::Window final : public juce::DocumentWindow
 
         const int step = (int) (rack.windows.size() % 6) * 28;
         const auto screen = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
-        const auto area = screen != nullptr ? screen->userBounds : juce::Rectangle<int> (0, 0, 1280, 720);
+        const auto area = screen != nullptr ? screen->userBounds.toNearestInt() : juce::Rectangle<int> (0, 0, 1280, 720);
         setTopLeftPosition (juce::jmax (area.getX(), area.getCentreX() - getWidth() / 2 + step), juce::jmax (area.getY() + 30, area.getCentreY() - getHeight() / 2 + step));
         setAlwaysOnTop (true); // in front of the main window
         setVisible (true);
@@ -40,6 +40,14 @@ struct PluginRack::Window final : public juce::DocumentWindow
         return (rack.onKey && rack.onKey (key)) || DocumentWindow::keyPressed (key);
     }
 
+    bool keyStateChanged (bool isDown) override
+    {
+        if (rack.onKeyState)
+            rack.onKeyState();
+
+        return DocumentWindow::keyStateChanged (isDown);
+    }
+
     PluginRack& rack;
     const juce::int64 insertID;
 };
@@ -55,10 +63,13 @@ PluginRack::~PluginRack()
     engine.getPlugins().onRelease = nullptr;
 }
 
+void PluginRack::close (juce::int64 insertID)      { windows.erase (insertID); }
+
 void PluginRack::update()
 {
-    // On top of our own window, but not of other programs.
-    const bool inFront = juce::Process::isForegroundProcess() && juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0;
+    // On top of our own window, but not of other programs or file dialogs. A menu that is open must not change
+    // this: the window it belongs to would be made anew under it.
+    const bool inFront = juce::Process::isForegroundProcess() && ! dialogOpen;
 
     for (auto& [id, window] : windows)
         if (window->isAlwaysOnTop() != inFront)

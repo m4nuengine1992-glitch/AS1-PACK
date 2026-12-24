@@ -1,7 +1,9 @@
 #pragma once
 
 #include "ArrangeView.h"
+#include "BackupKeeper.h"
 #include "InstrumentPanel.h"
+#include "MixerView.h"
 #include "engine/DeviceIO.h"
 #include "engine/Exporter.h"
 
@@ -20,6 +22,9 @@ public:
     /** Asks about unsaved changes first, then calls the function unless the user cancels. */
     void whenSafeToLeave (std::function<void()>);
 
+    /** After a crash: asks what to do with the backup. */
+    void offerBackup();
+
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
@@ -33,6 +38,7 @@ private:
 
     void showTrackMenu();
     void addInstrumentTrack (const juce::String& name, Instrument);
+    void showBusTrack (juce::int64 trackID);
     void toggleLoop();
     void updateDock();
 
@@ -41,6 +47,7 @@ private:
     void updateTypedNotes();
     void releaseTypedNotes();
 
+    void launchChooser (int flags, std::function<void (const juce::FileChooser&)>);
     void showFileMenu();
     void openProject (const juce::File&);
     void chooseProject();
@@ -63,12 +70,13 @@ private:
 
     juce::PropertiesFile& settings;
     juce::AudioDeviceManager devices;
+    PluginLibrary library;
     PlaybackEngine engine;
     DeviceIO output { engine };
     Session session;
 
     juce::TextButton fileButton, startButton, playButton, recordButton, undoButton, redoButton,
-                     metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, snapButton, monitorButton, addTrackButton, deviceButton;
+                     metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, mixerButton, snapButton, monitorButton, addTrackButton, deviceButton;
     juce::Slider tempo { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
     juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::ComboBox metre;
@@ -76,6 +84,9 @@ private:
     ArrangeView arrange { session, engine };
     InstrumentPanel instrumentPanel;
     PatternEditor patternEditor { session, engine };
+    PluginRack rack { session, engine, library };
+    MixerView mixer { session, engine, rack };
+    BackupKeeper backups;
     LevelMeter meter;
     juce::Rectangle<int> meterArea;
     std::array<int, 16> typedNotes;     // pitch each letter key is holding, -1: none

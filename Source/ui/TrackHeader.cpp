@@ -26,7 +26,7 @@ void LevelMeter::paint (juce::Graphics& g, juce::Rectangle<int> area) const
 //==============================================================================
 TrackHeader::TrackHeader (Session& s, PlaybackEngine& e, juce::int64 id)  : session (s), engine (e), trackID (id)
 {
-    name.setEditable (false, true);
+    name.setEditable (false, id != Song::masterID);
     name.setColour (juce::Label::textColourId, Colours::text);
     name.addMouseListener (this, false);
     name.onTextChange = [this] { editTrack ([this] (Track& t) { t.name = name.getText().trim(); }, {}); };
@@ -58,6 +58,9 @@ TrackHeader::TrackHeader (Session& s, PlaybackEngine& e, juce::int64 id)  : sess
             onSelect();
     };
     input.onClick = [this] { showInputMenu(); };
+    automation.setTooltip ("Automation zeigen und zeichnen");
+    automation.setColour (juce::TextButton::buttonOnColourId, Colours::clipSelected);
+    automation.onClick = [this] { if (onAutomation) onAutomation (automation); };
     input.setTooltip ("Eingang dieser Spur");
 
     volume.setRange (-60.0, 6.0, 0.1);
@@ -85,7 +88,7 @@ TrackHeader::TrackHeader (Session& s, PlaybackEngine& e, juce::int64 id)  : sess
         slider->setPopupDisplayEnabled (true, true, nullptr);
     }
 
-    for (auto* component : std::initializer_list<juce::Component*> { &name, &mute, &solo, &arm, &input, &volume, &pan })
+    for (auto* component : std::initializer_list<juce::Component*> { &name, &mute, &solo, &arm, &automation, &input, &volume, &pan })
     {
         component->setWantsKeyboardFocus (false);
         addAndMakeVisible (component);
@@ -117,11 +120,26 @@ void TrackHeader::refresh (bool isSelected)
     mute.setToggleState (track->mute, juce::dontSendNotification);
     solo.setToggleState (track->solo, juce::dontSendNotification);
     arm.setToggleState (track->armed, juce::dontSendNotification);
-    volume.setValue (track->volume, juce::dontSendNotification);
-    pan.setValue (track->pan, juce::dontSendNotification);
+    automatedVolume = ! track->volumeCurve.isEmpty();
+    automatedPan = ! track->panCurve.isEmpty();
+    volume.setEnabled (! automatedVolume);
+    pan.setEnabled (! automatedPan);
+
+    if (! automatedVolume)
+        volume.setValue (track->volume, juce::dontSendNotification);
+
+    if (! automatedPan)
+        pan.setValue (track->pan, juce::dontSendNotification);
+
+    arm.setVisible (! track->isBus());
+    solo.setVisible (track->role != Track::Role::master);
     arm.setEnabled (! session.isRecording());
-    input.setEnabled (! session.isRecording() && ! track->isInstrument());
-    input.setButtonText (track->instrument.type == Instrument::Type::drums ? juce::String ("Drums")
+    input.setEnabled (! session.isRecording() && ! track->isInstrument() && ! track->isBus());
+    input.setButtonText (track->role == Track::Role::group ? juce::String ("Gruppe")
+                       : track->role == Track::Role::effect ? juce::String ("Effekt")
+                       : track->role == Track::Role::master ? juce::String ("Master")
+                       : track->playsPlugin() ? juce::String ("Plugin")
+                       : track->instrument.type == Instrument::Type::drums ? juce::String ("Drums")
                        : track->instrument.type == Instrument::Type::sampler ? juce::String ("Sampler")
                        : track->instrument.type == Instrument::Type::synth ? juce::String ("Synth")
                        : track->inputRight >= 0 ? "Ein " + juce::String (track->inputLeft + 1) + "/" + juce::String (track->inputRight + 1)
@@ -131,8 +149,19 @@ void TrackHeader::refresh (bool isSelected)
 
 void TrackHeader::updateMeters()
 {
+    if (automatedVolume || automatedPan)
+    {
+        const auto [shownVolume, shownPan] = engine.getShownLevels (trackID);
+
+        if (automatedVolume)
+            volume.setValue (shownVolume, juce::dontSendNotification);
+
+        if (automatedPan)
+            pan.setValue (shownPan, juce::dontSendNotification);
+    }
+
     const auto* track = session.getSong().findTrack (trackID);
-    const float left = engine.readTrackPeak (trackID, 0), right = engine.readTrackPeak (trackID, 1);
+    const float left = engine.getTrackPeak (trackID, 0), right = engine.getTrackPeak (trackID, 1);
     const float in = engine.readInputPeak (trackID);
 
     // An armed track shows what comes in, so the level can be set before recording.
@@ -165,6 +194,9 @@ void TrackHeader::showInputMenu()
 
 void TrackHeader::showTrackMenu()
 {
+    if (trackID == Song::masterID)
+        return;
+
     const bool idle = ! session.isRecording();
     juce::PopupMenu menu;
     menu.addItem ("Umbenennen", [this] { name.showEditor(); });
@@ -196,7 +228,7 @@ void TrackHeader::showTrackMenu()
     menu.addItem (utf8 ("Spur löschen"), idle, false, [this]
     {
         const auto id = trackID; // the edit may delete this header
-        session.edit ([id] (Song& s) { std::erase_if (s.tracks, [id] (const auto& t) { return t.id == id; }); });
+        session.edit ([id] (Song& s) { s.removeTrack (id); });
     });
     menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
 }
@@ -236,6 +268,8 @@ void TrackHeader::resized()
     solo.setBounds (top.removeFromRight (26));
     top.removeFromRight (3);
     mute.setBounds (top.removeFromRight (26));
+    top.removeFromRight (3);
+    automation.setBounds (top.removeFromRight (26));
     name.setBounds (top);
 
     area.removeFromTop (3);

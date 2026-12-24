@@ -33,10 +33,12 @@ public:
     TrackHeader (Session&, PlaybackEngine&, juce::int64 trackID);
 
     std::function<void()> onSelect;
+    std::function<void (juce::Component& button)> onAutomation;
     std::function<juce::StringArray()> getInputNames;
 
     juce::int64 getTrackID() const noexcept     { return trackID; }
     void refresh (bool isSelected);
+    void setAutomationShown (bool shown)        { automation.setToggleState (shown, juce::dontSendNotification); }
     void updateMeters();
 
     void paint (juce::Graphics&) override;
@@ -51,10 +53,10 @@ private:
     Session& session;
     PlaybackEngine& engine;
     const juce::int64 trackID;
-    bool selected = false;
+    bool selected = false, automatedVolume = false, automatedPan = false;
 
     juce::Label name;
-    juce::TextButton mute { "M" }, solo { "S" }, arm { "R" }, input;
+    juce::TextButton mute { "M" }, solo { "S" }, arm { "R" }, automation { "A" }, input;
     juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
     juce::Slider pan { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
     LevelMeter meter;

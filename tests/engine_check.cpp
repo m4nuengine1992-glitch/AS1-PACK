@@ -482,13 +482,17 @@ static void checkRecording (const juce::File& folder)
     check (session.startRecording (0.0, true).wasOk(), "Punch-Aufnahme startet");
 
     while (! engine.isReady())
+    {
         device.run (64); // nothing is captured before the new stream has arrived
+        juce::Thread::sleep (1); // on a busy computer the song would run into the punch meanwhile
+    }
 
     juce::Thread::sleep (50);
     const int already = (int) std::llround (engine.getPositionSeconds() * rate);
     const auto heard = device.run (rate + 24000, &voice, already);
     session.stopRecording();
     const auto oldTake = readWav (before.file);
+    std::cout << "      Aussetzer beim Punch " << engine.getUnderrunCount() << ", bereit nach " << already << " Samples" << std::endl;
     check (juce::exactlyEqual (maxDifference (heard, 300, oldTake, latency + already + 300, 10000), 0.0f)
              && juce::exactlyEqual (heard.getMagnitude (24000 - already, 24000), 0.0f)
              && heard.getMagnitude (48500 - already, 5000) > 0.1f, "Vor und nach dem Punch laeuft der alte Take, dazwischen nicht");
@@ -1531,7 +1535,7 @@ int main()
 {
     const juce::ScopedJuceInitialiser_GUI messageManager; // change messages need one
     const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                            .getNonexistentChildFile ("m4nu-daw-check", {}, false);
+                            .getNonexistentChildFile ("m4nu-daw-check-" + juce::Uuid().toString(), {}, false);
     folder.createDirectory();
     std::printf ("Zeigergroesse: %d Bit\n", (int) sizeof (void*) * 8);
 

@@ -35,8 +35,17 @@ void ArrangeView::changeListenerCallback (juce::ChangeBroadcaster* source)
 void ArrangeView::rebuild()
 {
     const auto& tracks = session.getSong().tracks;
-    const bool same = std::equal (tracks.begin(), tracks.end(), headers.begin(), headers.end(),
-                                  [] (const auto& track, const auto& header) { return track.id == header->getTrackID(); });
+    std::erase_if (shownCurves, [this] (const auto& shown) { return session.getSong().findTrack (shown.first) == nullptr; });
+    std::vector<juce::int64> rows;
+
+    for (const auto& track : tracks)
+        rows.push_back (track.id);
+
+    if (shownCurves.find (Song::masterID) != shownCurves.end())
+        rows.push_back (Song::masterID);
+
+    const bool same = std::equal (rows.begin(), rows.end(), headers.begin(), headers.end(),
+                                  [] (auto id, const auto& header) { return id == header->getTrackID(); });
 
     if (session.getSong().findTrack (selectedTrack) == nullptr)
     {
@@ -48,11 +57,12 @@ void ArrangeView::rebuild()
     {
         headers.clear();
 
-        for (const auto& track : tracks)
+        for (const auto id : rows)
         {
-            auto& header = headers.emplace_back (std::make_unique<TrackHeader> (session, engine, track.id));
+            auto& header = headers.emplace_back (std::make_unique<TrackHeader> (session, engine, id));
             header->getInputNames = [this] { return getInputNames ? getInputNames() : juce::StringArray(); };
-            header->onSelect = [this, id = track.id] { select (id, 0); };
+            header->onSelect = [this, id] { select (id, 0); };
+            header->onAutomation = [this, id] (juce::Component& button) { chooseAutomation (id, button); };
             headerArea.addAndMakeVisible (*header);
         }
 
@@ -60,7 +70,10 @@ void ArrangeView::rebuild()
     }
 
     for (auto& header : headers)
+    {
+        header->setAutomationShown (shownCurves.find (header->getTrackID()) != shownCurves.end());
         header->refresh (header->getTrackID() == selectedTrack);
+    }
 
     updateScrollBars();
 }
@@ -235,7 +248,7 @@ ArrangeView::Hit ArrangeView::hitTestClip (juce::Point<int> point) const
     const int index = trackAt (point.y);
     const auto& tracks = session.getSong().tracks;
 
-    if (! getLanes().contains (point) || index < 0 || index >= (int) tracks.size())
+    if (! getLanes().contains (point) || index < 0 || index >= (int) tracks.size() || getShownCurve (index).kind != CurveID::Kind::none)
         return {};
 
     // The last clip is drawn on top.
@@ -278,6 +291,12 @@ ArrangeView::Hit ArrangeView::hitTestClip (juce::Point<int> point) const
 
 void ArrangeView::mouseMove (const juce::MouseEvent& e)
 {
+    if (const int row = trackAt (e.y); getLanes().contains (e.getPosition()) && getShownCurve (row).kind != CurveID::Kind::none)
+    {
+        setMouseCursor (findPoint (row, e.getPosition()) >= 0 ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::CrosshairCursor);
+        return;
+    }
+
     switch (hitTestClip (e.getPosition()).action)
     {
         case Drag::trimStart:
@@ -287,6 +306,7 @@ void ArrangeView::mouseMove (const juce::MouseEvent& e)
         case Drag::none:
         case Drag::seek:
         case Drag::range:
+        case Drag::point:
         case Drag::move:
         default:                setMouseCursor (juce::MouseCursor::NormalCursor); break;
     }
@@ -315,6 +335,12 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
 
     const auto& tracks = session.getSong().tracks;
     dragTrack = trackAt (e.y);
+
+    if (getLanes().contains (e.getPosition()) && getShownCurve (dragTrack).kind != CurveID::Kind::none)
+    {
+        startPoint (dragTrack, e);
+        return;
+    }
 
     const auto hit = hitTestClip (e.getPosition());
 
@@ -349,6 +375,15 @@ void ArrangeView::mouseDoubleClick (const juce::MouseEvent& e)
     const auto& song = session.getSong();
     const int index = trackAt (e.y);
 
+    if (getLanes().contains (e.getPosition()) && getShownCurve (index).kind != CurveID::Kind::none)
+    {
+        // The first of the two clicks may just have made it.
+        if (! pointIsNew && ! session.isRecording())
+            removePoint (index, findPoint (index, e.getPosition()));
+
+        return;
+    }
+
     if (session.isRecording() || ! getLanes().contains (e.getPosition()) || ! juce::isPositiveAndBelow (index, (int) song.tracks.size())
          || ! song.tracks[(size_t) index].isInstrument() || hitTestClip (e.getPosition()).clipID != 0)
         return;
@@ -360,6 +395,254 @@ void ArrangeView::mouseDoubleClick (const juce::MouseEvent& e)
     select (song.tracks[(size_t) index].id, made);
 }
 
+//==============================================================================
+void ArrangeView::chooseAutomation (juce::int64 trackID, juce::Component& button)
+{
+    const auto shown = shownCurves.find (trackID);
+    showAutomationMenu (session, engine, trackID, shown != shownCurves.end() ? shown->second : CurveID(), button, [this, trackID] (const CurveID& id)
+    {
+        if (id.kind == CurveID::Kind::none)
+            shownCurves.erase (trackID);
+        else
+            shownCurves[trackID] = id;
+
+        rebuild();
+
+        for (int i = 0; i < (int) headers.size(); ++i) // scroll there
+            if (headers[(size_t) i]->getTrackID() == trackID && id.kind != CurveID::Kind::none)
+            {
+                scrollY = juce::jlimit (juce::jmax (0, (i + 1) * trackHeight - getLanes().getHeight()), juce::jmax (0, i * trackHeight), scrollY);
+                updateScrollBars();
+            }
+
+        repaint();
+    });
+}
+
+CurveID ArrangeView::getShownCurve (int row) const
+{
+    if (! juce::isPositiveAndBelow (row, (int) headers.size()))
+        return {};
+
+    const auto trackID = headers[(size_t) row]->getTrackID();
+    const auto shown = shownCurves.find (trackID);
+    const auto* track = session.getSong().findTrack (trackID);
+
+    if (shown == shownCurves.end() || track == nullptr)
+        return {};
+
+    // The plugin or the send may be gone, and an undo may bring it back.
+    const auto& id = shown->second;
+    const auto hasTarget = [&id] (const auto& list, auto member) { return std::any_of (list.begin(), list.end(), [&] (const auto& entry) { return entry.*member == id.target; }); };
+    const bool exists = id.kind == CurveID::Kind::send ? hasTarget (track->sends, &Send::target)
+                      : id.kind == CurveID::Kind::parameter ? hasTarget (track->inserts, &Insert::id) : true;
+    return exists ? id : CurveID();
+}
+
+juce::Rectangle<int> ArrangeView::getCurveArea (int row) const
+{
+    const auto lanes = getLanes();
+    return { lanes.getX(), rulerHeight + row * trackHeight - scrollY + 8, lanes.getWidth(), trackHeight - 17 };
+}
+
+int ArrangeView::findPoint (int row, juce::Point<int> position) const
+{
+    const auto id = getShownCurve (row);
+
+    if (id.kind == CurveID::Kind::none)
+        return -1;
+
+    const auto trackID = headers[(size_t) row]->getTrackID();
+    const auto* curve = session.getSong().findTrack (trackID)->findCurve (id);
+
+    if (curve == nullptr)
+        return -1;
+
+    const CurveDisplay display (session.getSong(), engine, trackID, id);
+    const auto area = getCurveArea (row).toFloat();
+    int best = -1;
+    float nearest = 9.0f;
+
+    for (int i = 0; i < (int) curve->points.size(); ++i)
+    {
+        const auto& point = curve->points[(size_t) i];
+        const float distance = position.toFloat().getDistanceFrom ({ (float) toX (point.time), area.getBottom() - display.toHeight (point.value) * area.getHeight() });
+
+        if (distance < nearest)
+        {
+            nearest = distance;
+            best = i;
+        }
+    }
+
+    return best;
+}
+
+void ArrangeView::editCurve (int row, const std::function<void (Curve&)>& change, const juce::String& mergeKey)
+{
+    const auto trackID = headers[(size_t) row]->getTrackID();
+    const auto id = getShownCurve (row);
+    const auto parameterName = CurveDisplay (session.getSong(), engine, trackID, id).name.fromFirstOccurrenceOf (": ", false, false);
+    session.edit ([&] (Song& s)
+    {
+        auto* track = s.findTrack (trackID);
+
+        if (auto* curve = track != nullptr ? track->getCurve (id, parameterName) : nullptr)
+            change (*curve);
+    }, mergeKey);
+}
+
+void ArrangeView::startPoint (int row, const juce::MouseEvent& e)
+{
+    const auto trackID = headers[(size_t) row]->getTrackID();
+
+    if (trackID != selectedTrack)
+        select (trackID, 0);
+
+    const int existing = findPoint (row, e.getPosition());
+
+    if (e.mods.isPopupMenu())
+    {
+        if (existing >= 0)
+            removePoint (row, existing);
+        else
+            chooseAutomation (trackID, *headers[(size_t) row]);
+
+        return;
+    }
+
+    if (e.getNumberOfClicks() < 2)
+        pointIsNew = existing < 0;
+
+    dragIndex = existing;
+
+    if (existing < 0)
+    {
+        const auto area = getCurveArea (row);
+        const float value = CurveDisplay (session.getSong(), engine, trackID, getShownCurve (row)).fromHeight ((float) (area.getBottom() - e.y) / (float) area.getHeight());
+        editCurve (row, [&] (Curve& curve) { dragIndex = (int) curve.add ({ juce::jmax (0.0, snap (dragTime, e.mods)), value }); }, "curve");
+    }
+
+    const auto* curve = session.getSong().findTrack (trackID)->findCurve (getShownCurve (row));
+
+    if (curve == nullptr || ! juce::isPositiveAndBelow (dragIndex, (int) curve->points.size()))
+        return;
+
+    dragCurve = *curve;
+    drag = Drag::point;
+}
+
+void ArrangeView::dragPoint (const juce::MouseEvent& e)
+{
+    const auto area = getCurveArea (dragTrack);
+    const auto id = getShownCurve (dragTrack);
+
+    if (id.kind == CurveID::Kind::none)
+        return;
+
+    const CurveDisplay display (session.getSong(), engine, headers[(size_t) dragTrack]->getTrackID(), id);
+    auto changed = dragCurve;
+    auto& points = changed.points;
+    const auto index = (size_t) dragIndex;
+    const double from = index > 0 ? points[index - 1].time : 0.0, to = index + 1 < points.size() ? points[index + 1].time : 1.0e6;
+    points[index].time = juce::jlimit (from, to, snap (toTime (e.x), e.mods));
+    points[index].value = display.fromHeight ((float) (area.getBottom() - e.y) / (float) area.getHeight());
+    editCurve (dragTrack, [&] (Curve& curve) { curve = changed; }, "curve");
+}
+
+void ArrangeView::removePoint (int row, int index)
+{
+    if (index < 0)
+        return;
+
+    session.finishGesture();
+    editCurve (row, [index] (Curve& curve)
+    {
+        if (index < (int) curve.points.size())
+            curve.points.erase (curve.points.begin() + index);
+    }, {});
+    drag = Drag::none;
+    dragIndex = -1;
+}
+
+void ArrangeView::paintCurve (juce::Graphics& g, int row)
+{
+    const auto id = getShownCurve (row);
+
+    if (id.kind == CurveID::Kind::none)
+        return;
+
+    const auto& song = session.getSong();
+    const auto trackID = headers[(size_t) row]->getTrackID();
+    const auto* curve = song.findTrack (trackID)->findCurve (id);
+    const CurveDisplay display (song, engine, trackID, id);
+    const auto lane = juce::Rectangle<int> (getLanes().getX(), rulerHeight + row * trackHeight - scrollY, getLanes().getWidth(), trackHeight - 1);
+
+    if (! lane.intersects (g.getClipBounds()))
+        return;
+
+    const auto area = getCurveArea (row).toFloat();
+    const auto toY = [&] (float value) { return area.getBottom() - display.toHeight (value) * area.getHeight(); };
+    g.setColour (Colours::lane.withAlpha (0.6f)); // the clips step back
+    g.fillRect (lane);
+
+    const bool empty = curve == nullptr || curve->isEmpty();
+    const float left = area.getX(), right = area.getRight();
+    g.setColour (Colours::wave.withAlpha (empty ? 0.45f : 1.0f));
+
+    if (empty)
+    {
+        const float dashes[] { 6.0f, 5.0f };
+        const float y = toY (display.fallback);
+        g.drawDashedLine ({ left, y, right, y }, dashes, 2, 1.5f);
+    }
+    else
+    {
+        // Straight between the points in value, so on this scale it can be a bow.
+        juce::Path line;
+        line.startNewSubPath (left, toY (curve->getValue (toTime ((int) left), display.fallback)));
+
+        for (float x = left + 3.0f; x < right + 3.0f; x += 3.0f)
+            line.lineTo (x, toY (curve->getValue (toTime ((int) x), display.fallback)));
+
+        g.strokePath (line, juce::PathStrokeType (1.6f));
+
+        for (int i = 0; i < (int) curve->points.size(); ++i)
+        {
+            const auto& point = curve->points[(size_t) i];
+            const auto centre = juce::Point<float> ((float) toX (point.time), toY (point.value));
+
+            if (centre.x < left - 8.0f || centre.x > right + 8.0f)
+                continue;
+
+            const bool held = drag == Drag::point && row == dragTrack && i == dragIndex;
+            const auto dot = juce::Rectangle<float> (held ? 10.0f : 8.0f, held ? 10.0f : 8.0f).withCentre (centre);
+            g.setColour (held ? juce::Colours::white : Colours::wave);
+            g.fillEllipse (dot);
+            g.setColour (Colours::lane);
+            g.drawEllipse (dot, 1.0f);
+
+            if (held)
+            {
+                const auto text = juce::Rectangle<float> (110.0f, 16.0f).withPosition (juce::jmin (centre.x + 9.0f, right - 112.0f), juce::jlimit ((float) lane.getY(), (float) lane.getBottom() - 16.0f, centre.y - 18.0f));
+                g.setColour (Colours::text);
+                g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
+                g.drawText (display.toText (point.value), text, juce::Justification::centredLeft);
+            }
+        }
+    }
+
+    const auto label = display.name + (empty ? utf8 (": Klick setzt einen Punkt") : juce::String());
+    const juce::Font font (juce::FontOptions (12.0f));
+    const auto box = lane.withHeight (16).withWidth (juce::GlyphArrangement::getStringWidthInt (font, label) + 12);
+    g.setColour (Colours::panel);
+    g.fillRect (box);
+    g.setColour (Colours::text);
+    g.setFont (font);
+    g.drawText (label, box, juce::Justification::centred);
+}
+
+//==============================================================================
 void ArrangeView::showClipMenu()
 {
     juce::PopupMenu menu;
@@ -463,6 +746,12 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
         return;
     }
 
+    if (drag == Drag::point)
+    {
+        dragPoint (e);
+        return;
+    }
+
     if (draggingPattern)
     {
         dragPattern (e);
@@ -498,6 +787,7 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
         case Drag::none:
         case Drag::seek:
         case Drag::range:
+        case Drag::point:
         default:
             return;
     }
@@ -515,7 +805,7 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
 
         *clip = changed;
 
-        if (juce::isPositiveAndBelow (target, (int) s.tracks.size()) && &s.tracks[(size_t) target] != owner && ! s.tracks[(size_t) target].isInstrument())
+        if (juce::isPositiveAndBelow (target, (int) s.tracks.size()) && &s.tracks[(size_t) target] != owner && ! s.tracks[(size_t) target].isInstrument() && ! s.tracks[(size_t) target].isBus())
         {
             s.removeClip (changed.id);
             s.tracks[(size_t) target].clips.push_back (changed);
@@ -568,7 +858,9 @@ void ArrangeView::dragPattern (const juce::MouseEvent& e)
 void ArrangeView::mouseUp (const juce::MouseEvent&)
 {
     const bool moved = std::exchange (drag, Drag::none) == Drag::move;
+    dragIndex = -1;
     session.finishGesture();
+    repaint();
 
     if (moved && onSelectionChanged)
         onSelectionChanged();
@@ -868,10 +1160,10 @@ void ArrangeView::paint (juce::Graphics& g)
     const juce::Graphics::ScopedSaveState state (g);
     g.reduceClipRegion (lanes);
 
-    for (int i = 0; i < (int) song.tracks.size(); ++i)
+    for (int i = 0; i < (int) headers.size(); ++i)
     {
         const juce::Rectangle<int> lane (lanes.getX(), rulerHeight + i * trackHeight - scrollY, lanes.getWidth(), trackHeight);
-        g.setColour (song.tracks[(size_t) i].id == selectedTrack ? Colours::laneSelected : Colours::lane);
+        g.setColour (headers[(size_t) i]->getTrackID() == selectedTrack ? Colours::laneSelected : Colours::lane);
         g.fillRect (lane.withTrimmedBottom (1));
     }
 
@@ -917,6 +1209,9 @@ void ArrangeView::paint (juce::Graphics& g)
         g.setColour (Colours::red);
         g.drawRect (area);
     }
+
+    for (int i = 0; i < (int) headers.size(); ++i)
+        paintCurve (g, i);
 
     if (juce::approximatelyEqual (song.getLength(), 0.0) && std::none_of (song.tracks.begin(), song.tracks.end(), [] (const auto& t) { return t.isInstrument(); }))
     {

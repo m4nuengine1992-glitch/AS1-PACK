@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.3.6 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -83,9 +83,15 @@ if(M4NU_BUILD_APP)
     target_sources(M4NUDAW PRIVATE
         ${M4NU_ENGINE_SOURCES}
         ${M4NU_PLUGIN_SOURCES}
+        Source/BackupKeeper.cpp
+        Source/BackupKeeper.h
         Source/Main.cpp
+        Source/PluginLibrary.cpp
+        Source/PluginLibrary.h
         Source/engine/DeviceIO.cpp
         Source/engine/DeviceIO.h
+        Source/ui/Automation.cpp
+        Source/ui/Automation.h
         Source/ui/MainComponent.cpp
         Source/ui/MainComponent.h
         Source/ui/ArrangeView.cpp
@@ -95,7 +101,11 @@ if(M4NU_BUILD_APP)
         Source/ui/InstrumentPanel.cpp
         Source/ui/InstrumentPanel.h
         Source/ui/PatternEditor.cpp
-        Source/ui/PatternEditor.h)
+        Source/ui/MixerView.cpp
+        Source/ui/MixerView.h
+        Source/ui/PatternEditor.h
+        Source/ui/PluginRack.cpp
+        Source/ui/PluginRack.h)
     target_include_directories(M4NUDAW PRIVATE Source plugins plugins/shims)
 
     target_compile_definitions(M4NUDAW PRIVATE
@@ -131,4 +141,22 @@ if(BUILD_TESTING)
         juce::juce_recommended_warning_flags)
     add_test(NAME DAW.Engine COMMAND daw_engine_check)
     set_tests_properties(DAW.Engine PROPERTIES TIMEOUT 120)
+
+    if(M4NU_BUILD_APP)
+        juce_add_console_app(daw_plugin_check PRODUCT_NAME "daw_plugin_check")
+        target_sources(daw_plugin_check PRIVATE ${M4NU_PLUGIN_SOURCES} tests/plugin_check.cpp)
+        target_include_directories(daw_plugin_check PRIVATE Source plugins plugins/shims)
+        target_compile_definitions(daw_plugin_check PRIVATE
+            JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
+        target_link_libraries(daw_plugin_check PRIVATE
+            M4NUVok4lzData
+            M4NUMasterData
+            juce::juce_audio_utils
+            juce::juce_dsp
+            juce::juce_opengl
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags)
+        add_test(NAME DAW.Plugins COMMAND daw_plugin_check)
+        set_tests_properties(DAW.Plugins PROPERTIES TIMEOUT 120)
+    endif()
 endif()

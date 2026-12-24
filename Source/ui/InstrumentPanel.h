@@ -11,6 +11,7 @@ public:
 
     std::function<void (const juce::String&)> onProblem;
     std::function<void (int pad)> onPadSelected;
+    std::function<void (juce::int64 insertID)> onOpenPlugin;
 
     void setTrack (juce::int64 trackID);
     void selectPad (int pitch);

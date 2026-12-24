@@ -9,6 +9,12 @@ public:
 
     void initialise (const juce::String& commandLine) override
     {
+        if (PluginLibrary::handleCommandLine (getCommandLineParameterArray()))
+        {
+            quit();
+            return;
+        }
+
         juce::PropertiesFile::Options options;
         options.applicationName = "M4NU DAW";
         options.filenameSuffix = ".settings";
@@ -19,6 +25,8 @@ public:
 
         if (const auto path = commandLine.unquoted().trim(); juce::File::isAbsolutePath (path))
             window->getMain().openFile (juce::File (path));
+
+        window->getMain().offerBackup();
     }
 
     void systemRequestedQuit() override

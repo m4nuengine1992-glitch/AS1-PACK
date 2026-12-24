@@ -12,6 +12,7 @@ public:
 
     std::function<void (const juce::String&)> onProblem;
     std::function<bool (const juce::KeyPress&)> onKey;      // keys a plugin has no use for
+    std::function<void()> onKeyState;
 
     /** Adds everything there is to a menu, sorted by maker, and the search for new ones. */
     void addToMenu (juce::PopupMenu&, bool instruments, std::function<void (const PluginLibrary::Entry&)> chosen);
@@ -29,11 +30,13 @@ public:
     juce::int64 addEffectTrack (const juce::String& plugin, const juce::String& name);
 
     void open (juce::int64 insertID);
-    void close (juce::int64 insertID)           { windows.erase (insertID); }
-    bool isOpen (juce::int64 insertID) const    { return windows.find (insertID) != windows.end(); }
+    void close (juce::int64 insertID);
 
     /** Call regularly. */
     void update();
+
+    /** Makes room for a dialog of the system. */
+    void setDialogOpen (bool isOpen)            { dialogOpen = isOpen; update(); }
 
     PluginLibrary& getLibrary() noexcept        { return library; }
 
@@ -45,6 +48,7 @@ private:
     Session& session;
     PlaybackEngine& engine;
     PluginLibrary& library;
+    bool dialogOpen = false;
     std::map<juce::int64, std::unique_ptr<Window>> windows;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginRack)

@@ -143,7 +143,7 @@ void InstrumentPanel::buildRows()
     }
 
     const bool isSampler = shownType == Type::sampler;
-    loadButton.setVisible (shownType != Type::synth);
+    loadButton.setVisible (shownType != Type::synth && shownType != Type::plugin);
     soundButton.setVisible (! isSampler);
     padButton.setVisible (shownType == Type::drums);
     oneShot.setVisible (isSampler);
@@ -199,6 +199,12 @@ void InstrumentPanel::refresh()
         mono.setToggleState (instrument->sampler.mono, juce::dontSendNotification);
         updateWave();
     }
+    else if (shownType == Type::plugin)
+    {
+        const auto& inserts = session.getSong().findTrack (trackID)->inserts;
+        title.setText (inserts.empty() ? juce::String ("Kein Plugin") : inserts.front().name, juce::dontSendNotification);
+        soundButton.setButtonText (utf8 ("Plugin-Fenster öffnen"));
+    }
     else
     {
         juce::String name = "Eigener Sound";
@@ -217,6 +223,16 @@ void InstrumentPanel::refresh()
 
 void InstrumentPanel::showSoundMenu()
 {
+    if (shownType == Type::plugin)
+    {
+        const auto& inserts = session.getSong().findTrack (trackID)->inserts;
+
+        if (onOpenPlugin && ! inserts.empty())
+            onOpenPlugin (inserts.front().id);
+
+        return;
+    }
+
     juce::PopupMenu menu;
 
     if (shownType == Type::synth)
@@ -324,7 +340,7 @@ void InstrumentPanel::loadSample (const juce::File& file, int targetPad)
     engine.handleMidi (juce::MidiMessage::noteOff (1, shownType == Type::drums ? Instrument::firstPadNote + targetPad : getInstrument()->sampler.root));
 }
 
-bool InstrumentPanel::isInterestedInFileDrag (const juce::StringArray&)     { return shownType != Type::synth; }
+bool InstrumentPanel::isInterestedInFileDrag (const juce::StringArray&)     { return shownType != Type::synth && shownType != Type::plugin; }
 
 void InstrumentPanel::filesDropped (const juce::StringArray& files, int x, int y)
 {

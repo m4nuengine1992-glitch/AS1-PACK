@@ -2,7 +2,7 @@
 
 Eigene DAW für Windows 10 (ab Version 1607), 64 und 32 Bit. Eigener Kern, JUCE 9 für Fenster und Audiogerät.
 
-Stand: Etappe 3. Mehrere Spuren, Aufnahme mit Vorzähler, Metronom und Punch, Schneiden, Fades, Mixer, Undo, Projekte, WAV-Export. Dazu Beats: Drums, Synth, Sampler, Step-Sequencer, Piano Roll, Loop.
+Stand: Etappe 4. Mehrere Spuren, Aufnahme mit Vorzähler, Metronom und Punch, Schneiden, Fades, Mixer, Undo, Projekte, WAV-Export. Dazu Beats: Drums, Synth, Sampler, Step-Sequencer, Piano Roll, Loop. Dazu Mix: VST3-Plugins, V0K4LZ und Master Channel an Bord, Sends, Gruppen, Automation, automatische Sicherung.
 
 ## Bauen
 
@@ -23,6 +23,7 @@ Nötig: Visual Studio 2022 (Desktopentwicklung mit C++) und CMake 3.22 oder neue
 | Strg+D | Clip verdoppeln |
 | Strg+Z / Strg+Y | Rückgängig / Wiederholen |
 | Strg+S / Strg+O / Strg+I | Speichern / Öffnen / Audio importieren |
+| F9 | Mixer an / aus |
 | F | Alles zeigen (nur auf Audiospuren) |
 | Strg+Mausrad / Umschalt+Mausrad | Zoom / seitlich scrollen |
 
@@ -38,6 +39,20 @@ Maus: Clip ziehen verschiebt ihn (auch auf andere Spuren), am Rand ziehen kürzt
 6. Pattern in der Übersicht am rechten Rand länger ziehen wiederholt es. Doppelklick auf eine leere Stelle macht ein neues.
 7. Rechtsklick auf einen Audio-Clip: Tempo an den Loop anpassen, in einen Sampler laden oder auf 16 Pads zerschneiden.
 
+### Mix
+
+1. `Mixer` unten zeigt alle Spuren nebeneinander, der Master steht immer rechts.
+2. `+ Plugin`: V0K4LZ, Master Channel, Hall und Delay sind eingebaut. `VST3-Plugins suchen` findet den Rest in den üblichen Windows-Ordnern. Die 64-Bit-DAW lädt nur 64-Bit-Plugins, die 32-Bit-DAW nur 32-Bit-Plugins.
+3. Punkt vor dem Plugin: an und aus. Name: Fenster. Rechte Maustaste: verschieben, entfernen.
+4. `+ Send` schickt einen Teil der Spur auf eine Effektspur. Der Balken stellt ein, wie viel.
+5. `→ Master` leitet die Spur in eine Gruppe um.
+6. `A` zeigt eine Automationslinie in der Spur: Lautstärke, Pan, Sends und alle Regler der Plugins. Klick setzt einen Punkt, Ziehen verschiebt ihn, Rechtsklick löscht ihn. Der zuletzt bewegte Regler steht ganz oben.
+7. Plugin-Instrumente: `+ Spur`, dann Plugin-Instrument.
+
+Reglerbewegungen in Plugin-Fenstern gehören nicht zum Undo der DAW, werden aber gespeichert. Latenz von Plugins gleicht die DAW zwischen den Spuren aus.
+
+Einmal pro Minute wird das Projekt nebenbei gesichert. Nach einem Absturz fragt die DAW beim Start, ob sie die Sicherung zurückholen soll.
+
 Audio-Clips folgen einer Tempoänderung nicht, Pattern schon. Time-Stretch gibt es noch nicht.
 
 ## Projekte
@@ -50,9 +65,12 @@ Audio-Clips folgen einer Tempoänderung nicht, Pattern schon. Time-Stretch gibt 
   - `Song`: das Projekt als reine Daten. Undo ist eine Kopie davon.
   - `Notes`: Noten, Pattern und Instrumente als Daten. `Sounds`: Werksounds, Samples und die Stimmen, die daraus Ton machen.
   - `SongStream`: ein Durchlauf durch den Song ab einer Stelle, alle Spuren vorausberechnet.
+  - `PluginHost`: besitzt die laufenden Plugins. `Mixer`: Plugins, Sends, Gruppen, Automation und Latenzausgleich.
   - `PlaybackEngine`: tauscht Streams, Metronom, Mithören. `Recording`: schreibt Aufnahmen. `Exporter`: WAV-Export.
 - `Source/Session`: das offene Projekt mit Undo, Import, Aufnahme, Speichern.
+- `Source/PluginLibrary`: sucht VST3-Plugins, jedes in einem eigenen Prozess, damit ein kaputtes nichts mitreißt. `Source/BackupKeeper`: die Sicherung nebenbei.
 - `Source/ui/`: Oberfläche.
-- `tests/engine_check.cpp`: prüft Kern und Projektverwaltung ohne Audiogerät.
+- `plugins/`: V0K4LZ und Master Channel (Quellcode unverändert), Hall und Delay.
+- `tests/engine_check.cpp`: prüft Kern und Projektverwaltung ohne Audiogerät. `tests/plugin_check.cpp`: prüft die eingebauten Plugins.
 
 Regeln im Kern: Der Audio-Thread nimmt keine Locks und belegt keinen Speicher. Dateien liest und schreibt nur der Disk-Thread. Ein Sprung oder Schnitt baut immer einen neuen Stream. Die Zeitachse läuft auch bei Aussetzern weiter, damit Aufnahmen im Takt bleiben. Ein Schnitt ändert nie `fileStart`, deshalb bleiben beide Hälften samplegenau.
