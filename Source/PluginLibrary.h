@@ -16,7 +16,9 @@ public:
 
     struct Entry
     {
-        juce::String name, maker;
+        juce::String name;
+        juce::String maker;         // empty for the ones on board
+        juce::String group, description;
         juce::String plugin;        // for Insert::plugin
         bool isInstrument = false;
     };

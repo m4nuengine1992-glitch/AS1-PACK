@@ -91,9 +91,9 @@ public:
 
     using AudioProcessor::processBlock;
 
-    void prepareToPlay (double rate, int blockSize) override
+    void prepareToPlay (double rate, int longestBlock) override
     {
-        dry.setSize (2, blockSize);
+        dry.setSize (2, longestBlock);
         lowCutState = {};
         prepareSound (rate);
     }
@@ -237,16 +237,20 @@ private:
 };
 }
 
-std::unique_ptr<juce::AudioProcessor> createReverb()    { return std::make_unique<Hall>(); }
-std::unique_ptr<juce::AudioProcessor> createDelay()     { return std::make_unique<Echo>(); }
-
 const std::vector<BuiltInPlugin>& getBuiltInPlugins()
 {
-    static const std::vector<BuiltInPlugin> list {
-        { "vok4lz", "V0K4LZ", "Vocal-Kette", createVok4lz },
-        { "master", "Master Channel", "Mastering", createMasterChannel },
-        { "hall", "Hall", "für Effektspuren", createReverb },
-        { "delay", "Delay", "für Effektspuren, im Takt", createDelay } };
+    static const auto list = []
+    {
+        std::vector<BuiltInPlugin> made {
+            { "vok4lz", "V0K4LZ", "Vocal-Kette", {}, false, createVok4lz },
+            { "master", "Master Channel", "Mastering", {}, false, createMasterChannel },
+            { "hall", "Hall", utf8 ("für Effektspuren"), {}, false, [] { return std::make_unique<Hall>(); } },
+            { "delay", "Delay", utf8 ("für Effektspuren, im Takt"), {}, false, [] { return std::make_unique<Echo>(); } } };
+        made.push_back ({ "demon", utf8 ("Dämon"), utf8 ("Stimme tiefer oder höher"), {}, false, createDemon });
+        addAirwindows (made);
+        addMda (made);
+        return made;
+    }();
     return list;
 }
 

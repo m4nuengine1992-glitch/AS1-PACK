@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.4.1 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.4.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -68,9 +68,18 @@ if(M4NU_BUILD_APP)
     juce_add_binary_data(M4NUMasterData HEADER_NAME MasterData.h NAMESPACE MasterData SOURCES
         plugins/master/Assets/m4nu-engine-logo.png)
 
+    # Free effects by Airwindows. Built apart, so our warnings do not apply to them.
+    file(GLOB M4NU_AIRWINDOWS_SOURCES CONFIGURE_DEPENDS plugins/airwindows/*.cpp plugins/airwindows/effects/*.cpp)
+    add_library(M4NUAirwindows STATIC ${M4NU_AIRWINDOWS_SOURCES})
+    target_compile_options(M4NUAirwindows PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>)
+
     set(M4NU_PLUGIN_SOURCES
+        plugins/Airwindows.cpp
+        plugins/Demon.cpp
         plugins/BuiltInPlugins.h
         plugins/MasterChannel.cpp
+        plugins/Mda.cpp
+        plugins/PlainEditor.h
         plugins/SpaceEffects.cpp
         plugins/Vok4lz.cpp)
 
@@ -108,7 +117,7 @@ if(M4NU_BUILD_APP)
         Source/ui/PatternEditor.h
         Source/ui/PluginRack.cpp
         Source/ui/PluginRack.h)
-    target_include_directories(M4NUDAW PRIVATE Source plugins plugins/shims)
+    target_include_directories(M4NUDAW PRIVATE Source plugins plugins/shims plugins/signalsmith)
 
     target_compile_definitions(M4NUDAW PRIVATE
         JUCE_WEB_BROWSER=0
@@ -119,6 +128,7 @@ if(M4NU_BUILD_APP)
         JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:M4NUDAW,JUCE_VERSION>")
 
     target_link_libraries(M4NUDAW PRIVATE
+        M4NUAirwindows
         M4NUVok4lzData
         M4NUMasterData
         juce::juce_audio_utils
@@ -147,10 +157,11 @@ if(BUILD_TESTING)
     if(M4NU_BUILD_APP)
         juce_add_console_app(daw_plugin_check PRODUCT_NAME "daw_plugin_check")
         target_sources(daw_plugin_check PRIVATE ${M4NU_PLUGIN_SOURCES} tests/plugin_check.cpp)
-        target_include_directories(daw_plugin_check PRIVATE Source plugins plugins/shims)
+        target_include_directories(daw_plugin_check PRIVATE Source plugins plugins/shims plugins/signalsmith)
         target_compile_definitions(daw_plugin_check PRIVATE
             JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
         target_link_libraries(daw_plugin_check PRIVATE
+            M4NUAirwindows
             M4NUVok4lzData
             M4NUMasterData
             juce::juce_audio_utils

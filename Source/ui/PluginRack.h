@@ -11,20 +11,24 @@ public:
     ~PluginRack();
 
     std::function<void (const juce::String&)> onProblem;
+    std::function<void (const juce::String&)> onBusy;       // before something slow, and empty after it
     std::function<bool (const juce::KeyPress&)> onKey;      // keys a plugin has no use for
     std::function<void()> onKeyState;
 
-    /** Adds everything there is to a menu, sorted by maker, and the search for new ones. */
+    /** Adds what is on board to a menu. If wanted, also a submenu with the VST3 files of this computer. */
     void addToMenu (juce::PopupMenu&, bool instruments, std::function<void (const PluginLibrary::Entry&)> chosen);
 
     /** The search for VST3 files alone, with what could not be loaded. */
     void addSearchToMenu (juce::PopupMenu&);
 
+    /** Off at first: the DAW only offers its own plugins. Projects with others still open. */
+    void setShowsInstalled (bool shows)         { showsInstalled = shows; }
+
     /** Puts a plugin at the end of a track and opens it. */
     void add (juce::int64 trackID, const PluginLibrary::Entry&);
 
-    /** A new track that a plugin plays. Returns its id, or 0 if the plugin did not load. */
-    juce::int64 addInstrumentTrack (const PluginLibrary::Entry&);
+    /** A new track that a plugin plays. Hands over its id, if the plugin loads. */
+    void addInstrumentTrack (const PluginLibrary::Entry&, std::function<void (juce::int64)> done);
 
     /** An effect track with a plugin from on board, or none. Returns its id. */
     juce::int64 addEffectTrack (const juce::String& plugin, const juce::String& name);
@@ -43,6 +47,9 @@ public:
 private:
     struct Window;
 
+    void whenShown (const PluginLibrary::Entry&, std::function<void()> load);
+    void addNow (juce::int64 trackID, const PluginLibrary::Entry&);
+    juce::int64 addInstrumentTrackNow (const PluginLibrary::Entry&);
     static Insert makeInsert (const PluginLibrary::Entry&, Song&);
 
     /** Undoes adding a plugin that turns out not to load, and says why. */
@@ -51,7 +58,8 @@ private:
     Session& session;
     PlaybackEngine& engine;
     PluginLibrary& library;
-    bool dialogOpen = false;
+    bool dialogOpen = false, showsInstalled = false;
+    std::shared_ptr<int> lifetime = std::make_shared<int> (0);
     std::map<juce::int64, std::unique_ptr<Window>> windows;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginRack)

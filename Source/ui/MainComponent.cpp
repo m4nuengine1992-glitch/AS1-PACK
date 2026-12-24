@@ -270,6 +270,18 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     instrumentPanel.onPadSelected = [this] (int pad) { patternEditor.selectPad (pad); };
     instrumentPanel.onProblem = rack.onProblem = [this] (const juce::String& message) { showProblem (message); };
     instrumentPanel.onOpenPlugin = [this] (juce::int64 insertID) { rack.open (insertID); };
+    rack.setShowsInstalled (settings.getBoolValue ("showInstalledPlugins"));
+    rack.onBusy = [this] (const juce::String& text)
+    {
+        busyNotice.setText (text, juce::dontSendNotification);
+        busyNotice.setVisible (text.isNotEmpty());
+        busyNotice.setBounds (getLocalBounds().withSizeKeepingCentre (560, 90));
+        busyNotice.toFront (false);
+    };
+    busyNotice.setJustificationType (juce::Justification::centred);
+    busyNotice.setColour (juce::Label::backgroundColourId, Colours::panel);
+    busyNotice.setColour (juce::Label::outlineColourId, Colours::outline);
+    addChildComponent (busyNotice);
     rack.onKey = [this] (const juce::KeyPress& key) { return keyPressed (key); };
     rack.onKeyState = [this] { updateTypedNotes(); };
     mixer.onSelect = [this] (juce::int64 trackID) { arrange.select (trackID, 0); };
@@ -401,6 +413,13 @@ void MainComponent::showFileMenu()
     menu.addSeparator();
     menu.addItem ("Audio importieren... (Strg+I)", [this] { chooseAudio(); });
     menu.addSubMenu ("Als WAV exportieren", exportMenu);
+    menu.addSeparator();
+    const bool shows = settings.getBoolValue ("showInstalledPlugins");
+    menu.addItem ("Installierte VST3 mit anzeigen", true, shows, [this, shows]
+    {
+        settings.setValue ("showInstalledPlugins", ! shows);
+        rack.setShowsInstalled (! shows);
+    });
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (fileButton).withDeletionCheck (*this));
 }
 
@@ -895,10 +914,9 @@ void MainComponent::showTrackMenu()
     juce::PopupMenu plugins, effects;
     rack.addToMenu (plugins, true, [this] (const auto& entry)
     {
-        if (const auto made = rack.addInstrumentTrack (entry); made != 0)
-            arrange.select (made, 0);
+        rack.addInstrumentTrack (entry, [this] (juce::int64 made) { arrange.select (made, 0); });
     });
-    menu.addSubMenu ("Plugin-Instrument (VST3)", plugins);
+    menu.addSubMenu ("Mehr Instrumente", plugins);
     menu.addSeparator();
     menu.addItem ("Gruppe (mehrere Spuren zusammen regeln)", [this]
     {

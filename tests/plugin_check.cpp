@@ -47,8 +47,16 @@ Result run (juce::AudioProcessor& plugin, double rate, double seconds)
     for (juce::int64 position = 0; position < (juce::int64) (seconds * rate); position += blockSize)
     {
         block.clear();
-        fill (block, position, rate, random);
+
+        if (plugin.getMainBusNumInputChannels() > 0)
+            fill (block, position, rate, random);
+
         const auto before = juce::Time::getHighResolutionTicks();
+        midi.clear();
+
+        if (plugin.acceptsMidi() && position == 0)
+            midi.addEvent (juce::MidiMessage::noteOn (1, 48, (juce::uint8) 100), 0);
+
         plugin.processBlock (block, midi);
         busy += juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - before);
 
@@ -73,7 +81,7 @@ int main()
 
     for (const auto& entry : getBuiltInPlugins())
     {
-        const auto name = juce::String::fromUTF8 (entry.name) + ": ";
+        const auto name = entry.name + ": ";
 
         for (const double rate : { 44100.0, 96000.0 })
         {
@@ -123,6 +131,36 @@ int main()
         first->prepareToPlay (44100.0, blockSize);
         const auto wild = run (*first, 44100.0, 2.0);
         check (wild.valid, name + "wild verstellt ohne Aussetzer (Spitze " + juce::String (wild.peak, 2) + ")");
+    }
+
+    // The voice changer has to hit the pitch, and undo its delay for the original.
+    {
+        const auto plugin = createBuiltInPlugin ("demon");
+        plugin->getParameters()[0]->setValueNotifyingHost (0.25f); // an octave down
+        plugin->setRateAndBufferSizeDetails (44100.0, blockSize);
+        plugin->prepareToPlay (44100.0, blockSize);
+        juce::AudioBuffer<float> block (2, blockSize);
+        juce::MidiBuffer midi;
+        int crossings = 0;
+        float last = 0.0f;
+
+        for (int position = 0; position < 3 * 44100; position += blockSize)
+        {
+            for (int i = 0; i < blockSize; ++i)
+                for (int c = 0; c < 2; ++c)
+                    block.setSample (c, i, (float) std::sin (juce::MathConstants<double>::twoPi * 440.0 * (position + i) / 44100.0) * 0.5f);
+
+            plugin->processBlock (block, midi);
+
+            for (int i = 0; i < blockSize && position + i < 3 * 44100; ++i)
+            {
+                const float now = block.getSample (0, i);
+                crossings += position + i >= 44100 && last < 0.0f && now >= 0.0f ? 1 : 0;
+                last = now;
+            }
+        }
+
+        check (std::abs (crossings / 2.0 - 220.0) < 3.0, juce::String::fromUTF8 ("Dämon: 440 Hz eine Oktave tiefer sind ") + juce::String (crossings / 2.0, 1) + " Hz");
     }
 
     std::cout << (failures == 0 ? "ALLES OK" : juce::String (failures) + " FEHLER") << std::endl;

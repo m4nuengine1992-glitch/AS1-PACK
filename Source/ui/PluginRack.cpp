@@ -79,27 +79,51 @@ void PluginRack::update()
 //==============================================================================
 void PluginRack::addToMenu (juce::PopupMenu& menu, bool instruments, std::function<void (const PluginLibrary::Entry&)> chosen)
 {
+    std::vector<std::pair<juce::String, juce::PopupMenu>> groups; // in the order they come
     std::map<juce::String, juce::PopupMenu> makers;
 
     for (const auto& entry : library.getEntries())
     {
-        if (entry.isInstrument != instruments)
+        if (entry.isInstrument != instruments || (entry.maker.isNotEmpty() && ! showsInstalled))
             continue;
 
-        if (entry.maker.isEmpty())
-            menu.addItem (entry.name, [chosen, entry] { chosen (entry); });
-        else
-            makers[entry.maker].addItem (entry.name, [chosen, entry] { chosen (entry); });
+        const auto text = entry.description.isEmpty() ? entry.name : entry.name + " - " + entry.description;
+        auto* target = &menu;
+
+        if (entry.maker.isNotEmpty())
+        {
+            target = &makers[entry.maker];
+        }
+        else if (entry.group.isNotEmpty())
+        {
+            auto group = std::find_if (groups.begin(), groups.end(), [&] (const auto& g) { return g.first == entry.group; });
+            target = group != groups.end() ? &group->second : &groups.emplace_back (entry.group, juce::PopupMenu()).second;
+        }
+
+        target->addItem (text, [chosen, entry] { chosen (entry); });
     }
 
-    if (! makers.empty())
+    if (! groups.empty())
         menu.addSeparator();
 
-    for (const auto& [maker, plugins] : makers)
-        menu.addSubMenu (maker, plugins);
+    for (const auto& [name, plugins] : groups)
+        menu.addSubMenu (name, plugins);
 
+    // What else is installed on the computer does not belong to the DAW. It only shows if asked for.
+    if (! showsInstalled)
+        return;
+
+    juce::PopupMenu external;
+
+    for (const auto& [maker, plugins] : makers)
+        external.addSubMenu (maker, plugins);
+
+    if (! makers.empty())
+        external.addSeparator();
+
+    addSearchToMenu (external);
     menu.addSeparator();
-    addSearchToMenu (menu);
+    menu.addSubMenu ("VST3 von diesem Rechner", external);
 }
 
 void PluginRack::addSearchToMenu (juce::PopupMenu& menu)
@@ -127,7 +151,41 @@ Insert PluginRack::makeInsert (const PluginLibrary::Entry& entry, Song& song)
     return insert;
 }
 
+void PluginRack::whenShown (const PluginLibrary::Entry& entry, std::function<void()> load)
+{
+    if (entry.maker.isEmpty() || onBusy == nullptr)
+    {
+        load();
+        return;
+    }
+
+    // Big ones take ten seconds and more, and nothing moves meanwhile. Say so first, then load.
+    onBusy (entry.name + utf8 (" wird geladen. Große Plugins brauchen beim ersten Mal bis zu 15 Sekunden."));
+    juce::Timer::callAfterDelay (80, [load, alive = std::weak_ptr<int> (lifetime), this]
+    {
+        if (alive.expired())
+            return;
+
+        load();
+        onBusy ({});
+    });
+}
+
 void PluginRack::add (juce::int64 trackID, const PluginLibrary::Entry& entry)
+{
+    whenShown (entry, [this, trackID, entry] { addNow (trackID, entry); });
+}
+
+void PluginRack::addInstrumentTrack (const PluginLibrary::Entry& entry, std::function<void (juce::int64)> done)
+{
+    whenShown (entry, [this, entry, done]
+    {
+        if (const auto made = addInstrumentTrackNow (entry); made != 0)
+            done (made);
+    });
+}
+
+void PluginRack::addNow (juce::int64 trackID, const PluginLibrary::Entry& entry)
 {
     juce::int64 made = 0;
     juce::MouseCursor::showWaitCursor();
@@ -145,7 +203,7 @@ void PluginRack::add (juce::int64 trackID, const PluginLibrary::Entry& entry)
         open (made);
 }
 
-juce::int64 PluginRack::addInstrumentTrack (const PluginLibrary::Entry& entry)
+juce::int64 PluginRack::addInstrumentTrackNow (const PluginLibrary::Entry& entry)
 {
     juce::int64 made = 0, insert = 0;
     juce::MouseCursor::showWaitCursor();
@@ -195,7 +253,7 @@ juce::int64 PluginRack::addEffectTrack (const juce::String& plugin, const juce::
         auto& track = song.addTrack (name, Track::Role::effect);
 
         if (plugin.isNotEmpty())
-            track.inserts.push_back (makeInsert ({ name, {}, plugin, false }, song));
+            track.inserts.push_back (makeInsert ({ name, {}, {}, {}, plugin, false }, song));
 
         made = track.id;
     });

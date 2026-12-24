@@ -86,6 +86,7 @@ private:
     InstrumentPanel instrumentPanel;
     PatternEditor patternEditor { session, engine };
     PluginRack rack { session, engine, library };
+    juce::Label busyNotice;
     MixerView mixer { session, engine, rack };
     BackupKeeper backups;
     LevelMeter meter;
