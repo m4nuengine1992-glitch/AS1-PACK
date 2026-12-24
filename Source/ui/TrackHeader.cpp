@@ -36,10 +36,24 @@ TrackHeader::TrackHeader (Session& s, PlaybackEngine& e, juce::int64 id)  : sess
     arm.setColour (juce::TextButton::buttonOnColourId, Colours::red.darker (0.2f));
     mute.setTooltip ("Stumm");
     solo.setTooltip ("Nur diese Spur");
-    arm.setTooltip (utf8 ("Auf diese Spur aufnehmen"));
+    arm.setTooltip (utf8 ("Auf diese Spur aufnehmen (Strg: mehrere)"));
     mute.onClick  = [this] { editTrack ([] (Track& t) { t.mute = ! t.mute; }, "mute"); session.finishGesture(); };
     solo.onClick  = [this] { editTrack ([] (Track& t) { t.solo = ! t.solo; }, "solo"); session.finishGesture(); };
-    arm.onClick   = [this] { editTrack ([] (Track& t) { t.armed = ! t.armed; }, {}); };
+    arm.onClick   = [this]
+    {
+        const bool several = juce::ModifierKeys::currentModifiers.isCtrlDown();
+        session.edit ([&] (Song& song)
+        {
+            const auto* track = song.findTrack (trackID);
+            const bool on = track != nullptr && ! track->armed;
+
+            for (auto& t : song.tracks)
+                t.armed = t.id == trackID ? on : t.armed && (several || ! on);
+        });
+
+        if (onSelect)
+            onSelect();
+    };
     input.onClick = [this] { showInputMenu(); };
     input.setTooltip ("Eingang dieser Spur");
 
@@ -102,9 +116,12 @@ void TrackHeader::refresh (bool isSelected)
     arm.setToggleState (track->armed, juce::dontSendNotification);
     volume.setValue (track->volume, juce::dontSendNotification);
     pan.setValue (track->pan, juce::dontSendNotification);
-    arm.setEnabled (! engine.isRecording());
-    input.setEnabled (! engine.isRecording());
-    input.setButtonText (track->inputRight >= 0 ? "Ein " + juce::String (track->inputLeft + 1) + "/" + juce::String (track->inputRight + 1)
+    arm.setEnabled (! session.isRecording());
+    input.setEnabled (! session.isRecording() && ! track->isInstrument());
+    input.setButtonText (track->instrument.type == Instrument::Type::drums ? juce::String ("Drums")
+                       : track->instrument.type == Instrument::Type::sampler ? juce::String ("Sampler")
+                       : track->instrument.type == Instrument::Type::synth ? juce::String ("Synth")
+                       : track->inputRight >= 0 ? "Ein " + juce::String (track->inputLeft + 1) + "/" + juce::String (track->inputRight + 1)
                                                 : "Ein " + juce::String (track->inputLeft + 1));
     repaint();
 }
@@ -116,7 +133,7 @@ void TrackHeader::updateMeters()
     const float in = engine.readInputPeak (trackID);
 
     // An armed track shows what comes in, so the level can be set before recording.
-    if (track != nullptr && track->armed)
+    if (track != nullptr && track->armed && ! track->isInstrument())
         meter.update (in, in);
     else
         meter.update (left, right);
@@ -145,7 +162,7 @@ void TrackHeader::showInputMenu()
 
 void TrackHeader::showTrackMenu()
 {
-    const bool idle = ! engine.isRecording();
+    const bool idle = ! session.isRecording();
     juce::PopupMenu menu;
     menu.addItem ("Umbenennen", [this] { name.showEditor(); });
     menu.addItem ("Nach oben", idle, false, [this]

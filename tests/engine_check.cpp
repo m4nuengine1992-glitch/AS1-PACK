@@ -875,6 +875,7 @@ static void checkBeats (const juce::File& folder)
             juce::Thread::sleep (2);
         }
 
+        std::printf ("      Abweichung %.6f, Aussetzer %d\n", (double) maxDifference (live, 0, reference, 0, 60000), engine.getUnderrunCount());
         check (maxDifference (live, 0, reference, 0, 60000) < 1.0e-4f && engine.getUnderrunCount() == 0, "Noten aendern waehrend der Wiedergabe knackst nicht");
     }
 
@@ -1065,7 +1066,7 @@ static void checkRealtime (const juce::File& folder)
         busy += juce::Time::getMillisecondCounterHiRes() - before;
     }
 
-    std::printf ("      Audio-Thread-Last %.3f %%\n", 100.0 * busy / 5000.0);
+    std::printf ("      Audio-Thread-Last %.3f %%, Aussetzer %d\n", 100.0 * busy / 5000.0, engine.getUnderrunCount());
     check (engine.getUnderrunCount() == 0 && engine.isPlaying(), "24 Spuren mit Umrechnen, 5 s in Echtzeit mit 64 Samples ohne Aussetzer");
     const auto result = session.stopRecording();
     check (result.wasOk() && session.getSong().tracks[1].clips.size() == 1, "Aufnahme dabei ohne Verlust");

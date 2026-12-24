@@ -33,14 +33,22 @@ public:
 
     //==============================================================================
     /** Records on all armed tracks, replacing what is there. With punch on, only between the
-        punch points. Otherwise from startSeconds, with a count-in of one bar if wanted. */
-    juce::Result startRecording (double startSeconds, bool countIn);
+        punch points. Otherwise from startSeconds, with a count-in of one bar if wanted.
+        If only instrument tracks are armed, the notes played live are recorded instead, on
+        preferredTrack if that is one of them. Then the loop keeps running. */
+    juce::Result startRecording (double startSeconds, bool countIn, juce::int64 preferredTrack = 0);
 
     /** Ends the recording and puts the takes on their tracks. The result carries warnings. */
     juce::Result stopRecording();
 
     /** Audio or notes. */
     bool isRecording() const noexcept               { return engine.isRecording() || noteTrack != 0; }
+
+    /** True if this track is getting something right now. */
+    bool isRecordingTo (const Track& track) const noexcept
+    {
+        return noteTrack != 0 ? track.id == noteTrack : engine.isRecording() && track.armed && ! track.isInstrument();
+    }
 
     /** Call regularly: with a loop, played notes join the pattern at the end of each pass. */
     void updateRecording();

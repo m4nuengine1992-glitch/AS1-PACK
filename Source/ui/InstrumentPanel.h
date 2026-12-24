@@ -1,0 +1,71 @@
+#pragma once
+
+#include "PatternEditor.h"
+
+/** The sound side of an instrument track: kit and pads, the sample, or the synth. */
+class InstrumentPanel final : public juce::Component,
+                              public juce::FileDragAndDropTarget
+{
+public:
+    InstrumentPanel (Session&, PlaybackEngine&, juce::File initialFolder);
+
+    std::function<void (const juce::String&)> onProblem;
+
+    void setTrack (juce::int64 trackID);
+    void selectPad (int pitch);
+    void refresh();
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray&, int x, int y) override;
+
+private:
+    /** One value of the instrument with its slider. */
+    struct Row
+    {
+        juce::Label label;
+        juce::Slider slider { juce::Slider::LinearBar, juce::Slider::TextBoxLeft };
+        std::function<double (const Instrument&)> get;
+        std::function<void (Instrument&, double)> set;
+    };
+
+    using Type = Instrument::Type;
+
+    const Instrument* getInstrument() const;
+    void edit (const std::function<void (Instrument&)>&, const juce::String& mergeKey = {});
+    void buildRows();
+    void addRow (const juce::String& name, double low, double high, double middle, double step, double normal,
+                 std::function<double (const Instrument&)> get, std::function<void (Instrument&, double)> set,
+                 std::function<juce::String (double)> toText);
+    void showSoundMenu();
+    void chooseSample();
+    void loadSample (const juce::File&, int pad);
+    juce::Rectangle<int> getPadBounds (int pad) const;
+    int getPadAt (juce::Point<int>) const;
+    void updateWave();
+
+    Session& session;
+    PlaybackEngine& engine;
+    juce::File folder;
+    juce::int64 trackID = 0;
+    Type shownType = Type::none;
+    int pad = 0, soundingPad = -1, waveDrag = 0;
+
+    juce::Label title;
+    juce::TextButton soundButton, loadButton { "Sample laden" };
+    juce::ToggleButton oneShot { utf8 ("Immer ganz abspielen") }, mono { "Einstimmig" };
+    std::vector<std::unique_ptr<Row>> rows;
+    juce::Rectangle<int> padArea, waveArea;
+
+    juce::File waveFile;
+    double waveLength = 0.0;
+    std::vector<float> wave;    // one peak per column
+
+    std::unique_ptr<juce::FileChooser> chooser;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (InstrumentPanel)
+};

@@ -71,7 +71,11 @@ if(M4NU_BUILD_APP)
         Source/ui/ArrangeView.cpp
         Source/ui/ArrangeView.h
         Source/ui/TrackHeader.cpp
-        Source/ui/TrackHeader.h)
+        Source/ui/TrackHeader.h
+        Source/ui/InstrumentPanel.cpp
+        Source/ui/InstrumentPanel.h
+        Source/ui/PatternEditor.cpp
+        Source/ui/PatternEditor.h)
     target_include_directories(M4NUDAW PRIVATE Source)
 
     target_compile_definitions(M4NUDAW PRIVATE

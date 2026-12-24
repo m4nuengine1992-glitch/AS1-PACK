@@ -1,11 +1,13 @@
 #pragma once
 
 #include "ArrangeView.h"
+#include "InstrumentPanel.h"
 #include "engine/DeviceIO.h"
 #include "engine/Exporter.h"
 
 class MainComponent final : public juce::Component,
                             private juce::ChangeListener,
+                            private juce::MidiInputCallback,
                             private juce::Timer
 {
 public:
@@ -21,10 +23,23 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+    bool keyStateChanged (bool isKeyDown) override;
 
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void timerCallback() override;
+    void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage&) override;
+    void openMidiInputs();
+
+    void showTrackMenu();
+    void addInstrumentTrack (const juce::String& name, Instrument);
+    void toggleLoop();
+    void updateDock();
+
+    /** Letter keys as a small keyboard, if the selected track has an instrument. */
+    bool canTypeNotes() const;
+    void updateTypedNotes();
+    void releaseTypedNotes();
 
     void showFileMenu();
     void openProject (const juce::File&);
@@ -53,14 +68,19 @@ private:
     Session session;
 
     juce::TextButton fileButton, startButton, playButton, recordButton, undoButton, redoButton,
-                     metronomeButton, countInButton, punchButton, snapButton, monitorButton, addTrackButton, deviceButton;
+                     metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, snapButton, monitorButton, addTrackButton, deviceButton;
     juce::Slider tempo { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
     juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::ComboBox metre;
     juce::Label timeLabel, tempoLabel, volumeLabel, statusLabel;
     ArrangeView arrange { session, engine };
+    InstrumentPanel instrumentPanel;
+    PatternEditor patternEditor { session, engine };
     LevelMeter meter;
     juce::Rectangle<int> meterArea;
+    std::array<int, 16> typedNotes;     // pitch each letter key is holding, -1: none
+    int typingBase = 48;
+    juce::MidiDeviceListConnection midiConnection;
     juce::TooltipWindow tooltips { this };
 
     double recordingRate = 0.0;

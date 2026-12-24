@@ -15,11 +15,21 @@ public:
     std::function<juce::StringArray()> getInputNames;
     std::function<void (const juce::StringArray& files, juce::int64 trackID, double seconds)> onFilesDropped;
 
+    /** Another track or clip is selected. */
+    std::function<void()> onSelectionChanged;
+
     /** Call regularly: moves the playhead, the meters and the recording display. */
     void update();
 
     void setSnapping (bool shouldSnap) noexcept     { snapping = shouldSnap; }
     juce::int64 getSelectedTrack() const noexcept   { return selectedTrack; }
+    void select (juce::int64 trackID, juce::int64 clipID);
+
+    /** The selected pattern, or the one at the playhead on the selected track. 0: none. */
+    juce::int64 getCurrentPattern() const;
+
+    /** Time range of the selected clip, empty if there is none. */
+    juce::Range<double> getSelectedRange() const;
 
     void splitAtPlayhead();
     void deleteSelection();
@@ -34,13 +44,14 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
-    bool isInterestedInFileDrag (const juce::StringArray&) override     { return ! engine.isRecording(); }
+    bool isInterestedInFileDrag (const juce::StringArray&) override     { return ! session.isRecording(); }
     void filesDropped (const juce::StringArray&, int x, int y) override;
 
 private:
-    enum class Drag { none, seek, punch, move, trimStart, trimEnd, fadeIn, fadeOut };
+    enum class Drag { none, seek, range, move, trimStart, trimEnd, fadeIn, fadeOut };
 
     struct Hit
     {
@@ -59,13 +70,18 @@ private:
     int toX (double seconds) const              { return headerWidth + juce::roundToInt (juce::jlimit (-1.0e8, 1.0e8, (seconds - scrollSeconds) * pixelsPerSecond)); }
     int trackAt (int y) const                   { return y < rulerHeight ? -1 : (y - rulerHeight + scrollY) / trackHeight; }
     juce::Rectangle<int> getLanes() const;
-    juce::Rectangle<int> getClipBounds (const Clip&, int trackIndex) const;
+    juce::Rectangle<int> getClipBounds (double start, double end, int trackIndex) const;
     double getGrid() const;
     double snap (double seconds, const juce::ModifierKeys&) const;
     Hit hitTestClip (juce::Point<int>) const;
 
     void paintRuler (juce::Graphics&);
     void paintClip (juce::Graphics&, const Clip&, juce::Rectangle<int>);
+    void paintPattern (juce::Graphics&, const Track&, const NoteClip&, juce::Rectangle<int>);
+    void dragPattern (const juce::MouseEvent&);
+    void showClipMenu();
+    void repeatSelection (int times);
+    void addSamplerFromSelection (bool ontoPads);
     juce::AudioThumbnail& getThumbnail (const juce::File&);
 
     Session& session;
@@ -86,6 +102,8 @@ private:
 
     Drag drag = Drag::none;
     Clip dragOriginal;
+    NoteClip dragPatternOriginal;
+    bool draggingPattern = false;
     double dragTime = 0.0;
     int dragTrack = 0;
 

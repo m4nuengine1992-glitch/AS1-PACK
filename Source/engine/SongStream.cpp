@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <tuple>
 
 std::shared_ptr<juce::AudioFormatReader> SourceCache::get (const juce::File& file)
 {
@@ -263,14 +264,12 @@ void SongStream::decode (const ClipSource& clip, juce::int64 fileFrame, int numF
 
     clip.reader->read (&source, 0, (int) (sourceEnd - sourceStart), sourceStart, true, true);
 
-    for (int channel = 0; channel < 2; ++channel)
-    {
-        const float* in = source.getReadPointer (channel);
-        float* out = clipChunk.getWritePointer (channel);
+    float* left = clipChunk.getWritePointer (0);
+    float* right = clipChunk.getWritePointer (1);
 
-        for (int i = 0; i < numFrames; ++i)
-            out[i] = resampler.interpolate (in, sourceStart, resampler.toSourcePosition (fileFrame + i));
-    }
+    for (int i = 0; i < numFrames; ++i)
+        std::tie (left[i], right[i]) = resampler.interpolate (source.getReadPointer (0), source.getReadPointer (1), sourceStart,
+                                                              resampler.toSourcePosition (fileFrame + i));
 }
 
 void SongStream::render (TrackStream& track, juce::int64 from, int numFrames)

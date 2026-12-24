@@ -182,7 +182,10 @@ juce::AudioBuffer<float> makeBuiltIn (int index, double rate)
         case 13: prepare (2.5);   addMetal (390, 4000, 0.55, 1.0); addNoise (4000, 15000, 0.6, 0.9); break;
         case 14: prepare (3.0);   addDrop (95, 31, 0.12, 0.8, 1.0); addNoise (30, 500, 0.7, 1.6); addNoise (500, 5000, 0.05, 0.6); drive *= 1.8; break;
         case 15: prepare (2.0);   addNoise (300, 7000, 0.6, 0.8);
-                 for (size_t i = 0; i < out.size(); ++i) if (random.nextFloat() < 14.0 / rate) out[i] += random.nextFloat() - 0.5f; break;
+                 for (auto& sample : out)
+                     if (random.nextFloat() < 14.0 / rate)
+                         sample += random.nextFloat() - 0.5f;
+                 break;
         default: prepare (0.1); break;
     }
 
@@ -256,7 +259,7 @@ Sample SampleStore::load (const juce::File& file, double rate)
         return nullptr;
 
     // Samples live in memory, so there has to be a limit. Five minutes are 115 MB.
-    const auto sourceFrames = (int) juce::jmin (reader->lengthInSamples, (juce::int64) (reader->sampleRate * 300.0));
+    const auto sourceFrames = (int) juce::jmin (reader->lengthInSamples, (juce::int64) (reader->sampleRate * SampleStore::maxSeconds));
     const Resampler resampler (reader->sampleRate, rate);
     const int half = resampler.isPassThrough() ? 0 : resampler.getHalfWidth() + 1;
     juce::AudioBuffer<float> source (2, sourceFrames + 2 * half);
@@ -271,10 +274,13 @@ Sample SampleStore::load (const juce::File& file, double rate)
 
     auto converted = std::make_shared<juce::AudioBuffer<float>> (2, (int) resampler.toOutputLength (sourceFrames));
 
-    for (int c = 0; c < 2; ++c)
-        for (int i = 0; i < converted->getNumSamples(); ++i)
-            converted->setSample (c, i, resampler.interpolate (source.getReadPointer (c), -half,
-                                                               juce::jmin (resampler.toSourcePosition (i), (double) sourceFrames)));
+    for (int i = 0; i < converted->getNumSamples(); ++i)
+    {
+        const auto [left, right] = resampler.interpolate (source.getReadPointer (0), source.getReadPointer (1), -half,
+                                                          juce::jmin (resampler.toSourcePosition (i), (double) sourceFrames));
+        converted->setSample (0, i, left);
+        converted->setSample (1, i, right);
+    }
 
     entry = converted;
     return converted;

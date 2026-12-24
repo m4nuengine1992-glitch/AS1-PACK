@@ -69,11 +69,18 @@ struct Song
 
     NoteClip* findNoteClip (juce::int64 clipID, Track** owner = nullptr) noexcept;
 
+    /** An empty pattern from one beat to another, made smaller where neighbours are in the way.
+        inside is a beat it has to contain. */
+    NoteClip& addPattern (Track&, double from, double to, double inside);
+
     /** Cuts a pattern clip in two at a beat. Returns the id of the right half, or 0. */
     juce::int64 splitNoteClip (juce::int64 clipID, double beat);
 
     /** Moves note starts onto the grid (in beats). Without ids: all notes. */
     void quantise (NoteClip&, double grid, const std::vector<juce::int64>& noteIDs = {}) const;
+
+    /** Changes the tempo. The marked range keeps its bars, audio clips keep their seconds. */
+    void setTempo (double newBpm);
 
     /** Every audio file the song needs, clips and instruments. */
     void forEachFile (const std::function<void (juce::File&)>&);

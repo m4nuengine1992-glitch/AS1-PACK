@@ -15,6 +15,8 @@ using Sample = std::shared_ptr<const juce::AudioBuffer<float>>;
 class SampleStore
 {
 public:
+    static constexpr double maxSeconds = 300.0;
+
     static SampleStore& get();
 
     /** Null if the file is missing or unreadable. */

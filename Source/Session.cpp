@@ -165,7 +165,7 @@ juce::Result Session::importAudio (const juce::File& source, juce::int64 trackID
     {
         auto* track = s.findTrack (trackID);
 
-        if (track == nullptr)
+        if (track == nullptr || track->isInstrument())
             track = &s.addTrack (source.getFileNameWithoutExtension());
 
         Clip clip;
@@ -181,16 +181,14 @@ juce::Result Session::importAudio (const juce::File& source, juce::int64 trackID
 }
 
 //==============================================================================
-juce::Result Session::startRecording (double startSeconds, bool countIn)
+juce::Result Session::startRecording (double startSeconds, bool countIn, juce::int64 preferredTrack)
 {
-    const auto* liveTarget = [this]() -> const Track*
-    {
-        for (const auto& track : song.tracks)
-            if (track.armed && track.isInstrument())
-                return &track;
+    const Track* liveTarget = nullptr;
 
-        return nullptr;
-    }();
+    for (const auto& track : song.tracks)
+        if (track.armed && track.isInstrument() && (liveTarget == nullptr || track.id == preferredTrack))
+            liveTarget = &track;
+
     const bool withAudio = std::any_of (song.tracks.begin(), song.tracks.end(), [] (const auto& t) { return t.armed && ! t.isInstrument(); });
 
     if (liveTarget != nullptr && ! withAudio)
@@ -344,32 +342,9 @@ void Session::addPlayedNotes (bool finishHeldNotes)
 
             if (clip == track->noteClips.end())
             {
-                NoteClip fresh;
-                fresh.id = s.nextID++;
-
-                if (s.hasLoop() && note.start >= s.punchIn / s.getBeatLength() - 1.0e-6)
-                {
-                    fresh.start = s.punchIn / s.getBeatLength();
-                    fresh.end = s.punchOut / s.getBeatLength();
-                }
-                else
-                {
-                    // Whole bars, up to the next clip. Straight after a clip of this recording, that one grows.
-                    fresh.start = std::floor (note.start / barBeats + 1.0e-6) * barBeats;
-                    fresh.end = fresh.start + barBeats;
-                }
-
-                for (const auto& other : track->noteClips)
-                {
-                    if (other.end <= note.start + 1.0e-6)
-                        fresh.start = juce::jmax (fresh.start, other.end);
-                    else if (other.start > note.start)
-                        fresh.end = juce::jmin (fresh.end, other.start);
-                }
-
-                fresh.contentStart = fresh.start;
-                fresh.patternLength = fresh.end - fresh.start;
-                track->noteClips.push_back (fresh);
+                const double beat = s.getBeatLength(), bar = std::floor (note.start / barBeats + 1.0e-6) * barBeats;
+                const bool inLoop = s.hasLoop() && note.start >= s.punchIn / beat - 1.0e-6;
+                s.addPattern (*track, inLoop ? s.punchIn / beat : bar, inLoop ? s.punchOut / beat : bar + barBeats, note.start);
                 clip = track->noteClips.end() - 1;
             }
 

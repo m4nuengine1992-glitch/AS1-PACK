@@ -23,15 +23,15 @@ public:
 
     juce::int64 toOutputLength (juce::int64 sourceFrames) const noexcept;
 
-    /** Interpolates at sourcePosition. source[0] is the source frame sourceStart, and
-        the range position +/- halfWidth must be inside the buffer. */
-    float interpolate (const float* source, juce::int64 sourceStart, double sourcePosition) const noexcept;
+    /** Both channels at sourcePosition. left[0] and right[0] are the source frame sourceStart,
+        and the range position +/- halfWidth must be inside the buffers. */
+    std::pair<float, float> interpolate (const float* left, const float* right, juce::int64 sourceStart, double sourcePosition) const noexcept;
 
 private:
-    static constexpr int zeroCrossings = 32, tableResolution = 512;
+    static constexpr int zeroCrossings = 32, numPhases = 512;
 
-    double step = 1.0, cutoff = 1.0;
+    double step = 1.0;
     bool passThrough = true;
     int halfWidth = 0;
-    std::vector<float> kernel; // one-sided, tableResolution points per zero crossing
+    std::vector<float> kernel; // one row of 2 * halfWidth weights per position between two source frames
 };

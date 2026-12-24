@@ -129,6 +129,31 @@ NoteClip* Song::findNoteClip (juce::int64 clipID, Track** owner) noexcept
     return nullptr;
 }
 
+NoteClip& Song::addPattern (Track& track, double from, double to, double inside)
+{
+    for (const auto& other : track.noteClips)
+    {
+        if (other.end <= inside + 1.0e-6)
+            from = juce::jmax (from, other.end);
+        else if (other.start > inside)
+            to = juce::jmin (to, other.start);
+    }
+
+    auto& clip = track.noteClips.emplace_back();
+    clip.id = nextID++;
+    clip.start = clip.contentStart = from;
+    clip.end = to;
+    clip.patternLength = to - from;
+    return clip;
+}
+
+void Song::setTempo (double newBpm)
+{
+    punchIn *= bpm / newBpm;
+    punchOut *= bpm / newBpm;
+    bpm = newBpm;
+}
+
 juce::int64 Song::splitNoteClip (juce::int64 clipID, double beat)
 {
     Track* track = nullptr;
