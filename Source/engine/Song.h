@@ -1,7 +1,8 @@
 #pragma once
 
-#include <juce_audio_basics/juce_audio_basics.h>
-#include <vector>
+#include "Notes.h"
+
+#include <functional>
 
 /** A piece of an audio file on a track. All times are seconds on the timeline.
 
@@ -33,7 +34,11 @@ struct Track
     float pan = 0.0f;       // -1 left, 0 centre, 1 right
     bool mute = false, solo = false, armed = false;
     int inputLeft = 0, inputRight = -1; // -1: mono input
-    std::vector<Clip> clips;
+    std::vector<Clip> clips;            // audio tracks
+    Instrument instrument;
+    std::vector<NoteClip> noteClips;    // instrument tracks
+
+    bool isInstrument() const noexcept      { return instrument.type != Instrument::Type::none; }
 
     /** Removes everything in a time range, cutting clips that reach into it. */
     void eraseRange (double from, double to, juce::int64& nextID);
@@ -49,8 +54,8 @@ struct Song
     float masterVolume = 0.0f;
     double bpm = 120.0;
     int beatsPerBar = 4;
-    bool punch = false;
-    double punchIn = 0.0, punchOut = 0.0;
+    bool punch = false, loop = false;
+    double punchIn = 0.0, punchOut = 0.0;   // the marked range, used by punch and loop
     juce::int64 nextID = 1;
 
     Track& addTrack (const juce::String& name);
@@ -60,9 +65,21 @@ struct Song
 
     /** Cuts a clip in two. Returns the id of the right half, or 0 if the time is outside. */
     juce::int64 splitClip (juce::int64 clipID, double time);
-    void removeClip (juce::int64 clipID);
+    void removeClip (juce::int64 clipID);   // audio or notes
+
+    NoteClip* findNoteClip (juce::int64 clipID, Track** owner = nullptr) noexcept;
+
+    /** Cuts a pattern clip in two at a beat. Returns the id of the right half, or 0. */
+    juce::int64 splitNoteClip (juce::int64 clipID, double beat);
+
+    /** Moves note starts onto the grid (in beats). Without ids: all notes. */
+    void quantise (NoteClip&, double grid, const std::vector<juce::int64>& noteIDs = {}) const;
+
+    /** Every audio file the song needs, clips and instruments. */
+    void forEachFile (const std::function<void (juce::File&)>&);
 
     double getLength() const noexcept;
+    bool hasLoop() const noexcept           { return loop && punchOut - punchIn > 0.05; }
     double getBeatLength() const noexcept   { return 60.0 / bpm; }
     double getBarLength() const noexcept    { return getBeatLength() * beatsPerBar; }
 

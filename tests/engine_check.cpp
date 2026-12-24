@@ -704,6 +704,335 @@ static void checkResampling (const juce::File& folder)
     check (std::abs (engine.getPositionSeconds() - 0.4) < 1.0e-4, "Neue Samplerate laesst die Position stehen");
 }
 
+//==============================================================================
+static Note makeNote (Song& song, double start, double length, int pitch, float velocity = 0.8f)
+{
+    Note note;
+    note.id = song.nextID++;
+    note.start = start;
+    note.length = length;
+    note.pitch = pitch;
+    note.velocity = velocity;
+    return note;
+}
+
+/** One instrument track with one pattern clip. */
+static Song beatSong (const Instrument& instrument, double patternBeats, double clipBeats)
+{
+    Song song;
+    auto& track = song.addTrack ("Beat");
+    track.instrument = instrument;
+    NoteClip clip;
+    clip.id = song.nextID++;
+    clip.patternLength = patternBeats;
+    clip.end = clipBeats;
+    track.noteClips.push_back (clip);
+    return song;
+}
+
+static Instrument synthPreset (int index)
+{
+    Instrument instrument;
+    instrument.type = Instrument::Type::synth;
+    instrument.synth = SynthPatch::getPresets()[(size_t) index].second;
+    return instrument;
+}
+
+static Buffer renderSong (const Song& song, int frames, double from = 0.0, int seed = 1)
+{
+    PlaybackEngine engine;
+    engine.setSong (song);
+    engine.seek (from);
+    waitUntilReady (engine);
+    engine.play();
+    return capture (engine, frames, seed);
+}
+
+/** Adds a drum hit the plain way: one voice, started at one frame. */
+static void addHit (Buffer& target, const PlayableInstrument& instrument, int frame, int pitch, float velocity, int chokeAt = -1)
+{
+    Voice voice;
+    voice.start (instrument, pitch, velocity);
+
+    for (int i = frame; i < target.getNumSamples() && voice.isActive(); ++i)
+    {
+        if (i == chokeAt)
+            voice.choke();
+
+        voice.render (target.getWritePointer (0, i), target.getWritePointer (1, i), 1);
+    }
+}
+
+static void checkBeats (const juce::File& folder)
+{
+    // 93 BPM: no beat falls on a whole frame.
+    const auto drums = Instrument::makeDrums (0);
+    const PlayableInstrument kit (drums, 44100.0);
+    const auto frameOf = [] (double beat) { return (int) std::llround (beat * 60.0 / 93.0 * 44100.0); };
+    auto song = beatSong (drums, 4.0, 8.0);
+    song.bpm = 93.0;
+    auto& clip = song.tracks[0].noteClips[0];
+
+    for (const double beat : { 0.0, 1.5, 2.25 })
+        clip.notes.push_back (makeNote (song, beat, 0.25, 36));
+
+    clip.notes.push_back (makeNote (song, 1.0, 0.25, 38, 0.5f));
+    const int length = frameOf (8.0);
+    Buffer expected (2, length);
+    expected.clear();
+
+    for (const double pass : { 0.0, 4.0 })
+    {
+        for (const double beat : { 0.0, 1.5, 2.25 })
+            addHit (expected, kit, frameOf (pass + beat), 36, 0.8f);
+
+        addHit (expected, kit, frameOf (pass + 1.0), 38, 0.5f);
+    }
+
+    const auto straight = renderSong (song, length);
+    check (expected.getMagnitude (0, length) > 0.1f && maxDifference (straight, 0, expected, 0, length) < 1.0e-5f, "Drums sitzen samplegenau, das Pattern wiederholt sich");
+
+    clip.swing = 0.4f;
+    expected.clear();
+
+    for (const double pass : { 0.0, 4.0 })
+    {
+        for (const double beat : { 0.0, 1.5, 2.25 + 0.4 * 0.25 })
+            addHit (expected, kit, frameOf (pass + beat), 36, 0.8f);
+
+        addHit (expected, kit, frameOf (pass + 1.0), 38, 0.5f);
+    }
+
+    check (maxDifference (renderSong (song, length), 0, expected, 0, length) < 1.0e-5f, "Swing verschiebt nur jede zweite 16tel");
+
+    // The closed hi-hat cuts the open one.
+    auto hats = beatSong (drums, 4.0, 4.0);
+    hats.tracks[0].noteClips[0].notes = { makeNote (hats, 0.0, 0.25, 46), makeNote (hats, 0.25, 0.25, 42) };
+    expected.clear();
+    addHit (expected, kit, 0, 46, 0.8f, 5513);
+    addHit (expected, kit, 5513, 42, 0.8f);
+    check (maxDifference (renderSong (hats, 40000), 0, expected, 0, 40000) < 1.0e-5f, "Hi-Hat zu schneidet Hi-Hat offen ab");
+
+    // Loop: bar 2 again and again, and the place in the song follows.
+    auto looped = song;
+    looped.loop = true;
+    looped.punchIn = looped.getBarLength();
+    looped.punchOut = looped.punchIn * 2.0;
+    const int bar = (int) (std::llround (looped.punchOut * 44100.0) - std::llround (looped.punchIn * 44100.0));
+    {
+        PlaybackEngine engine;
+        engine.setSong (looped);
+        engine.seek (looped.punchIn);
+        waitUntilReady (engine);
+        engine.play();
+        const auto out = capture (engine, bar * 3 + bar / 2, 3);
+        const auto place = engine.getPositionSeconds();
+        check (maxDifference (out, bar, out, bar * 2, bar) < 1.0e-5f && out.getMagnitude (bar, bar) > 0.1f, "Loop: jeder Durchgang klingt gleich");
+        check (std::abs (place - looped.punchIn * 1.5) < 0.001 && engine.isPlaying() && engine.getUnderrunCount() == 0, "Loop: die Position springt zurueck, die Wiedergabe laeuft weiter");
+    }
+
+    // Every synth preset, every block size, and a start in the middle of a note.
+    bool sameBlocks = true, sameSeek = true, clean = true;
+
+    for (int i = 0; i < (int) SynthPatch::getPresets().size(); ++i)
+    {
+        auto melody = beatSong (synthPreset (i), 4.0, 4.0);
+        melody.tracks[0].noteClips[0].notes = { makeNote (melody, 0.0, 1.5, 36), makeNote (melody, 1.0, 1.0, 48), makeNote (melody, 2.0, 1.9, 55) };
+        const auto whole = renderSong (melody, 88200, 0.0, 1);
+        const auto late = renderSong (melody, 40000, 0.75, 4);
+        const float peak = whole.getMagnitude (0, 88200);
+        clean = clean && peak > 0.02f && peak < 2.0f;
+        sameBlocks = sameBlocks && maxDifference (whole, 0, renderSong (melody, 88200, 0.0, 2), 0, 88200) < 1.0e-6f;
+        sameSeek = sameSeek && maxDifference (whole, 33075 + 300, late, 300, 39000) < 1.0e-5f; // after the fade-in
+    }
+
+    check (clean, "Alle Synth-Presets klingen, keins laeuft aus dem Ruder");
+    check (sameBlocks, "Synth klingt bei jeder Blockgroesse gleich");
+    check (sameSeek, "Start mitten in einer Note klingt wie durchgespielt");
+
+    // Editing while it plays: what was not touched must go on as if nothing happened.
+    auto melody = beatSong (synthPreset (3), 4.0, 8.0);
+    melody.tracks[0].noteClips[0].notes = { makeNote (melody, 0.0, 3.9, 48), makeNote (melody, 1.0, 2.0, 55) };
+    const auto reference = renderSong (melody, 44100 * 3);
+    {
+        PlaybackEngine engine;
+        engine.setSong (melody);
+        waitUntilReady (engine);
+        engine.play();
+        Buffer live (2, 44100 * 3);
+
+        for (int block = 0; block * 441 < live.getNumSamples(); ++block)
+        {
+            if (block % 40 == 10)
+            {
+                auto edited = melody;
+                edited.tracks[0].noteClips[0].notes.push_back (makeNote (edited, 3.99, 0.005, 20 + block % 7, 0.0f));
+                edited.addTrack ("Neu");
+                engine.setSong (edited);
+            }
+
+            processBlock (engine, live.getWritePointer (0, block * 441), live.getWritePointer (1, block * 441), 441);
+            juce::Thread::sleep (2);
+        }
+
+        check (maxDifference (live, 0, reference, 0, 60000) < 1.0e-4f && engine.getUnderrunCount() == 0, "Noten aendern waehrend der Wiedergabe knackst nicht");
+    }
+
+    // Export
+    const auto file = folder.getChildFile ("beat-export.wav");
+    const auto report = exportSong (looped, file, { 44100.0, 32 }, [] (double) { return true; });
+    const auto exported = readWav (file);
+    check (report.result.wasOk() && exported.getNumSamples() >= length && maxDifference (exported, 0, renderSong (song, length), 0, length) < 1.0e-6f,
+           "Export klingt wie die Wiedergabe und ignoriert den Loop");
+
+    // Sampler: at the root key it is the file itself.
+    const auto noise = makeNoise (2, 44100, 12);
+    Instrument sampler;
+    sampler.type = Instrument::Type::sampler;
+    sampler.sampler.file = writeWav (folder, "sample.wav", noise, 44100.0);
+    sampler.sampler.oneShot = true;
+    auto sampled = beatSong (sampler, 4.0, 4.0);
+    sampled.tracks[0].noteClips[0].notes = { makeNote (sampled, 0.0, 0.25, 60, 1.0f) };
+    const auto played = renderSong (sampled, 44100);
+    check (maxDifference (played, 100, noise, 100, 40000) < 1.0e-5f, "Sampler spielt auf dem Grundton das Original");
+    sampled.tracks[0].noteClips[0].notes[0].pitch = 72;
+    const auto octave = renderSong (sampled, 44100);
+    check (octave.getMagnitude (0, 20000) > 0.1f && octave.getMagnitude (23000, 20000) < 1.0e-4f, "Eine Oktave hoeher laeuft das Sample doppelt so schnell");
+
+    // Quantise
+    NoteClip loose;
+    loose.notes = { makeNote (song, 0.27, 0.2, 36), makeNote (song, 1.36, 0.2, 36), makeNote (song, 3.95, 0.2, 36) };
+    song.quantise (loose, 0.25);
+    check (juce::exactlyEqual (loose.notes[0].start, 0.25) && juce::exactlyEqual (loose.notes[1].start, 1.25) && juce::exactlyEqual (loose.notes[2].start, 0.0), "Quantisieren");
+}
+
+static void checkLivePlaying (const juce::File& folder)
+{
+    PlaybackEngine engine;
+    Session session (engine, folder.getChildFile ("Aufnahmen"));
+    engine.prepare (44100.0, 512, 256);
+    session.newProject();
+    juce::int64 trackID = 0;
+    session.edit ([&] (Song& song)
+    {
+        for (auto& track : song.tracks)
+            track.armed = false;
+
+        auto& track = song.addTrack ("Drums");
+        track.instrument = Instrument::makeDrums (1);
+        track.armed = true;
+        trackID = track.id;
+    });
+    engine.setLiveTrack (trackID);
+    waitUntilReady (engine);
+
+    engine.handleMidi (juce::MidiMessage::noteOn (1, 36, 0.8f));
+    const auto hit = capture (engine, 8000);
+    check (hit.getMagnitude (0, 8000) > 0.1f && ! engine.isPlaying(), "Tasten klingen sofort, auch im Stopp");
+
+    // Swapping instruments and mashing keys: nothing may crash, stick or allocate.
+    for (int i = 0; i < 120; ++i)
+    {
+        session.edit ([&] (Song& song) { song.findTrack (trackID)->instrument = i % 3 == 0 ? Instrument::makeDrums (i % 2) : synthPreset (i % 10); });
+
+        for (int k = 0; k < 8; ++k)
+            engine.handleMidi (juce::MidiMessage::noteOn (1, 36 + (i + k * 5) % 40, 0.7f));
+
+        capture (engine, 300, i + 1);
+    }
+
+    engine.handleMidi (juce::MidiMessage::allNotesOff (1));
+    capture (engine, 44100 * 7);
+    check (capture (engine, 4410).getMagnitude (0, 4410) < 1.0e-3f, "Nach Loslassen aller Tasten ist Ruhe");
+
+    // Record over a loop of one bar at 120 BPM: a kick on 1 and a late snare on 2, hats in the second pass.
+    session.edit ([&] (Song& song)
+    {
+        song.findTrack (trackID)->instrument = Instrument::makeDrums (1);
+        song.loop = true;
+        song.punchIn = 0.0;
+        song.punchOut = 2.0;
+    });
+    session.setRecordGrid (0.25);
+    check (session.startRecording (0.0, true).wasOk() && session.isRecording() && ! engine.isRecording(), "Noten-Aufnahme startet ohne Mikrofon");
+    waitUntilReady (engine);
+
+    const auto playUntil = [&] (double seconds)
+    {
+        // In steps, so that a jump back to the loop start is seen like in the real program.
+        for (int guard = 0; guard < 4000 && std::abs (engine.getPositionSeconds() - seconds) > 0.004; ++guard)
+        {
+            capture (engine, 128, guard + 1);
+            session.updateRecording();
+        }
+    };
+    const auto tap = [&] (int pitch)
+    {
+        engine.handleMidi (juce::MidiMessage::noteOn (1, pitch, 0.9f));
+        capture (engine, 1000);
+        engine.handleMidi (juce::MidiMessage::noteOff (1, pitch));
+        capture (engine, 64);
+    };
+
+    playUntil (-1.0);
+    tap (49);           // in the count-in: not part of the take
+    playUntil (0.01);
+    tap (36);
+    playUntil (0.53);
+    tap (38);
+    playUntil (1.5);
+    playUntil (0.25);
+    const auto afterFirstPass = session.getSong().findTrack (trackID)->noteClips;
+    tap (42);
+    check (session.stopRecording().wasOk() && ! session.isRecording() && ! engine.isPlaying(), "Noten-Aufnahme stoppt");
+
+    const auto& clips = session.getSong().findTrack (trackID)->noteClips;
+    const auto has = [&] (int pitch, double beat)
+    {
+        return clips.size() == 1 && std::any_of (clips[0].notes.begin(), clips[0].notes.end(), [&] (const auto& n) { return n.pitch == pitch && std::abs (n.start - beat) < 1.0e-9; });
+    };
+    check (afterFirstPass.size() == 1 && afterFirstPass[0].notes.size() == 2, "Beim Loop liegt der erste Durchgang schon im Pattern");
+    check (has (36, 0.0) && has (38, 1.0) && has (42, 0.5) && clips[0].notes.size() == 3 && juce::approximatelyEqual (clips[0].end, 4.0),
+           "Gespielte Noten landen auf dem Raster in einem Clip");
+    session.undo();
+    check (session.getSong().findTrack (trackID)->noteClips.empty() || session.getSong().findTrack (trackID)->noteClips[0].notes.size() < 3, "Noten-Aufnahme laesst sich zuruecknehmen");
+    session.redo();
+
+    // Save and load
+    const auto sample = writeWav (folder, "eigener kick.wav", makeNoise (1, 5000, 4), 44100.0);
+    session.edit ([&] (Song& song)
+    {
+        auto& pad = song.findTrack (trackID)->instrument.pads[3];
+        pad.file = sample;
+        pad.builtIn = -1;
+        pad.tune = -3.5f;
+        auto& synth = song.addTrack ("Bass");
+        synth.instrument = synthPreset (1);
+        song.findTrack (trackID)->noteClips[0].swing = 0.2f;
+    });
+    const auto project = folder.getChildFile ("beat").getChildFile ("Beat.m4nu");
+    project.getParentDirectory().createDirectory();
+    check (session.save (project).wasOk(), "Projekt mit Instrumenten speichern");
+    const auto before = session.getSong();
+    session.newProject();
+    const bool opened = session.open (project).wasOk();
+    const auto& after = session.getSong();
+    bool same = opened && after.tracks.size() == before.tracks.size() && after.loop && session.getMissingFiles().isEmpty();
+
+    for (size_t i = 0; same && i < before.tracks.size(); ++i)
+        same = after.tracks[i].instrument == before.tracks[i].instrument && after.tracks[i].noteClips.size() == before.tracks[i].noteClips.size();
+
+    if (same)
+    {
+        const auto& a = before.tracks[before.tracks.size() - 2].noteClips[0];
+        const auto& b = after.tracks[after.tracks.size() - 2].noteClips[0];
+        same = a.notes.size() == b.notes.size() && juce::exactlyEqual (a.swing, b.swing) && juce::exactlyEqual (a.notes[1].start, b.notes[1].start);
+        same = same && after.tracks[after.tracks.size() - 2].instrument.pads[3].file.isAChildOf (project.getParentDirectory());
+    }
+
+    check (same, "Projekt mit Instrumenten laedt gleich, eigene Samples liegen im Projektordner");
+}
+
 /** 24 tracks in 64-frame blocks at the pace of a real device, while recording. */
 static void checkRealtime (const juce::File& folder)
 {
@@ -759,6 +1088,8 @@ int main()
     checkMetronome();
     checkProject (folder);
     checkCompressedImport (folder);
+    checkBeats (folder);
+    checkLivePlaying (folder);
     checkRealtime (folder);
     check (audioAllocations.load() == 0, "Der Audio-Thread belegt und loescht nie Speicher");
 

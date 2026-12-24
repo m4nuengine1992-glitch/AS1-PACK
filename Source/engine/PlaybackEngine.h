@@ -36,6 +36,31 @@ public:
     juce::Result startRecording (const Song& songWhileRecording, const std::vector<Recording::Input>&,
                                  double startSeconds, double countInEnd);
     std::vector<RecordedTake> stopRecording();
+
+    /** Plays from startSeconds with clicks before countInEnd and keeps the notes that are played live. */
+    void startNoteRecording (double startSeconds, double countInEnd);
+
+    /** A note played live, at the place in the song where the player heard it. */
+    struct PlayedNote
+    {
+        juce::int64 position = 0;   // frames, only ever goes up
+        juce::int64 songFrame = 0;
+        int pitch = 0;
+        float velocity = 0.0f;      // 0: note off
+    };
+
+    std::vector<PlayedNote> readPlayedNotes();
+
+    /** The instrument track that live notes go to. 0: none. */
+    void setLiveTrack (juce::int64 trackID);
+
+    /** Live input from a controller or the screen. Any thread but the audio thread. */
+    void handleMidi (const juce::MidiMessage&);
+
+    /** Frees live sounds that are no longer needed. Call now and then. */
+    void collectLiveSounds();
+
+    /** True while the audio thread is waiting for an audio recording to end. */
     bool isRecording() const noexcept               { return recording.load() != nullptr; }
 
     bool isPlaying() const noexcept                 { return playing.load(); }
@@ -62,14 +87,14 @@ public:
 
     //==============================================================================
     // Called while the audio callback is stopped
-    void prepare (double sampleRate, int roundTripLatencyFrames = 0);
+    void prepare (double sampleRate, int roundTripLatencyFrames = 0, int outputLatencyFrames = 0);
 
     // Audio thread. Overwrites both output channels. inputs[c][inputOffset] is the first frame of this block.
     void process (const float* const* inputs, int numInputs, int inputOffset,
                   float* left, float* right, int numFrames) noexcept;
 
 private:
-    static constexpr int fadeFrames = 256;
+    static constexpr int fadeFrames = 256, maxLiveVoices = 48, liveBlock = 256;
 
     struct Request
     {
@@ -86,6 +111,30 @@ private:
     void postRequest (double seconds, bool isJump, bool blockOlderStreams);
     SongStream::Strips getStripsFor (const Song&);
 
+    void updateLiveSound();
+
+    struct LiveSound
+    {
+        juce::int64 trackID = 0;
+        Instrument source;
+        std::shared_ptr<const PlayableInstrument> instrument;
+        std::shared_ptr<ChannelStrip> strip;
+        std::atomic<int> voices { 0 };      // still sounding. Written by the audio thread
+    };
+
+    struct LiveEvent
+    {
+        double time = 0.0;                  // milliseconds, juce::Time::getMillisecondCounterHiRes()
+        int pitch = 0;                      // -1: everything off
+        float velocity = 0.0f;
+    };
+
+    struct LiveVoice
+    {
+        Voice voice;
+        LiveSound* sound = nullptr;
+    };
+
     // Disk thread
     void run() override;
     bool collectRetired();
@@ -96,6 +145,7 @@ private:
     bool allRetiredCollected() const noexcept;
     void adoptPending (int numFrames) noexcept;
     bool render (SongStream&, float& level, float target, float* left, float* right, int numFrames) noexcept;
+    void playLiveNotes (bool captureNotes, float* left, float* right, int numFrames) noexcept;
     void addClicks (juce::int64 position, float* left, float* right, int numFrames) noexcept;
     void handleInputs (const float* const* inputs, int numInputs, int offset, float* left, float* right, int numFrames) noexcept;
     bool activeRateMatches() const noexcept;
@@ -124,9 +174,28 @@ private:
     std::array<std::atomic<SongStream*>, 4> retired {};
 
     // Message thread <-> audio thread. The message thread clears "recording", then waits
-    // until "recordingInUse" is false. After that the audio thread cannot see it any more.
+    // until "audioBusy" is false. After that the audio thread cannot see it any more.
+    // The same goes for "live".
     std::atomic<Recording*> recording { nullptr };
-    std::atomic<bool> recordingInUse { false };
+    std::atomic<LiveSound*> live { nullptr };
+    std::atomic<bool> audioBusy { false };
+
+    // Message thread
+    juce::int64 liveTrack = 0;
+    std::vector<std::unique_ptr<LiveSound>> liveSounds;
+
+    // Any thread -> audio thread, senders take the lock
+    std::mutex liveLock;
+    juce::AbstractFifo liveFifo { 1024 };
+    std::array<LiveEvent, 1024> liveEvents;
+    bool pedalDown = false;
+    std::array<bool, 128> heldByPedal {};
+
+    // Audio thread -> message thread
+    juce::AbstractFifo playedFifo { 4096 };
+    std::array<PlayedNote, 4096> playedNotes;
+    std::atomic<bool> capturingNotes { false }, runPastEnd { false };
+    std::atomic<int> outputLatency { 0 };
 
     // Audio thread
     SongStream* active = nullptr;
@@ -134,12 +203,14 @@ private:
     SongStream* outgoing = nullptr;     // fading out
     float activeLevel = 0.0f, outgoingLevel = 0.0f;
     float masterGain = 1.0f;
+    std::array<LiveVoice, maxLiveVoices> liveVoices;
+    std::array<std::array<float, liveBlock>, 2> liveScratch {};
     std::vector<float> click, accent;   // only written in prepare()
 
-    std::atomic<bool> playing { false }, metronome { false };
+    std::atomic<bool> playing { false }, stoppedAtEnd { false }, metronome { false };
     std::atomic<double> sampleRate { 44100.0 }, targetSeconds { 0.0 }, countInEnd { -1.0e9 }, bpm { 120.0 };
     std::atomic<int> beatsPerBar { 4 };
-    std::atomic<juce::int64> audioFrame { 0 };
+    std::atomic<juce::int64> audioFrame { 0 }, audioPosition { 0 }; // place in the song, and position of the active stream
     std::atomic<juce::int64> requestedID { 0 }, adoptedID { 0 }, firstPlayableID { 0 };
     std::atomic<float> gain { 1.0f };
     std::array<std::atomic<float>, 2> peaks {};

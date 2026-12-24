@@ -3,7 +3,8 @@
 void DeviceIO::audioDeviceAboutToStart (juce::AudioIODevice* device)
 {
     engine.prepare (device->getCurrentSampleRate(),
-                    device->getInputLatencyInSamples() + device->getOutputLatencyInSamples());
+                    device->getInputLatencyInSamples() + device->getOutputLatencyInSamples(),
+                    device->getOutputLatencyInSamples());
 }
 
 void DeviceIO::audioDeviceIOCallbackWithContext (const float* const* inputs, int numInputs,

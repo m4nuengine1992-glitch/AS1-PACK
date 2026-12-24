@@ -1,5 +1,8 @@
 #include "Session.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace
 {
 constexpr double openEnd = 1.0e6; // seconds
@@ -28,7 +31,10 @@ void Session::edit (const std::function<void (Song&)>& change, const juce::Strin
     {
         for (auto& track : song.tracks)
             if (const auto* old = before.findTrack (track.id))
+            {
                 track.clips = old->clips;
+                track.noteClips = old->noteClips;
+            }
 
         auto playing = song;
 
@@ -36,6 +42,7 @@ void Session::edit (const std::function<void (Song&)>& change, const juce::Strin
             if (track.armed)
                 track.eraseRange (recordFrom, recordTo, playing.nextID);
 
+        playing.loop = false;
         engine.setSong (playing);
     }
     else
@@ -59,7 +66,7 @@ void Session::edit (const std::function<void (Song&)>& change, const juce::Strin
 
 void Session::undo()
 {
-    if (past.empty() || engine.isRecording())
+    if (past.empty() || isRecording())
         return;
 
     future.push_back (std::move (song));
@@ -70,7 +77,7 @@ void Session::undo()
 
 void Session::redo()
 {
-    if (future.empty() || engine.isRecording())
+    if (future.empty() || isRecording())
         return;
 
     past.push_back (std::move (song));
@@ -176,6 +183,35 @@ juce::Result Session::importAudio (const juce::File& source, juce::int64 trackID
 //==============================================================================
 juce::Result Session::startRecording (double startSeconds, bool countIn)
 {
+    const auto* liveTarget = [this]() -> const Track*
+    {
+        for (const auto& track : song.tracks)
+            if (track.armed && track.isInstrument())
+                return &track;
+
+        return nullptr;
+    }();
+    const bool withAudio = std::any_of (song.tracks.begin(), song.tracks.end(), [] (const auto& t) { return t.armed && ! t.isInstrument(); });
+
+    if (liveTarget != nullptr && ! withAudio)
+    {
+        startSeconds = juce::jmax (0.0, startSeconds);
+
+        if (song.hasLoop() && (startSeconds < song.punchIn || startSeconds >= song.punchOut))
+            startSeconds = song.punchIn;
+
+        recordFrom = startSeconds;
+        recordTo = openEnd;
+        noteTrack = liveTarget->id;
+        played.clear();
+        lastPosition = -openEnd;
+        engine.setLiveTrack (noteTrack);
+        engine.startNoteRecording (countIn ? startSeconds - song.getBarLength() : startSeconds, countIn ? startSeconds : -openEnd);
+        finishGesture();
+        sendChangeMessage();
+        return juce::Result::ok();
+    }
+
     const bool punching = song.punch && song.punchOut > song.punchIn;
     startSeconds = juce::jmax (0.0, startSeconds);
     double playFrom = startSeconds, countInEnd = -openEnd;
@@ -206,7 +242,7 @@ juce::Result Session::startRecording (double startSeconds, bool countIn)
 
     for (auto& track : playing.tracks)
     {
-        if (! track.armed)
+        if (! track.armed || track.isInstrument())
             continue;
 
         const auto name = juce::File::createLegalFileName (track.name).trim();
@@ -225,13 +261,141 @@ juce::Result Session::startRecording (double startSeconds, bool countIn)
     if (inputs.empty())
         return juce::Result::fail (utf8 ("Keine Spur ist scharf. Klick bei der Spur, auf die du aufnehmen willst, auf R."));
 
+    playing.loop = false; // a take needs one straight run
     const auto result = engine.startRecording (playing, inputs, playFrom, countInEnd);
     sendChangeMessage();
     return result;
 }
 
+void Session::updateRecording()
+{
+    if (noteTrack == 0)
+        return;
+
+    const auto fresh = engine.readPlayedNotes();
+    played.insert (played.end(), fresh.begin(), fresh.end());
+    const double position = engine.getPositionSeconds();
+
+    if (std::exchange (lastPosition, position) > position + 0.01)
+        addPlayedNotes (false);
+}
+
+void Session::addPlayedNotes (bool finishHeldNotes)
+{
+    const double rate = engine.getSampleRate(), beatFrames = song.getBeatLength() * rate;
+    const double startBeat = recordFrom / song.getBeatLength(), barBeats = song.beatsPerBar;
+    std::vector<Note> notes;        // start is still a place in the song here
+    std::vector<PlaybackEngine::PlayedNote> held;
+
+    for (size_t i = 0; i < played.size(); ++i)
+    {
+        if (played[i].velocity <= 0.0f)
+            continue;
+
+        const auto off = std::find_if (played.begin() + (std::ptrdiff_t) i + 1, played.end(), [&] (const auto& p) { return p.pitch == played[i].pitch; });
+
+        if (off == played.end() && ! finishHeldNotes)
+        {
+            held.push_back (played[i]);
+            continue;
+        }
+
+        Note note;
+        note.pitch = played[i].pitch;
+        note.velocity = played[i].velocity;
+        note.start = (double) played[i].songFrame / beatFrames;
+        note.length = off == played.end() ? 0.25 : juce::jmax (0.05, (double) (off->position - played[i].position) / beatFrames);
+
+        // Hitting the first beat a little early is normal, playing through the count-in is not.
+        if ((double) played[i].position / beatFrames >= startBeat - 0.125)
+        {
+            note.start = juce::jmax (note.start, song.hasLoop() ? song.punchIn / song.getBeatLength() : startBeat);
+            notes.push_back (note);
+        }
+    }
+
+    played = std::move (held);
+
+    if (notes.empty())
+        return;
+
+    edit ([&] (Song& s)
+    {
+        auto* track = s.findTrack (noteTrack);
+
+        if (track == nullptr)
+            return;
+
+        for (auto note : notes)
+        {
+            if (recordGrid > 0.0)
+                note.start = std::round (note.start / recordGrid) * recordGrid;
+
+            auto clip = std::find_if (track->noteClips.begin(), track->noteClips.end(),
+                                      [&] (const auto& c) { return note.start >= c.start - 1.0e-6 && note.start < c.end - 1.0e-6; });
+
+            // In a loop, the last hit of a pass can be the first beat of the next one.
+            if (clip == track->noteClips.end() && s.hasLoop() && note.start >= s.punchOut / s.getBeatLength() - 1.0e-6)
+            {
+                note.start -= (s.punchOut - s.punchIn) / s.getBeatLength();
+                clip = std::find_if (track->noteClips.begin(), track->noteClips.end(),
+                                     [&] (const auto& c) { return note.start >= c.start - 1.0e-6 && note.start < c.end - 1.0e-6; });
+            }
+
+            if (clip == track->noteClips.end())
+            {
+                NoteClip fresh;
+                fresh.id = s.nextID++;
+
+                if (s.hasLoop() && note.start >= s.punchIn / s.getBeatLength() - 1.0e-6)
+                {
+                    fresh.start = s.punchIn / s.getBeatLength();
+                    fresh.end = s.punchOut / s.getBeatLength();
+                }
+                else
+                {
+                    // Whole bars, up to the next clip. Straight after a clip of this recording, that one grows.
+                    fresh.start = std::floor (note.start / barBeats + 1.0e-6) * barBeats;
+                    fresh.end = fresh.start + barBeats;
+                }
+
+                for (const auto& other : track->noteClips)
+                {
+                    if (other.end <= note.start + 1.0e-6)
+                        fresh.start = juce::jmax (fresh.start, other.end);
+                    else if (other.start > note.start)
+                        fresh.end = juce::jmin (fresh.end, other.start);
+                }
+
+                fresh.contentStart = fresh.start;
+                fresh.patternLength = fresh.end - fresh.start;
+                track->noteClips.push_back (fresh);
+                clip = track->noteClips.end() - 1;
+            }
+
+            const double offset = note.start - clip->contentStart;
+            note.start = offset - std::floor (offset / clip->patternLength + 1.0e-9) * clip->patternLength;
+            note.start = juce::jmax (0.0, note.start);
+            note.id = s.nextID++;
+            std::erase_if (clip->notes, [&] (const auto& n) { return n.pitch == note.pitch && std::abs (n.start - note.start) < 0.02; });
+            clip->notes.push_back (note);
+        }
+    }, "noteRecording");
+}
+
 juce::Result Session::stopRecording()
 {
+    if (noteTrack != 0)
+    {
+        updateRecording();
+        engine.stop();
+        addPlayedNotes (true);
+        noteTrack = 0;
+        finishGesture();
+        sendChangeMessage();
+        return juce::Result::ok();
+    }
+
     const auto takes = engine.stopRecording();
     juce::String warnings;
     std::vector<std::pair<juce::int64, Clip>> newClips;
@@ -317,36 +481,39 @@ juce::Result Session::save (const juce::File& projectFile)
     std::map<juce::String, juce::File> moved;
     auto next = song;
 
-    for (auto& track : next.tracks)
+    auto result = juce::Result::ok();
+
+    next.forEachFile ([&] (juce::File& used)
     {
-        for (auto& clip : track.clips)
+        if (result.failed() || used.isAChildOf (folder) || ! used.existsAsFile())
+            return;
+
+        auto& copy = moved[used.getFullPathName()];
+
+        if (copy == juce::File())
         {
-            if (clip.file.isAChildOf (folder) || ! clip.file.existsAsFile())
-                continue;
+            if (result = folder.createDirectory(); result.failed())
+                return;
 
-            auto& copy = moved[clip.file.getFullPathName()];
+            copy = folder.getChildFile (used.getFileName());
 
-            if (copy == juce::File())
+            // The same file from an earlier save is reused, another one of that name is not touched.
+            if (copy.existsAsFile() && ! copy.hasIdenticalContentTo (used))
+                copy = copy.getNonexistentSibling();
+
+            if (! copy.existsAsFile() && ! used.copyFileTo (copy))
             {
-                if (const auto created = folder.createDirectory(); created.failed())
-                    return created;
-
-                copy = folder.getChildFile (clip.file.getFileName());
-
-                // The same file from an earlier save is reused, another one of that name is not touched.
-                if (copy.existsAsFile() && ! copy.hasIdenticalContentTo (clip.file))
-                    copy = copy.getNonexistentSibling();
-
-                if (! copy.existsAsFile() && ! clip.file.copyFileTo (copy))
-                {
-                    copy.deleteFile();
-                    return juce::Result::fail ("Kann nicht kopieren (Platte voll?): " + clip.file.getFullPathName());
-                }
+                copy.deleteFile();
+                result = juce::Result::fail ("Kann nicht kopieren (Platte voll?): " + used.getFullPathName());
+                return;
             }
-
-            clip.file = copy;
         }
-    }
+
+        used = copy;
+    });
+
+    if (result.failed())
+        return result;
 
     if (! next.toXml (projectFile.getParentDirectory())->writeTo (projectFile)) // replaces the old file in one step
         return juce::Result::fail ("Kann nicht speichern: " + projectFile.getFullPathName());
@@ -363,10 +530,12 @@ juce::StringArray Session::getMissingFiles() const
 {
     juce::StringArray missing;
 
-    for (const auto& track : song.tracks)
-        for (const auto& clip : track.clips)
-            if (! clip.file.existsAsFile())
-                missing.addIfNotAlreadyThere (clip.file.getFullPathName());
+    auto copy = song;
+    copy.forEachFile ([&] (juce::File& used)
+    {
+        if (! used.existsAsFile())
+            missing.addIfNotAlreadyThere (used.getFullPathName());
+    });
 
     return missing;
 }

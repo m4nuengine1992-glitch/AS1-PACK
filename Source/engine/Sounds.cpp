@@ -1,0 +1,602 @@
+#include "Sounds.h"
+#include "Resampler.h"
+
+#include <cmath>
+
+namespace
+{
+constexpr double pi = juce::MathConstants<double>::pi;
+constexpr float silent = 1.0e-4f;
+
+/** Factor per frame that takes a level down to -80 dB in the given time. */
+float factorFor (double seconds, double rate)
+{
+    return (float) std::exp (std::log ((double) silent) / juce::jmax (1.0, seconds * rate));
+}
+}
+
+//==============================================================================
+const std::vector<SynthPatch::Parameter>& SynthPatch::getParameters()
+{
+    using P = SynthPatch;
+    static const std::vector<Parameter> parameters
+    {
+        { "wave1",       "Welle 1",        &P::wave1,       0, 3, 1.5f, 1 },
+        { "wave2",       "Welle 2",        &P::wave2,       0, 3, 1.5f, 1 },
+        { "mix",         "Mix 1/2",        &P::mix,         0, 1, 0.5f, 0 },
+        { "tune2",       "Tonhöhe 2",      &P::tune2,       -24, 24, 0, 1 },
+        { "fm",          "FM",             &P::fm,          0, 8, 2, 0 },
+        { "spread",      "Breite",         &P::spread,      0, 50, 12, 0 },
+        { "noise",       "Rauschen",       &P::noise,       0, 1, 0.3f, 0 },
+        { "cutoff",      "Filter",         &P::cutoff,      40, 16000, 1000, 0 },
+        { "resonance",   "Resonanz",       &P::resonance,   0, 0.95f, 0.45f, 0 },
+        { "filterEnv",   "Filter-Hüllk.",  &P::filterEnv,   0, 7, 3.5f, 0 },
+        { "filterDecay", "Filter-Decay",   &P::filterDecay, 0.02f, 5, 0.5f, 0 },
+        { "attack",      "Attack",         &P::attack,      0.001f, 3, 0.2f, 0 },
+        { "decay",       "Decay",          &P::decay,       0.02f, 8, 0.8f, 0 },
+        { "sustain",     "Sustain",        &P::sustain,     0, 1, 0.5f, 0 },
+        { "release",     "Release",        &P::release,     0.01f, 5, 0.5f, 0 },
+        { "pitchEnv",    "Pitch-Hüllk.",   &P::pitchEnv,    0, 36, 12, 0 },
+        { "pitchDecay",  "Pitch-Decay",    &P::pitchDecay,  0.01f, 1, 0.1f, 0 },
+        { "drive",       "Zerre",          &P::drive,       0, 1, 0.4f, 0 },
+        { "mono",        "Einstimmig",     &P::mono,        0, 1, 0.5f, 1 },
+        { "volume",      "Lautstärke",     &P::volume,      -40, 6, -10, 0 }
+    };
+    return parameters;
+}
+
+const std::vector<std::pair<const char*, SynthPatch>>& SynthPatch::getPresets()
+{
+    //                       w1 w2 mix   t2  fm    spr noise cut   res   fenv fdec  att    dec   sus   rel   penv pdec  drive mono vol
+    static const std::vector<std::pair<const char*, SynthPatch>> presets
+    {
+        { "808 Bass",      { 0, 0, 0,    0,  0,    0,  0,    3000, 0,    0,   0.3f, 0.001f, 4.0f, 0,    0.15f, 14, 0.06f, 0.35f, 1, -4 } },
+        { "808 verzerrt",  { 0, 0, 0,    0,  0,    0,  0,    2200, 0,    0,   0.3f, 0.001f, 4.5f, 0,    0.15f, 18, 0.05f, 0.9f,  1, -8 } },
+        { "Dreckiger Bass",{ 2, 3, 0.5f, -12,0,    6,  0,    300,  0.5f, 2.5f,0.4f, 0.003f, 0.8f, 0.7f, 0.1f,  0,  0.05f, 0.5f,  1, -9 } },
+        { "Horror-Glocke", { 0, 0, 0,    19, 3.2f, 5,  0,    9000, 0,    0,   0.3f, 0.001f, 3.5f, 0,    2.0f,  0,  0.05f, 0,     0, -10 } },
+        { "Spieluhr",      { 0, 0, 0,    24, 1.4f, 3,  0,    12000,0,    0,   0.3f, 0.001f, 1.6f, 0,    1.2f,  0,  0.05f, 0,     0, -10 } },
+        { "Düstere Tasten",{ 1, 0, 0.2f, 12, 0.7f, 4,  0,    900,  0.1f, 2.5f,0.8f, 0.002f, 2.5f, 0.1f, 0.4f,  0,  0.05f, 0.1f,  0, -8 } },
+        { "Streicher",     { 2, 2, 0.5f, 12, 0,    18, 0,    1800, 0.1f, 0.6f,1.5f, 0.35f,  2.0f, 0.8f, 0.7f,  0,  0.05f, 0,     0, -15 } },
+        { "Kalter Pad",    { 2, 1, 0.6f, -12,0,    28, 0.04f,700,  0.3f, 1.2f,3.0f, 0.9f,   4.0f, 0.8f, 1.8f,  0,  0.05f, 0,     0, -13 } },
+        { "Sirenen-Lead",  { 3, 2, 0.4f, 0,  0,    12, 0,    2500, 0.3f, 1.5f,0.3f, 0.01f,  0.6f, 0.8f, 0.2f,  0,  0.05f, 0.3f,  1, -14 } },
+        { "Kirchenorgel",  { 0, 0, 0.45f,12, 0.5f, 6,  0.01f,5000, 0,    0,   0.3f, 0.03f,  1.0f, 1,    0.3f,  0,  0.05f, 0.05f, 0, -13 } }
+    };
+    return presets;
+}
+
+//==============================================================================
+const char* Instrument::getKitName (int kit)
+{
+    static const char* names[] { "Hart", "Dreckig", "808" };
+    return names[juce::jlimit (0, numKits - 1, kit)];
+}
+
+Instrument Instrument::makeDrums (int kit)
+{
+    // In the order of the General MIDI drum map, so every pad controller fits.
+    static const char* names[] { "Kick", "Rim", "Snare", "Clap", "Snare 2", "Tom tief", "Hi-Hat zu", "Tom mittel",
+                                 "Hi-Hat kurz", "Tom hoch", "Hi-Hat offen", "Glocke", "808", "Crash", "Einschlag", "Rauschen" };
+    Instrument result;
+    result.type = Type::drums;
+
+    for (int i = 0; i < numPads; ++i)
+    {
+        Pad pad;
+        pad.name = names[i];
+        pad.builtIn = juce::jlimit (0, numKits - 1, kit) * numPads + i;
+        pad.chokeGroup = i == 6 || i == 8 || i == 10 ? 1 : i == 12 ? 2 : 0;
+        result.pads.push_back (pad);
+    }
+
+    return result;
+}
+
+//==============================================================================
+namespace
+{
+/** Draws one factory drum. Every kit is the same recipe with different ingredients. */
+juce::AudioBuffer<float> makeBuiltIn (int index, double rate)
+{
+    const int kit = index / Instrument::numPads, pad = index % Instrument::numPads;
+    const bool dirty = kit == 1, soft = kit == 2;
+    juce::Random random (1000 + index);
+    std::vector<float> out;
+
+    const auto prepare = [&] (double seconds) { out.assign ((size_t) (seconds * rate), 0.0f); };
+    const auto decay = [] (double t, double time) { return std::exp (-t / time); };
+
+    // A sine that falls in pitch: kicks, toms, 808
+    const auto addDrop = [&] (double high, double low, double fall, double time, double level)
+    {
+        double phase = 0.0;
+
+        for (size_t i = 0; i < out.size(); ++i)
+        {
+            const double t = (double) i / rate;
+            out[i] += (float) (level * std::sin (phase) * decay (t, time) * juce::jmin (1.0, t * 2000.0));
+            phase += 2.0 * pi * (low + (high - low) * decay (t, fall)) / rate;
+        }
+    };
+
+    // Noise between two frequencies
+    const auto addNoise = [&] (double lowCut, double highCut, double time, double level, double start = 0.0)
+    {
+        const double a = 1.0 - std::exp (-2.0 * pi * juce::jmin (highCut, rate * 0.45) / rate), b = 1.0 - std::exp (-2.0 * pi * lowCut / rate);
+        double smooth = 0.0, base1 = 0.0, base2 = 0.0;
+
+        for (auto i = (size_t) (start * rate); i < out.size(); ++i)
+        {
+            const double t = (double) i / rate - start;
+            smooth += a * (random.nextDouble() * 2.0 - 1.0 - smooth);
+            base1 += b * (smooth - base1);
+            const double high = smooth - base1;
+            base2 += b * (high - base2);
+            out[i] += (float) (level * (high - base2) * decay (t, time));
+        }
+    };
+
+    // Six squares that do not fit together: metal
+    const auto addMetal = [&] (double base, double lowCut, double time, double level)
+    {
+        static const double ratios[] { 1.0, 1.342, 1.2312, 1.6532, 1.9523, 2.1523 };
+        const double b = 1.0 - std::exp (-2.0 * pi * lowCut / rate);
+        double base1 = 0.0, base2 = 0.0;
+
+        for (size_t i = 0; i < out.size(); ++i)
+        {
+            const double t = (double) i / rate;
+            double sum = 0.0;
+
+            for (const double ratio : ratios)
+                sum += std::fmod (t * base * ratio, 1.0) < 0.5 ? 1.0 : -1.0;
+
+            sum /= 6.0;
+            base1 += b * (sum - base1);
+            const double high = sum - base1;
+            base2 += b * (high - base2);
+            out[i] += (float) (level * (high - base2) * decay (t, time));
+        }
+    };
+
+    double drive = dirty ? 3.0 : 1.4;
+
+    switch (pad)
+    {
+        case 0:  prepare (soft ? 0.9 : 0.5);  addDrop (soft ? 160 : 320, soft ? 47 : 52, soft ? 0.03 : 0.022, soft ? 0.28 : 0.13, 1.0);
+                 addNoise (1500, 7000, 0.004, soft ? 0.15 : 0.6); drive = soft ? 1.2 : dirty ? 5.0 : 2.4; break;
+        case 1:  prepare (0.15);  addDrop (900, 820, 0.01, 0.018, 0.7); addNoise (1500, 6000, 0.012, 0.7); break;
+        case 2:  prepare (0.45);  addDrop (soft ? 260 : 330, soft ? 170 : 185, 0.015, 0.07, 0.8); addNoise (700, 9000, soft ? 0.07 : 0.1, 1.1); break;
+        case 3:  prepare (0.45);  for (const double at : { 0.0, 0.011, 0.023 }) addNoise (900, 5000, 0.006, 0.9, at);
+                 addNoise (900, 5000, soft ? 0.12 : 0.08, 1.0, 0.034); break;
+        case 4:  prepare (0.6);   addDrop (240, 140, 0.02, 0.1, 0.9); addNoise (400, 6000, 0.16, 1.2); drive *= 1.5; break;
+        case 5:  prepare (0.7);   addDrop (150, 72, 0.05, 0.2, 1.0); addNoise (800, 4000, 0.006, 0.3); break;
+        case 6:  prepare (0.12);  addMetal (soft ? 540 : 420, 7000, 0.022, 1.6); addNoise (7000, 16000, 0.018, 1.0); break;
+        case 7:  prepare (0.6);   addDrop (220, 110, 0.05, 0.17, 1.0); addNoise (800, 4000, 0.006, 0.3); break;
+        case 8:  prepare (0.07);  addMetal (soft ? 580 : 460, 8000, 0.01, 1.6); addNoise (8000, 16000, 0.009, 1.0); break;
+        case 9:  prepare (0.5);   addDrop (320, 165, 0.05, 0.14, 1.0); addNoise (800, 4000, 0.006, 0.3); break;
+        case 10: prepare (0.7);   addMetal (soft ? 540 : 420, 6500, 0.16, 1.5); addNoise (7000, 16000, 0.13, 0.9); break;
+        case 11: prepare (2.5);   for (const double partial : { 1.0, 2.0, 2.4, 3.01, 4.2 })
+                                      addDrop (207.65 * partial, 207.65 * partial, 1.0, 0.7 / std::sqrt (partial), 0.35 / partial);
+                 drive = dirty ? 2.0 : 1.0; break;
+        case 12: prepare (2.2);   addDrop (110, 43.65, 0.03, dirty ? 0.7 : 0.6, 1.0); drive = dirty ? 6.0 : soft ? 1.3 : 2.5; break;
+        case 13: prepare (2.5);   addMetal (390, 4000, 0.55, 1.0); addNoise (4000, 15000, 0.6, 0.9); break;
+        case 14: prepare (3.0);   addDrop (95, 31, 0.12, 0.8, 1.0); addNoise (30, 500, 0.7, 1.6); addNoise (500, 5000, 0.05, 0.6); drive *= 1.8; break;
+        case 15: prepare (2.0);   addNoise (300, 7000, 0.6, 0.8);
+                 for (size_t i = 0; i < out.size(); ++i) if (random.nextFloat() < 14.0 / rate) out[i] += random.nextFloat() - 0.5f; break;
+        default: prepare (0.1); break;
+    }
+
+    // Drive, then level. The dirty kit also loses resolution, like an old sampler.
+    float peak = 0.0f, held = 0.0f;
+    double clock = 1.0;
+
+    for (auto& x : out)
+    {
+        x = (float) std::tanh (x * drive);
+
+        if (dirty)
+        {
+            if ((clock += 14000.0 / rate) >= 1.0)
+            {
+                clock -= 1.0;
+                held = std::round (x * 100.0f) / 100.0f;
+            }
+
+            x = held;
+        }
+
+        peak = juce::jmax (peak, std::abs (x));
+    }
+
+    const float target = pad == 6 || pad == 8 || pad == 10 ? 0.45f : pad == 13 || pad == 15 ? 0.5f : 0.85f;
+    const auto fade = (size_t) (0.01 * rate);
+    juce::AudioBuffer<float> result (2, (int) out.size());
+
+    for (size_t i = 0; i < out.size(); ++i)
+    {
+        const float end = juce::jmin (1.0f, (float) (out.size() - i) / (float) fade);
+
+        for (int c = 0; c < 2; ++c)
+            result.setSample (c, (int) i, out[i] * end * target / juce::jmax (0.001f, peak));
+    }
+
+    return result;
+}
+}
+
+//==============================================================================
+SampleStore& SampleStore::get()
+{
+    static SampleStore store;
+    return store;
+}
+
+Sample SampleStore::getBuiltIn (int index, double rate)
+{
+    const std::lock_guard guard (lock);
+    auto& entry = builtIns[{ index, rate }];
+
+    if (entry == nullptr)
+        entry = std::make_shared<const juce::AudioBuffer<float>> (makeBuiltIn (index, rate));
+
+    return entry;
+}
+
+Sample SampleStore::load (const juce::File& file, double rate)
+{
+    const std::lock_guard guard (lock);
+    auto& entry = files[{ file.getFullPathName(), rate }];
+
+    if (auto existing = entry.lock())
+        return existing;
+
+    const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+
+    if (reader == nullptr || reader->sampleRate <= 0.0 || reader->numChannels == 0 || reader->lengthInSamples <= 0)
+        return nullptr;
+
+    // Samples live in memory, so there has to be a limit. Five minutes are 115 MB.
+    const auto sourceFrames = (int) juce::jmin (reader->lengthInSamples, (juce::int64) (reader->sampleRate * 300.0));
+    const Resampler resampler (reader->sampleRate, rate);
+    const int half = resampler.isPassThrough() ? 0 : resampler.getHalfWidth() + 1;
+    juce::AudioBuffer<float> source (2, sourceFrames + 2 * half);
+    reader->read (&source, 0, source.getNumSamples(), -half, true, true);
+
+    if (resampler.isPassThrough())
+    {
+        auto result = std::make_shared<const juce::AudioBuffer<float>> (std::move (source));
+        entry = result;
+        return result;
+    }
+
+    auto converted = std::make_shared<juce::AudioBuffer<float>> (2, (int) resampler.toOutputLength (sourceFrames));
+
+    for (int c = 0; c < 2; ++c)
+        for (int i = 0; i < converted->getNumSamples(); ++i)
+            converted->setSample (c, i, resampler.interpolate (source.getReadPointer (c), -half,
+                                                               juce::jmin (resampler.toSourcePosition (i), (double) sourceFrames)));
+
+    entry = converted;
+    return converted;
+}
+
+//==============================================================================
+PlayableInstrument::PlayableInstrument (const Instrument& instrument, double outputRate)
+    : type (instrument.type), rate (outputRate), patch (instrument.synth)
+{
+    const auto setRegion = [this] (Zone& zone, double start, double end)
+    {
+        const int length = zone.sample != nullptr ? zone.sample->getNumSamples() : 0;
+        zone.start = juce::jlimit (0, length, juce::roundToInt (start * rate));
+        zone.end = end > 0.0 ? juce::jlimit (zone.start, length, juce::roundToInt (end * rate)) : length;
+    };
+
+    if (type == Instrument::Type::drums)
+    {
+        for (const auto& pad : instrument.pads)
+        {
+            auto& zone = zones.emplace_back();
+            zone.sample = pad.builtIn >= 0 ? SampleStore::get().getBuiltIn (pad.builtIn, rate)
+                        : pad.file != juce::File() ? SampleStore::get().load (pad.file, rate) : nullptr;
+            setRegion (zone, pad.start, pad.end);
+            const float gain = juce::Decibels::decibelsToGain (pad.volume, -60.0f);
+            zone.left = gain * juce::jmin (1.0f, 1.0f - pad.pan);
+            zone.right = gain * juce::jmin (1.0f, 1.0f + pad.pan);
+            zone.tune = pad.tune;
+            zone.group = pad.chokeGroup;
+        }
+    }
+    else if (type == Instrument::Type::sampler)
+    {
+        const auto& s = instrument.sampler;
+        auto& zone = zones.emplace_back();
+        zone.sample = s.file != juce::File() ? SampleStore::get().load (s.file, rate) : nullptr;
+        setRegion (zone, s.start, s.end);
+        zone.left = zone.right = juce::Decibels::decibelsToGain (s.volume, -60.0f);
+        zone.root = s.root;
+        zone.tune = s.tune;
+        zone.attack = s.attack;
+        zone.release = s.release;
+        zone.oneShot = s.oneShot;
+        zone.group = s.mono ? 1 : 0;
+    }
+}
+
+const PlayableInstrument::Zone* PlayableInstrument::findZone (int pitch) const noexcept
+{
+    const int index = type == Instrument::Type::drums ? pitch - Instrument::firstPadNote : 0;
+
+    if (! juce::isPositiveAndBelow (index, (int) zones.size()))
+        return nullptr;
+
+    const auto& zone = zones[(size_t) index];
+    return zone.sample != nullptr && zone.end > zone.start ? &zone : nullptr;
+}
+
+int PlayableInstrument::getGroup (int pitch) const noexcept
+{
+    if (type == Instrument::Type::synth)
+        return patch.mono >= 0.5f ? 1 : 0;
+
+    const auto* zone = findZone (pitch);
+    return zone != nullptr ? zone->group : 0;
+}
+
+juce::int64 PlayableInstrument::getDuration (int pitch, juce::int64 heldFrames) const noexcept
+{
+    if (type == Instrument::Type::synth)
+    {
+        const auto afterRelease = heldFrames + (juce::int64) (patch.release * rate) + 64;
+
+        // Without sustain a note dies on its own.
+        return patch.sustain <= silent ? juce::jmin (afterRelease, (juce::int64) ((patch.attack + patch.decay) * rate) + 64) : afterRelease;
+    }
+
+    const auto* zone = findZone (pitch);
+
+    if (zone == nullptr)
+        return 0;
+
+    const double ratio = std::pow (2.0, ((type == Instrument::Type::drums ? 0 : pitch - zone->root) + (double) zone->tune) / 12.0);
+    const auto whole = (juce::int64) std::ceil ((zone->end - zone->start) / ratio) + 1;
+    return zone->oneShot ? whole : juce::jmin (whole, heldFrames + (juce::int64) (zone->release * rate) + 64);
+}
+
+//==============================================================================
+void Voice::start (const PlayableInstrument& newInstrument, int newPitch, float velocity) noexcept
+{
+    *this = Voice();
+    instrument = &newInstrument;
+    pitch = newPitch;
+    group = newInstrument.getGroup (newPitch);
+    chokeLeft = chokeFrames;
+    gain = std::pow (juce::jlimit (0.0f, 1.0f, velocity), 1.5f);
+    const double rate = newInstrument.rate;
+
+    if (newInstrument.type == Instrument::Type::synth)
+    {
+        const auto& p = newInstrument.patch;
+        gain *= juce::Decibels::decibelsToGain (p.volume);
+        attacking = true;
+        attackStep = (float) (1.0 / juce::jmax (1.0, p.attack * rate));
+        decayFactor = factorFor (p.decay, rate);
+        releaseFactor = factorFor (p.release, rate);
+        pitchLevel = p.pitchEnv;
+        pitchFactor = std::pow (factorFor (p.pitchDecay * 9.0, rate), (float) controlInterval);
+        filterLevel = 1.0f;
+        filterFactor = std::pow (factorFor (p.filterDecay * 2.0, rate), (float) controlInterval);
+        k = 2.0f * (1.0f - p.resonance);
+        driveGain = 1.0f + p.drive * p.drive * 24.0f;
+        driveMakeUp = 1.0f / std::tanh (driveGain);
+        noiseState = 0x1234567u + (juce::uint32) newPitch * 7919u;
+        sides[1].phase2 = 0.25; // a little width even in unison
+        active = true;
+        return;
+    }
+
+    zone = newInstrument.findZone (newPitch);
+
+    if (zone == nullptr)
+        return;
+
+    ratio = std::pow (2.0, ((newInstrument.type == Instrument::Type::drums ? 0 : newPitch - zone->root) + (double) zone->tune) / 12.0);
+    position = zone->start;
+    attacking = zone->attack > 0.0011f;
+    level = attacking ? 0.0f : 1.0f;
+    attackStep = (float) (1.0 / juce::jmax (1.0, zone->attack * rate));
+    releaseFactor = factorFor (zone->release, rate);
+    active = true;
+}
+
+float Voice::nextChokeGain() noexcept
+{
+    if (! choking)
+        return 1.0f;
+
+    if (--chokeLeft <= 0)
+        active = false;
+
+    return (float) chokeLeft / (float) chokeFrames;
+}
+
+void Voice::render (float* left, float* right, int numFrames) noexcept
+{
+    if (! active)
+        return;
+
+    if (instrument->type == Instrument::Type::synth)
+        renderSynth (left, right, numFrames);
+    else
+        renderSample (left, right, numFrames);
+}
+
+void Voice::renderSample (float* left, float* right, int numFrames) noexcept
+{
+    const float* in[] { zone->sample->getReadPointer (0), zone->sample->getReadPointer (1) };
+    const bool wholeFile = zone->end == zone->sample->getNumSamples();
+    const double fadeLength = 96.0 * ratio;
+    float* out[] { left, right };
+    const float sideGain[] { zone->left * gain, zone->right * gain };
+
+    for (int i = 0; i < numFrames && active; ++i)
+    {
+        if (position >= zone->end)
+        {
+            active = false;
+            return;
+        }
+
+        if (attacking)
+        {
+            if ((level += attackStep) >= 1.0f)
+            {
+                level = 1.0f;
+                attacking = false;
+            }
+        }
+        else if (released && ! zone->oneShot)
+        {
+            level *= releaseFactor;
+
+            if (level < silent)
+            {
+                active = false;
+                return;
+            }
+        }
+
+        if (released && ! zone->oneShot)
+            attacking = false;
+
+        const int index = (int) position;
+        const auto t = (float) (position - index);
+        const double remaining = zone->end - position;
+        const float edge = wholeFile || remaining >= fadeLength ? 1.0f : (float) (remaining / fadeLength); // chops must not click
+        const float amount = level * edge * nextChokeGain();
+
+        for (int side = 0; side < 2; ++side)
+        {
+            // Four-point Hermite. At whole positions it returns the sample itself.
+            const auto at = [&] (int n) { return n >= zone->start && n < zone->end ? in[side][n] : 0.0f; };
+            const float a = at (index - 1), b = at (index), c = at (index + 1), d = at (index + 2);
+            const float c1 = 0.5f * (c - a), c2 = a - 2.5f * b + 2.0f * c - 0.5f * d, c3 = 0.5f * (d - a) + 1.5f * (b - c);
+            out[side][i] += (((c3 * t + c2) * t + c1) * t + b) * amount * sideGain[side];
+        }
+
+        position += ratio;
+    }
+}
+
+namespace
+{
+/** Smooths the jump of a saw or square so it does not alias. */
+double polyBlep (double phase, double step) noexcept
+{
+    if (phase < step)
+    {
+        const double t = phase / step;
+        return t + t - t * t - 1.0;
+    }
+
+    if (phase > 1.0 - step)
+    {
+        const double t = (phase - 1.0) / step;
+        return t * t + t + t + 1.0;
+    }
+
+    return 0.0;
+}
+
+double oscillator (int wave, double phase, double step) noexcept
+{
+    phase -= std::floor (phase);
+
+    switch (wave)
+    {
+        case 1:  return 1.0 - 4.0 * std::abs (phase - 0.5);
+        case 2:  return 2.0 * phase - 1.0 - polyBlep (phase, step);
+        case 3:  return (phase < 0.5 ? 1.0 : -1.0) + polyBlep (phase, step) - polyBlep (std::fmod (phase + 0.5, 1.0), step);
+        default: return std::sin (2.0 * pi * phase);
+    }
+}
+}
+
+void Voice::renderSynth (float* left, float* right, int numFrames) noexcept
+{
+    const auto& p = instrument->patch;
+    const double rate = instrument->rate;
+    const int wave1 = juce::roundToInt (p.wave1), wave2 = juce::roundToInt (p.wave2);
+    float* out[] { left, right };
+
+    for (int i = 0; i < numFrames && active; ++i)
+    {
+        if (age++ % controlInterval == 0)
+        {
+            const double base = 440.0 * std::pow (2.0, (pitch - 69 + (double) pitchLevel) / 12.0);
+
+            for (size_t side = 0; side < 2; ++side)
+            {
+                const double detune = std::pow (2.0, (side == 0 ? 0.5 : -0.5) * (double) p.spread / 1200.0);
+                step1[side] = juce::jmin (0.45, base * detune / rate);
+                step2[side] = juce::jmin (0.45, base / detune * std::pow (2.0, (double) p.tune2 / 12.0) / rate);
+            }
+
+            const double frequency = juce::jlimit (20.0, rate * 0.45, (double) p.cutoff * std::pow (2.0, (double) (p.filterEnv * filterLevel)));
+            g = (float) std::tan (pi * frequency / rate);
+            pitchLevel *= pitchFactor;
+            filterLevel *= filterFactor;
+        }
+
+        if (attacking && ! released)
+        {
+            if ((level += attackStep) >= 1.0f)
+            {
+                level = 1.0f;
+                attacking = false;
+            }
+        }
+        else if (released)
+        {
+            level *= releaseFactor;
+        }
+        else
+        {
+            level = p.sustain + (level - p.sustain) * decayFactor;
+        }
+
+        if (level < silent && (released || ! attacking) && (released || p.sustain <= silent))
+        {
+            active = false;
+            return;
+        }
+
+        noiseState = noiseState * 1664525u + 1013904223u;
+        const float hiss = p.noise * ((float) (noiseState >> 8) / 8388608.0f - 1.0f);
+        const float amount = level * gain * nextChokeGain();
+
+        for (size_t side = 0; side < 2; ++side)
+        {
+            auto& s = sides[side];
+            const double second = oscillator (wave2, s.phase2, step2[side]);
+
+            // FM fades with the note, that is what makes it sound struck.
+            const double bend = p.fm > 0.0f ? (double) (p.fm * level) * second / (2.0 * pi) : 0.0;
+            const double first = oscillator (wave1, s.phase1 + bend, step1[side]);
+            const float x = (float) (first * (1.0 - (double) p.mix) + second * (double) p.mix) + hiss;
+
+            s.phase1 += step1[side];
+            s.phase2 += step2[side];
+            s.phase1 -= std::floor (s.phase1);
+            s.phase2 -= std::floor (s.phase2);
+
+            // State variable low-pass (trapezoidal)
+            const float high = (x - (k + g) * s.band - s.low) / (1.0f + g * (g + k));
+            const float band = g * high + s.band;
+            const float low = g * band + s.low;
+            s.band = g * high + band;
+            s.low = g * band + low;
+
+            out[side][i] += (p.drive > 0.0f ? std::tanh (low * driveGain) * driveMakeUp : low) * amount;
+        }
+    }
+}

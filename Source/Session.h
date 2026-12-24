@@ -38,6 +38,15 @@ public:
 
     /** Ends the recording and puts the takes on their tracks. The result carries warnings. */
     juce::Result stopRecording();
+
+    /** Audio or notes. */
+    bool isRecording() const noexcept               { return engine.isRecording() || noteTrack != 0; }
+
+    /** Call regularly: with a loop, played notes join the pattern at the end of each pass. */
+    void updateRecording();
+
+    /** Grid in beats for played notes, 0: as played. */
+    void setRecordGrid (double beats) noexcept      { recordGrid = beats; }
     double getRecordStart() const noexcept          { return recordFrom; }
     double getRecordEnd() const noexcept            { return recordTo; }
 
@@ -57,6 +66,7 @@ public:
 
 private:
     void replaceSong (Song, bool resetHistory);
+    void addPlayedNotes (bool finishHeldNotes);
     juce::File getAudioFolder() const;
     juce::File getAudioFolderFor (const juce::File& projectFile) const;
 
@@ -69,6 +79,11 @@ private:
     juce::File file;
     bool dirty = false;
     double recordFrom = 0.0, recordTo = 0.0;
+
+    // Recording notes
+    juce::int64 noteTrack = 0;
+    double recordGrid = 0.25, lastPosition = 0.0;
+    std::vector<PlaybackEngine::PlayedNote> played;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Session)
 };

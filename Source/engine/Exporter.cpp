@@ -1,16 +1,19 @@
 #include "Exporter.h"
 #include "PlaybackEngine.h"
 
-ExportReport exportSong (const Song& song, const juce::File& target, const ExportSettings& settings,
+ExportReport exportSong (const Song& original, const juce::File& target, const ExportSettings& settings,
                          const std::function<bool (double)>& progress)
 {
     ExportReport report;
     SourceCache sources;
 
-    for (const auto& track : song.tracks)
-        for (const auto& clip : track.clips)
-            if (sources.get (clip.file) == nullptr)
-                report.missingFiles.addIfNotAlreadyThere (clip.file.getFileName());
+    auto song = original;
+    song.loop = false;
+    song.forEachFile ([&] (juce::File& file)
+    {
+        if (sources.get (file) == nullptr)
+            report.missingFiles.addIfNotAlreadyThere (file.getFileName());
+    });
 
     SongStream::Strips strips;
 
@@ -18,7 +21,7 @@ ExportReport exportSong (const Song& song, const juce::File& target, const Expor
         strips.push_back (std::make_shared<ChannelStrip>());
 
     PlaybackEngine::updateStrips (song, strips, false);
-    SongStream stream (song, strips, sources, settings.sampleRate, 0, 1, false);
+    SongStream stream (song, strips, sources, settings.sampleRate, 0, 0, 1, false);
 
     if (stream.getEnd() <= 0)
     {

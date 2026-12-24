@@ -2,6 +2,7 @@
 
 #include "Resampler.h"
 #include "Song.h"
+#include "Sounds.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <array>
@@ -39,12 +40,25 @@ private:
     std::map<juce::String, std::weak_ptr<juce::AudioFormatReader>> readers;
 };
 
+/** A note of the song at its exact place, with repeats and swing worked out. */
+struct NoteEvent
+{
+    juce::int64 start = 0, end = 0; // frames
+    int pitch = 0;
+    float velocity = 0.0f;
+};
+
+/** All notes of a track in playing order. */
+std::vector<NoteEvent> collectNotes (const Track&, double bpm, double rate);
+
 /** One uninterrupted run through the song, starting at a fixed position.
 
     The disk thread decodes, resamples and fades every track ahead into its own ring buffer,
     the audio thread applies the mixer and adds them up. A seek or an edit never changes a
-    stream: it builds a new one. Positions are frames at the output rate, and may be negative
-    during a count-in.
+    stream: it builds a new one.
+
+    getPosition() counts output frames and only ever goes up. toSongFrame() turns that into a
+    place in the song, which jumps back when a loop is on, and is negative during a count-in.
 */
 class SongStream
 {
@@ -52,7 +66,7 @@ public:
     using Strips = std::vector<std::shared_ptr<ChannelStrip>>; // one per track, in song order
 
     SongStream (const Song&, const Strips&, SourceCache&, double outputRate,
-                juce::int64 startFrame, juce::int64 streamID, bool continuesPrevious);
+                juce::int64 startSongFrame, juce::int64 startPosition, juce::int64 streamID, bool continuesPrevious);
     ~SongStream();
 
     //==============================================================================
@@ -80,6 +94,13 @@ public:
     const Strips& getStrips() const noexcept        { return strips; }
     double getRate() const noexcept                 { return rate; }
     juce::int64 getID() const noexcept              { return id; }
+    juce::int64 toSongFrame (juce::int64 framePosition) const noexcept;
+    bool isLooping() const noexcept                 { return looping; }
+
+    /** Frames from here until the loop jumps back. */
+    juce::int64 getFramesToLoopEnd (juce::int64 framePosition) const noexcept;
+
+    /** Position where everything has faded out, or a very large number in a loop. */
     juce::int64 getEnd() const noexcept             { return end; }
     bool continuesPrevious() const noexcept         { return continues; }
 
@@ -95,13 +116,18 @@ private:
 
     struct TrackStream;
 
-    void render (TrackStream&, juce::int64 from, int numFrames);
+    void render (TrackStream&, juce::int64 position, int numFrames);
+    void renderClips (TrackStream&, juce::int64 songFrame, int offset, int numFrames);
+    void renderNotes (TrackStream&, juce::int64 songFrame, int offset, int numFrames);
     void decode (const ClipSource&, juce::int64 fileFrame, int numFrames);
 
     const double rate;
     const juce::int64 id;
     const bool continues;
     const Strips strips;
+    const juce::int64 startSong, startPosition;
+    bool looping = false;
+    juce::int64 loopStart = 0, loopEnd = 0;
     juce::int64 end = 0;
     juce::int64 position;   // audio thread once the stream has been handed over
     std::vector<std::unique_ptr<TrackStream>> tracks;

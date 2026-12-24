@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.2.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -40,6 +40,7 @@ set(M4NU_ENGINE_SOURCES
     Source/Session.h
     Source/engine/Exporter.cpp
     Source/engine/Exporter.h
+    Source/engine/Notes.h
     Source/engine/PlaybackEngine.cpp
     Source/engine/PlaybackEngine.h
     Source/engine/Recording.cpp
@@ -49,7 +50,9 @@ set(M4NU_ENGINE_SOURCES
     Source/engine/Song.cpp
     Source/engine/Song.h
     Source/engine/SongStream.cpp
-    Source/engine/SongStream.h)
+    Source/engine/SongStream.h
+    Source/engine/Sounds.cpp
+    Source/engine/Sounds.h)
 
 if(M4NU_BUILD_APP)
     juce_add_gui_app(M4NUDAW

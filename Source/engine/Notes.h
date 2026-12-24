@@ -1,0 +1,99 @@
+#pragma once
+
+#include <juce_audio_basics/juce_audio_basics.h>
+#include <vector>
+
+/** A note inside a pattern. Times are beats from the start of the pattern. */
+struct Note
+{
+    juce::int64 id = 0;
+    double start = 0.0, length = 0.25;
+    int pitch = 60;
+    float velocity = 0.8f;      // 0..1
+
+    bool operator== (const Note&) const = default;
+};
+
+/** A pattern on an instrument track. All times are beats, so it follows the tempo.
+
+    The pattern repeats for as long as the clip is. contentStart is where its first pass
+    begins on the timeline, so trimming the front does not shift the groove.
+*/
+struct NoteClip
+{
+    juce::int64 id = 0;
+    double start = 0.0, end = 4.0;
+    double contentStart = 0.0, patternLength = 4.0;
+    float swing = 0.0f;         // 0..0.5: how much of a 16th every second 16th comes late
+    std::vector<Note> notes;
+
+    double getLength() const noexcept   { return end - start; }
+    void moveBy (double beats) noexcept { start += beats; end += beats; contentStart += beats; }
+
+    bool operator== (const NoteClip&) const = default;
+};
+
+//==============================================================================
+/** One slot of a drum kit. */
+struct Pad
+{
+    juce::String name;
+    int builtIn = -1;           // a factory sound, or -1 for the file
+    juce::File file;
+    double start = 0.0, end = 0.0; // seconds in the file, end 0: up to its end
+    float volume = 0.0f, pan = 0.0f, tune = 0.0f;
+    int chokeGroup = 0;         // pads of the same group cut each other off. 0: none
+
+    bool operator== (const Pad&) const = default;
+};
+
+/** One sample played across the keyboard. */
+struct SamplerSettings
+{
+    juce::File file;
+    double start = 0.0, end = 0.0;
+    int root = 60;
+    float volume = 0.0f, tune = 0.0f, attack = 0.001f, release = 0.1f;
+    bool oneShot = false, mono = false;
+
+    bool operator== (const SamplerSettings&) const = default;
+};
+
+struct SynthPatch
+{
+    float wave1 = 2, wave2 = 2, mix = 0.5f, tune2 = 0, fm = 0, spread = 8, noise = 0;
+    float cutoff = 4000, resonance = 0.2f, filterEnv = 0, filterDecay = 0.3f;
+    float attack = 0.005f, decay = 0.4f, sustain = 0.7f, release = 0.2f;
+    float pitchEnv = 0, pitchDecay = 0.05f, drive = 0, mono = 0, volume = -6;
+
+    bool operator== (const SynthPatch&) const = default;
+
+    struct Parameter
+    {
+        const char* key;
+        const char* label;
+        float SynthPatch::* value;
+        float low, high, middle, step;
+    };
+
+    /** Everything there is to set, for saving and for the editor. */
+    static const std::vector<Parameter>& getParameters();
+    static const std::vector<std::pair<const char*, SynthPatch>>& getPresets();
+};
+
+struct Instrument
+{
+    enum class Type { none, drums, sampler, synth }; // none: an audio track
+
+    static constexpr int numPads = 16, firstPadNote = 36, numKits = 3;
+
+    Type type = Type::none;
+    std::vector<Pad> pads;
+    SamplerSettings sampler;
+    SynthPatch synth;
+
+    static Instrument makeDrums (int kit);
+    static const char* getKitName (int kit);
+
+    bool operator== (const Instrument&) const = default;
+};
