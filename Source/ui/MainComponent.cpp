@@ -286,6 +286,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         patternEditor.clearNoteSelection(); // Del and Ctrl+C now mean the clips
         updateDock();
     };
+    arrange.onProblem = [this] (const juce::String& message) { showProblem (message); };
     arrange.onSoundDropped = [this] (const NamedSound& sound, juce::int64 trackID) { useSound (sound, trackID); };
     instrumentPanel.onSoundDropped = [this] (const NamedSound& sound) { useSound (sound, arrange.getSelectedTrack()); };
     browser.onUseFile = [this] (const juce::File& file) { useFile (file, arrange.getSelectedTrack(), engine.getPositionSeconds()); };
@@ -1380,6 +1381,8 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         return true;
     }
 
+    if (ctrl ('m'))                             { arrange.muteSelection(); return true; }
+    if (ctrl ('j'))                             { arrange.glueSelection(); return true; }
     if (ctrl ('a'))                             { arrange.selectAllClips(); return true; }
     if (ctrl ('d'))                             { arrange.duplicateSelection(); return true; }
     if (ctrl ('z'))                             { session.undo(); return true; }

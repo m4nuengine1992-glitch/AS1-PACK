@@ -23,11 +23,18 @@ struct Clip
     double stretch = 1.0;           // seconds on the timeline for each second of the file
     float pitch = 0.0f;             // semitones
     bool followsTempo = false;
+    float gain = 0.0f;              // dB, on top of the fades and before the track
+    bool muted = false;
+    bool reversed = false;          // the whole file runs backwards
 
+    static constexpr float minGain = -36.0f, maxGain = 36.0f;
     static constexpr double minStretch = 0.25, maxStretch = 4.0;
 
     double getLength() const noexcept       { return end - start; }
-    double toFileTime (double time) const noexcept          { return (time - fileStart) / stretch; }
+    double toFileTime (double time) const noexcept          { return (reversed ? fileStart + fileLength - time : time - fileStart) / stretch; }
+
+    /** Plays the same piece the other way round, in the same place. */
+    void reverse() noexcept;
 
     static constexpr float equalPower = 0.5f;
 
@@ -230,6 +237,12 @@ struct Song
     /** Cuts a clip in two. Returns the id of the right half, or 0 if the time is outside. */
     juce::int64 splitClip (juce::int64 clipID, double time);
     void removeClip (juce::int64 clipID);   // audio or notes
+
+    /** If all of these are muted they come back, otherwise all go silent. */
+    void toggleMute (const std::set<juce::int64>& ids);
+
+    /** Makes one pattern out of several on a track, without repetitions. Returns its id, or 0 if there are less than two. */
+    juce::int64 glueNoteClips (juce::int64 trackID, const std::set<juce::int64>& ids);
 
     NoteClip* findNoteClip (juce::int64 clipID, Track** owner = nullptr) noexcept;
 

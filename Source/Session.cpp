@@ -1,4 +1,5 @@
 #include "Session.h"
+#include "engine/Exporter.h"
 
 #include <algorithm>
 #include <cmath>
@@ -192,6 +193,136 @@ juce::Result Session::importAudio (const juce::File& source, juce::int64 trackID
         track->clips.push_back (clip);
     });
 
+    return juce::Result::ok();
+}
+
+void Session::normalise (const std::set<juce::int64>& clipIDs, float peakDb)
+{
+    std::map<juce::int64, float> gains;
+
+    for (const auto& track : song.tracks)
+        for (const auto& clip : track.clips)
+        {
+            if (clipIDs.count (clip.id) == 0)
+                continue;
+
+            const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (clip.file));
+
+            if (reader == nullptr)
+                continue;
+
+            const auto range = std::minmax ({ clip.toFileTime (clip.start), clip.toFileTime (clip.end) });
+            const auto first = (juce::int64) std::floor (range.first * reader->sampleRate), last = (juce::int64) std::ceil (range.second * reader->sampleRate);
+            juce::AudioBuffer<float> block (2, 65536);
+            float peak = 0.0f;
+
+            for (auto frame = first; frame < last; frame += block.getNumSamples())
+            {
+                const int count = (int) juce::jmin (last - frame, (juce::int64) block.getNumSamples());
+                reader->read (&block, 0, count, frame, true, true);
+                peak = juce::jmax (peak, block.getMagnitude (0, count));
+            }
+
+            if (peak > 1.0e-5f) // silence stays silence
+                gains[clip.id] = juce::jlimit (Clip::minGain, Clip::maxGain, peakDb - juce::Decibels::gainToDecibels (peak, -120.0f));
+        }
+
+    if (gains.empty())
+        return;
+
+    finishGesture();
+    edit ([&] (Song& s)
+    {
+        for (const auto& [id, gain] : gains)
+            if (auto* clip = s.findClip (id))
+                clip->gain = gain;
+    });
+}
+
+juce::Result Session::glue (std::set<juce::int64>& clipIDs)
+{
+    struct Made { juce::int64 trackID; std::set<juce::int64> old; Clip clip; };
+    std::vector<Made> made;
+    std::vector<juce::int64> noteTracks;
+
+    for (const auto& track : song.tracks)
+    {
+        if (std::count_if (track.noteClips.begin(), track.noteClips.end(), [&] (const auto& c) { return clipIDs.count (c.id) > 0; }) > 1)
+            noteTracks.push_back (track.id);
+
+        Made whole { track.id, {}, {} };
+        Song alone;
+        alone.bpm = song.bpm;
+        alone.tracks.clear();
+        auto& only = alone.addTrack (track.name);
+        double start = 1.0e12, end = 0.0, rate = 0.0;
+
+        for (const auto& clip : track.clips)
+        {
+            if (clipIDs.count (clip.id) == 0)
+                continue;
+
+            const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (clip.file));
+
+            if (reader == nullptr)
+                return juce::Result::fail ("Datei fehlt: " + clip.file.getFileName());
+
+            only.clips.push_back (clip);
+            whole.old.insert (clip.id);
+            start = juce::jmin (start, clip.start);
+            end = juce::jmax (end, clip.end);
+            rate = juce::jmax (rate, reader->sampleRate);
+            whole.clip.followsTempo = clip.followsTempo;
+        }
+
+        if (only.clips.size() < 2)
+            continue;
+
+        for (auto& clip : only.clips)
+            clip.moveBy (-start);
+
+        const auto target = getAudioFolder();
+
+        if (const auto created = target.createDirectory(); created.failed())
+            return created;
+
+        whole.clip.file = target.getNonexistentChildFile (juce::File::createLegalFileName (track.name) + " verklebt", ".wav", true);
+        PluginHost none;
+        none.prepare (rate, true);
+
+        if (const auto report = exportSong (alone, whole.clip.file, { rate, 32 }, none, [] (double) { return true; }); report.result.failed())
+            return report.result;
+
+        whole.clip.fileStart = whole.clip.start = start;
+        whole.clip.fileLength = end - start;
+        whole.clip.end = end;
+        made.push_back (std::move (whole));
+    }
+
+    if (made.empty() && noteTracks.empty())
+        return juce::Result::fail ("Zum Zusammenkleben braucht es mindestens zwei Clips auf einer Spur.");
+
+    finishGesture();
+    edit ([&] (Song& s)
+    {
+        std::set<juce::int64> result;
+
+        for (auto& whole : made)
+        {
+            for (const auto id : whole.old)
+                s.removeClip (id);
+
+            whole.clip.id = s.nextID++;
+            result.insert (whole.clip.id);
+            s.findTrack (whole.trackID)->clips.push_back (whole.clip);
+        }
+
+        for (const auto id : noteTracks)
+            result.insert (s.glueNoteClips (id, clipIDs));
+
+        s.updateCrossfades ({});
+        clipIDs = std::move (result);
+    });
     return juce::Result::ok();
 }
 

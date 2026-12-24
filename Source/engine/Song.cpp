@@ -13,6 +13,15 @@ void Clip::constrain() noexcept
     fadeOut = juce::jlimit (0.0, getLength() - fadeIn, fadeOut);
 }
 
+void Clip::reverse() noexcept
+{
+    fileStart = start + end - fileStart - fileLength;
+    reversed = ! reversed;
+    std::swap (fadeIn, fadeOut);
+    std::swap (fadeInCurve, fadeOutCurve);
+    std::swap (autoFadeIn, autoFadeOut);
+}
+
 float Clip::getFadeGain (float proportion, float curve) noexcept
 {
     proportion = juce::jlimit (0.0f, 1.0f, proportion);
@@ -37,7 +46,7 @@ void Clip::stretchBy (double factor, double fixedTime) noexcept
 
 bool Clip::hasSameSource (const Clip& other) const noexcept
 {
-    return file == other.file && std::abs (fileStart - other.fileStart) < 1.0e-9 && std::abs (stretch - other.stretch) < 1.0e-9;
+    return file == other.file && reversed == other.reversed && std::abs (fileStart - other.fileStart) < 1.0e-9 && std::abs (stretch - other.stretch) < 1.0e-9;
 }
 
 void Track::eraseRange (double from, double to, juce::int64& nextID)
@@ -151,7 +160,7 @@ void Track::useTake (size_t index, double from, double to, juce::int64& nextID)
         // Next to the same take there is no cut to hear, so there should be none.
         std::erase_if (clips, [&] (const auto& clip)
         {
-            if (! clip.hasSameSource (source) || ! juce::exactlyEqual (clip.pitch, source.pitch))
+            if (! clip.hasSameSource (source) || ! juce::exactlyEqual (clip.pitch, source.pitch) || ! juce::exactlyEqual (clip.gain, source.gain) || clip.muted)
                 return false;
 
             if (std::abs (clip.end - piece.start) < 1.0e-6)
@@ -478,6 +487,74 @@ void Song::removeClip (juce::int64 clipID)
         std::erase_if (track.clips, [=] (const auto& c) { return c.id == clipID; });
         std::erase_if (track.noteClips, [=] (const auto& c) { return c.id == clipID; });
     }
+}
+
+void Song::toggleMute (const std::set<juce::int64>& ids)
+{
+    bool allMuted = true;
+    const auto visit = [&] (const auto& change)
+    {
+        for (auto& track : tracks)
+        {
+            for (auto& clip : track.clips)
+                if (ids.count (clip.id) > 0)
+                    change (clip.muted);
+
+            for (auto& clip : track.noteClips)
+                if (ids.count (clip.id) > 0)
+                    change (clip.muted);
+        }
+    };
+    visit ([&] (bool& muted) { allMuted = allMuted && muted; });
+    visit ([&] (bool& muted) { muted = ! allMuted; });
+}
+
+juce::int64 Song::glueNoteClips (juce::int64 trackID, const std::set<juce::int64>& ids)
+{
+    auto* track = findTrack (trackID);
+
+    if (track == nullptr)
+        return 0;
+
+    std::vector<NoteClip> pieces;
+    std::copy_if (track->noteClips.begin(), track->noteClips.end(), std::back_inserter (pieces), [&] (const auto& c) { return ids.count (c.id) > 0; });
+
+    if (pieces.size() < 2)
+        return 0;
+
+    std::sort (pieces.begin(), pieces.end(), [] (const auto& a, const auto& b) { return a.start < b.start; });
+    NoteClip whole;
+    whole.id = nextID++;
+    whole.start = whole.contentStart = pieces.front().start;
+    whole.end = whole.start;
+    whole.swing = pieces.front().swing;
+
+    for (const auto& piece : pieces)
+    {
+        whole.end = juce::jmax (whole.end, piece.end);
+
+        if (piece.muted || piece.patternLength <= 0.0)
+            continue;
+
+        for (auto pass = std::floor ((piece.start - piece.contentStart) / piece.patternLength + 1.0e-6); piece.contentStart + pass * piece.patternLength < piece.end - 1.0e-6; pass += 1.0)
+            for (auto note : piece.notes)
+            {
+                const double start = piece.contentStart + pass * piece.patternLength + note.start;
+
+                if (note.start >= piece.patternLength - 1.0e-6 || start < piece.start - 1.0e-6 || start >= piece.end - 1.0e-6)
+                    continue;
+
+                note.id = nextID++;
+                note.start = juce::jmax (0.0, start - whole.start);
+                note.length = juce::jmin (note.length, piece.end - start); // it stopped there before
+                whole.notes.push_back (note);
+            }
+    }
+
+    whole.patternLength = whole.getLength();
+    std::erase_if (track->noteClips, [&] (const auto& c) { return ids.count (c.id) > 0; });
+    track->noteClips.push_back (std::move (whole));
+    return track->noteClips.back().id;
 }
 
 NoteClip* Song::findNoteClip (juce::int64 clipID, Track** owner) noexcept
@@ -958,6 +1035,15 @@ void writeClip (juce::XmlElement& c, const Clip& clip, const juce::File& project
 
     if (clip.followsTempo)
         c.setAttribute ("followsTempo", 1);
+
+    if (! juce::exactlyEqual (clip.gain, 0.0f))
+        c.setAttribute ("gain", exact (clip.gain));
+
+    if (clip.muted)
+        c.setAttribute ("muted", 1);
+
+    if (clip.reversed)
+        c.setAttribute ("reversed", 1);
 }
 
 /** Without a file, the clip has no length. */
@@ -984,6 +1070,9 @@ Clip readClip (const juce::XmlElement& c, const juce::File& projectFolder, juce:
     clip.stretch = number (c, "stretch", 1.0, Clip::minStretch, Clip::maxStretch);
     clip.pitch = (float) number (c, "pitch", 0.0, -24.0, 24.0);
     clip.followsTempo = c.getBoolAttribute ("followsTempo");
+    clip.gain = (float) number (c, "gain", 0.0, Clip::minGain, Clip::maxGain);
+    clip.muted = c.getBoolAttribute ("muted");
+    clip.reversed = c.getBoolAttribute ("reversed");
     clip.constrain();
     return clip;
 }
@@ -1052,6 +1141,10 @@ std::unique_ptr<juce::XmlElement> Song::toXml (const juce::File& projectFolder) 
             c->setAttribute ("end", exact (clip.end));
             c->setAttribute ("contentStart", exact (clip.contentStart));
             c->setAttribute ("patternLength", exact (clip.patternLength));
+
+            if (clip.muted)
+                c->setAttribute ("muted", 1);
+
             c->setAttribute ("swing", exact (clip.swing));
 
             for (const auto& note : clip.notes)
@@ -1146,6 +1239,7 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
             clip.end = number (*c, "end", 4.0, 0.0, longest);
             clip.contentStart = number (*c, "contentStart", clip.start, -longest, longest);
             clip.patternLength = number (*c, "patternLength", 4.0, 0.25, 4096.0);
+            clip.muted = c->getBoolAttribute ("muted");
             clip.swing = (float) number (*c, "swing", 0.0, 0.0, 0.5);
 
             for (const auto* n : c->getChildWithTagNameIterator ("NOTE"))

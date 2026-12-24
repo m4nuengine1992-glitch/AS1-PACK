@@ -31,6 +31,7 @@ struct NoteClip
     double contentStart = 0.0, patternLength = 4.0;
     float swing = 0.0f;         // 0..0.5: how much of a 16th every second 16th comes late
     std::vector<Note> notes;
+    bool muted = false;
 
     double getLength() const noexcept   { return end - start; }
     void moveBy (double beats) noexcept { start += beats; end += beats; contentStart += beats; }

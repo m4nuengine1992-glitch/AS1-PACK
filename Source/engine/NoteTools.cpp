@@ -30,7 +30,7 @@ bool isMeant (const NoteTools::IDs& ids, const Note& note)
 
 void addPlayedBeats (const NoteClip& clip, std::vector<PlayedBeat>& result)
 {
-    if (clip.patternLength <= 0.0)
+    if (clip.muted || clip.patternLength <= 0.0)
         return;
 
     for (auto pass = std::floor ((clip.start - clip.contentStart) / clip.patternLength + tiny);; pass += 1.0)

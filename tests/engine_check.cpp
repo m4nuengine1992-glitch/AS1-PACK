@@ -1463,6 +1463,127 @@ static NoteClip patternOf (std::vector<Note> notes, double patternBeats, double 
     return clip;
 }
 
+static void checkClipTools (const juce::File& folder)
+{
+    const int rate = 48000;
+    PlaybackEngine engine;
+    engine.prepare (rate);
+    Session session (engine, folder.getChildFile ("Werkzeuge"));
+    auto quiet = makeNoise (2, rate * 2, 301);
+    quiet.applyGain (0.3f);
+    const auto sound = makeNoise (2, rate * 2, 302);
+    const auto track = session.getSong().tracks[0].id;
+    session.importAudio (writeWav (folder, "leise.wav", quiet, rate), track, 0.0);
+    session.importAudio (writeWav (folder, "zweiter.wav", sound, rate), track, 3.0);
+    const auto a = session.getSong().tracks[0].clips[0].id, b = session.getSong().tracks[0].clips[1].id;
+    const auto clip = [&] (juce::int64 id) { auto s = session.getSong(); return *s.findClip (id); };
+    const auto play = [&] (int frames)
+    {
+        engine.seek (0.0);
+        waitUntilReady (engine);
+        engine.play();
+        auto out = capture (engine, frames);
+        engine.stop();
+        waitUntilReady (engine);
+        return out;
+    };
+
+    const auto plain = play (rate * 5);
+    session.edit ([&] (Song& s) { s.toggleMute ({ a, b }); });
+    check (juce::exactlyEqual (play (rate).getMagnitude (0, rate), 0.0f) && clip (b).muted, "Stumme Clips sind still");
+    session.edit ([&] (Song& s) { s.findClip (b)->muted = false; s.toggleMute ({ a, b }); });
+    check (clip (a).muted && clip (b).muted, "Gemischte Auswahl wird ganz stumm");
+    session.edit ([&] (Song& s) { s.toggleMute ({ a, b }); });
+    check (juce::exactlyEqual (maxDifference (play (rate * 5), 0, plain, 0, rate * 5), 0.0f), "Und kommt unveraendert zurueck");
+
+    session.normalise ({ a });
+    check (std::abs (play (rate * 2).getMagnitude (0, rate * 2) - juce::Decibels::decibelsToGain (-1.0f)) < 0.002f && juce::exactlyEqual (clip (b).gain, 0.0f), "Normalisieren trifft -1 dB");
+
+    // Backwards, of a piece from the middle
+    session.edit ([&] (Song& s)
+    {
+        auto* c = s.findClip (a);
+        c->gain = 0.0f;
+        c->start = 0.5;
+        c->end = 1.25;
+        c->reverse();
+    });
+    {
+        const auto out = play (rate * 2);
+        float worst = 0.0f;
+
+        for (int i = 0; i < rate * 3 / 4; ++i)
+            worst = juce::jmax (worst, std::abs (out.getSample (0, rate / 2 + i) - plain.getSample (0, rate * 5 / 4 - 1 - i)));
+
+        check (worst < 1.0e-6f && juce::exactlyEqual (out.getMagnitude (0, rate / 2), 0.0f) && juce::exactlyEqual (out.getMagnitude (rate * 5 / 4, rate / 2), 0.0f), "Rueckwaerts spielt dasselbe Stueck an derselben Stelle");
+        auto c = clip (a);
+        c.start += 0.1;
+        c.reverse();
+        c.reverse();
+        c.constrain();
+        check (std::abs (c.start - 0.6) < 1.0e-9 && std::abs (c.end - 1.25) < 1.0e-9 && std::abs (c.fileStart - clip (a).fileStart) < 1.0e-9, "Zweimal umgekehrt ist wieder wie vorher");
+    }
+
+    // Gluing keeps every sample
+    session.edit ([&] (Song& s)
+    {
+        s.findClip (a)->gain = -6.0f;
+        s.findClip (a)->setFadeIn (0.1);
+        s.moveClips (s.copyClips ({ b }), 1.0, 0);
+        s.updateCrossfades ({ b });
+    });
+    const auto before = play (rate * 4);
+    std::set<juce::int64> ids { a, b };
+    check (session.glue (ids).wasOk() && ids.size() == 1 && session.getSong().tracks[0].clips.size() == 1, "Zwei Clips werden einer");
+    const auto after = play (rate * 4);
+    check (maxDifference (after, 0, before, 0, rate * 4) < 1.0e-6f && before.getMagnitude (0, rate * 4) > 0.1f, "Zusammengeklebt klingt es genauso");
+    check (session.glue (ids).failed(), "Ein Clip allein laesst sich nicht kleben");
+    session.undo();
+    check (session.getSong().tracks[0].clips.size() == 2, "Kleben laesst sich zuruecknehmen");
+
+    // Notes, with repetitions and a cut edge
+    session.edit ([&] (Song& s)
+    {
+        auto& drums = s.addTrack ("Drums");
+        drums.instrument.type = Instrument::Type::drums;
+        auto& first = s.addPattern (drums, 0.0, 2.0, 0.0);
+        first.notes = { makeNote (s, 0.0, 0.25, 36), makeNote (s, 1.5, 1.0, 38) };
+        first.end = 5.0;
+        auto second = first;
+        second.id = s.nextID++;
+        second.moveBy (8.0);
+        second.end = 10.0;
+        drums.noteClips.push_back (second);
+    });
+    {
+        const auto& drums = session.getSong().tracks.back();
+        std::vector<PlayedBeat> played, glued;
+
+        for (const auto& c : drums.noteClips)
+            addPlayedBeats (c, played);
+
+        ids = { drums.noteClips[0].id, drums.noteClips[1].id };
+        check (session.glue (ids).wasOk() && session.getSong().tracks.back().noteClips.size() == 1, "Patterns werden eins");
+        addPlayedBeats (session.getSong().tracks.back().noteClips[0], glued);
+        const auto order = [] (const auto& x, const auto& y) { return std::tie (x.start, x.pitch) < std::tie (y.start, y.pitch); };
+        std::sort (played.begin(), played.end(), order);
+        std::sort (glued.begin(), glued.end(), order);
+        check (played.size() == 7 && std::equal (played.begin(), played.end(), glued.begin(), glued.end(), [] (const auto& x, const auto& y)
+        {
+            return std::abs (x.start - y.start) < 1.0e-6 && std::abs (x.end - y.end) < 1.0e-6 && x.pitch == y.pitch;
+        }), "Und spielen dieselben Noten");
+    }
+
+    session.edit ([&] (Song& s) { s.findClip (a)->muted = true; s.tracks.back().noteClips[0].muted = true; });
+    const auto project = folder.getChildFile ("Werkzeugprojekt" + Session::getExtension());
+    check (session.save (project).wasOk(), "Projekt mit bearbeiteten Clips speichern");
+    PlaybackEngine second;
+    Session other (second, folder);
+    check (other.open (project).wasOk(), "Und wieder oeffnen");
+    const auto& loaded = other.getSong().tracks[0].clips[0];
+    check (loaded.reversed && loaded.muted && juce::exactlyEqual (loaded.gain, -6.0f) && other.getSong().tracks.back().noteClips[0].muted, "Alles steht im Projekt");
+}
+
 static void checkGlide (const juce::File& folder)
 {
     // A bare sine, so the zero crossings tell the pitch.
@@ -2455,6 +2576,7 @@ int main()
     checkSongParts (folder);
     checkClipboard();
     checkCrossfades (folder);
+    checkClipTools (folder);
     checkStretch (folder);
     checkMetronome();
     checkProject (folder);

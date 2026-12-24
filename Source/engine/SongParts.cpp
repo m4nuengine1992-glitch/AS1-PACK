@@ -43,7 +43,7 @@ void join (std::vector<Clip>& clips)
             auto& a = clips[i];
             const auto& b = clips[k];
 
-            if (k == i || ! b.hasSameSource (a) || ! juce::exactlyEqual (a.pitch, b.pitch) || std::abs (b.start - a.end) > 1.0e-6
+            if (k == i || ! b.hasSameSource (a) || ! juce::exactlyEqual (a.pitch, b.pitch) || ! juce::exactlyEqual (a.gain, b.gain) || a.muted != b.muted || std::abs (b.start - a.end) > 1.0e-6
                  || ! juce::approximatelyEqual (a.fadeOut, cutFadeOut) || ! juce::approximatelyEqual (b.fadeIn, cutFadeIn))
             {
                 ++k;

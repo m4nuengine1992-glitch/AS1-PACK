@@ -231,10 +231,11 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
         for (const auto& clip : song.tracks[i].clips)
         {
             ClipSource c { nullptr, nullptr, nullptr, toFrame (clip.fileStart), toFrame (clip.start), toFrame (clip.end),
-                           toFrame (clip.fadeIn), toFrame (clip.fadeOut), clip.fadeInCurve, clip.fadeOutCurve };
+                           toFrame (clip.fadeIn), toFrame (clip.fadeOut), clip.fadeInCurve, clip.fadeOutCurve,
+                           juce::Decibels::decibelsToGain (clip.gain, -100.0f), clip.reversed ? toFrame (clip.fileLength / clip.stretch) : 0 };
             end = juce::jmax (end, c.end);
 
-            if (c.end <= startSong && ! looping)
+            if (clip.muted || (c.end <= startSong && ! looping))
                 continue;
 
             c.reader = cache.get (clip.file);
@@ -330,6 +331,20 @@ SongStream::~SongStream() = default;
 //==============================================================================
 void SongStream::decode (const ClipSource& clip, juce::int64 fileFrame, float* const* output, int numFrames)
 {
+    if (clip.reversedLength == 0)
+    {
+        decodeForwards (clip, fileFrame, output, numFrames);
+        return;
+    }
+
+    decodeForwards (clip, clip.reversedLength - fileFrame - numFrames, output, numFrames);
+
+    for (int channel = 0; channel < 2; ++channel)
+        std::reverse (output[channel], output[channel] + numFrames);
+}
+
+void SongStream::decodeForwards (const ClipSource& clip, juce::int64 fileFrame, float* const* output, int numFrames)
+{
     // JUCE clears whatever lies before the start or after the end of the file, and copies
     // a mono file to both channels.
     const auto& resampler = *clip.resampler;
@@ -418,7 +433,7 @@ void SongStream::renderClips (TrackStream& track, juce::int64 from, int offset, 
                 }
             }
 
-            chunk.addFrom (channel, offset + (int) (first - from), samples, count);
+            chunk.addFrom (channel, offset + (int) (first - from), samples, count, clip.gain);
         }
     }
 }

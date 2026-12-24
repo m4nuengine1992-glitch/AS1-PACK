@@ -21,6 +21,7 @@ Nötig: Visual Studio 2022 (Desktopentwicklung mit C++) und CMake 3.22 oder neue
 | S | Clip am Abspielkopf teilen (nur auf Audiospuren, sonst über das Rechtsklick-Menü) |
 | Entf | Clips löschen |
 | Strg+C / Strg+X / Strg+V | Clips kopieren / ausschneiden / am Abspielkopf einfügen (im Piano Roll: markierte Noten) |
+| Strg+M / Strg+J | Clips stumm schalten / zusammenkleben |
 | Strg+A | Alle Clips auswählen (im Piano Roll: alle Noten) |
 | Strg+D | Clips oder markierte Noten verdoppeln |
 | Strg+Z / Strg+Y | Rückgängig / Wiederholen |
@@ -36,6 +37,8 @@ Songaufbau: Im Streifen über dem Lineal ziehen macht einen Teil (Intro, Part, H
 Time-Stretch: Rechtsklick auf einen Audio-Clip. `Diesen Loop ans Tempo anpassen` bringt ihn auf volle Takte, `Folgt dem Tempo` hält ihn beim Tempowechsel im Takt, `Tonhöhe` ändert nur den Ton. Umschalt und am rechten Rand ziehen dehnt frei.
 
 Mehrere Clips: über eine leere Stelle einen Rahmen ziehen oder mit Strg anklicken. Verschieben, kopieren, teilen und löschen gilt dann für alle, auch über mehrere Spuren. Eingefügt wird ab der gewählten Spur; passt eine Spur nicht (Audio, Drums, Melodie), nimmt der Clip die nächste passende oder macht eine neue auf.
+
+Clip-Werkzeuge (Rechtsklick auf einen Clip oder eine Auswahl): stumm, Lautstärke, auf -1 dB normalisieren, rückwärts, zusammenkleben. Die Originaldateien bleiben dabei, wie sie sind. Zusammenkleben schreibt bei Audio eine neue Datei mit allen Blenden und Einstellungen.
 
 Crossfades: Schiebst du einen Audio-Clip in den nächsten, blenden beide ineinander. Ziehst du sie wieder auseinander, ist die Blende weg. Rechtsklick, `Überlappungen überblenden` schaltet das für das Projekt ab. Wo zwei Takes aneinanderstoßen, blendet die DAW von selbst.
 

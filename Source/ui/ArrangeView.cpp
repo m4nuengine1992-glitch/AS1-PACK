@@ -916,6 +916,32 @@ void ArrangeView::showClipMenu()
         session.edit ([] (Song& s) { s.autoCrossfade = ! s.autoCrossfade; });
     });
 
+    menu.addSeparator();
+    const auto& all = session.getSong();
+    const auto chosen = all.copyClips (selection);
+    const bool hasAudio = std::any_of (chosen.rows.begin(), chosen.rows.end(), [] (const auto& row) { return ! row.clips.empty(); });
+    const bool hasSeveral = std::any_of (chosen.rows.begin(), chosen.rows.end(), [] (const auto& row) { return row.clips.size() + row.noteClips.size() > 1; });
+    const auto isMuted = [] (const auto& clip) { return clip.muted; };
+    const bool muted = std::all_of (chosen.rows.begin(), chosen.rows.end(), [&] (const auto& row) { return std::all_of (row.clips.begin(), row.clips.end(), isMuted) && std::all_of (row.noteClips.begin(), row.noteClips.end(), isMuted); });
+    menu.addItem ("Stumm (Strg+M)", true, muted, [this] { muteSelection(); });
+    menu.addItem ("Zusammenkleben (Strg+J)", hasSeveral, false, [this] { glueSelection(); });
+
+    if (hasAudio)
+    {
+        juce::PopupMenu gains;
+        const auto* only = selection.size() == 1 ? &chosen.rows.front().clips.front() : nullptr;
+
+        for (const int gain : { 12, 9, 6, 3, 2, 1, 0, -1, -2, -3, -6, -9, -12, -18 })
+            gains.addItem (gain == 0 ? juce::String ("Original") : (gain > 0 ? "+" : "") + juce::String (gain) + " dB", true, only != nullptr && std::abs (only->gain - (float) gain) < 0.05f, [this, gain]
+            {
+                editSelectedAudio ([gain] (Clip& c) { c.gain = (float) gain; });
+            });
+
+        menu.addSubMenu (utf8 ("Lautstärke"), gains);
+        menu.addItem ("Normalisieren auf -1 dB", [this] { session.normalise (selection); });
+        menu.addItem (utf8 ("Rückwärts"), true, only != nullptr && only->reversed, [this] { editSelectedAudio ([] (Clip& c) { c.reverse(); }); });
+    }
+
     if (auto song = session.getSong(); const auto* clip = selection.size() == 1 ? song.findClip (selectedClip) : nullptr)
     {
         juce::PopupMenu tempos;
@@ -980,7 +1006,7 @@ void ArrangeView::showClipMenu()
             });
         });
         menu.addSeparator();
-        const bool fits = clip->toFileTime (clip->end) <= SampleStore::maxSeconds; // samples live in memory
+        const bool fits = ! clip->reversed && clip->toFileTime (clip->end) <= SampleStore::maxSeconds; // samples live in memory
         menu.addItem ("In einen Sampler laden", fits, false, [this] { addSamplerFromSelection (false); });
         menu.addItem ("Auf 16 Pads zerschneiden", fits, false, [this] { addSamplerFromSelection (true); });
     }
@@ -1355,6 +1381,38 @@ void ArrangeView::deleteSelection()
     select (selectedTrack, 0);
 }
 
+void ArrangeView::muteSelection()
+{
+    if (! selection.empty() && ! session.isRecording())
+        session.edit ([this] (Song& s) { s.toggleMute (selection); });
+}
+
+void ArrangeView::glueSelection()
+{
+    if (session.isRecording())
+        return;
+
+    juce::MouseCursor::showWaitCursor();
+    auto ids = selection;
+    const auto result = session.glue (ids);
+    juce::MouseCursor::hideWaitCursor();
+
+    if (result.wasOk())
+        selectClips (std::move (ids));
+    else if (onProblem)
+        onProblem (result.getErrorMessage());
+}
+
+void ArrangeView::editSelectedAudio (const std::function<void (Clip&)>& change)
+{
+    session.edit ([&] (Song& s)
+    {
+        for (const auto id : selection)
+            if (auto* clip = s.findClip (id))
+                change (*clip);
+    });
+}
+
 void ArrangeView::duplicateSelection()      { repeatSelection (1); }
 
 void ArrangeView::repeatSelection (int times)
@@ -1422,7 +1480,18 @@ void ArrangeView::paintWave (juce::Graphics& g, const Clip& clip, juce::Rectangl
 
     const double from = juce::jmax (clip.start, toTime (visible.getX())), to = juce::jmin (clip.end, toTime (visible.getRight()));
     const int x = toX (from);
-    thumbnail.drawChannel (g, { x, area.getY(), juce::jmax (1, toX (to) - x), area.getHeight() }, clip.toFileTime (from), clip.toFileTime (to), 0, 1.0f);
+    const juce::Rectangle<int> part (x, area.getY(), juce::jmax (1, toX (to) - x), area.getHeight());
+    const float zoom = juce::Decibels::decibelsToGain (clip.gain);
+
+    if (! clip.reversed)
+    {
+        thumbnail.drawChannel (g, part, clip.toFileTime (from), clip.toFileTime (to), 0, zoom);
+        return;
+    }
+
+    const juce::Graphics::ScopedSaveState state (g);
+    g.addTransform (juce::AffineTransform::scale (-1.0f, 1.0f, (float) part.getCentreX(), 0.0f));
+    thumbnail.drawChannel (g, part, clip.toFileTime (to), clip.toFileTime (from), 0, zoom);
 }
 
 void ArrangeView::paintTakes (juce::Graphics& g, const Track& track, int row)
@@ -1519,10 +1588,10 @@ void ArrangeView::paintClip (juce::Graphics& g, const Clip& clip, juce::Rectangl
 
     const juce::Graphics::ScopedSaveState state (g);
     g.reduceClipRegion (visible);
-    g.setColour (selected ? Colours::clipSelected : Colours::clip);
+    g.setColour (clip.muted ? Colours::panel : selected ? Colours::clipSelected : Colours::clip);
     g.fillRect (bounds);
 
-    g.setColour (Colours::wave);
+    g.setColour (clip.muted ? Colours::outline : Colours::wave);
     paintWave (g, clip, bounds.withTrimmedTop (14).withTrimmedBottom (2), visible);
     auto& thumbnail = getThumbnail (clip.file);
 
@@ -1556,6 +1625,15 @@ void ArrangeView::paintClip (juce::Graphics& g, const Clip& clip, juce::Rectangl
     if (! juce::exactlyEqual (clip.pitch, 0.0f))
         label << "  " << (clip.pitch > 0.0f ? "+" : "") << juce::roundToInt (clip.pitch) << " HT";
 
+    if (! juce::exactlyEqual (clip.gain, 0.0f))
+        label << "  " << (clip.gain > 0.0f ? "+" : "") << juce::String (clip.gain, 1).replaceCharacter ('.', ',') << " dB";
+
+    if (clip.reversed)
+        label << utf8 ("  rückwärts");
+
+    if (clip.muted)
+        label << "  stumm";
+
     g.drawText (missing ? "Datei fehlt: " + clip.file.getFileName() : label,
                 nameX, bounds.getY() + 1, bounds.getRight() - nameX - 14, 14, juce::Justification::centredLeft);
 
@@ -1580,7 +1658,7 @@ void ArrangeView::paintPattern (juce::Graphics& g, const Track& track, const Not
     const bool selected = isSelected (clip.id);
     const juce::Graphics::ScopedSaveState state (g);
     g.reduceClipRegion (visible);
-    g.setColour (Colours::clip.interpolatedWith (Colours::violet, selected ? 0.22f : 0.1f));
+    g.setColour (clip.muted ? Colours::panel : Colours::clip.interpolatedWith (Colours::violet, selected ? 0.22f : 0.1f));
     g.fillRect (bounds);
 
     // The notes as the audience hears them, squeezed into the pitch range that is used
@@ -1614,7 +1692,7 @@ void ArrangeView::paintPattern (juce::Graphics& g, const Track& track, const Not
                 g.fillRect (edge, bounds.getY(), 1, bounds.getHeight());
             }
 
-            g.setColour (Colours::text);
+            g.setColour (clip.muted ? Colours::outline : Colours::text);
 
             for (const auto& note : clip.notes)
             {
@@ -1713,7 +1791,7 @@ void ArrangeView::paint (juce::Graphics& g)
 
         for (const auto& clip : track.clips)
             for (const auto& other : track.clips)
-                if (clip.start < other.start && clip.end > other.start && clip.end < other.end && other.fadeIn > 0.0 && clip.fadeOut > 0.0)
+                if (clip.start < other.start && clip.end > other.start && clip.end < other.end && ! clip.muted && ! other.muted && other.fadeIn > 0.0 && clip.fadeOut > 0.0)
                     paintCrossfade (g, clip, other, i);
 
         for (const auto& clip : track.noteClips)

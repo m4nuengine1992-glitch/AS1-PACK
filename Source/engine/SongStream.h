@@ -145,7 +145,8 @@ private:
         std::shared_ptr<const Resampler> resampler;
         std::shared_ptr<Stretcher> stretcher;   // null if the file plays as it is. Clips cut from the same one share it
         juce::int64 fileStart = 0, start = 0, end = 0, fadeIn = 0, fadeOut = 0;
-        float fadeInCurve = 0.0f, fadeOutCurve = 0.0f;
+        float fadeInCurve = 0.0f, fadeOutCurve = 0.0f, gain = 1.0f;
+        juce::int64 reversedLength = 0;         // of the file, 0: it runs forwards
     };
 
     struct TrackStream;
@@ -163,6 +164,7 @@ private:
     void renderClips (TrackStream&, juce::int64 songFrame, int offset, int numFrames);
 
     /** Any number of frames from the file, at our rate but not stretched. */
+    void decodeForwards (const ClipSource&, juce::int64 fileFrame, float* const* output, int numFrames);
     void decode (const ClipSource&, juce::int64 fileFrame, float* const* output, int numFrames);
 
     const double rate;

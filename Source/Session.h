@@ -31,6 +31,13 @@ public:
     /** Puts an audio file on a track (trackID 0: a new one). */
     juce::Result importAudio (const juce::File&, juce::int64 trackID, double startSeconds);
 
+    /** Makes the loudest moment of each clip reach a level, without touching the file. */
+    void normalise (const std::set<juce::int64>& clipIDs, float peakDb = -1.0f);
+
+    /** Makes one clip out of several on the same track, for every track that has at least two of them. Audio is written into
+        a new file with everything that belongs to the clips. The old files stay. ids become the new clips. */
+    juce::Result glue (std::set<juce::int64>& clipIDs);
+
     //==============================================================================
     /** Records on all armed tracks, replacing what is there. With punch on, only between the
         punch points. Otherwise from startSeconds, with a count-in of one bar if wanted.

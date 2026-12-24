@@ -18,6 +18,8 @@ public:
     std::function<void (const juce::StringArray& files, juce::int64 trackID, double seconds)> onFilesDropped;
     std::function<void (const NamedSound&, juce::int64 trackID)> onSoundDropped;
 
+    std::function<void (const juce::String&)> onProblem;
+
     /** Another track or clip is selected. */
     std::function<void()> onSelectionChanged;
 
@@ -46,6 +48,8 @@ public:
     void splitAtPlayhead();
     void deleteSelection();
     void duplicateSelection();
+    void muteSelection();
+    void glueSelection();
     void zoom (double factor, int aroundX);
     void zoomToFit();
     int getPlayheadX() const                        { return toX (engine.getPositionSeconds()); }
@@ -130,6 +134,7 @@ private:
     void paintCurve (juce::Graphics&, int row);
     void showClipMenu();
     void showPasteMenu();
+    void editSelectedAudio (const std::function<void (Clip&)>&);
     void repeatSelection (int times);
     void addSamplerFromSelection (bool ontoPads);
     juce::AudioThumbnail& getThumbnail (const juce::File&);
