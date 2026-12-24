@@ -7,7 +7,8 @@
 /** A piece of an audio file on a track. All times are seconds on the timeline.
 
     fileStart is where the first sample of the file would sit. Trimming and splitting never
-    touch it, so both halves of a cut stay on exactly the same samples.
+    touch it, so both halves of a cut stay on exactly the same samples. A stretched file counts as
+    a longer or shorter one, so only what reads the file has to know.
 */
 struct Clip
 {
@@ -16,8 +17,20 @@ struct Clip
     double fileStart = 0.0, fileLength = 0.0;
     double start = 0.0, end = 0.0;
     double fadeIn = 0.0, fadeOut = 0.0;
+    double stretch = 1.0;           // seconds on the timeline for each second of the file
+    float pitch = 0.0f;             // semitones
+    bool followsTempo = false;
+
+    static constexpr double minStretch = 0.25, maxStretch = 4.0;
 
     double getLength() const noexcept       { return end - start; }
+    double toFileTime (double time) const noexcept          { return (time - fileStart) / stretch; }
+
+    /** Makes everything longer, keeping one moment in place. Never beyond the limits. */
+    void stretchBy (double factor, double fixedTime) noexcept;
+
+    /** True if both take their sound from the same recording at the same place. */
+    bool hasSameSource (const Clip&) const noexcept;
     void moveBy (double seconds) noexcept   { fileStart += seconds; start += seconds; end += seconds; }
 
     /** Keeps the edges inside the file and the fades inside the clip. */
@@ -192,6 +205,10 @@ struct Song
     const Track* findTrack (juce::int64 trackID) const noexcept;
     Clip* findClip (juce::int64 clipID, Track** owner = nullptr) noexcept;
 
+    /** For a clip and the takes it comes from. 0: everything. */
+    void setFollowsTempo (juce::int64 clipID, bool follows);
+    bool allClipsFollowTempo() const noexcept;
+
     /** Cuts a clip in two. Returns the id of the right half, or 0 if the time is outside. */
     juce::int64 splitClip (juce::int64 clipID, double time);
     void removeClip (juce::int64 clipID);   // audio or notes
@@ -208,7 +225,7 @@ struct Song
     /** Moves note starts onto the grid (in beats). Without ids: all notes. */
     void quantise (NoteClip&, double grid, const std::vector<juce::int64>& noteIDs = {}) const;
 
-    /** Changes the tempo. The marked range keeps its bars, audio clips keep their seconds. */
+    /** Changes the tempo. The marked range keeps its bars. So do audio clips that follow, the others keep their seconds. */
     void setTempo (double newBpm);
 
     /** Everything on the timeline between two beats, on all tracks. */

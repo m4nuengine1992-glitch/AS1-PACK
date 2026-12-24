@@ -31,6 +31,8 @@ Takes: Jede Aufnahme bleibt erhalten, auch wenn du drüber aufnimmst. Mit Loop a
 
 Songaufbau: Im Streifen über dem Lineal ziehen macht einen Teil (Intro, Part, Hook). Den Block ziehen schiebt den ganzen Teil auf allen Spuren an eine andere Stelle, mit Strg wird es eine Kopie. An den Rändern ziehen ändert nur die Markierung. Rechtsklick: Kopie, Loop, leerer Platz, umbenennen, löschen.
 
+Time-Stretch: Rechtsklick auf einen Audio-Clip. `Diesen Loop ans Tempo anpassen` bringt ihn auf volle Takte, `Folgt dem Tempo` hält ihn beim Tempowechsel im Takt, `Tonhöhe` ändert nur den Ton. Umschalt und am rechten Rand ziehen dehnt frei.
+
 Maus: Clip ziehen verschiebt ihn (auch auf andere Spuren), am Rand ziehen kürzt ihn, die Punkte oben in den Ecken sind die Fades. Alt schaltet das Raster kurz aus. Im Lineal: links klicken springt, rechts ziehen setzt den Bereich für Loop und Punch.
 
 ### Beats

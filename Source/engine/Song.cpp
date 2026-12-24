@@ -13,6 +13,23 @@ void Clip::constrain() noexcept
     fadeOut = juce::jlimit (0.0, getLength() - fadeIn, fadeOut);
 }
 
+void Clip::stretchBy (double factor, double fixedTime) noexcept
+{
+    factor = juce::jlimit (minStretch / stretch, maxStretch / stretch, factor);
+    stretch *= factor;
+
+    for (auto* time : { &fileStart, &start, &end })
+        *time = fixedTime + (*time - fixedTime) * factor;
+
+    for (auto* length : { &fileLength, &fadeIn, &fadeOut })
+        *length *= factor;
+}
+
+bool Clip::hasSameSource (const Clip& other) const noexcept
+{
+    return file == other.file && std::abs (fileStart - other.fileStart) < 1.0e-9 && std::abs (stretch - other.stretch) < 1.0e-9;
+}
+
 void Track::eraseRange (double from, double to, juce::int64& nextID)
 {
     std::vector<Clip> kept;
@@ -54,7 +71,7 @@ void Track::eraseRange (double from, double to, juce::int64& nextID)
 const Clip* Take::findSource (const Clip& played) const noexcept
 {
     for (const auto& clip : clips)
-        if (clip.file == played.file && std::abs (clip.fileStart - played.fileStart) < 1.0e-9 && played.end > clip.start && played.start < clip.end)
+        if (clip.hasSameSource (played) && played.end > clip.start && played.start < clip.end)
             return &clip;
 
     return nullptr;
@@ -107,7 +124,7 @@ void Track::useTake (size_t index, double from, double to, juce::int64& nextID)
         // Next to the same take there is no cut to hear, so there should be none.
         std::erase_if (clips, [&] (const auto& clip)
         {
-            if (clip.file != source.file || std::abs (clip.fileStart - source.fileStart) > 1.0e-9)
+            if (! clip.hasSameSource (source) || ! juce::exactlyEqual (clip.pitch, source.pitch))
                 return false;
 
             if (std::abs (clip.end - piece.start) < 1.0e-6)
@@ -301,6 +318,40 @@ Clip* Song::findClip (juce::int64 clipID, Track** owner) noexcept
     return nullptr;
 }
 
+void Song::setFollowsTempo (juce::int64 clipID, bool follows)
+{
+    const auto* found = findClip (clipID);
+    const auto chosen = found != nullptr ? *found : Clip();
+
+    for (auto& track : tracks)
+    {
+        for (auto& clip : track.clips)
+            if (found == nullptr || clip.id == clipID)
+                clip.followsTempo = follows;
+
+        for (auto& take : track.takes)
+            for (auto& clip : take.clips)
+                if (found == nullptr || clip.hasSameSource (chosen))
+                    clip.followsTempo = follows;
+    }
+}
+
+bool Song::allClipsFollowTempo() const noexcept
+{
+    bool any = false;
+
+    for (const auto& track : tracks)
+        for (const auto& clip : track.clips)
+        {
+            if (! clip.followsTempo)
+                return false;
+
+            any = true;
+        }
+
+    return any;
+}
+
 juce::int64 Song::splitClip (juce::int64 clipID, double time)
 {
     Track* track = nullptr;
@@ -377,7 +428,25 @@ void Song::setTempo (double newBpm)
 
     for (auto& track : tracks)
     {
-        if (! track.isInstrument())
+        const bool follows = ! track.clips.empty() && std::all_of (track.clips.begin(), track.clips.end(), [] (const auto& c) { return c.followsTempo; });
+        const auto stretchClips = [factor = bpm / newBpm] (std::vector<Clip>& clips)
+        {
+            for (auto& clip : clips)
+            {
+                if (! clip.followsTempo)
+                    continue;
+
+                const double start = clip.start * factor;
+                clip.stretchBy (factor, 0.0);
+                clip.moveBy (start - clip.start); // on its beat even where the limit was reached
+            }
+        };
+        stretchClips (track.clips);
+
+        for (auto& take : track.takes)
+            stretchClips (take.clips);
+
+        if (! track.isInstrument() && ! follows)
             continue;
 
         stretch (track.volumeCurve);
@@ -769,6 +838,15 @@ void writeClip (juce::XmlElement& c, const Clip& clip, const juce::File& project
     c.setAttribute ("end", exact (clip.end));
     c.setAttribute ("fadeIn", exact (clip.fadeIn));
     c.setAttribute ("fadeOut", exact (clip.fadeOut));
+
+    if (! juce::exactlyEqual (clip.stretch, 1.0))
+        c.setAttribute ("stretch", exact (clip.stretch));
+
+    if (! juce::exactlyEqual (clip.pitch, 0.0f))
+        c.setAttribute ("pitch", exact (clip.pitch));
+
+    if (clip.followsTempo)
+        c.setAttribute ("followsTempo", 1);
 }
 
 /** Without a file, the clip has no length. */
@@ -788,6 +866,9 @@ Clip readClip (const juce::XmlElement& c, const juce::File& projectFolder, juce:
     clip.end = number (c, "end", 0.0, 0.0, longest);
     clip.fadeIn = number (c, "fadeIn", 0.0, 0.0, longest);
     clip.fadeOut = number (c, "fadeOut", 0.0, 0.0, longest);
+    clip.stretch = number (c, "stretch", 1.0, Clip::minStretch, Clip::maxStretch);
+    clip.pitch = (float) number (c, "pitch", 0.0, -24.0, 24.0);
+    clip.followsTempo = c.getBoolAttribute ("followsTempo");
     clip.constrain();
     return clip;
 }

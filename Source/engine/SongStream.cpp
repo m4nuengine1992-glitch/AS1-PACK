@@ -218,11 +218,12 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
     for (size_t i = 0; i < song.tracks.size(); ++i)
     {
         std::vector<ClipSource> clips;
+        std::vector<std::pair<const Clip*, std::shared_ptr<Stretcher>>> stretched;
         juce::int64 trackEnd = 0;
 
         for (const auto& clip : song.tracks[i].clips)
         {
-            ClipSource c { nullptr, nullptr, toFrame (clip.fileStart), toFrame (clip.start), toFrame (clip.end),
+            ClipSource c { nullptr, nullptr, nullptr, toFrame (clip.fileStart), toFrame (clip.start), toFrame (clip.end),
                            toFrame (clip.fadeIn), toFrame (clip.fadeOut) };
             end = juce::jmax (end, c.end);
 
@@ -240,6 +241,19 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
                 resampler = std::make_shared<const Resampler> (c.reader->sampleRate, rate);
 
             c.resampler = resampler;
+
+            if (! juce::exactlyEqual (clip.stretch, 1.0) || ! juce::exactlyEqual (clip.pitch, 0.0f))
+            {
+                const auto same = std::find_if (stretched.begin(), stretched.end(), [&] (const auto& other)
+                {
+                    return other.first->hasSameSource (clip) && juce::exactlyEqual (other.first->pitch, clip.pitch);
+                });
+
+                c.stretcher = same != stretched.end() ? same->second : std::make_shared<Stretcher> (rate, clip.stretch, clip.pitch);
+
+                if (same == stretched.end())
+                    stretched.emplace_back (&clip, c.stretcher);
+            }
 
             if (! resampler->isPassThrough())
                 sourceSize = juce::jmax (sourceSize, (int) std::ceil (chunkSize * resampler->toSourcePosition (1)) + 2 * resampler->getHalfWidth() + 4);
@@ -307,31 +321,37 @@ juce::int64 SongStream::getFramesToLoopEnd (juce::int64 framePosition) const noe
 SongStream::~SongStream() = default;
 
 //==============================================================================
-void SongStream::decode (const ClipSource& clip, juce::int64 fileFrame, int numFrames)
+void SongStream::decode (const ClipSource& clip, juce::int64 fileFrame, float* const* output, int numFrames)
 {
     // JUCE clears whatever lies before the start or after the end of the file, and copies
     // a mono file to both channels.
     const auto& resampler = *clip.resampler;
 
-    if (resampler.isPassThrough())
+    for (int done = 0; done < numFrames;)
     {
-        clip.reader->read (&clipChunk, 0, numFrames, fileFrame, true, true);
-        return;
+        const auto frame = fileFrame + done;
+        const int count = juce::jmin (chunkSize, numFrames - done);
+        float* const out[] { output[0] + done, output[1] + done };
+        done += count;
+
+        if (resampler.isPassThrough())
+        {
+            juce::AudioBuffer<float> target (out, 2, count);
+            clip.reader->read (&target, 0, count, frame, true, true);
+            continue;
+        }
+
+        const int half = resampler.getHalfWidth();
+        const auto sourceStart = (juce::int64) std::floor (resampler.toSourcePosition (frame)) - half;
+        const auto sourceEnd   = (juce::int64) std::floor (resampler.toSourcePosition (frame + count - 1)) + half + 1;
+        jassert (sourceEnd - sourceStart <= source.getNumSamples());
+
+        clip.reader->read (&source, 0, (int) (sourceEnd - sourceStart), sourceStart, true, true);
+
+        for (int i = 0; i < count; ++i)
+            std::tie (out[0][i], out[1][i]) = resampler.interpolate (source.getReadPointer (0), source.getReadPointer (1), sourceStart,
+                                                                     resampler.toSourcePosition (frame + i));
     }
-
-    const int half = resampler.getHalfWidth();
-    const auto sourceStart = (juce::int64) std::floor (resampler.toSourcePosition (fileFrame)) - half;
-    const auto sourceEnd   = (juce::int64) std::floor (resampler.toSourcePosition (fileFrame + numFrames - 1)) + half + 1;
-    jassert (sourceEnd - sourceStart <= source.getNumSamples());
-
-    clip.reader->read (&source, 0, (int) (sourceEnd - sourceStart), sourceStart, true, true);
-
-    float* left = clipChunk.getWritePointer (0);
-    float* right = clipChunk.getWritePointer (1);
-
-    for (int i = 0; i < numFrames; ++i)
-        std::tie (left[i], right[i]) = resampler.interpolate (source.getReadPointer (0), source.getReadPointer (1), sourceStart,
-                                                              resampler.toSourcePosition (fileFrame + i));
 }
 
 void SongStream::render (TrackStream& track, juce::int64 from, int numFrames)
@@ -365,7 +385,12 @@ void SongStream::renderClips (TrackStream& track, juce::int64 from, int offset, 
         if (count <= 0)
             continue;
 
-        decode (clip, first - clip.fileStart, count);
+        if (clip.stretcher != nullptr)
+            clip.stretcher->render (first - clip.fileStart, clipChunk.getArrayOfWritePointers(), count,
+                                    [&] (float* const* out, juce::int64 frame, int frames) { decode (clip, frame, out, frames); });
+        else
+            decode (clip, first - clip.fileStart, clipChunk.getArrayOfWritePointers(), count);
+
         const bool fading = first < clip.start + clip.fadeIn || first + count > clip.end - clip.fadeOut;
 
         for (int channel = 0; channel < 2; ++channel)

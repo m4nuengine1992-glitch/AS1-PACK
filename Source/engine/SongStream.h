@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Mixer.h"
+#include "Stretcher.h"
 #include "Resampler.h"
 #include "Sounds.h"
 
@@ -134,6 +135,7 @@ private:
     {
         std::shared_ptr<juce::AudioFormatReader> reader;
         std::shared_ptr<const Resampler> resampler;
+        std::shared_ptr<Stretcher> stretcher;   // null if the file plays as it is. Clips cut from the same one share it
         juce::int64 fileStart = 0, start = 0, end = 0, fadeIn = 0, fadeOut = 0;
     };
 
@@ -150,7 +152,9 @@ private:
 
     void render (TrackStream&, juce::int64 position, int numFrames);
     void renderClips (TrackStream&, juce::int64 songFrame, int offset, int numFrames);
-    void decode (const ClipSource&, juce::int64 fileFrame, int numFrames);
+
+    /** Any number of frames from the file, at our rate but not stretched. */
+    void decode (const ClipSource&, juce::int64 fileFrame, float* const* output, int numFrames);
 
     const double rate;
     const juce::int64 id;

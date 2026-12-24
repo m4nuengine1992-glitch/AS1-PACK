@@ -702,6 +702,114 @@ static void checkSongParts (const juce::File& folder)
     check (loaded.sections.size() == 2 && loaded.sections[1].name == "Hook" && juce::exactlyEqual (loaded.sections[1].start, 14.0), "Teile stehen im Projekt");
 }
 
+static void checkStretch (const juce::File& folder)
+{
+    // Short bursts of a tone every half second
+    const int rate = 48000;
+    Buffer audio (1, rate * 6);
+    audio.clear();
+
+    for (int i = 0; i < audio.getNumSamples(); ++i)
+        if (const int inside = i % (rate / 2); inside < 9600)
+            audio.setSample (0, i, 0.5f * std::sin (440.0f * juce::MathConstants<float>::twoPi * (float) i / (float) rate) * juce::jmin (1.0f, (float) (9600 - inside) / 500.0f));
+
+    const auto file = writeWav (folder, "bursts.wav", audio, rate);
+    const auto slow = writeWav (folder, "bursts44.wav", audio, 44100); // the resampler comes in between
+    PlaybackEngine engine;
+    engine.prepare (rate);
+    Session session (engine, folder.getChildFile ("Stretch"));
+    session.edit ([] (Song& s) { s.bpm = 120.0; });
+    session.importAudio (file, session.getSong().tracks[0].id, 0.0);
+    session.edit ([] (Song& s) { s.setFollowsTempo (0, true); });
+
+    const auto play = [&] (double from, double seconds)
+    {
+        engine.seek (from);
+        waitUntilReady (engine);
+        engine.play();
+        auto out = capture (engine, (int) (seconds * rate));
+        engine.stop();
+        capture (engine, 4000);
+        return out;
+    };
+    // Where the bursts start, in ms, seen on a rough envelope
+    const auto starts = [&] (const Buffer& out)
+    {
+        std::vector<double> result;
+        bool on = false;
+
+        for (int i = 0; i + 48 < out.getNumSamples(); i += 48)
+        {
+            const float level = out.getMagnitude (0, i, 48);
+
+            if (! on && level > 0.2f)
+                result.push_back (i / 48.0);
+
+            on = level > (on ? 0.05f : 0.2f);
+        }
+
+        return result;
+    };
+    const auto pitchOf = [&] (const Buffer& out, int from, int count)
+    {
+        int crossings = 0;
+
+        for (int i = from; i < from + count; ++i)
+            crossings += out.getSample (0, i) <= 0.0f && out.getSample (0, i + 1) > 0.0f ? 1 : 0;
+
+        return (double) crossings * rate / count;
+    };
+    const auto onGrid = [&] (const std::vector<double>& found, double step, size_t count, double first = 0.0)
+    {
+        bool good = found.size() == count;
+        double worst = 0.0;
+
+        for (size_t i = 0; i < found.size(); ++i)
+            worst = juce::jmax (worst, std::abs (found[i] - first - (double) i * step));
+
+        std::cout << "      " << found.size() << " Schlaege, groesste Abweichung " << worst << " ms" << std::endl;
+        return good && worst < 12.0;
+    };
+
+    session.edit ([] (Song& s) { s.setTempo (96.0); }); // slower: 1.25 times as long
+    const auto& clip = session.getSong().tracks[0].clips[0];
+    check (std::abs (clip.stretch - 1.25) < 1.0e-9 && std::abs (clip.end - 7.5) < 1.0e-9 && juce::exactlyEqual (clip.start, 0.0), "Ein Clip folgt dem Tempo");
+    const auto longer = play (0.0, 7.5);
+    check (onGrid (starts (longer), 625.0, 12), "Gestreckt bleibt jeder Schlag auf seinem Platz");
+    check (std::abs (pitchOf (longer, 2000, 7000) - 440.0) < 8.0 && longer.getMagnitude (3000, 5000) > 0.4f && longer.getMagnitude (3000, 5000) < 0.6f, "Tonhoehe und Pegel bleiben");
+    check (onGrid (starts (play (3.0, 4.0)), 625.0, 7, 125.0), "Auch wenn mittendrin gestartet wird");
+
+    // A cut must not be heard.
+    session.edit ([] (Song& s) { s.splitClip (s.tracks[0].clips[0].id, 2.6); });
+    const auto cut = play (0.0, 5.0);
+    check (maxDifference (cut, 0, longer, 0, rate * 5, 0) < 0.001f, "Ein Schnitt im gestreckten Clip ist nicht zu hoeren");
+    session.undo();
+
+    session.edit ([] (Song& s) { s.setTempo (150.0); });
+    check (onGrid (starts (play (0.0, 4.8)), 400.0, 12), "Schneller geht es auch");
+    session.edit ([] (Song& s) { s.setTempo (120.0); });
+    check (std::abs (session.getSong().tracks[0].clips[0].stretch - 1.0) < 1.0e-9 && std::abs (session.getSong().tracks[0].clips[0].end - 6.0) < 1.0e-9, "Und zurueck");
+
+    session.edit ([] (Song& s) { s.tracks[0].clips[0].pitch = 12.0f; });
+    const auto higher = play (0.0, 3.0);
+    check (std::abs (pitchOf (higher, 2000, 6000) - 880.0) < 15.0 && onGrid (starts (higher), 500.0, 6), "Eine Oktave hoeher im selben Tempo");
+
+    session.edit ([&] (Song& s)
+    {
+        auto& c = s.tracks[0].clips[0];
+        c = Clip();
+        c.id = s.nextID++;
+        c.file = slow;
+        c.fileLength = c.end = 6.0 * 48000.0 / 44100.0;
+        c.stretchBy (4.0 / c.getLength(), 0.0); // two bars
+    });
+    check (onGrid (starts (play (0.0, 4.0)), 4000.0 / 12.0, 12) && std::abs (session.getSong().tracks[0].clips[0].end - 4.0) < 1.0e-9, "Auf Takte gebracht, auch mit anderer Samplerate");
+
+    Song loaded;
+    Song::fromXml (*session.getSong().toXml (folder), folder, loaded);
+    check (loaded.tracks[0].clips[0].hasSameSource (session.getSong().tracks[0].clips[0]), "Steht im Projekt");
+}
+
 static void checkMetronome()
 {
     const int rate = 48000;
@@ -2125,6 +2233,7 @@ int main()
     checkRecording (folder);
     checkTakes (folder);
     checkSongParts (folder);
+    checkStretch (folder);
     checkMetronome();
     checkProject (folder);
     checkCompressedImport (folder);

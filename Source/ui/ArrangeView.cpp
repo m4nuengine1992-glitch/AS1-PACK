@@ -793,8 +793,61 @@ void ArrangeView::showClipMenu()
                                 [this, bpm] { session.edit ([bpm] (Song& s) { s.setTempo (bpm); }); });
 
         menu.addSeparator();
-        menu.addSubMenu ("Tempo an diesen Loop anpassen. Er ist...", tempos, tempos.getNumItems() > 0);
-        const bool fits = clip->end - clip->fileStart <= SampleStore::maxSeconds; // samples live in memory
+        menu.addSubMenu ("Tempo an diesen Loop anpassen. Er ist...", tempos, tempos.getNumItems() > 0 && ! clip->followsTempo);
+
+        juce::PopupMenu lengths;
+
+        for (int bars = 1; bars <= 32; bars *= 2)
+            if (const double factor = bars * song.getBarLength() / clip->getLength(), stretch = clip->stretch * factor; stretch >= 0.4 && stretch <= 2.5)
+                lengths.addItem (juce::String (bars) + (bars == 1 ? " Takt: " : " Takte: ") + juce::String (juce::roundToInt (stretch * 100.0)) + utf8 (" % der Länge"),
+                                 [this, factor]
+                                 {
+                                     session.edit ([&] (Song& s)
+                                     {
+                                         if (auto* c = s.findClip (selectedClip))
+                                         {
+                                             c->stretchBy (factor, c->start);
+                                             c->followsTempo = true;
+                                         }
+                                     });
+                                 });
+
+        menu.addSubMenu ("Diesen Loop ans Tempo anpassen. Er ist...", lengths, lengths.getNumItems() > 0);
+
+        juce::PopupMenu pitches;
+
+        for (const int pitch : { 12, 7, 5, 4, 3, 2, 1, 0, -1, -2, -3, -4, -5, -7, -12 })
+            pitches.addItem (pitch == 0 ? juce::String ("Original") : (pitch > 0 ? "+" : "") + juce::String (pitch) + (std::abs (pitch) == 1 ? " Halbton" : utf8 (" Halbtöne")),
+                             true, juce::roundToInt (clip->pitch) == pitch,
+                             [this, pitch]
+                             {
+                                 session.edit ([&] (Song& s)
+                                 {
+                                     if (auto* c = s.findClip (selectedClip))
+                                         c->pitch = (float) pitch;
+                                 });
+                             });
+
+        menu.addSubMenu (utf8 ("Tonhöhe"), pitches);
+        menu.addItem ("Folgt dem Tempo", true, clip->followsTempo, [this, follows = ! clip->followsTempo]
+        {
+            session.edit ([&] (Song& s) { s.setFollowsTempo (selectedClip, follows); });
+        });
+        const bool all = song.allClipsFollowTempo();
+        menu.addItem ("Alles Audio folgt dem Tempo", true, all, [this, all] { session.edit ([&] (Song& s) { s.setFollowsTempo (0, ! all); }); });
+        menu.addItem (utf8 ("Original-Länge"), ! juce::exactlyEqual (clip->stretch, 1.0), false, [this]
+        {
+            session.edit ([&] (Song& s)
+            {
+                if (auto* c = s.findClip (selectedClip))
+                {
+                    c->stretchBy (1.0 / c->stretch, c->start);
+                    c->stretch = 1.0; // to the last digit, so the file plays untouched
+                }
+            });
+        });
+        menu.addSeparator();
+        const bool fits = clip->toFileTime (clip->end) <= SampleStore::maxSeconds; // samples live in memory
         menu.addItem ("In einen Sampler laden", fits, false, [this] { addSamplerFromSelection (false); });
         menu.addItem ("Auf 16 Pads zerschneiden", fits, false, [this] { addSamplerFromSelection (true); });
     }
@@ -813,7 +866,7 @@ void ArrangeView::addSamplerFromSelection (bool ontoPads)
             return;
 
         const auto clip = *found; // adding a track moves everything
-        const double from = clip.start - clip.fileStart, to = clip.end - clip.fileStart;
+        const double from = clip.toFileTime (clip.start), to = clip.toFileTime (clip.end);
 
         for (auto& t : s.tracks)
             t.armed = false;
@@ -921,6 +974,14 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
 
         case Drag::trimEnd:
             changed.end = juce::jmax (dragOriginal.start + shortest, snap (dragOriginal.end + delta, e.mods));
+
+            if (e.mods.isShiftDown())
+            {
+                const double factor = changed.getLength() / dragOriginal.getLength();
+                changed = dragOriginal;
+                changed.stretchBy (factor, dragOriginal.start);
+            }
+
             break;
 
         case Drag::fadeIn:
@@ -1184,7 +1245,7 @@ void ArrangeView::paintWave (juce::Graphics& g, const Clip& clip, juce::Rectangl
 
     const double from = juce::jmax (clip.start, toTime (visible.getX())), to = juce::jmin (clip.end, toTime (visible.getRight()));
     const int x = toX (from);
-    thumbnail.drawChannel (g, { x, area.getY(), juce::jmax (1, toX (to) - x), area.getHeight() }, from - clip.fileStart, to - clip.fileStart, 0, 1.0f);
+    thumbnail.drawChannel (g, { x, area.getY(), juce::jmax (1, toX (to) - x), area.getHeight() }, clip.toFileTime (from), clip.toFileTime (to), 0, 1.0f);
 }
 
 void ArrangeView::paintTakes (juce::Graphics& g, const Track& track, int row)
@@ -1261,7 +1322,15 @@ void ArrangeView::paintClip (juce::Graphics& g, const Clip& clip, juce::Rectangl
     const int nameX = juce::jmax (bounds.getX(), getLanes().getX()) + 14;
     g.setColour (missing ? Colours::red.brighter() : Colours::text);
     g.setFont (juce::FontOptions (12.0f));
-    g.drawText (missing ? "Datei fehlt: " + clip.file.getFileName() : clip.file.getFileNameWithoutExtension(),
+    auto label = clip.file.getFileNameWithoutExtension();
+
+    if (! juce::exactlyEqual (clip.stretch, 1.0))
+        label << "  " << juce::roundToInt (clip.stretch * 100.0) << " %";
+
+    if (! juce::exactlyEqual (clip.pitch, 0.0f))
+        label << "  " << (clip.pitch > 0.0f ? "+" : "") << juce::roundToInt (clip.pitch) << " HT";
+
+    g.drawText (missing ? "Datei fehlt: " + clip.file.getFileName() : label,
                 nameX, bounds.getY() + 1, bounds.getRight() - nameX - 14, 14, juce::Justification::centredLeft);
 
     if (bounds.getWidth() >= 24)

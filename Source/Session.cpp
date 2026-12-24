@@ -407,6 +407,7 @@ juce::Result Session::stopRecording()
         clip.start = juce::jmax (recordFrom, take.fileStart);
         clip.end = juce::jmin (recordTo, take.fileStart + take.length);
         clip.fadeIn = clip.fadeOut = Song::shortFade;
+        clip.followsTempo = song.allClipsFollowTempo();
 
         if (take.writeFailed)
             warnings << utf8 ("Die Festplatte hat die Aufnahme nicht ganz angenommen (voll?): ") << take.file.getFullPathName() << "\n";
