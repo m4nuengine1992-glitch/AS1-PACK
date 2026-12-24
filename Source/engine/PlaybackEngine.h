@@ -142,6 +142,7 @@ private:
         double bpm = 0.0;
         std::shared_ptr<const PlayableInstrument> instrument;
         std::shared_ptr<ChannelStrip> strip;
+        std::array<std::shared_ptr<ChannelStrip>, Instrument::numPads> padStrips; // drums: null if a pad has no channel of its own
         std::atomic<int> voices { 0 };      // still sounding. Written by the audio thread
     };
 
@@ -164,6 +165,7 @@ private:
     {
         Voice voice;
         LiveSound* sound = nullptr;
+        ChannelStrip* strip = nullptr;  // belongs to the sound
     };
 
     // Disk thread

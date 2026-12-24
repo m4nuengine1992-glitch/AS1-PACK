@@ -26,6 +26,7 @@ void Session::edit (const std::function<void (Song&)>& change, const juce::Strin
 
     auto before = song;
     change (song);
+    song.removeLostChannels();
     juce::StringArray thawed, freed;
 
     if (! engine.isRecording())
@@ -851,9 +852,9 @@ juce::int64 Session::duplicateTrack (juce::int64 trackID)
     juce::int64 made = 0;
     edit ([&] (Song& s)
     {
-        if (const auto* track = now.findTrack (trackID))
+        if (now.findTrack (trackID) != nullptr)
             for (const auto& t : now.tracks)
-                if (t.id == trackID || (track->role == Track::Role::group && t.output == trackID))
+                if (t.id == trackID || now.liesIn (t, trackID))
                     if (auto* target = s.findTrack (t.id))
                         target->inserts = t.inserts;
 

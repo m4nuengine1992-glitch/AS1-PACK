@@ -15,6 +15,7 @@ struct ChannelStrip
     std::atomic<float> gain { 1.0f }, pan { 0.0f };
     std::atomic<bool> audible { true };
     std::atomic<int> inputLeft { -1 }, inputRight { -1 };   // -1: not armed / mono
+    std::atomic<bool> direct { true };                      // drum tracks: false while one of their pad channels is on solo
     std::atomic<bool> monitor { false };
     std::atomic<bool> connected { false };                  // the mixer picks up what is added
 
@@ -115,8 +116,12 @@ public:
     void process (float* left, float* right, int numFrames, SongPlayHead& playHead, ToSongFrame&& toSongFrame) noexcept
     {
         if (auto* current = graph.load())
+        {
+            delayOwnSound (*current, numFrames);
+
             for (size_t i = 0; i < getNumNodes (*current); ++i)
                 processNode (*current, i, toSongFrame (getArrival (*current, i)), toSongFrame (getDeparture (*current, i)), playHead, numFrames);
+        }
 
         takeMaster (left, right, numFrames);
     }
@@ -136,6 +141,7 @@ private:
     static int getArrival (const Graph&, size_t node) noexcept;
     static int getDeparture (const Graph&, size_t node) noexcept;
     void processNode (Graph&, size_t node, juce::int64 arrivalFrame, juce::int64 departureFrame, SongPlayHead&, int numFrames) noexcept;
+    static void delayOwnSound (Graph&, int numFrames) noexcept;
     void takeMaster (float* left, float* right, int numFrames) noexcept;
 
     std::map<juce::int64, std::shared_ptr<ChannelStrip>> strips;

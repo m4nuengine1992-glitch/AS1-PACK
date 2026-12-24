@@ -3666,6 +3666,149 @@ static void checkPluginExport (const juce::File& folder)
 }
 
 /** Frozen tracks play a file instead of clips, notes and plugins, and it has to sound the same. */
+static void checkPadChannels (const juce::File& folder)
+{
+    const int rate = 48000;
+    PlaybackEngine engine (makeTestPlugin);
+    engine.prepare (rate);
+    Session session (engine, folder.getChildFile ("Pads"));
+    juce::int64 drumID = 0;
+    session.edit ([&] (Song& s)
+    {
+        auto& drums = s.addTrack ("Drums");
+        drums.instrument = Instrument::makeDrums (0);
+        drumID = drums.id;
+        auto& pattern = s.addPattern (drums, 0.0, 8.0, 0.0);
+        pattern.patternLength = 4.0;
+
+        for (int i = 0; i < 32; ++i) // every pad twice, so that hats cut each other off
+            pattern.notes.push_back ({ s.nextID++, i * 0.125, 0.125, Instrument::firstPadNote + i * 7 % Instrument::numPads, 0.8f });
+    });
+    const int frames = rate * 5;
+    const auto listen = [&] (double from = 0.0)
+    {
+        engine.stop();
+        engine.seek (from);
+        waitUntilReady (engine);
+        engine.play();
+        auto result = capture (engine, frames);
+        engine.stop();
+        return result;
+    };
+    const auto whole = listen(), wholeLater = listen (0.7);
+    const auto& song = session.getSong();
+    juce::int64 kick = 0, hats = 0;
+    session.edit ([&] (Song& s)
+    {
+        kick = s.addPadChannel (drumID, 1, "Kick");
+        s.addPadChannel (drumID, 2 | 4 | 8, "Snare");
+        hats = s.addPadChannel (drumID, 1 << 6, "Hi-Hat zu"); // the open ones stay with the track
+    });
+    check (song.tracks.size() == 6 && song.isFolded (*song.findTrack (kick)) && song.findPadChannel (drumID, 2)->name == "Snare" && song.findPadChannel (drumID, 7) == nullptr, "Pads bekommen eigene Kanaele");
+    check (whole.getMagnitude (0, frames) > 0.1f && maxDifference (listen(), 0, whole, 0, frames) < 1.0e-5f, "Aufgeteilt klingt es genau wie vorher");
+    check (maxDifference (listen (0.7), 0, wholeLater, 0, frames) < 1.0e-5f, "Auch mitten im Song");
+
+    // Muted and on solo: together that is everything
+    const auto set = [&] (juce::int64 id, std::function<void (Track&)> change) { session.edit ([=] (Song& s) { change (*s.findTrack (id)); }); };
+    const auto isSum = [&] (const Buffer& a, const Buffer& b)
+    {
+        Buffer sum;
+        sum.makeCopyOf (a);
+
+        for (int channel = 0; channel < 2; ++channel)
+            sum.addFrom (channel, 0, b, channel, 0, frames);
+
+        return a.getMagnitude (0, frames) > 0.01f && b.getMagnitude (0, frames) > 0.01f && maxDifference (sum, 0, whole, 0, frames) < 1.0e-5f;
+    };
+    set (kick, [] (Track& t) { t.mute = true; });
+    const auto withoutKick = listen();
+    set (kick, [] (Track& t) { t.mute = false; t.solo = true; });
+    const auto onlyKick = listen();
+    check (isSum (withoutKick, onlyKick), "Kick stumm und Kick solo ergeben zusammen alles");
+    set (kick, [] (Track& t) { t.solo = false; });
+
+    // Everything goes on through the drum track
+    set (drumID, [] (Track& t) { t.mute = true; });
+    check (listen().getMagnitude (0, frames) < 1.0e-6f, "Drums stumm nimmt die Kanaele mit");
+    set (drumID, [] (Track& t) { t.mute = false; t.solo = true; });
+    check (maxDifference (listen(), 0, whole, 0, frames) < 1.0e-5f, "Drums solo auch");
+    set (drumID, [] (Track& t) { t.solo = false; });
+
+    // What the pads do live
+    engine.setLiveTrack (drumID);
+    const auto hit = [&] (int pad, juce::int64 id)
+    {
+        capture (engine, rate * 3);
+        engine.collectTrackPeaks();
+        engine.handleMidi (juce::MidiMessage::noteOn (1, Instrument::firstPadNote + pad, 0.8f));
+        capture (engine, 4096);
+        engine.collectTrackPeaks();
+        return engine.getTrackPeak (id, 0);
+    };
+    check (hit (0, kick) > 0.01f && hit (4, kick) < 0.001f, "Live gespielte Pads gehen durch ihren Kanal");
+    engine.setLiveTrack (0);
+    capture (engine, rate * 3); // until it has rung out
+
+    // A plugin that comes late on one of them: everything waits for it.
+    session.edit ([&] (Song& s) { s.findTrack (hats)->inserts = { makeInsert (s, "late:700") }; });
+    check (maxDifference (listen(), 700, whole, 0, frames - 700) < 1.0e-5f, "Verspaetet sich ein Plugin auf einem Kanal, warten die anderen Pads");
+
+    // Frozen: the same sound, and an effect on one pad stays alive
+    juce::int64 effect = 0;
+    session.edit ([&] (Song& s)
+    {
+        effect = s.addTrack ("Hall", Track::Role::effect).id;
+        s.findTrack (effect)->inserts = { makeInsert (s, "echo:3000") };
+        s.findTrack (kick)->volume = -7.0f;
+        s.findTrack (kick)->sends.push_back ({ effect, -3.0f, {} });
+    });
+    const auto before = listen();
+    {
+        auto copy = song;
+        PluginHost host (makeTestPlugin);
+        host.prepare (rate, true);
+        host.update (copy);
+        juce::File target;
+        check (session.makeFreezeFile (*song.findTrack (drumID), target).wasOk() && exportTrack (copy, drumID, target, rate, host, [] (double) { return true; }).result.wasOk()
+                 && session.freeze ({ { drumID, target } }).wasOk() && song.findTrack (drumID)->isFrozen(), "Drums mit Kanaelen einfrieren");
+    }
+    check (maxDifference (listen(), 300, before, 1000, frames - 1000) < 1.0e-4f, "Eingefroren klingt es gleich, mit Send");
+    set (session.getSong().tracks[0].id, [] (Track& t) { t.solo = true; });
+    check (song.findTrack (drumID)->isFrozen(), "Solo auf einer anderen Spur taut nichts auf");
+    set (session.getSong().tracks[0].id, [] (Track& t) { t.solo = false; });
+    set (kick, [] (Track& t) { t.volume = -6.0f; });
+    check (! song.findTrack (drumID)->isFrozen(), "Der Regler eines Kanals taut auf");
+
+    // Order, files, copies, and the way back
+    Song loaded;
+    check (Song::fromXml (*song.toXml (folder), folder, loaded).wasOk() && loaded.tracks.size() == song.tracks.size()
+             && std::equal (loaded.tracks.begin(), loaded.tracks.end(), song.tracks.begin(), [] (const auto& a, const auto& b) { return a.role == b.role && a.pads == b.pads && a.name == b.name; })
+             && loaded.findPadChannel (loaded.tracks[2].id, 0) == &loaded.tracks[3], "Kanaele stehen im Projekt");
+    auto edited = song;
+    const auto group = edited.addTrack ("Gruppe", Track::Role::group).id;
+    edited.moveTrack (drumID, 0, group);
+    const auto twin = edited.duplicateTrack (group);
+    std::vector<int> roles;
+
+    for (const auto& track : edited.tracks)
+        roles.push_back ((int) track.role);
+
+    const auto* copied = edited.findTrack (edited.tracks[12].output);
+    check (roles == std::vector<int> { 0, 0, 2, 1, 0, 4, 4, 4, 1, 0, 4, 4, 4 } && copied == &edited.tracks[9] && copied->output == twin && edited.liesIn (edited.tracks[12], twin), "Eine Gruppe nimmt Drums und Kanaele mit, auch als Kopie");
+    edited.moveTrack (hats, kick, 0);
+    check (edited.tracks[5].id == hats && edited.tracks[6].id == kick, "Kanaele lassen sich untereinander ordnen");
+    edited.moveTrack (kick, edited.tracks[0].id, 0);
+    check (edited.tracks[6].id == kick, "Aber nicht von den Drums weg");
+    edited.routePad (drumID, 0, hats);
+    check (edited.findTrack (kick) == nullptr && edited.findPadChannel (drumID, 0)->id == hats, "Ein Kanal ohne Pads verschwindet");
+    edited.removeTrack (drumID);
+    check (edited.findTrack (hats) == nullptr && edited.tracks.size() == 9, "Mit den Drums gehen ihre Kanaele");
+    session.edit ([&] (Song& s) { s.findTrack (drumID)->instrument.type = Instrument::Type::synth; });
+    check (song.findTrack (kick) == nullptr && song.tracks.size() == 4, "Aus Drums wird ein Synth: Die Kanaele sind weg");
+    session.undo();
+    check (song.findTrack (kick) != nullptr && song.tracks.size() == 7, "Rueckgaengig holt sie wieder");
+}
+
 static void checkFreeze (const juce::File& folder)
 {
     const double rate = 44100.0;
@@ -4180,6 +4323,7 @@ int main()
     checkPunchAgain (folder);
     checkLinks (folder);
     checkPocket (folder);
+    checkPadChannels (folder);
     checkTakes (folder);
     checkSongParts (folder);
     checkClipboard();

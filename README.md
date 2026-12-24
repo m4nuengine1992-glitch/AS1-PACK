@@ -39,6 +39,8 @@ Songaufbau: Im Streifen über dem Lineal ziehen macht einen Teil (Intro, Part, H
 
 Pocket: K (oder der Knopf unten) öffnet ein kleines Fenster mit einem Regler je Spur, bei Drums dazu einer für Kick, Snare, Hi-Hat und den Rest. Links zieht bis zu 50 ms nach vorn, rechts lehnt sich zurück. Du kannst dabei weiter abspielen und loopen. Clips und Noten bleiben im Raster liegen, nur der Ton verschiebt sich. Neue Aufnahmen auf einer Spur mit Pocket werden mitverschoben.
 
+Pads im Mixer: Rechtsklick auf den Kopf einer Drum-Spur, `Eigene Mixerkanäle für Pads`, teilt sie auf: Kick, Snare, Hi-Hat und Rest, oder jedes benutzte Pad einzeln. Einzelne Pads schickst du mit Rechtsklick auf das Pad, `Mixerkanal`, woanders hin. Jeder Kanal hat eigene Plugins, Sends, Pan und Regler, danach läuft alles weiter durch die Drum-Spur. So bekommt nur die Snare den Hall, und die 808 kann per Sidechain allein auf die Kick hören. In der Songansicht sind die Kanäle eingeklappt.
+
 Verknüpfte Teile: `Verknüpfte Kopie` im Rechtsklick-Menü (oder Strg+Umschalt und ziehen) macht eine Wiederholung, die mitzieht. Änderst du Clips, Noten, Takes oder nimmst in einem davon neu auf, haben es alle, sobald du die Maus loslässt. Die Kette im Block zeigt, wer dazugehört. Automation bleibt bei jedem Teil eigen, damit der letzte Hook lauter sein darf. `Verknüpfung lösen` macht einen Teil selbstständig, eine andere Länge ebenso.
 
 Time-Stretch: Rechtsklick auf einen Audio-Clip. `Diesen Loop ans Tempo anpassen` bringt ihn auf volle Takte, `Folgt dem Tempo` hält ihn beim Tempowechsel im Takt, `Tonhöhe` ändert nur den Ton. Umschalt und am rechten Rand ziehen dehnt frei.

@@ -179,10 +179,10 @@ public:
         mute.setToggleState (track->mute, juce::dontSendNotification);
         solo.setToggleState (track->solo, juce::dontSendNotification);
         solo.setVisible (role != Track::Role::master);
-        output.setVisible (role == Track::Role::track);
+        output.setVisible (role == Track::Role::track || role == Track::Role::pads);
         const auto* group = song.findTrack (track->output);
         output.setButtonText (utf8 ("→ ") + (track->output != 0 && group != nullptr ? group->name : juce::String ("Master")));
-        addSend.setVisible (role == Track::Role::track || role == Track::Role::group);
+        addSend.setVisible (role == Track::Role::track || role == Track::Role::group || role == Track::Role::pads);
         const bool idle = ! session.isRecording();
         addPlugin.setEnabled (idle);
         addSend.setEnabled (idle);
@@ -437,6 +437,14 @@ private:
 
     void showOutputMenu()
     {
+        if (role == Track::Role::pads)
+        {
+            juce::PopupMenu menu;
+            menu.addItem (utf8 ("Kanal auflösen, Pads bleiben"), [this] { session.edit ([id = trackID] (Song& s) { s.removeTrack (id); }); });
+            menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (output).withDeletionCheck (*this));
+            return;
+        }
+
         const auto current = session.getSong().findTrack (trackID)->output;
         const auto route = [this] (juce::int64 target) 
         {
@@ -468,6 +476,13 @@ private:
                 s.gatherGroups();
             });
         });
+
+        if (session.getSong().findTrack (trackID)->instrument.type == Instrument::Type::drums)
+        {
+            menu.addSeparator();
+            menu.addSubMenu (utf8 ("Eigene Mixerkanäle für Pads"), getPadChannelMenu (session, trackID));
+        }
+
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (output).withDeletionCheck (*this));
     }
 
@@ -540,7 +555,10 @@ void MixerView::refresh()
     {
         channels[i]->refresh (channels[i]->getTrackID() == selected);
 
-        if (const bool shows = ! session.getSong().isFolded (tracks[i]); shows != channels[i]->isVisible())
+        // Pad channels are there for the mixer, so only a group hides them.
+        const auto* drums = tracks[i].role == Track::Role::pads ? session.getSong().findTrack (tracks[i].output) : nullptr;
+
+        if (const bool shows = ! session.getSong().isFolded (drums != nullptr ? *drums : tracks[i]); shows != channels[i]->isVisible())
         {
             channels[i]->setVisible (shows);
             changed = true;

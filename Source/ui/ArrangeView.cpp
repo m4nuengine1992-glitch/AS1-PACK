@@ -95,7 +95,7 @@ void ArrangeView::rebuild()
     const bool same = std::equal (rows.begin(), rows.end(), headers.begin(), headers.end(),
                                   [] (auto id, const auto& header) { return id == header->getTrackID(); });
 
-    if (const auto* chosen = session.getSong().findTrack (selectedTrack); chosen != nullptr && session.getSong().isFolded (*chosen))
+    for (const auto* chosen = session.getSong().findTrack (selectedTrack); chosen != nullptr && session.getSong().isFolded (*chosen); chosen = session.getSong().findTrack (selectedTrack))
     {
         selectedTrack = chosen->output; // its group stays in sight
         selectedClip = 0;
@@ -814,7 +814,19 @@ void ArrangeView::chooseAutomation (juce::int64 trackID, juce::Component& button
         if (id.kind == CurveID::Kind::none)
             shownCurves.erase (trackID);
         else
+        {
             shownCurves[trackID] = id;
+
+            if (const auto* track = session.getSong().findTrack (trackID); track != nullptr && session.getSong().isFolded (*track))
+                session.edit ([=] (Song& s)
+                {
+                    for (auto& other : s.tracks)
+                        if (s.liesIn (*s.findTrack (trackID), other.id))
+                            other.folded = false;
+                }, "unfold");
+
+            session.finishGesture();
+        }
 
         rebuild();
 
@@ -2300,7 +2312,7 @@ void ArrangeView::dragTrackTo (juce::int64 trackID, juce::Point<int> position)
     const auto& song = session.getSong();
     const auto* dragged = song.findTrack (trackID);
 
-    if (dragged == nullptr)
+    if (dragged == nullptr || dragged->role == Track::Role::pads) // those stay with their drums
         return;
 
     // Between which two of the visible rows?
@@ -2315,7 +2327,7 @@ void ArrangeView::dragTrackTo (juce::int64 trackID, juce::Point<int> position)
                 above = row;
         }
 
-    const auto getGroup = [&] (int row) { const auto& t = song.tracks[(size_t) row]; return t.role == Track::Role::group ? t.folded ? 0 : t.id : t.role == Track::Role::track ? t.output : 0; };
+    const auto getGroup = [&] (int row) { const auto& t = song.tracks[(size_t) row]; return t.role == Track::Role::group ? t.folded ? 0 : t.id : t.role == Track::Role::track ? t.output : t.role == Track::Role::pads ? song.findTrack (t.output)->output : 0; };
     draggedTrack = trackID;
     dropBefore = below >= 0 ? song.tracks[(size_t) below].id : 0;
     dropY = below >= 0 ? getRowY (below) : above >= 0 ? getRowY (above) + getRowHeight (above) : rulerHeight;

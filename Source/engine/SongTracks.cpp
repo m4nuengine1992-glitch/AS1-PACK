@@ -1,47 +1,64 @@
 #include "Song.h"
 
+#include <functional>
 #include <map>
 
 // The order of the tracks, and copies of whole ones.
 
 namespace
 {
-/** The group a track lies in. 0: none. */
-juce::int64 getFolder (const Track& track) noexcept      { return track.role == Track::Role::track ? track.output : 0; }
+/** The group a track lies in, or the drum track of a pad channel. 0: none. */
+juce::int64 getFolder (const Track& track) noexcept      { return track.role == Track::Role::track || track.role == Track::Role::pads ? track.output : 0; }
 }
 
 bool Song::isFolded (const Track& track) const noexcept
 {
     const auto folder = getFolder (track);
     const auto* group = folder != 0 ? findTrack (folder) : nullptr;
-    return group != nullptr && group->folded;
+    return group != nullptr && (group->folded || (track.role == Track::Role::pads && isFolded (*group)));
+}
+
+bool Song::liesIn (const Track& track, juce::int64 folderID) const noexcept
+{
+    const auto folder = getFolder (track);
+
+    if (folder == 0 || folder == folderID)
+        return folder != 0;
+
+    const auto* drums = track.role == Track::Role::pads ? findTrack (folder) : nullptr;
+    return drums != nullptr && folderID != 0 && getFolder (*drums) == folderID;
 }
 
 void Song::gatherGroups()
 {
     // A track whose group is gone must not get lost here: it goes to the master.
     for (auto& track : tracks)
-        if (const auto folder = getFolder (track); folder != 0)
+        if (const auto folder = getFolder (track); folder != 0 && track.role == Track::Role::track)
             if (const auto* group = findTrack (folder); group == nullptr || group->role != Track::Role::group)
                 track.output = 0;
 
     std::vector<Track> ordered;
     ordered.reserve (tracks.size());
 
-    for (auto& track : tracks)
+    // By place, because what has been moved away must not be looked at again.
+    std::vector<juce::int64> ids, folders;
+
+    for (const auto& track : tracks)
     {
-        if (getFolder (track) != 0)
-            continue;
-
-        const auto id = track.id;
-        const bool isGroup = track.role == Track::Role::group;
-        ordered.push_back (std::move (track));
-
-        if (isGroup)
-            for (auto& member : tracks)
-                if (getFolder (member) == id)
-                    ordered.push_back (std::move (member));
+        ids.push_back (track.id);
+        folders.push_back (getFolder (track));
     }
+
+    const std::function<void (juce::int64)> gather = [&] (juce::int64 folder)
+    {
+        for (size_t i = 0; i < ids.size(); ++i)
+            if (folders[i] == folder)
+            {
+                ordered.push_back (std::move (tracks[i]));
+                gather (ids[i]);
+            }
+    };
+    gather (0);
 
     jassert (ordered.size() == tracks.size());
     tracks = std::move (ordered);
@@ -55,14 +72,18 @@ void Song::moveTrack (juce::int64 trackID, juce::int64 beforeID, juce::int64 gro
         return;
 
     const auto* group = findTrack (groupID);
-    const auto belongs = [&] (const Track& t) { return t.id == trackID || getFolder (t) == trackID; };
+    const auto belongs = [&] (const Track& t) { return t.id == trackID || liesIn (t, trackID); };
     std::vector<Track> block, rest;
+    const auto folder = getFolder (*track);
 
     if (const auto* before = findTrack (beforeID); before != nullptr && belongs (*before))
         return;
 
     for (auto& t : tracks)
         (belongs (t) ? block : rest).push_back (t);
+
+    if (const auto* before = findTrack (beforeID); track->role == Track::Role::pads && before != nullptr && getFolder (*before) != folder)
+        return; // they stay with their drums
 
     if (block.front().role == Track::Role::track)
         block.front().output = group != nullptr && group->role == Track::Role::group ? groupID : 0;
@@ -118,7 +139,7 @@ bool leadsTo (const Song& song, const std::vector<Song::Sidechain>& sidechains, 
             return true;
 
         const auto visit = [&] (juce::int64 next) { if (next != 0 && seen.insert (next).second) open.push_back (next); };
-        visit (track->role == Track::Role::track && track->output != 0 ? track->output : track->role == Track::Role::master ? 0 : Song::masterID);
+        visit (getFolder (*track) != 0 ? track->output : track->role == Track::Role::master ? 0 : Song::masterID);
 
         for (const auto& send : track->sends)
             visit (send.target);
@@ -177,7 +198,7 @@ bool Song::playsLike (const Song& other, juce::int64 trackID) const
 {
     const auto *a = findTrack (trackID), *b = other.findTrack (trackID);
 
-    if (a == nullptr || b == nullptr || ! a->soundsLike (*b) || ((a->isInstrument() || ! a->inserts.empty()) && static_cast<const BeatMap&> (*this) != other))
+    if (a == nullptr || b == nullptr || ! a->soundsLike (*b) || isHeardInKit (*a) != other.isHeardInKit (*b) || ((a->isInstrument() || ! a->inserts.empty()) && static_cast<const BeatMap&> (*this) != other))
         return false;
 
     const auto sources = getSources (trackID);
@@ -190,8 +211,8 @@ bool Song::playsLike (const Song& other, juce::int64 trackID) const
             return false;
 
         // A side chain listens before the fader. Behind it, it only matters on the way into another source.
-        const bool goesOn = sources.count (x.output) > 0 || std::any_of (x.sends.begin(), x.sends.end(), [&] (const auto& s) { return sources.count (s.target) > 0; });
-        return ! goesOn || (juce::exactlyEqual (x.volume, y.volume) && juce::exactlyEqual (x.pan, y.pan) && isAudible (x) == other.isAudible (y)
+        const bool goesOn = x.output == trackID || sources.count (x.output) > 0 || std::any_of (x.sends.begin(), x.sends.end(), [&] (const auto& s) { return sources.count (s.target) > 0; });
+        return ! goesOn || (juce::exactlyEqual (x.volume, y.volume) && juce::exactlyEqual (x.pan, y.pan) && (x.role == Track::Role::pads ? isHeardInKit (x) == other.isHeardInKit (y) : isAudible (x) == other.isAudible (y))
                              && x.volumeCurve == y.volumeCurve && x.panCurve == y.panCurve);
     });
 }
@@ -201,14 +222,14 @@ juce::int64 Song::duplicateTrack (juce::int64 trackID)
 {
     const auto* original = findTrack (trackID);
 
-    if (original == nullptr)
+    if (original == nullptr || original->role == Track::Role::pads)
         return 0;
 
     std::vector<Track> copies;
     juce::int64 last = trackID;
 
     for (const auto& track : tracks)
-        if (track.id == trackID || (original->role == Track::Role::group && getFolder (track) == trackID))
+        if (track.id == trackID || liesIn (track, trackID))
         {
             copies.push_back (track);
             last = track.id;
@@ -224,7 +245,6 @@ juce::int64 Song::duplicateTrack (juce::int64 trackID)
         const auto oldID = copy.id;
         copy.id = isMain ? madeID : nextID++;
         newIDs[oldID] = copy.id;
-        copy.output = isMain ? copy.output : madeID;
         copy.armed = false; // the microphone would go to both
 
         if (isMain)
@@ -249,15 +269,108 @@ juce::int64 Song::duplicateTrack (juce::int64 trackID)
             insert.id = nextID++;
     }
 
-    // Inside a copied group the copies listen to each other.
+    // Inside a copied group the copies belong together and listen to each other.
     for (auto& copy : copies)
+    {
+        if (const auto made = newIDs.find (copy.output); made != newIDs.end())
+            copy.output = made->second;
+
         for (auto& insert : copy.inserts)
             if (const auto made = newIDs.find (insert.sidechain); made != newIDs.end())
                 insert.sidechain = made->second;
+    }
 
     const auto place = std::find_if (tracks.begin(), tracks.end(), [=] (const auto& t) { return t.id == last; });
     tracks.insert (place + 1, copies.begin(), copies.end());
     return madeID;
+}
+
+//==============================================================================
+const Track* Song::findPadChannel (juce::int64 drumID, int pad) const noexcept
+{
+    if (! juce::isPositiveAndBelow (pad, Instrument::numPads))
+        return nullptr;
+
+    const auto found = std::find_if (tracks.begin(), tracks.end(), [=] (const auto& t) { return t.role == Track::Role::pads && t.output == drumID && (t.pads >> pad & 1) != 0; });
+    return found != tracks.end() ? &*found : nullptr;
+}
+
+juce::int64 Song::addPadChannel (juce::int64 drumID, int pads, const juce::String& name)
+{
+    auto* drums = findTrack (drumID);
+
+    if (drums == nullptr || drums->role != Track::Role::track || drums->instrument.type != Instrument::Type::drums || pads == 0)
+        return 0;
+
+    // The arrangement stays as tidy as it was, the mixer shows them.
+    if (std::none_of (tracks.begin(), tracks.end(), [=] (const auto& t) { return t.role == Track::Role::pads && t.output == drumID; }))
+        drums->folded = true;
+
+    auto& channel = addTrack (name, Track::Role::pads);
+    const auto id = channel.id;
+    channel.output = drumID;
+
+    for (int pad = 0; pad < Instrument::numPads; ++pad)
+        if ((pads >> pad & 1) != 0)
+            routePad (drumID, pad, id);
+
+    gatherGroups();
+    return id;
+}
+
+void Song::routePad (juce::int64 drumID, int pad, juce::int64 channelID)
+{
+    std::vector<juce::int64> empty;
+
+    for (auto& track : tracks)
+    {
+        if (track.role != Track::Role::pads || track.output != drumID)
+            continue;
+
+        track.pads = track.id == channelID ? track.pads | 1 << pad : track.pads & ~(1 << pad);
+
+        if (track.pads == 0)
+            empty.push_back (track.id);
+    }
+
+    for (const auto id : empty)
+        removeTrack (id);
+}
+
+void Song::removePadChannels (juce::int64 drumID)
+{
+    std::vector<juce::int64> channels;
+
+    for (const auto& track : tracks)
+        if (track.role == Track::Role::pads && track.output == drumID)
+            channels.push_back (track.id);
+
+    for (const auto id : channels)
+        removeTrack (id);
+
+    if (auto* drums = findTrack (drumID); drums != nullptr && ! channels.empty())
+        drums->folded = false;
+}
+
+void Song::removeLostChannels()
+{
+    std::vector<juce::int64> lost;
+
+    for (const auto& track : tracks)
+        if (track.role == Track::Role::pads)
+            if (const auto* drums = findTrack (track.output); drums == nullptr || drums->role != Track::Role::track || drums->instrument.type != Instrument::Type::drums)
+                lost.push_back (track.id);
+
+    for (const auto id : lost)
+        removeTrack (id);
+}
+
+bool Song::isHeardInKit (const Track& track) const noexcept
+{
+    const bool isChannel = track.role == Track::Role::pads;
+    const auto drumID = isChannel ? track.output : track.id;
+    return ! (isChannel && track.mute) && ((isChannel && track.solo)
+            || std::none_of (tracks.begin(), tracks.end(), [=] (const auto& t) { return t.role == Track::Role::pads && t.output == drumID && t.solo; }));
 }
 
 //==============================================================================
@@ -296,7 +409,8 @@ Song Song::makePreset (juce::int64 trackID) const
         auto& track = preset.tracks.emplace_back (*original);
         forgetTimeline (track);
         track.id = preset.nextID++;
-        track.role = track.role == Track::Role::master ? Track::Role::track : track.role;
+        track.role = track.role == Track::Role::master || track.role == Track::Role::pads ? Track::Role::track : track.role;
+        track.pads = 0;
         track.output = 0;
         track.sends.clear();
         track.mute = track.solo = track.armed = track.folded = false;

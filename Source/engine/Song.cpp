@@ -432,6 +432,7 @@ Track& Song::addTrack (const juce::String& name, Track::Role role)
 
 void Song::removeTrack (juce::int64 trackID)
 {
+    removePadChannels (trackID);
     std::erase_if (tracks, [=] (const auto& t) { return t.id == trackID; });
 
     for (auto& track : tracks)
@@ -921,12 +922,18 @@ bool Song::isAudible (const Track& track) const noexcept
     if (track.mute)
         return false;
 
+    if (track.role == Track::Role::pads)
+    {
+        const auto* drums = findTrack (track.output);
+        return drums != nullptr && isHeardInKit (track) && isAudible (*drums);
+    }
+
     if (track.solo || track.role == Track::Role::effect || track.role == Track::Role::master
          || std::none_of (tracks.begin(), tracks.end(), [] (const auto& t) { return t.solo; }))
         return true;
 
-    if (track.role == Track::Role::group)
-        return std::any_of (tracks.begin(), tracks.end(), [&] (const auto& t) { return t.solo && t.output == track.id; });
+    if (std::any_of (tracks.begin(), tracks.end(), [&] (const auto& t) { return t.solo && liesIn (t, track.id); }))
+        return true;
 
     return track.output != 0 && std::any_of (tracks.begin(), tracks.end(), [&] (const auto& t) { return t.solo && t.id == track.output; });
 }
@@ -946,7 +953,7 @@ double Track::getPocket (int pitch) const
 
 bool Track::soundsLike (const Track& other) const noexcept
 {
-    return juce::exactlyEqual (pocket, other.pocket) && drumPocket == other.drumPocket && clips == other.clips && noteClips == other.noteClips && instrument == other.instrument
+    return pads == other.pads && juce::exactlyEqual (pocket, other.pocket) && drumPocket == other.drumPocket && clips == other.clips && noteClips == other.noteClips && instrument == other.instrument
         && std::equal (inserts.begin(), inserts.end(), other.inserts.begin(), other.inserts.end(),
                        [] (const auto& a, const auto& b) { return a.id == b.id && a.plugin == b.plugin && a.bypass == b.bypass && a.sidechain == b.sidechain && a.automation == b.automation; });
 }
@@ -975,7 +982,7 @@ bool Song::hasSameClips (const Song& other) const noexcept
         return false;
 
     return std::equal (tracks.begin(), tracks.end(), other.tracks.begin(), other.tracks.end(),
-                       [] (const auto& a, const auto& b) { return a.id == b.id && a.frozen == b.frozen && a.clips == b.clips && a.instrument == b.instrument && a.noteClips == b.noteClips
+                       [] (const auto& a, const auto& b) { return a.id == b.id && a.pads == b.pads && a.frozen == b.frozen && a.clips == b.clips && a.instrument == b.instrument && a.noteClips == b.noteClips
                                                              && juce::exactlyEqual (a.pocket, b.pocket) && a.drumPocket == b.drumPocket; });
 }
 
@@ -1153,7 +1160,7 @@ Curve readCurve (const juce::XmlElement* xml, double low, double high)
     return curve;
 }
 
-const char* const roleNames[] { "track", "group", "effect", "master" };
+const char* const roleNames[] { "track", "group", "effect", "master", "pads" };
 
 /** Everything the mixer needs. Other tracks are named by their place in the list, because ids are new after loading. */
 void writeChannel (juce::XmlElement& t, const Track& track, const std::vector<Track>& tracks)
@@ -1176,6 +1183,9 @@ void writeChannel (juce::XmlElement& t, const Track& track, const std::vector<Tr
     for (size_t i = 0; i < track.drumPocket.size(); ++i)
         if (! juce::exactlyEqual (track.drumPocket[i], 0.0f))
             t.setAttribute ("pocket" + juce::String (i + 1), exact (track.drumPocket[i]));
+
+    if (track.pads != 0)
+        t.setAttribute ("pads", track.pads);
 
     if (track.folded)
         t.setAttribute ("folded", 1);
@@ -1514,7 +1524,9 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
     {
         auto& track = song.addTrack (t->getStringAttribute ("name"));
         track.role = t->getStringAttribute ("role") == "group" ? Track::Role::group
-                   : t->getStringAttribute ("role") == "effect" ? Track::Role::effect : Track::Role::track;
+                   : t->getStringAttribute ("role") == "effect" ? Track::Role::effect
+                   : t->getStringAttribute ("role") == "pads" ? Track::Role::pads : Track::Role::track;
+        track.pads = track.role == Track::Role::pads ? t->getIntAttribute ("pads") & ((1 << Instrument::numPads) - 1) : 0;
         readChannel (*t, track, song.nextID);
         track.solo = t->getBoolAttribute ("solo");
         track.colour = juce::jlimit (0, 8, t->getIntAttribute ("colour"));
@@ -1604,6 +1616,8 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
 
         if (track.role == Track::Role::track)
             track.output = find (t->getIntAttribute ("output", -1), Track::Role::group);
+        else if (track.role == Track::Role::pads)
+            track.output = find (t->getIntAttribute ("output", -1), Track::Role::track);
 
         if (track.role == Track::Role::effect)
             continue;
@@ -1613,6 +1627,7 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
                 track.sends.push_back ({ target, (float) number (*s, "level", -12.0, silentDb, 6.0), readCurve (s->getChildByName ("LEVEL"), silentDb, 6.0) });
     }
 
+    song.removeLostChannels();
     result = std::move (song);
     return juce::Result::ok();
 }

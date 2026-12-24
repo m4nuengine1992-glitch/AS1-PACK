@@ -197,8 +197,9 @@ struct Section
 
 struct Track
 {
-    /** Tracks feed the master or a group, groups the master. Effect tracks get their signal from sends. */
-    enum class Role { track, group, effect, master };
+    /** Tracks feed the master or a group, groups the master. Effect tracks get their signal from sends.
+        Pads: a channel for some of the pads of a drum track, which it feeds. */
+    enum class Role { track, group, effect, master, pads };
 
     juce::int64 id = 0;
     Role role = Role::track;
@@ -208,7 +209,7 @@ struct Track
     bool mute = false, solo = false, armed = false;
     int inputLeft = 0, inputRight = -1; // -1: mono input
     int colour = 0;                     // 0: none, then one of Colours::tracks
-    bool folded = false;                // groups: their tracks are out of sight
+    bool folded = false;                // groups and drum tracks with pad channels: what is in them is out of sight
     std::vector<Clip> clips;            // audio tracks
     std::vector<Take> takes;            // what the clips can be put together from, oldest first
     Instrument instrument;
@@ -221,7 +222,8 @@ struct Track
     /** The same in seconds, for one note. */
     double getPocket (int pitch) const;
 
-    juce::int64 output = 0;             // the group this track feeds, 0: the master
+    int pads = 0;                       // role pads: which ones, one bit for each
+    juce::int64 output = 0;             // the group this track feeds, 0: the master. Role pads: the drum track
     std::vector<Insert> inserts;        // with a plugin instrument, the first one is the instrument
     std::vector<Send> sends;
     Curve volumeCurve, panCurve;
@@ -330,8 +332,28 @@ struct Song : BeatMap // the tempo and its changes
     /** True if a track sounds the same in both songs, before its fader. */
     bool playsLike (const Song&, juce::int64 trackID) const;
 
-    /** In a group that is folded up. */
+    /** In a group or on a drum track that is folded up. */
     bool isFolded (const Track&) const noexcept;
+
+    /** In this group, or a pad channel of this drum track or of one in the group. */
+    bool liesIn (const Track&, juce::int64 folderID) const noexcept;
+
+    /** The channel a pad of a drum track goes through, null: it has none of its own. */
+    const Track* findPadChannel (juce::int64 drumID, int pad) const noexcept;
+
+    /** Lets pads (one bit for each) go through a new channel. Returns its id, 0 if that is no drum track. */
+    juce::int64 addPadChannel (juce::int64 drumID, int pads, const juce::String& name);
+
+    /** Moves a pad to another channel of its drum track, 0: back to the track itself. Channels without pads disappear. */
+    void routePad (juce::int64 drumID, int pad, juce::int64 channelID);
+    void removePadChannels (juce::int64 drumID);
+
+    /** Removes the channels of tracks that are no drums any more. */
+    void removeLostChannels();
+
+    /** Pad channels: true if neither its own mute nor a solo on the same drum track silences it. For a drum track:
+        the same for the pads without a channel. */
+    bool isHeardInKit (const Track&) const noexcept;
 
     Track* findTrack (juce::int64 trackID) noexcept;     // masterID works too
     const Track* findTrack (juce::int64 trackID) const noexcept;

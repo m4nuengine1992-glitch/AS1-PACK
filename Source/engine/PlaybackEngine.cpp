@@ -69,12 +69,18 @@ void PlaybackEngine::updateLiveSound()
 {
     const auto* track = song.findTrack (liveTrack);
     auto* current = live.load();
+    std::array<std::shared_ptr<ChannelStrip>, Instrument::numPads> padStrips;
+
+    if (track != nullptr && track->instrument.type == Instrument::Type::drums && ! track->isFrozen())
+        for (int pad = 0; pad < Instrument::numPads; ++pad)
+            if (const auto* channel = song.findPadChannel (liveTrack, pad))
+                padStrips[(size_t) pad] = mixer.getStrips (song)[(size_t) (channel - song.tracks.data())];
 
     if (track == nullptr || ! track->isInstrument())
     {
         live = nullptr;
     }
-    else if (current == nullptr || current->trackID != liveTrack || current->source != track->instrument
+    else if (current == nullptr || current->trackID != liveTrack || current->source != track->instrument || current->padStrips != padStrips
               || ! juce::exactlyEqual (current->instrument->rate, sampleRate.load()) || ! juce::exactlyEqual (current->bpm, song.bpm))
     {
         auto next = std::make_unique<LiveSound>();
@@ -83,6 +89,7 @@ void PlaybackEngine::updateLiveSound()
         next->bpm = song.bpm;
         next->instrument = std::make_shared<const PlayableInstrument> (track->instrument, sampleRate.load(), song.bpm);
         next->strip = mixer.getStrips (song)[(size_t) (track - song.tracks.data())];
+        next->padStrips = std::move (padStrips);
         liveSounds.push_back (std::move (next));
         live = liveSounds.back().get();
     }
@@ -724,6 +731,12 @@ void PlaybackEngine::playLiveNotes (bool captureNotes, int numFrames) noexcept
                 if (v.sound == sound && v.voice.getGroup() == group)
                     v.voice.choke();
 
+        const int pad = event.pitch - Instrument::firstPadNote;
+        auto* strip = juce::isPositiveAndBelow (pad, Instrument::numPads) && sound->padStrips[(size_t) pad] != nullptr ? sound->padStrips[(size_t) pad].get() : sound->strip.get();
+
+        if (! strip->direct.load (std::memory_order_relaxed)) // another pad is on solo
+            return;
+
         for (auto& v : liveVoices)
         {
             if (v.voice.isActive())
@@ -734,6 +747,7 @@ void PlaybackEngine::playLiveNotes (bool captureNotes, int numFrames) noexcept
             if (v.voice.isActive())
             {
                 v.sound = sound;
+                v.strip = strip;
                 ++sound->voices;
             }
 
@@ -746,7 +760,7 @@ void PlaybackEngine::playLiveNotes (bool captureNotes, int numFrames) noexcept
         if (v.sound == nullptr)
             continue;
 
-        v.voice.render (v.sound->strip->input[0].data(), v.sound->strip->input[1].data(), numFrames);
+        v.voice.render (v.strip->input[0].data(), v.strip->input[1].data(), numFrames);
 
         if (! v.voice.isActive())
             --std::exchange (v.sound, nullptr)->voices;

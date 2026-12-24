@@ -121,6 +121,7 @@ struct Mixer::Graph
         std::vector<Plugin> plugins;
         std::vector<Route> routes;
         FrameCurve volume, pan;
+        std::shared_ptr<DelayLine> own;         // drum tracks: what they play themselves waits for the pads with plugins
         int arrival = 0, departure = 0;         // frames late at the input and after the plugins
         bool tapped = false;                    // somebody needs the sound before the fader
         bool leaving = false;                   // its track is gone, it only fades out
@@ -180,6 +181,7 @@ void Mixer::updateStrips (const Song& song, bool monitoring)
         strip.gain = toGain (track.volume);
         strip.pan = track.pan;
         strip.audible = song.isAudible (track);
+        strip.direct = track.role == Track::Role::pads || song.isHeardInKit (track);
         strip.inputRight = track.armed ? track.inputRight : -1;
         strip.inputLeft = track.armed && ! track.isInstrument() && ! track.isBus() ? track.inputLeft : -1;
         strip.monitor = monitoring && track.armed;
@@ -321,7 +323,13 @@ void Mixer::rebuild (const Song& song, const PluginHost& plugins, double rate)
         const auto feed = [&] (juce::int64 target) { arrivals[target] = juce::jmax (arrivals[target], node.departure); };
         const auto& track = *song.findTrack (node.id);
 
-        if (track.role != Track::Role::master)
+        const auto* drums = track.role == Track::Role::pads ? song.findTrack (track.output) : nullptr;
+
+        if (track.role == Track::Role::track)
+            node.own = getLine ({ node.id, -5 }, node.arrival);
+
+        // A frozen drum track has its pads in the file already. Their sends still want them.
+        if (track.role != Track::Role::master && (drums == nullptr || ! drums->isFrozen()))
             feed (track.output != 0 ? track.output : Song::masterID);
 
         for (const auto& send : track.sends)
@@ -343,7 +351,9 @@ void Mixer::rebuild (const Song& song, const PluginHost& plugins, double rate)
             node.routes.push_back ({ strips[target], std::move (level), FrameCurve (curve, rate), getLine ({ node.id, level == nullptr ? target : target + (1LL << 40) }, delay), delay });
         };
 
-        if (track.role != Track::Role::master)
+        const auto* drums = track.role == Track::Role::pads ? song.findTrack (track.output) : nullptr;
+
+        if (track.role != Track::Role::master && (drums == nullptr || ! drums->isFrozen()))
             addRoute (track.output != 0 ? track.output : Song::masterID, nullptr, {});
 
         for (const auto& send : track.sends)
@@ -558,6 +568,16 @@ void Mixer::processNode (Graph& g, size_t index, juce::int64 arrivalFrame, juce:
     juce::FloatVectorOperations::clear (channels[0], ChannelStrip::blockSize);
     juce::FloatVectorOperations::clear (channels[1], ChannelStrip::blockSize);
     strip.midi.clear();
+}
+
+void Mixer::delayOwnSound (Graph& g, int numFrames) noexcept
+{
+    for (auto& node : g.nodes)
+        if (node.own != nullptr)
+        {
+            float* const channels[] { node.strip->input[0].data(), node.strip->input[1].data() };
+            node.own->process (channels, channels, numFrames, node.arrival);
+        }
 }
 
 void Mixer::takeMaster (float* left, float* right, int numFrames) noexcept

@@ -71,7 +71,8 @@ std::vector<NoteEvent> collectNotes (const Track& track, const BeatMap& beats, d
 NotePlayer::NotePlayer (const PlayableInstrument& i, std::vector<NoteEvent> e) : instrument (i), events (std::move (e))
 {
     for (const auto& event : events)
-        end = juce::jmax (end, event.start + instrument.getDuration (event.runLowest, event.end - event.start));
+        if (! event.elsewhere)
+            end = juce::jmax (end, event.start + instrument.getDuration (event.runLowest, event.end - event.start));
 }
 
 void NotePlayer::setNextEvent (juce::int64 frame)
@@ -86,7 +87,7 @@ void NotePlayer::startSeek (juce::int64 frame)
     looped = false;
 
     for (const auto& event : events)
-        if (! event.notFirst && event.start < frame && event.start + instrument.getDuration (event.runLowest, event.end - event.start) > frame)
+        if (! event.elsewhere && ! event.notFirst && event.start < frame && event.start + instrument.getDuration (event.runLowest, event.end - event.start) > frame)
             from = juce::jmin (from, instrument.glides() ? event.runStart : event.start);
 
     voices.clear();
@@ -151,6 +152,9 @@ void NotePlayer::render (juce::int64 songFrame, float* left, float* right, int n
                 if (group != 0 && active.voice.getGroup() == group)
                     active.voice.choke();
 
+            if (event.elsewhere)
+                continue;
+
             auto& active = voices.emplace_back();
             active.voice.start (instrument, event.pitch, event.velocity);
             active.keys.emplace_back (event.end, event.pitch);
@@ -204,6 +208,7 @@ struct SongStream::TrackStream
     std::atomic<bool> complete { false };
 
     juce::int64 readFrame = 0;          // audio thread
+    float open = -1.0f;                 // how far it is heard, see ChannelStrip::direct. -1: not known yet
 
     juce::AbstractFifo fifo;
     juce::AudioBuffer<float> ring;
@@ -382,7 +387,12 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
         else if (! song.tracks[i].noteClips.empty())
         {
             instrument = std::make_shared<const PlayableInstrument> (song.tracks[i].instrument, rate, song.bpm);
-            notes = std::make_unique<NotePlayer> (*instrument, keepEarlyNotes (collectNotes (song.tracks[i], song, rate)));
+            auto own = keepEarlyNotes (collectNotes (song.tracks[i], song, rate));
+
+            for (auto& event : own)
+                event.elsewhere = song.tracks[i].instrument.type == Instrument::Type::drums && song.findPadChannel (song.tracks[i].id, event.pitch - Instrument::firstPadNote) != nullptr;
+
+            notes = std::make_unique<NotePlayer> (*instrument, std::move (own));
 
             for (const auto& clip : song.tracks[i].noteClips)
                 end = juce::jmax (end, toFrame (song.toSeconds (clip.end)));
@@ -390,6 +400,46 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
             trackEnd = juce::jmax (trackEnd, notes->getEnd());
             end = juce::jmax (end, trackEnd);
         }
+
+        std::vector<NoteEvent> events;
+
+        // Pads with a channel of their own are played apart, everything else by the track itself.
+        if (const auto& track = song.tracks[i]; track.instrument.type == Instrument::Type::drums && ! track.noteClips.empty())
+            for (size_t k = 0; k < song.tracks.size(); ++k)
+            {
+                const auto& channel = song.tracks[k];
+
+                if (channel.role != Track::Role::pads || channel.output != track.id)
+                    continue;
+
+                if (events.empty())
+                    events = keepEarlyNotes (collectNotes (track, song, rate));
+
+                auto own = events;
+
+                for (auto& event : own)
+                    event.elsewhere = song.findPadChannel (track.id, event.pitch - Instrument::firstPadNote) != &channel;
+
+                if (std::all_of (own.begin(), own.end(), [] (const auto& e) { return e.elsewhere; }))
+                    continue;
+
+                if (instrument == nullptr) // frozen
+                    instrument = std::make_shared<const PlayableInstrument> (track.instrument, rate, song.bpm);
+
+                auto part = std::make_unique<TrackStream> (juce::jmax (chunkSize * 4, (int) (rate * 2.0)));
+                part->instrument = instrument;
+                part->notes = std::make_unique<NotePlayer> (*instrument, std::move (own));
+                const auto partEnd = part->notes->getEnd();
+                end = juce::jmax (end, partEnd);
+
+                if (partEnd <= startSong && ! looping)
+                    continue;
+
+                part->strip = strips[k];
+                part->end = looping ? forever : toPosition (partEnd);
+                part->writeFrame = part->readFrame = startPosition;
+                tracks.push_back (std::move (part));
+            }
 
         if (clips.empty() && (notes == nullptr || (trackEnd <= startSong && ! looping)))
             continue;
@@ -747,6 +797,11 @@ bool SongStream::addTo (int offset, int numFrames, float startGain, float endGai
         if (track.readFrame != position)
             continue;
 
+        // Solo on a pad channel closes the rest of the drum track, softly.
+        const float opened = track.strip->direct.load (std::memory_order_relaxed) ? 1.0f : 0.0f, before = track.open < 0.0f ? opened : std::exchange (track.open, opened);
+        track.open = opened;
+        const float openStep = (opened - before) / (float) juce::jmax (1, numFrames);
+
         const auto scope = track.fifo.read (juce::jmin (numFrames, track.fifo.getNumReady()));
         track.readFrame += scope.blockSize1 + scope.blockSize2;
 
@@ -761,7 +816,7 @@ bool SongStream::addTo (int offset, int numFrames, float startGain, float endGai
 
             scope.forEach ([&] (int index)
             {
-                out[i] += in[index] * (startGain + fadeStep * (float) i);
+                out[i] += in[index] * (startGain + fadeStep * (float) i) * (before + openStep * (float) i);
                 ++i;
             });
         }

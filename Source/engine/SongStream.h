@@ -39,6 +39,8 @@ struct NoteEvent
 
     juce::int64 written = 0;        // where it is in the song, start is where it is heard. The pocket of the track is between them
 
+    bool elsewhere = false;         // drums: goes through another channel, here it only cuts off others of its group
+
     // One that is heard early, but was to be played from its place on: comes right at the start, just this once.
     bool onlyFirst = false, notFirst = false;
 };

@@ -58,7 +58,7 @@ TrackHeader::TrackHeader (Session& s, PlaybackEngine& e, juce::int64 id)  : sess
             onSelect();
     };
     input.onClick = [this] { showInputMenu(); };
-    fold.setTooltip ("Spuren dieser Gruppe zeigen oder einklappen");
+    fold.setTooltip ("Zeigen oder einklappen, was darin liegt");
     fold.onClick = [this]
     {
         const bool idle = ! session.isRecording(); // no other order while recording
@@ -164,12 +164,17 @@ void TrackHeader::refresh (bool isSelected)
     colour = track->colour;
     folded = track->folded;
     fold.setToggleState (folded, juce::dontSendNotification);
-    fold.setVisible (track->role == Track::Role::group);
+    const auto& all = session.getSong();
+    const bool folds = track->role == Track::Role::group || std::any_of (all.tracks.begin(), all.tracks.end(), [this] (const auto& t) { return t.output == trackID; });
+    const auto* drums = track->role == Track::Role::pads ? all.findTrack (track->output) : nullptr;
+    const int depth = drums != nullptr ? (drums->output != 0 ? 2 : 1) : track->role == Track::Role::track && track->output != 0 ? 1 : 0;
 
-    if (const bool group = track->role == Track::Role::group, member = track->role == Track::Role::track && track->output != 0; group != isGroup || member != inGroup)
+    isGroup = track->role == Track::Role::group;
+
+    if (folds != fold.isVisible() || depth != level)
     {
-        isGroup = group;
-        inGroup = member;
+        fold.setVisible (folds);
+        level = depth;
         resized();
     }
 
@@ -188,6 +193,7 @@ void TrackHeader::refresh (bool isSelected)
     input.setTooltip (utf8 (track->isFrozen() ? "Diese Spur ist eingefroren: Sie spielt eine fertige Datei, ihre Plugins sind entladen. Klick taut sie auf" : "Eingang dieser Spur"));
     input.setButtonText (track->isFrozen() ? juce::String ("Gefroren")
                        : track->role == Track::Role::group ? juce::String ("Gruppe")
+                       : track->role == Track::Role::pads ? juce::String ("Pads")
                        : track->role == Track::Role::effect ? juce::String ("Effekt")
                        : track->role == Track::Role::master ? juce::String ("Master")
                        : track->playsPlugin() ? juce::String ("Plugin")
@@ -323,15 +329,77 @@ void TrackHeader::showTakeMenu (int index, juce::int64 pieceID)
     menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
 }
 
+juce::PopupMenu getPadChannelMenu (Session& session, juce::int64 drumID)
+{
+    const auto edit = [&session, drumID] (std::function<void (Song&, const Track& drums)> change)
+    {
+        return [&session, drumID, change]
+        {
+            session.edit ([&] (Song& s)
+            {
+                if (const auto* found = s.findTrack (drumID))
+                {
+                    const auto drums = *found;
+                    s.removePadChannels (drumID);
+                    change (s, drums);
+                }
+            });
+        };
+    };
+
+    juce::PopupMenu menu;
+    const auto& song = session.getSong();
+    const auto* track = song.findTrack (drumID);
+
+    if (track == nullptr)
+        return menu;
+
+    const bool exist = std::any_of (song.tracks.begin(), song.tracks.end(), [=] (const auto& t) { return t.output == drumID; });
+    menu.addItem (utf8 ("Kick, Snare, Hi-Hat und Rest: vier Kanäle"), ! exist && ! track->instrument.isChopped(), false, edit ([] (Song& s, const Track& drums)
+    {
+        const auto order = drums.instrument.getPadOrder();
+        const char* const names[] { "Kick, 808", "Snare, Clap", "Hi-Hat", "Toms, Rest" };
+
+        for (int group = 0; group < 4; ++group)
+        {
+            int pads = 0;
+
+            for (int slot = 0; slot < 4; ++slot)
+                pads |= 1 << order[(size_t) (group * 4 + slot)];
+
+            s.addPadChannel (drums.id, pads, names[group]);
+        }
+    }));
+
+    const auto used = [] (const Track& drums)
+    {
+        std::vector<int> pads;
+
+        for (const int pad : drums.instrument.getPadOrder())
+            if (std::any_of (drums.noteClips.begin(), drums.noteClips.end(), [=] (const auto& clip) { return std::any_of (clip.notes.begin(), clip.notes.end(), [=] (const auto& n) { return n.pitch == Instrument::firstPadNote + pad; }); }))
+                pads.push_back (pad);
+
+        return pads;
+    };
+    menu.addItem ("Jedes Pad, das im Song spielt, einzeln", ! exist && ! used (*track).empty(), false, edit ([used] (Song& s, const Track& drums)
+    {
+        for (const int pad : used (drums))
+            s.addPadChannel (drums.id, 1 << pad, drums.instrument.pads[(size_t) pad].name);
+    }));
+    menu.addSeparator();
+    menu.addItem (utf8 ("Alle Kanäle auflösen"), exist, false, edit ([] (Song&, const Track&) {}));
+    return menu;
+}
+
 void TrackHeader::showTrackMenu()
 {
     if (trackID == Song::masterID)
         return;
 
-    const bool idle = ! session.isRecording();
+    const bool idle = ! session.isRecording(), isPads = session.getSong().findTrack (trackID)->role == Track::Role::pads;
     juce::PopupMenu menu;
     menu.addItem ("Umbenennen", [this] { name.showEditor(); });
-    menu.addItem (isGroup ? "Mit allen Spuren duplizieren" : "Duplizieren", idle, false, [this]
+    menu.addItem (isGroup ? "Mit allen Spuren duplizieren" : "Duplizieren", idle && ! isPads, false, [this]
     {
         const auto tell = onMade; // the edit may delete this header
 
@@ -352,11 +420,11 @@ void TrackHeader::showTrackMenu()
         item.image = std::move (swatch);
         item.action = [this, i]
         {
-            // The tracks of a group get it as well.
+            // What lies in it gets it as well.
             session.edit ([&] (Song& s)
             {
                 for (auto& t : s.tracks)
-                    if (t.id == trackID || (isGroup && t.output == trackID))
+                    if (t.id == trackID || s.liesIn (t, trackID))
                         t.colour = i;
             });
         };
@@ -395,6 +463,9 @@ void TrackHeader::showTrackMenu()
             });
         });
         menu.addSubMenu ("In Gruppe", groups);
+
+        if (track->instrument.type == Instrument::Type::drums)
+            menu.addSubMenu (utf8 ("Eigene Mixerkanäle für Pads"), getPadChannelMenu (session, trackID), idle);
     }
 
     if (addPresetsTo)
@@ -411,7 +482,7 @@ void TrackHeader::showTrackMenu()
                 warm.insert (t.id);
         }
 
-    if (frozen.empty() || ! warm.empty())
+    if (! isPads && (frozen.empty() || ! warm.empty()))
         menu.addItem (isGroup ? "Alle Spuren einfrieren" : "Einfrieren", idle && ! warm.empty(), false, [this, warm] { if (onFreeze) onFreeze (warm); });
 
     if (! frozen.empty())
@@ -420,7 +491,7 @@ void TrackHeader::showTrackMenu()
     menu.addItem ("Nach oben", idle, false, [this] { session.edit ([id = trackID] (Song& s) { s.stepTrack (id, -1); }); });
     menu.addItem ("Nach unten", idle, false, [this] { session.edit ([id = trackID] (Song& s) { s.stepTrack (id, 1); }); });
     menu.addSeparator();
-    menu.addItem (utf8 (isGroup ? "Gruppe auflösen, Spuren bleiben" : "Spur löschen"), idle, false, [this]
+    menu.addItem (utf8 (isGroup ? "Gruppe auflösen, Spuren bleiben" : isPads ? "Kanal auflösen, Pads bleiben" : "Spur löschen"), idle, false, [this]
     {
         const auto id = trackID; // the edit may delete this header
         session.edit ([id] (Song& s) { s.removeTrack (id); });
@@ -501,13 +572,13 @@ void TrackHeader::paint (juce::Graphics& g)
 {
     g.fillAll (selected ? Colours::panel.brighter (0.08f) : Colours::panel);
 
-    if (inGroup)
+    const int left = level * (indent - 4);
+
+    if (left > 0)
     {
         g.setColour (Colours::background);
-        g.fillRect (0, 0, indent - 4, getHeight());
+        g.fillRect (0, 0, left, getHeight());
     }
-
-    const int left = inGroup ? indent - 4 : 0;
 
     if (colour > 0)
     {
@@ -552,8 +623,7 @@ void TrackHeader::resized()
 {
     auto area = getLocalBounds().withHeight (mainHeight).reduced (8, 5);
 
-    if (inGroup)
-        area.removeFromLeft (indent - 4);
+    area.removeFromLeft (level * (indent - 4));
 
     area.removeFromBottom (1);
 
@@ -572,7 +642,7 @@ void TrackHeader::resized()
         takes.setBounds (top.removeFromRight (30));
     }
 
-    if (isGroup)
+    if (fold.isVisible())
         fold.setBounds (top.removeFromLeft (18));
 
     name.setBounds (top);

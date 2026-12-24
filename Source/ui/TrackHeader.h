@@ -38,6 +38,9 @@ struct LevelMeter
     void paint (juce::Graphics&, juce::Rectangle<int>) const;
 };
 
+/** Ways to give the pads of a drum track channels of their own in the mixer. */
+juce::PopupMenu getPadChannelMenu (Session&, juce::int64 drumID);
+
 /** Name, mixer and input of one track. Below that, a row for each take if they are shown. */
 class TrackHeader final : public juce::Component
 {
@@ -86,7 +89,8 @@ private:
     const juce::int64 trackID;
     static constexpr int indent = 14;               // of tracks in a group
     int colour = 0;
-    bool isGroup = false, folded = false, inGroup = false, dragging = false;
+    bool isGroup = false, folded = false, dragging = false;
+    int level = 0;      // how deep it lies in groups and drum tracks
     bool selected = false, automatedVolume = false, automatedPan = false;
 
     /** The little triangle of a group. */

@@ -307,6 +307,25 @@ void InstrumentPanel::showPadMenu()
         menu.addSubMenu (juce::String ("Aus Kit ") + Instrument::getKitName (kit), sounds);
     }
 
+    // Which channel of the mixer it goes through
+    const auto& song = session.getSong();
+    const auto* current = song.findPadChannel (trackID, pad);
+    juce::PopupMenu channels;
+    const auto route = [this, chosen = pad, drums = trackID] (juce::int64 channel) { session.edit ([=] (Song& s) { s.routePad (drums, chosen, channel); }); };
+    channels.addItem ("Mit der Spur", true, current == nullptr, [route] { route (0); });
+
+    for (const auto& track : song.tracks)
+        if (track.role == Track::Role::pads && track.output == trackID)
+            channels.addItem (track.name, true, current == &track, [route, id = track.id] { route (id); });
+
+    channels.addSeparator();
+    channels.addItem (utf8 ("Neuer Kanal nur für dieses Pad"), [this, chosen = pad, drums = trackID, name = getInstrument()->pads[(size_t) pad].name]
+    {
+        session.edit ([&] (Song& s) { s.addPadChannel (drums, 1 << chosen, name); });
+    });
+    menu.addSeparator();
+    menu.addSubMenu ("Mixerkanal", channels, ! session.isRecording());
+
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (padButton).withDeletionCheck (*this));
 }
 
