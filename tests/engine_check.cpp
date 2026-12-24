@@ -373,7 +373,7 @@ static void checkClips (const juce::File& folder)
         juce::Thread::sleep (2);
     }
 
-    check (engine.isReady() && maxDifference (live, 0, reference, 0, live.getNumSamples()) < 1.0e-6f && engine.getUnderrunCount() == 0,
+    check (waitUntilReady (engine) && maxDifference (live, 0, reference, 0, live.getNumSamples()) < 1.0e-6f && engine.getUnderrunCount() == 0,
            "Schneiden waehrend der Wiedergabe ist unhoerbar");
 }
 
