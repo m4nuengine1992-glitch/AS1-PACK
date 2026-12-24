@@ -63,6 +63,10 @@ public:
     void showTiming (bool);
     bool showsTiming() const noexcept               { return timing; }
 
+    /** The lane with the changes of the tempo. */
+    void showTempo (bool);
+    bool showsTempo() const noexcept                { return rulerHeight > rulerEnd; }
+
     /** Where the selected clips are, to the sample. */
     juce::String describeSelection() const;
     void glueSelection();
@@ -85,7 +89,7 @@ public:
     void itemDropped (const SourceDetails&) override;
 
 private:
-    enum class Drag { none, seek, range, move, trimStart, trimEnd, fadeIn, fadeOut, slip, point, gain, warp, take, marquee, sectionNew, sectionMove, sectionStart, sectionEnd };
+    enum class Drag { none, seek, range, move, trimStart, trimEnd, fadeIn, fadeOut, slip, point, gain, warp, take, marquee, tempo, beatLine, sectionNew, sectionMove, sectionStart, sectionEnd };
 
     struct Hit
     {
@@ -93,8 +97,10 @@ private:
         Drag action = Drag::none;
     };
 
-    static constexpr int headerWidth = 250, sectionHeight = 22, rulerHeight = sectionHeight + 30, // the ruler is below the sections
+    static constexpr int headerWidth = 250, sectionHeight = 22, rulerEnd = sectionHeight + 30, tempoHeight = 62, // the ruler is below the sections, then the tempo
                           trackHeight = TrackHeader::mainHeight, takeHeight = TrackHeader::takeHeight, barSize = 12;
+
+    int rulerHeight = rulerEnd;                              // with the tempo lane
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void scrollBarMoved (juce::ScrollBar*, double) override;
@@ -123,9 +129,24 @@ private:
     void nameSection (juce::int64 sectionID, const juce::String&);
     void editSections (const std::function<void (Song&)>&);
     void paintSections (juce::Graphics&);
+
+    // The tempo, in its lane or at the lines of the ruler
+    juce::Rectangle<int> getTempoLane() const;
+    juce::Range<double> getTempoRange() const;
+    int toTempoY (double bpm) const;
+    int findTempo (juce::Point<int>) const;                  // 0: the start, then the changes. -1: none
+    double findTempoBeat (int x, const juce::ModifierKeys&) const;
+    void startTempo (const juce::MouseEvent&);
+    bool startBeatLine();
+    void dragTempo (const juce::MouseEvent&);
+    void typeTempo (double beat);
+    void editTempo (const std::function<void (BeatMap&)>&, const juce::String& mergeKey = {});
+    void paintTempo (juce::Graphics&);
+
     juce::Rectangle<int> getLanes() const;
     juce::Rectangle<int> getClipBounds (double start, double end, int trackIndex) const;
-    double getGrid() const;
+    double getGrid() const;                                  // in beats
+    double getPixelsPerBeat() const;                         // around the middle of the view
     double snap (double seconds, const juce::ModifierKeys&) const;
     Hit hitTestClip (juce::Point<int>) const;
 
@@ -237,6 +258,11 @@ private:
     bool copiesSection = false;
     juce::Label sectionName;                                 // only there while it is being edited
     juce::int64 renamedSection = 0;
+    std::unique_ptr<Song> dragSong;                          // before the tempo was touched
+    double dragBeat = 0.0, typedTempo = 0.0;
+    juce::Range<double> dragBeats, dragTempoRange;
+    juce::Label tempoInput;                                  // like sectionName
+    juce::TextButton tempoButton { "Tempospur" };
     bool pointIsNew = false, gainLines = false, timing = false;
     double draggedMoment = 0.0, draggedFrom = 0.0;           // of the file, and where it was on the timeline
     std::map<juce::String, std::vector<AudioAnalysis::Onset>> onsets;    // by file

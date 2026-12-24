@@ -126,7 +126,7 @@ void NoteGrid::update()
 
     if (const auto* clip = getClip())
     {
-        const double beat = engine.getPositionSeconds() / session.getSong().getBeatLength();
+        const double beat = session.getSong().toBeats (engine.getPositionSeconds());
 
         if (beat >= clip->start && beat < clip->end)
         {
@@ -951,7 +951,7 @@ bool PianoGrid::paste()
     double start = 0.0;
 
     if (const auto* clip = getClip())
-        if (const double beat = engine.getPositionSeconds() / session.getSong().getBeatLength(); beat >= clip->start - 1.0e-6 && beat < clip->end)
+        if (const double beat = session.getSong().toBeats (engine.getPositionSeconds()); beat >= clip->start - 1.0e-6 && beat < clip->end)
             start = std::round (std::fmod (juce::jmax (0.0, beat - clip->contentStart), clip->patternLength) / grid) * grid;
 
     addNotes (clipboard, start);
@@ -1237,15 +1237,14 @@ void PatternEditor::refreshNoteControls()
 
 juce::int64 PatternEditor::createClip()
 {
-    const double bar = session.getSong().beatsPerBar;
-    const double beat = juce::jmax (0.0, engine.getPositionSeconds()) / session.getSong().getBeatLength();
+    const double beat = session.getSong().toBeats (juce::jmax (0.0, engine.getPositionSeconds()));
     juce::int64 made = 0;
     session.edit ([&] (Song& song)
     {
         if (auto* track = song.findTrack (trackID))
         {
-            const double from = std::floor (beat / bar + 1.0e-6) * bar;
-            made = song.addPattern (*track, from, from + bar, beat).id;
+            const auto bar = song.getBar (beat);
+            made = song.addPattern (*track, bar.start, bar.start + bar.length, beat).id;
         }
     });
 

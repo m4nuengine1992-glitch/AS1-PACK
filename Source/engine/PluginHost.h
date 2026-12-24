@@ -30,7 +30,25 @@ struct SongPlayHead final : public juce::AudioPlayHead
 {
     juce::Optional<PositionInfo> getPosition() const override   { return info; }
 
+    /** Everything that depends on the place, for a moment in the song. */
+    void moveTo (juce::int64 frame, double seconds) noexcept
+    {
+        info.setTimeInSamples (frame);
+        info.setTimeInSeconds (seconds);
+
+        if (beats == nullptr)
+            return;
+
+        const double beat = beats->toBeats (seconds);
+        const auto bar = beats->getBar (beat);
+        info.setBpm (beats->getTempoAt (beat));
+        info.setTimeSignature (TimeSignature { bar.length, 4 });
+        info.setPpqPosition (beat);
+        info.setPpqPositionOfLastBarStart (bar.start);
+    }
+
     PositionInfo info;
+    const BeatMap* beats = nullptr;     // only valid while processing
 };
 
 /** Owns the running plugins of a song. Message thread, except where noted. */

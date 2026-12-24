@@ -51,8 +51,6 @@ void PlaybackEngine::setSong (const Song& newSong)
     if (plugins.update (song) || ! sameRouting)
         rebuildMixer();
 
-    bpm = song.bpm;
-    beatsPerBar = song.beatsPerBar;
 
     if (! sameClips)
         requestUpdate();
@@ -624,17 +622,17 @@ bool PlaybackEngine::render (SongStream& stream, float& level, float target, int
 
 void PlaybackEngine::addClicks (juce::int64 position, float* left, float* right, int numFrames) noexcept
 {
-    const double rate = sampleRate.load(), beat = 60.0 / bpm.load() * rate;
+    const double rate = sampleRate.load();
+    const auto& beats = active->getBeats();
     const auto countInEndFrame = (juce::int64) std::llround (countInEnd.load() * rate);
     const bool always = metronome.load();
-    const int bar = beatsPerBar.load();
 
     if (! always && position >= countInEndFrame)
         return;
 
-    for (auto k = (juce::int64) std::floor ((double) (position - (juce::int64) click.size()) / beat);; ++k)
+    for (auto k = (juce::int64) std::floor (beats.toBeats ((double) (position - (juce::int64) click.size()) / rate));; ++k)
     {
-        const auto start = (juce::int64) std::llround ((double) k * beat);
+        const auto start = (juce::int64) std::llround (beats.toSeconds ((double) k) * rate);
 
         if (start >= position + numFrames)
             break;
@@ -642,7 +640,7 @@ void PlaybackEngine::addClicks (juce::int64 position, float* left, float* right,
         if (! always && start >= countInEndFrame)
             continue;
 
-        const auto& sound = ((k % bar) + bar) % bar == 0 ? accent : click;
+        const auto& sound = std::abs (beats.getBar ((double) k).start - (double) k) < 1.0e-3 ? accent : click;
         const auto from = juce::jmax (start, position), to = juce::jmin (start + (juce::int64) sound.size(), position + numFrames);
 
         for (auto frame = from; frame < to; ++frame)
@@ -837,8 +835,7 @@ void PlaybackEngine::processBlock (const float* const* inputs, int numInputs, in
     playLiveNotes (usable && playing.load() && capturingNotes.load(), numFrames);
     mixer.addInputs (inputs, numInputs, inputOffset, numFrames);
 
-    plugins.playHead.info.setBpm (bpm.load());
-    plugins.playHead.info.setTimeSignature (juce::AudioPlayHead::TimeSignature { beatsPerBar.load(), 4 });
+    plugins.playHead.beats = &active->getBeats();
     plugins.playHead.info.setIsPlaying (playsNow);
     mixer.process (left, right, numFrames, plugins.playHead, [&] (int framesOlder)
     {

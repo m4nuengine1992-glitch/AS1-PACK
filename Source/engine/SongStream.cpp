@@ -22,7 +22,7 @@ std::shared_ptr<juce::AudioFormatReader> SourceCache::get (const juce::File& fil
 }
 
 //==============================================================================
-std::vector<NoteEvent> collectNotes (const Track& track, double bpm, double rate)
+std::vector<NoteEvent> collectNotes (const Track& track, const BeatMap& beats, double rate)
 {
     std::vector<PlayedBeat> played;
 
@@ -35,7 +35,7 @@ std::vector<NoteEvent> collectNotes (const Track& track, double bpm, double rate
 
     std::vector<NoteEvent> events;
     events.reserve (played.size());
-    const auto toFrame = [=] (double beats) { return (juce::int64) std::llround (beats * 60.0 / bpm * rate); };
+    const auto toFrame = [&] (double beat) { return (juce::int64) std::llround (beats.toSeconds (beat) * rate); };
 
     for (const auto& note : played)
     {
@@ -206,7 +206,7 @@ struct SongStream::TrackStream
 //==============================================================================
 SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCache& cache, double outputRate,
                         juce::int64 startSongFrame, juce::int64 firstPosition, juce::int64 streamID, bool continuesPrevious)
-    : rate (outputRate), id (streamID), continues (continuesPrevious), strips (channelStrips),
+    : beats (song), rate (outputRate), id (streamID), continues (continuesPrevious), strips (channelStrips),
       startSong (startSongFrame), startPosition (firstPosition), position (firstPosition),
       chunk (2, chunkSize), clipChunk (2, chunkSize), blendChunk (2, chunkSize)
 {
@@ -329,18 +329,18 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
 
         if (song.tracks[i].playsPlugin())
         {
-            midiTracks.push_back ({ strips[i], collectNotes (song.tracks[i], song.bpm, rate) });
+            midiTracks.push_back ({ strips[i], collectNotes (song.tracks[i], song, rate) });
 
             for (const auto& clip : song.tracks[i].noteClips)
-                end = juce::jmax (end, toFrame (clip.end * song.getBeatLength()));
+                end = juce::jmax (end, toFrame (song.toSeconds (clip.end)));
         }
         else if (! song.tracks[i].noteClips.empty())
         {
             instrument = std::make_shared<const PlayableInstrument> (song.tracks[i].instrument, rate, song.bpm);
-            notes = std::make_unique<NotePlayer> (*instrument, collectNotes (song.tracks[i], song.bpm, rate));
+            notes = std::make_unique<NotePlayer> (*instrument, collectNotes (song.tracks[i], song, rate));
 
             for (const auto& clip : song.tracks[i].noteClips)
-                end = juce::jmax (end, toFrame (clip.end * song.getBeatLength()));
+                end = juce::jmax (end, toFrame (song.toSeconds (clip.end)));
 
             trackEnd = juce::jmax (trackEnd, notes->getEnd());
             end = juce::jmax (end, trackEnd);

@@ -73,6 +73,8 @@ struct Content
 {
     double bpm = 0.0;               // 0: the file does not say
     int beatsPerBar = 0;            // 0: the file does not say, or it is not in quarters
+    std::vector<BeatMap::Tempo> tempos;     // changes after the start
+    std::vector<BeatMap::Metre> metres;
     std::vector<Part> parts;
 };
 

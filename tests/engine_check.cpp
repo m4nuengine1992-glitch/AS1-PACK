@@ -1310,7 +1310,7 @@ static void checkBeats (const juce::File& folder)
     // Loop: bar 2 again and again, and the place in the song follows.
     auto looped = song;
     looped.loop = true;
-    looped.punchIn = looped.getBarLength();
+    looped.punchIn = looped.getBarsLength (0.0, 1);
     looped.punchOut = looped.punchIn * 2.0;
     const int bar = (int) (std::llround (looped.punchOut * 44100.0) - std::llround (looped.punchIn * 44100.0));
     {
@@ -1780,10 +1780,10 @@ static void checkTiming (const juce::File& folder)
     {
         auto loose = makeClip ("silben-locker.wav", makeSyllables ({ { 0.53, 150.0f }, { 0.96, 210.0f }, { 1.54, 120.0f }, { 1.97, 180.0f } }, 3.0, rate));
         const auto found = findOnsets (loose);
-        AudioAnalysis::quantise (loose, found, 0.25, 1.0);
+        AudioAnalysis::quantise (loose, found, BeatMap(), 0.5, 1.0);
         check (found.size() == 4 && loose.warp.size() == 8 && std::all_of (found.begin(), found.end(), [&] (const auto& o) { const double t = loose.toTime (o.time) / 0.25; return std::abs (t - std::round (t)) < 1.0e-6; }), "Quantisieren setzt jede Silbe aufs Raster");
         check (std::all_of (found.begin(), found.end(), [&] (const auto& o) { return std::abs (loose.toTime (o.end) - loose.toTime (o.time) - (o.end - o.time)) < 1.0e-6 && o.end - o.time > 0.12 && o.end - o.time < 0.2; }), "Die Silben behalten dabei ihre Laenge, die Pausen geben nach");
-        AudioAnalysis::quantise (loose, found, 0.25, 0.0);
+        AudioAnalysis::quantise (loose, found, BeatMap(), 0.5, 0.0);
         check (std::abs (loose.toTime (found[0].time) - 0.5) < 1.0e-6, "Und geht vom Stand aus weiter");
     }
 
@@ -2001,12 +2001,12 @@ static void checkGlide (const juce::File& folder)
     // Notes that only touch are new hits, also when swing pushes one into the next.
     notes = { makeNote (song, 0.0, 0.25, 57), makeNote (song, 0.25, 0.25, 69), makeNote (song, 0.5, 0.25, 57) };
     song.tracks[0].noteClips[0].swing = 0.5f;
-    const auto events = collectNotes (song.tracks[0], 120.0, 44100.0);
+    const auto events = collectNotes (song.tracks[0], BeatMap(), 44100.0);
     check (events.size() == 3 && events[1].end > events[2].start && ! events[1].slide && ! events[2].slide, "Glide: Swing macht aus Anschlaegen keine Slides");
     juce::Random random (5);
     song.tracks[0].noteClips[0].swing = 0.0f;
     NoteTools::humanise (song.tracks[0].noteClips[0], {}, 0.08, 0.2f, random);
-    const auto loose = collectNotes (song.tracks[0], 120.0, 44100.0);
+    const auto loose = collectNotes (song.tracks[0], BeatMap(), 44100.0);
     check (loose.size() == 3 && ! loose[1].slide && ! loose[2].slide, "Glide: Humanize macht aus Anschlaegen keine Slides");
 
     // The same with a sample
@@ -2326,6 +2326,211 @@ static void checkNoteTools (const juce::File& folder)
 }
 
 //==============================================================================
+/** A tempo that changes, down to every single beat. */
+static void checkTempoTrack (const juce::File& folder)
+{
+    const auto near = [] (double a, double b) { return std::abs (a - b) < 1.0e-6; };
+
+    // Back and forth, against adding it up
+    {
+        BeatMap map;
+        map.bpm = 100.0;
+        juce::Random random (5);
+        std::vector<BeatMap::Tempo> changes;
+
+        for (int beat = 1; beat < 400; ++beat)
+            changes.push_back ({ (double) beat, 60.0 + random.nextDouble() * 120.0 });
+
+        map.setTempos (changes);
+        double seconds = 0.6, worst = 0.0;
+
+        for (size_t i = 0; i < changes.size(); ++i)
+        {
+            worst = juce::jmax (worst, std::abs (map.toSeconds (changes[i].beat) - seconds), std::abs (map.toBeats (seconds) - changes[i].beat));
+            worst = juce::jmax (worst, std::abs (map.toBeats (map.toSeconds (changes[i].beat + 0.37)) - changes[i].beat - 0.37));
+            seconds += 60.0 / changes[i].bpm;
+        }
+
+        check (worst < 1.0e-9 && map.tempos.size() == 399 && near (map.toSeconds (-2.0), -1.2) && near (map.toBeats (-1.2), -2.0), "Tempo wechselt auf jedem Schlag, hin und zurueck gerechnet");
+
+        // One line moves, the others stay.
+        auto bent = map;
+        const double at = map.toSeconds (20.0) + 0.05;
+        bent.bend (20.0, at, 19.0, 21.0);
+        check (near (bent.toSeconds (20.0), at) && near (bent.toSeconds (19.0), map.toSeconds (19.0)) && near (bent.toSeconds (21.0), map.toSeconds (21.0)) && near (bent.toSeconds (333.3), map.toSeconds (333.3)), "Eine Taktlinie biegen, die Nachbarn bleiben");
+        bent = map;
+        bent.shift (20.0, at, 19.0);
+        check (near (bent.toSeconds (20.0), at) && near (bent.toSeconds (19.0), map.toSeconds (19.0)) && near (bent.toSeconds (333.3), map.toSeconds (333.3) + 0.05), "Oder alles dahinter wandert mit");
+
+        std::vector<BeatMap::Anchor> anchors;
+
+        for (int i = 0; i < 64; ++i)
+            anchors.push_back ({ i * 1.0 + 4.0, 2.0 + i * 0.5 + random.nextDouble() * 0.1 });
+
+        BeatMap followed;
+        followed.follow (anchors);
+        check (std::all_of (anchors.begin(), anchors.end(), [&] (const auto& a) { return near (followed.toSeconds (a.beat), a.seconds); }), "Schlaege liegen genau auf vorgegebenen Zeiten");
+    }
+
+    // Bars
+    {
+        BeatMap map;
+        map.setMetres ({ { 8.0, 3 }, { 14.0, 4 }, { 17.0, 4 } }); // 4 4 | 3 3 | 3 (cut short) | 4 4
+        const auto bar = map.getBar (15.0);
+        check (map.metres.size() == 3 && map.getBar (7.9).number == 1 && map.getBar (8.0).number == 2 && map.getBar (8.0).length == 3 && bar.number == 4 && near (bar.start, 14.0)
+                 && map.getBar (17.0).number == 5 && near (map.getBarStart (5), 17.0) && near (map.getBarStart (6), 21.0) && near (map.getBarStart (3), 11.0) && map.getBar (-1.0).number == -1, "Taktwechsel, auch mitten im Takt");
+        check (near (map.snap (10.6, 4.0), 11.0) && near (map.snap (16.9, 0.25), 17.0) && near (map.snap (9.3, 0.5), 9.5) && near (map.snap (12.2, 1.0), 12.0), "Das Raster folgt den Takten");
+    }
+
+    // The song: notes and following clips go along, a recording does not.
+    const int rate = 48000;
+    Buffer audio (1, rate * 6);
+    audio.clear();
+
+    for (int i = 0; i < audio.getNumSamples(); ++i)
+        if (const int inside = i % (rate / 2); inside < 9600)
+            audio.setSample (0, i, 0.5f * std::sin (440.0f * juce::MathConstants<float>::twoPi * (float) i / (float) rate) * juce::jmin (1.0f, (float) (9600 - inside) / 500.0f));
+
+    const auto file = writeWav (folder, "tempo-loop.wav", audio, rate);
+    PlaybackEngine engine;
+    engine.prepare (rate);
+    Session session (engine, folder.getChildFile ("Tempo"));
+    juce::int64 voice = 0;
+    session.edit ([&] (Song& s)
+    {
+        s.bpm = 120.0;
+        voice = s.tracks[1].id;
+        auto& t = s.addTrack ("Keys");
+        t.instrument = synthPreset (0);
+        NoteClip c;
+        c.id = s.nextID++;
+        c.end = c.patternLength = 12.0;
+
+        for (int i = 0; i < 12; ++i)
+            c.notes.push_back (makeNote (s, i, 0.5, 60));
+
+        t.noteClips.push_back (c);
+    });
+    session.importAudio (file, session.getSong().tracks[0].id, 0.0);
+    session.importAudio (file, voice, 1.0);
+    session.edit ([] (Song& s) { s.setFollowsTempo (s.tracks[0].clips[0].id, true); });
+    session.edit ([] (Song& s) { s.punchIn = 1.0; s.punchOut = 3.0; s.tracks[1].volumeCurve.points = { { 1.0, -3.0f }, { 2.0, 0.0f } }; s.tracks[2].volumeCurve.points = { { 1.0, -3.0f }, { 2.0, 0.0f } }; });
+    const auto before = session.getSong();
+    BeatMap map;
+    map.setTempos ({ { 2.0, 100.0 }, { 5.0, 140.0 }, { 7.0, 110.0 }, { 8.0, 95.0 } });
+    session.edit ([&] (Song& s) { s.setBeats (map); });
+    const auto& song = session.getSong();
+    check (song.tracks[1].clips == before.tracks[1].clips && song.tracks[1].volumeCurve == before.tracks[1].volumeCurve && song.tracks[2].noteClips == before.tracks[2].noteClips, "Die Aufnahme bleibt unberuehrt, die Noten auf ihren Schlaegen");
+    check (near (song.punchIn, map.toSeconds (2.0)) && near (song.punchOut, map.toSeconds (6.0)) && near (song.tracks[2].volumeCurve.points[1].time, map.toSeconds (4.0)), "Loop und Automation der Noten gehen mit");
+
+    {
+        const auto& clip = song.tracks[0].clips[0];
+        bool placed = clip.warp.size() == 4;
+
+        for (int beat = 0; beat <= 11; ++beat)
+            placed = placed && std::abs (clip.toTime (beat * 0.5) - map.toSeconds (beat)) < 1.0e-6;
+
+        check (placed && near (clip.end, map.toSeconds (12.0)), "Ein Loop, der folgt, liegt auf jedem Schlag");
+        session.edit ([] (Song& s) { s.tracks[1].mute = s.tracks[2].mute = true; });
+        engine.seek (0.0);
+        waitUntilReady (engine);
+        engine.play();
+        const auto out = capture (engine, rate * 7);
+        engine.stop();
+        capture (engine, 4000);
+        double worst = 0.0;
+
+        for (int beat = 1; beat <= 11; ++beat)
+        {
+            // Silence just before, sound just after
+            const int at = (int) (map.toSeconds (beat) * rate);
+            int found = at - 1500;
+
+            while (found < at + 1500 && out.getMagnitude (0, found, 48) < 0.2f)
+                found += 48;
+
+            worst = juce::jmax (worst, std::abs (found - at) * 1000.0 / rate);
+        }
+
+        std::cout << "      groesste Abweichung " << worst << " ms" << std::endl;
+        check (worst < 14.0, "Und klingt auch so");
+        session.undo();
+    }
+
+    const auto events = collectNotes (song.tracks[2], song, rate);
+    check (events.size() == 12 && events[9].start == std::llround (map.toSeconds (9.0) * rate) && events[4].end == std::llround (map.toSeconds (4.5) * rate), "Die Noten klingen auf den Schlaegen");
+    Song loaded;
+    check (Song::fromXml (*song.toXml (folder), folder, loaded).wasOk() && static_cast<const BeatMap&> (loaded) == song, "Tempo- und Taktwechsel werden gespeichert");
+    session.edit ([] (Song& s) { s.setTempo (120.0); });
+    check (session.getSong().tempos.empty() && near (session.getSong().tracks[0].clips[0].end, 6.0) && session.getSong().tracks[0].clips[0].warp.empty() && near (session.getSong().punchOut, 3.0), "Und zurueck auf ein Tempo, alles wie vorher");
+
+    // Clipboard and parts
+    {
+        auto s = before;
+        s.setBeats (map);
+        const auto notes = s.tracks[2].noteClips[0].id, loop = s.tracks[0].clips[0].id, take = s.tracks[1].clips[0].id;
+        const auto one = s.copyClips ({ take });
+        s.pasteClips (one, 9.0);
+        check (near (s.tracks[1].clips.back().start, 9.0) && near (s.tracks[1].clips.back().getLength(), 6.0) && s.tracks[1].clips.back().warp.empty(), "Kopierte Aufnahmen behalten ihre Laenge");
+        const auto all = s.copyClips ({ notes, loop });
+        s.pasteClips (all, all.getEnd());
+        const auto& copy = s.tracks[0].clips.back();
+        check (near (all.getEnd(), map.toSeconds (12.0)) && near (s.tracks[2].noteClips.back().start, 12.0) && near (copy.start, s.toSeconds (12.0)) && near (copy.toTime (2.5), s.toSeconds (17.0)) && near (copy.end, s.toSeconds (24.0)), "Kopierte Loops und Noten folgen dem Tempo an der neuen Stelle");
+
+        auto p = before;
+        p.setBeats (map);
+        const auto part = p.addSection ("Hook", 4.0, 8.0);
+        p.copySection (part, 12.0);
+        bool same = true;
+
+        for (double beat = 0.0; beat < 4.0; beat += 0.5)
+            same = same && near (p.toSeconds (12.0 + beat) - p.toSeconds (12.0), map.toSeconds (4.0 + beat) - map.toSeconds (4.0)) ;
+
+        check (same && near (p.getTempoAt (3.0), 100.0) && near (p.getTempoAt (17.0), 95.0) && near (p.toSeconds (11.0), map.toSeconds (11.0)), "Ein kopierter Songteil nimmt sein Tempo mit");
+        p.removeSection (p.sections.back().id, true);
+        check (static_cast<const BeatMap&> (p) == map, "Und geht mit ihm wieder");
+        p.setMetreAt (4.0, 3);
+        p.setMetreAt (10.0, 4);
+        p.insertTime (4.0, 4.0);
+        check (p.getBar (4.0).length == 4 && p.getBar (8.0).length == 3 && near (p.getBar (12.0).start, 11.0) && p.getBar (14.0).length == 4 && near (p.getBar (14.0).start, 14.0), "Eingefuegter Platz schiebt die Taktwechsel");
+    }
+
+    // MIDI files
+    {
+        auto s = before;
+        s.setBeats (map);
+        s.setMetreAt (8.0, 3);
+        const auto midi = folder.getChildFile ("tempo.mid");
+        MidiFiles::Content content;
+        const bool ok = MidiFiles::writeSong (midi, s).wasOk() && MidiFiles::read (midi, content).wasOk() && content.tempos.size() == 4 && content.metres.size() == 1;
+        check (ok && near (content.tempos[1].beat, 5.0) && std::abs (content.tempos[1].bpm - 140.0) < 0.01 && near (content.metres[0].beat, 8.0) && content.metres[0].beatsPerBar == 3, "MIDI-Dateien tragen Tempo- und Taktwechsel");
+    }
+
+    // The metronome
+    {
+        PlaybackEngine other;
+        other.prepare (rate);
+        Song s;
+        s.setBeats (map);
+        s.setMetreAt (4.0, 3);
+        other.setSong (s);
+        other.setMetronome (true);
+        other.seek (0.0);
+        waitUntilReady (other);
+        other.play();
+        const auto out = capture (other, rate * 7);
+        bool exact = true;
+
+        for (int k = 1; k < 12; ++k)
+        {
+            const int at = (int) std::llround (map.toSeconds (k) * rate);
+            exact = exact && juce::exactlyEqual (out.getMagnitude (at - 100, 101), 0.0f) && std::abs (out.getSample (0, at + 1)) > 0.01f;
+        }
+
+        check (exact, "Das Metronom geht jeden Tempowechsel mit");
+    }
+}
+
 static void checkLivePlaying (const juce::File& folder)
 {
     PlaybackEngine engine;
@@ -2944,6 +3149,7 @@ int main()
     checkRepair();
     checkStretch (folder);
     checkMetronome();
+    checkTempoTrack (folder);
     checkProject (folder);
     checkCompressedImport (folder);
     checkBeats (folder);

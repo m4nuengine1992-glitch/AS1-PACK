@@ -25,6 +25,21 @@ ArrangeView::ArrangeView (Session& s, PlaybackEngine& e)  : session (s), engine 
     };
     addChildComponent (sectionName);
 
+    tempoInput.setColour (juce::Label::textColourId, Colours::text);
+    tempoInput.onEditorHide = [this]
+    {
+        tempoInput.setVisible (false);
+
+        if (const double bpm = tempoInput.getText().replaceCharacter (',', '.').getDoubleValue(); bpm > 0.0 && std::abs (bpm - session.getSong().getTempoAt (typedTempo)) > 0.005)
+            editTempo ([&] (BeatMap& map) { map.setTempoAt (typedTempo, juce::jlimit (BeatMap::minBpm, BeatMap::maxBpm, bpm)); });
+    };
+    addChildComponent (tempoInput);
+
+    tempoButton.setTooltip (utf8 ("Tempospur (T): Tempo- und Taktwechsel. Strg und ziehen im Lineal biegt eine Taktlinie auf deine Aufnahme."));
+    tempoButton.setWantsKeyboardFocus (false);
+    tempoButton.onClick = [this] { showTempo (! showsTempo()); };
+    addAndMakeVisible (tempoButton);
+
     session.addChangeListener (this);
     rebuild();
 }
@@ -141,7 +156,7 @@ juce::int64 ArrangeView::getCurrentPattern() const
     if (track == nullptr)
         return 0;
 
-    const double beat = juce::jmax (0.0, engine.getPositionSeconds()) / song.getBeatLength();
+    const double beat = song.toBeats (juce::jmax (0.0, engine.getPositionSeconds()));
     juce::int64 atPlayhead = 0;
 
     for (const auto& clip : track->noteClips)
@@ -349,6 +364,7 @@ void ArrangeView::resized()
     horizontal.setBounds (area.removeFromBottom (barSize).withTrimmedLeft (headerWidth).withTrimmedRight (barSize));
     vertical.setBounds (area.removeFromRight (barSize).withTrimmedTop (rulerHeight));
     headerArea.setBounds (area.withTrimmedTop (rulerHeight).withWidth (headerWidth));
+    tempoButton.setBounds (10, sectionHeight + 3, 92, 24);
     updateScrollBars();
 }
 
@@ -399,21 +415,33 @@ void ArrangeView::update()
 }
 
 //==============================================================================
+double ArrangeView::getPixelsPerBeat() const
+{
+    const auto& song = session.getSong();
+
+    if (song.tempos.empty())
+        return pixelsPerSecond * (60.0 / song.bpm);
+
+    // A wide look, so that the grid does not jump with every beat.
+    const double middle = juce::jmax (0.0, song.toBeats (toTime (headerWidth + getLanes().getWidth() / 2)));
+    return pixelsPerSecond * (song.toSeconds (middle + 16.0) - song.toSeconds (middle - 16.0)) / 32.0;
+}
+
 double ArrangeView::getGrid() const
 {
-    const double beat = session.getSong().getBeatLength(), bar = session.getSong().getBarLength();
+    const double beat = getPixelsPerBeat();
 
-    for (const double step : { beat / 16.0, beat / 8.0 })
-        if (step * pixelsPerSecond >= 40.0)
+    for (const double step : { 1.0 / 16.0, 1.0 / 8.0 })
+        if (step * beat >= 40.0)
             return step;
 
-    for (const double step : { beat / 4.0, beat / 2.0, beat })
-        if (step * pixelsPerSecond >= 14.0)
+    for (const double step : { 0.25, 0.5, 1.0 })
+        if (step * beat >= 14.0)
             return step;
 
-    double step = bar;
+    double step = session.getSong().beatsPerBar;
 
-    while (step * pixelsPerSecond < 14.0)
+    while (step * beat < 14.0)
         step *= 2.0;
 
     return step;
@@ -424,8 +452,8 @@ double ArrangeView::snap (double seconds, const juce::ModifierKeys& mods) const
     if (! snapping || mods.isAltDown())
         return seconds;
 
-    const double grid = getGrid();
-    return std::round (seconds / grid) * grid;
+    const auto& song = session.getSong();
+    return song.toSeconds (song.snap (song.toBeats (seconds), getGrid()));
 }
 
 ArrangeView::Hit ArrangeView::hitTestClip (juce::Point<int> point) const
@@ -463,10 +491,10 @@ ArrangeView::Hit ArrangeView::hitTestClip (juce::Point<int> point) const
         return { clip->id, Drag::move };
     }
 
-    const double beat = session.getSong().getBeatLength();
+    const auto& song = session.getSong();
 
     for (const auto& clip : tracks[(size_t) index].noteClips)
-        if (const auto bounds = getClipBounds (clip.start * beat, clip.end * beat, index); bounds.contains (point))
+        if (const auto bounds = getClipBounds (song.toSeconds (clip.start), song.toSeconds (clip.end), index); bounds.contains (point))
             return { clip.id, bounds.getWidth() < 24 ? Drag::move
                             : point.x < bounds.getX() + 7 ? Drag::trimStart
                             : point.x >= bounds.getRight() - 7 ? Drag::trimEnd : Drag::move };
@@ -491,6 +519,13 @@ void ArrangeView::mouseMove (const juce::MouseEvent& e)
         const auto action = hitTestSection (e.x).action;
         setMouseCursor (action == Drag::sectionStart || action == Drag::sectionEnd ? juce::MouseCursor::LeftRightResizeCursor
                       : action == Drag::sectionMove ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+        return;
+    }
+
+    if (e.y < rulerHeight && e.x >= headerWidth)
+    {
+        setMouseCursor (e.y >= rulerEnd ? findTempo (e.getPosition()) >= 0 ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::CrosshairCursor
+                      : e.mods.isCommandDown() ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
         return;
     }
 
@@ -539,6 +574,8 @@ void ArrangeView::mouseMove (const juce::MouseEvent& e)
         case Drag::warp:
         case Drag::take:
         case Drag::marquee:
+        case Drag::tempo:
+        case Drag::beatLine:
         case Drag::sectionNew:
         case Drag::sectionMove:
         case Drag::sectionStart:
@@ -565,8 +602,17 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
+    if (e.y >= rulerEnd && e.y < rulerHeight)
+    {
+        startTempo (e);
+        return;
+    }
+
     if (e.y < rulerHeight)
     {
+        if (e.mods.isCommandDown() && ! e.mods.isPopupMenu() && startBeatLine())
+            return;
+
         drag = e.mods.isRightButtonDown() || e.mods.isShiftDown() ? Drag::range : Drag::seek;
         dragTime = juce::jmax (0.0, snap (dragTime, e.mods));
 
@@ -702,6 +748,9 @@ void ArrangeView::mouseDoubleClick (const juce::MouseEvent& e)
         return;
     }
 
+    if (e.y < rulerHeight)
+        return;
+
     const auto& song = session.getSong();
     const int index = trackAt (e.y);
 
@@ -726,10 +775,11 @@ void ArrangeView::mouseDoubleClick (const juce::MouseEvent& e)
          || ! song.tracks[(size_t) index].isInstrument() || hitTestClip (e.getPosition()).clipID != 0)
         return;
 
-    const double beat = toTime (e.x) / song.getBeatLength(), bar = song.beatsPerBar, from = std::floor (beat / bar) * bar;
+    const double beat = song.toBeats (toTime (e.x));
+    const auto bar = song.getBar (beat);
     juce::int64 made = 0;
-    session.edit ([&] (Song& s) { made = s.addPattern (s.tracks[(size_t) index], from, from + bar, beat).id; });
-    engine.seek (from * song.getBeatLength());
+    session.edit ([&] (Song& s) { made = s.addPattern (s.tracks[(size_t) index], bar.start, bar.start + bar.length, beat).id; });
+    engine.seek (song.toSeconds (bar.start));
     select (song.tracks[(size_t) index].id, made);
 }
 
@@ -1048,20 +1098,24 @@ void ArrangeView::showClipMenu()
                                 [this, bpm] { session.edit ([bpm] (Song& s) { s.setTempo (bpm); }); });
 
         menu.addSeparator();
-        menu.addSubMenu ("Tempo an diesen Loop anpassen. Er ist...", tempos, tempos.getNumItems() > 0 && ! clip->followsTempo);
+        menu.addSubMenu ("Tempo an diesen Loop anpassen. Er ist...", tempos, tempos.getNumItems() > 0 && ! clip->followsTempo && song.tempos.empty());
 
         juce::PopupMenu lengths;
 
         for (int bars = 1; bars <= 32; bars *= 2)
-            if (const double factor = bars * song.getBarLength() / clip->getLength(), stretch = clip->stretch * factor; stretch >= 0.4 && stretch <= 2.5)
+            if (const double factor = song.getBarsLength (clip->start, bars) / clip->getLength(), stretch = clip->stretch * factor; stretch >= 0.4 && stretch <= 2.5)
                 lengths.addItem (juce::String (bars) + (bars == 1 ? " Takt: " : " Takte: ") + juce::String (juce::roundToInt (stretch * 100.0)) + utf8 (" % der Länge"),
-                                 [this, factor]
+                                 [this, factor, bars]
                                  {
                                      session.edit ([&] (Song& s)
                                      {
                                          if (auto* c = s.findClip (selectedClip))
                                          {
-                                             c->stretchBy (factor, c->start);
+                                             if (s.tempos.empty())
+                                                 c->stretchBy (factor, c->start);
+                                             else
+                                                 s.fitToBeats (*c, bars);
+
                                              c->followsTempo = true;
                                          }
                                      });
@@ -1182,6 +1236,12 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
     if (e.getDistanceFromDragStart() < 3)
         return;
 
+    if (drag == Drag::tempo || drag == Drag::beatLine)
+    {
+        dragTempo (e);
+        return;
+    }
+
     if (drag == Drag::range)
     {
         const double other = juce::jmax (0.0, snap (time, e.mods));
@@ -1293,6 +1353,8 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
         case Drag::warp:
         case Drag::take:
         case Drag::marquee:
+        case Drag::tempo:
+        case Drag::beatLine:
         case Drag::sectionNew:
         case Drag::sectionMove:
         case Drag::sectionStart:
@@ -1315,7 +1377,7 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
 void ArrangeView::dragSelection (const juce::MouseEvent& e)
 {
     // The clip under the mouse goes to the grid, the others keep their distance to it.
-    const double grabbed = draggingPattern ? dragPatternOriginal.start * session.getSong().getBeatLength() : dragOriginal.start;
+    const double grabbed = draggingPattern ? session.getSong().toSeconds (dragPatternOriginal.start) : dragOriginal.start;
     const double moved = snap (grabbed + toTime (e.x) - dragTime, e.mods) - grabbed;
     const int row = trackAt (juce::jmax (rulerHeight, e.y));
     session.edit ([&] (Song& s)
@@ -1346,18 +1408,18 @@ void ArrangeView::dragMarquee (const juce::MouseEvent& e)
     marquee = juce::Rectangle<int> ({ toX (marqueeStart.first), marqueeStart.second - scrollY }, e.getPosition());
     auto ids = marqueeKept;
     const auto& tracks = session.getSong().tracks;
-    const double beat = session.getSong().getBeatLength();
+    const auto& song = session.getSong();
 
     for (int row = 0; row < (int) tracks.size(); ++row)
     {
-        const auto collect = [&] (const auto& clips, double unit)
+        const auto collect = [&] (const auto& clips, auto place)
         {
             for (const auto& clip : clips)
-                if (getClipBounds (clip.start * unit, clip.end * unit, row).intersects (marquee))
+                if (getClipBounds (place (clip.start), place (clip.end), row).intersects (marquee))
                     ids.insert (clip.id);
         };
-        collect (tracks[(size_t) row].clips, 1.0);
-        collect (tracks[(size_t) row].noteClips, beat);
+        collect (tracks[(size_t) row].clips, [] (double seconds) { return seconds; });
+        collect (tracks[(size_t) row].noteClips, [&] (double beat) { return song.toSeconds (beat); });
     }
 
     marquee = marquee.getIntersection (lanes);
@@ -1372,11 +1434,15 @@ void ArrangeView::dragPattern (const juce::MouseEvent& e)
 {
     const auto& before = dragPatternOriginal;
     auto changed = before;
-    const double beat = session.getSong().getBeatLength(), delta = (toTime (e.x) - dragTime) / beat, shortest = 0.25;
-    const auto snapped = [&] (double beats) { return snap (beats * beat, e.mods) / beat; };
+    const auto& song = session.getSong();
+    const double delta = song.toBeats (toTime (e.x)) - song.toBeats (dragTime), shortest = 0.25;
+    const auto snapped = [&] (double beats) { return ! snapping || e.mods.isAltDown() ? beats : song.snap (beats, getGrid()); };
 
     if (drag == Drag::slip)
-        changed.contentStart = before.contentStart + snapped (delta);
+    {
+        const double grid = snapping && ! e.mods.isAltDown() ? getGrid() : 1.0e-6;
+        changed.contentStart = before.contentStart + std::round (delta / grid) * grid;
+    }
     else if (drag == Drag::trimStart)
         changed.start = juce::jlimit (0.0, before.end - shortest, snapped (before.start + delta));
     else
@@ -1455,7 +1521,7 @@ void ArrangeView::zoomToFit()
 //==============================================================================
 void ArrangeView::splitAtPlayhead()
 {
-    const double time = engine.getPositionSeconds(), beat = time / session.getSong().getBeatLength();
+    const double time = engine.getPositionSeconds(), beat = session.getSong().toBeats (time);
     const auto& song = session.getSong();
     std::set<juce::int64> clips, right;
 
@@ -1553,7 +1619,7 @@ void ArrangeView::repeatSelection (int times)
     {
         for (int i = 1; i <= times; ++i)
         {
-            last = s.pasteClips (clips, clips.start + clips.length * i);
+            last = s.pasteClips (clips, clips.getEnd (i));
             s.updateCrossfades (last);
         }
     });
@@ -1906,7 +1972,7 @@ void ArrangeView::paintPattern (juce::Graphics& g, const Track& track, const Not
         high = juce::jmax (high, note.pitch);
     }
 
-    const double beat = session.getSong().getBeatLength();
+    const auto toBeatX = [&] (double beat) { return toX (session.getSong().toSeconds (beat)); };
     const auto area = bounds.withTrimmedTop (16).withTrimmedBottom (3);
     const int range = juce::jmax (8, high - low + 1);
     const float height = (float) area.getHeight() / (float) range;
@@ -1917,9 +1983,9 @@ void ArrangeView::paintPattern (juce::Graphics& g, const Track& track, const Not
         for (auto pass = std::floor ((clip.start - clip.contentStart) / clip.patternLength + 1.0e-9); clip.contentStart + pass * clip.patternLength < clip.end - 1.0e-9; pass += 1.0)
         {
             const double origin = clip.contentStart + pass * clip.patternLength;
-            const int edge = toX (origin * beat);
+            const int edge = toBeatX (origin);
 
-            if (edge > visible.getRight() || toX ((origin + clip.patternLength) * beat) < visible.getX())
+            if (edge > visible.getRight() || toBeatX (origin + clip.patternLength) < visible.getX())
                 continue;
 
             if (edge > bounds.getX() + 1)
@@ -1937,7 +2003,7 @@ void ArrangeView::paintPattern (juce::Graphics& g, const Track& track, const Not
                 if (note.start >= clip.patternLength || start < clip.start - 1.0e-6 || start >= clip.end)
                     continue;
 
-                const int x = toX (start * beat), right = drums ? x + 3 : toX (juce::jmin (clip.end, start + note.length) * beat);
+                const int x = toBeatX (start), right = drums ? x + 3 : toBeatX (juce::jmin (clip.end, start + note.length));
                 g.fillRect ((float) x, (float) area.getBottom() - (float) (note.pitch - low + 1) * height, (float) juce::jmax (2, right - x - 1), juce::jmax (1.5f, height - 1.0f));
             }
         }
@@ -1953,7 +2019,7 @@ void ArrangeView::paintPattern (juce::Graphics& g, const Track& track, const Not
 
 void ArrangeView::paintRuler (juce::Graphics& g)
 {
-    const auto ruler = getLocalBounds().withHeight (rulerHeight).withTrimmedTop (sectionHeight).withTrimmedLeft (headerWidth).withTrimmedRight (barSize);
+    const auto ruler = getLocalBounds().withHeight (rulerEnd).withTrimmedTop (sectionHeight).withTrimmedLeft (headerWidth).withTrimmedRight (barSize);
     const juce::Graphics::ScopedSaveState state (g);
     g.reduceClipRegion (ruler);
     g.setColour (Colours::panel);
@@ -1964,10 +2030,10 @@ void ArrangeView::paintRuler (juce::Graphics& g)
     if (song.punchOut > song.punchIn)
     {
         g.setColour ((song.punch ? Colours::red : Colours::accent).withAlpha (song.punch || song.loop ? 0.75f : 0.2f));
-        g.fillRect (juce::Rectangle<int>::leftTopRightBottom (toX (song.punchIn), rulerHeight - 9, toX (song.punchOut), rulerHeight));
+        g.fillRect (juce::Rectangle<int>::leftTopRightBottom (toX (song.punchIn), rulerEnd - 9, toX (song.punchOut), rulerEnd));
     }
 
-    double step = song.getBarLength();
+    double step = getPixelsPerBeat() / pixelsPerSecond * song.beatsPerBar;
     int barsPerStep = 1;
 
     while (step * pixelsPerSecond < 46.0)
@@ -1978,14 +2044,26 @@ void ArrangeView::paintRuler (juce::Graphics& g)
 
     g.setFont (juce::FontOptions (12.0f));
 
-    for (int i = (int) (scrollSeconds / step); toX (i * step) < ruler.getRight(); ++i)
+    for (int bar = song.getBar (song.toBeats (scrollSeconds)).number / barsPerStep * barsPerStep;; bar += barsPerStep)
     {
-        const int x = toX (i * step);
+        const int x = toX (song.toSeconds (song.getBarStart (bar)));
+
+        if (x >= ruler.getRight())
+            break;
+
         g.setColour (Colours::line.brighter (0.3f));
-        g.fillRect (x, sectionHeight, 1, rulerHeight - sectionHeight);
+        g.fillRect (x, sectionHeight, 1, rulerEnd - sectionHeight);
         g.setColour (Colours::dim);
-        g.drawText (juce::String (i * barsPerStep + 1), x + 4, sectionHeight + 2, 60, 16, juce::Justification::centredLeft);
+        g.drawText (juce::String (bar + 1), x + 4, sectionHeight + 2, 60, 16, juce::Justification::centredLeft);
     }
+
+    for (const auto& metre : song.metres)
+        if (const int x = toX (song.toSeconds (metre.beat)); x > ruler.getX() - 40 && x < ruler.getRight())
+        {
+            g.setColour (Colours::text);
+            g.fillRect (x, sectionHeight, 2, rulerEnd - sectionHeight);
+            g.drawText (juce::String (metre.beatsPerBar) + "/4", x + 5, sectionHeight + 15, 30, 14, juce::Justification::centredLeft);
+        }
 
     // Closer than a bar the time in between helps more.
     if (step * pixelsPerSecond < 1500.0)
@@ -2006,7 +2084,7 @@ void ArrangeView::paintRuler (juce::Graphics& g)
         g.fillRect (x, sectionHeight + 16, 1, 5);
         g.setColour (Colours::dim);
 
-        if (const double inBar = std::fmod ((double) i * fine, song.getBarLength()); inBar * pixelsPerSecond < 30.0) // the bar has its number there
+        if (const double inBar = (double) i * fine - song.toSeconds (song.getBar (song.toBeats ((double) i * fine)).start); inBar * pixelsPerSecond < 30.0) // the bar has its number there
             continue;
 
         g.drawText (juce::String ((double) i * fine, digits).replaceCharacter ('.', ',') + " s", x + 3, sectionHeight + 4, 90, 14, juce::Justification::centredLeft);
@@ -2018,6 +2096,7 @@ void ArrangeView::paint (juce::Graphics& g)
     g.fillAll (Colours::background);
     paintRuler (g);
     paintSections (g);
+    paintTempo (g);
 
     const auto lanes = getLanes();
     const auto& song = session.getSong();
@@ -2031,14 +2110,25 @@ void ArrangeView::paint (juce::Graphics& g)
         g.fillRect (lane.withTrimmedBottom (1));
     }
 
-    const double grid = getGrid(), bar = song.getBarLength();
+    const double grid = getGrid();
+    const int bars = juce::jmax (1, juce::roundToInt (grid / song.beatsPerBar));
 
-    for (auto i = (juce::int64) (scrollSeconds / grid); toX ((double) i * grid) < lanes.getRight(); ++i)
+    for (int bar = song.getBar (song.toBeats (scrollSeconds)).number / bars * bars;; bar += bars)
     {
-        const double position = (double) i * grid / bar;
-        const bool isBar = std::abs (position - std::round (position)) < 1.0e-6;
-        g.setColour (Colours::line.withAlpha (isBar ? 0.9f : 0.35f));
-        g.fillRect (toX ((double) i * grid), lanes.getY(), 1, lanes.getHeight());
+        const double start = song.getBarStart (bar), next = song.getBarStart (bar + 1);
+
+        if (toX (song.toSeconds (start)) >= lanes.getRight())
+            break;
+
+        g.setColour (Colours::line.withAlpha (0.9f));
+        g.fillRect (toX (song.toSeconds (start)), lanes.getY(), 1, lanes.getHeight());
+        g.setColour (Colours::line.withAlpha (0.35f));
+
+        for (int i = 1; start + i * grid < next - 1.0e-6; ++i)
+            if (const int x = toX (song.toSeconds (start + i * grid)); x >= lanes.getRight())
+                break;
+            else if (x >= lanes.getX())
+                g.fillRect (x, lanes.getY(), 1, lanes.getHeight());
     }
 
     const bool recording = session.isRecording();
@@ -2056,7 +2146,7 @@ void ArrangeView::paint (juce::Graphics& g)
                     paintCrossfade (g, clip, other, i);
 
         for (const auto& clip : track.noteClips)
-            paintPattern (g, track, clip, getClipBounds (clip.start * song.getBeatLength(), clip.end * song.getBeatLength(), i));
+            paintPattern (g, track, clip, getClipBounds (song.toSeconds (clip.start), song.toSeconds (clip.end), i));
 
         paintTakes (g, track, i);
 

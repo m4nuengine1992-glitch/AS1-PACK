@@ -340,6 +340,13 @@ juce::MidiFile makeFile (const Song& song)
     juce::MidiMessageSequence tempo;
     tempo.addEvent (juce::MidiMessage::tempoMetaEvent (juce::roundToInt (60.0e6 / song.bpm)));
     tempo.addEvent (juce::MidiMessage::timeSignatureMetaEvent (song.beatsPerBar, 4));
+
+    for (const auto& change : song.tempos)
+        tempo.addEvent (juce::MidiMessage::tempoMetaEvent (juce::roundToInt (60.0e6 / change.bpm)), change.beat * ticksPerBeat);
+
+    for (const auto& change : song.metres)
+        tempo.addEvent (juce::MidiMessage::timeSignatureMetaEvent (change.beatsPerBar, 4), change.beat * ticksPerBeat);
+
     file.addTrack (tempo);
     return file;
 }
@@ -414,7 +421,13 @@ juce::Result read (const juce::File& source, Content& content)
     file.findAllTimeSigEvents (metres);
 
     if (tempos.getNumEvents() > 0)
-        content.bpm = juce::jlimit (20.0, 400.0, 60.0 / juce::jmax (0.001, tempos.getEventPointer (0)->message.getTempoSecondsPerQuarterNote()));
+    {
+        const auto getBpm = [&] (int i) { return juce::jlimit (20.0, 400.0, 60.0 / juce::jmax (0.001, tempos.getEventPointer (i)->message.getTempoSecondsPerQuarterNote())); };
+        content.bpm = getBpm (0);
+
+        for (int i = 1; i < tempos.getNumEvents(); ++i)
+            content.tempos.push_back ({ tempos.getEventTime (i) / ticks, getBpm (i) });
+    }
 
     if (metres.getNumEvents() > 0)
     {
@@ -423,6 +436,14 @@ juce::Result read (const juce::File& source, Content& content)
 
         if (denominator == 4 && numerator >= 1 && numerator <= 16)
             content.beatsPerBar = numerator;
+
+        for (int i = 1; i < metres.getNumEvents(); ++i)
+        {
+            metres.getEventPointer (i)->message.getTimeSignatureInfo (numerator, denominator);
+
+            if (denominator == 4 && numerator >= 1 && numerator <= 16)
+                content.metres.push_back ({ metres.getEventTime (i) / ticks, numerator });
+        }
     }
 
     for (int t = 0; t < file.getNumTracks(); ++t)

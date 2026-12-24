@@ -385,10 +385,7 @@ void Mixer::processNode (Graph& g, size_t index, juce::int64 arrivalFrame, juce:
 
     if (! node.plugins.empty())
     {
-        const double seconds = (double) arrivalFrame / g.rate;
-        playHead.info.setTimeInSamples (arrivalFrame);
-        playHead.info.setTimeInSeconds (seconds);
-        playHead.info.setPpqPosition (seconds * playHead.info.getBpm().orFallback (120.0) / 60.0);
+        playHead.moveTo (arrivalFrame, (double) arrivalFrame / g.rate);
     }
 
     for (auto& plugin : node.plugins)

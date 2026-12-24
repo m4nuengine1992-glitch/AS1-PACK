@@ -64,8 +64,7 @@ ExportReport exportSong (const Song& original, const juce::File& target, const E
         juce::AudioBuffer<float> whole (2, blockSize);
         juce::Random random (1);
         int quietFrames = 0;
-        plugins.playHead.info.setBpm (song.bpm);
-        plugins.playHead.info.setTimeSignature (juce::AudioPlayHead::TimeSignature { song.beatsPerBar, 4 });
+        plugins.playHead.beats = &song;
         plugins.playHead.info.setIsPlaying (true);
 
         for (juce::int64 done = 0; done < last && (done < end || quietFrames < quietEnough);)

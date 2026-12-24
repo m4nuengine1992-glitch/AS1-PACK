@@ -241,8 +241,7 @@ private:
     std::vector<float> click, accent;   // only written in prepare()
 
     std::atomic<bool> playing { false }, stoppedAtEnd { false }, metronome { false };
-    std::atomic<double> sampleRate { 44100.0 }, targetSeconds { 0.0 }, countInEnd { -1.0e9 }, bpm { 120.0 };
-    std::atomic<int> beatsPerBar { 4 };
+    std::atomic<double> sampleRate { 44100.0 }, targetSeconds { 0.0 }, countInEnd { -1.0e9 };
     std::atomic<juce::int64> audioFrame { 0 }, audioPosition { 0 }; // place in the song, and position of the active stream
     std::atomic<juce::int64> requestedID { 0 }, adoptedID { 0 }, firstPlayableID { 0 };
     std::array<std::atomic<float>, 2> peaks {};

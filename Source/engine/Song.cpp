@@ -652,8 +652,143 @@ NoteClip& Song::addPattern (Track& track, double from, double to, double inside)
     return clip;
 }
 
+void retime (Clip& clip, const std::function<double (double)>& move, const std::vector<double>& breaks)
+{
+    const auto before = clip;
+    const double from = before.fileStart, to = from + before.fileLength, start = move (from), factor = (move (to) - start) / juce::jmax (1.0e-9, before.fileLength);
+
+    if (const double stretch = before.stretch * factor; stretch < Clip::minStretch || stretch > Clip::maxStretch)
+    {
+        clip.stretchBy (factor, before.start);
+        clip.moveBy (move (before.start) - clip.start);
+        return;
+    }
+
+    clip.stretch *= factor;
+    clip.fileStart = start;
+    clip.fileLength = before.fileLength * factor;
+    clip.start = move (before.start);
+    clip.end = move (before.end);
+    const double shrunk = clip.getLength() / juce::jmax (1.0e-9, before.getLength());
+    clip.fadeIn *= shrunk;
+    clip.fadeOut *= shrunk;
+
+    // The speed changes inside, so the file needs a hold there.
+    std::vector<Clip::WarpPoint> points = before.warp;
+
+    for (const double time : breaks)
+        if (time > from + 0.001 && time < to - 0.001)
+        {
+            const double file = before.toFileTime (time);
+
+            if (std::none_of (points.begin(), points.end(), [file] (const auto& p) { return std::abs (p.file - file) < 0.001; }))
+                points.push_back ({ file, -1.0, false });
+        }
+
+    std::sort (points.begin(), points.end(), [] (const auto& a, const auto& b) { return a.file < b.file; });
+    clip.warp.clear();
+
+    for (auto& point : points)
+        point.place = clip.toPlace (move (before.toTime (point.file)));
+
+    for (size_t i = 0; i < points.size(); ++i)
+    {
+        const auto& point = points[i];
+        const auto last = clip.warp.empty() ? Clip::WarpPoint() : clip.warp.back();
+        const auto next = i + 1 < points.size() ? points[i + 1] : Clip::WarpPoint { clip.getFileLength(), clip.getFileLength(), false };
+        const double straight = last.place + (next.place - last.place) * (point.file - last.file) / juce::jmax (1.0e-9, next.file - last.file);
+
+        if (point.place > last.place && point.place < next.place && std::abs (point.place - straight) > 1.0e-7)
+            clip.warp.push_back (point);
+    }
+}
+
+void Song::setBeats (const BeatMap& next)
+{
+    const auto old = static_cast<const BeatMap&> (*this);
+
+    if (old.tempos.empty() && next.tempos.empty())
+    {
+        setTempo (next.bpm);
+        static_cast<BeatMap&> (*this) = next;
+        return;
+    }
+
+    const auto move = [&] (double time) { return next.toSeconds (old.toBeats (time)); };
+    std::vector<double> breaks;
+
+    for (const auto* map : { &old, &next })
+        for (const auto& tempo : map->tempos)
+            breaks.push_back (old.toSeconds (tempo.beat));
+
+    punchIn = move (punchIn);
+    punchOut = move (punchOut);
+    const auto bend = [&] (Curve& curve)
+    {
+        for (auto& point : curve.points)
+            point.time = move (point.time);
+    };
+
+    for (auto& track : tracks)
+    {
+        const bool follows = ! track.clips.empty() && std::all_of (track.clips.begin(), track.clips.end(), [] (const auto& c) { return c.followsTempo; });
+        const auto bendClips = [&] (std::vector<Clip>& clips)
+        {
+            for (auto& clip : clips)
+                if (clip.followsTempo)
+                    retime (clip, move, breaks);
+        };
+        bendClips (track.clips);
+
+        for (auto& take : track.takes)
+            bendClips (take.clips);
+
+        if (! track.isInstrument() && ! follows)
+            continue;
+
+        bend (track.volumeCurve);
+        bend (track.panCurve);
+
+        for (auto& send : track.sends)
+            bend (send.automation);
+
+        for (auto& insert : track.inserts)
+            for (auto& parameter : insert.automation)
+                bend (parameter.curve);
+    }
+
+    static_cast<BeatMap&> (*this) = next;
+}
+
+void Song::fitToBeats (Clip& clip, int bars) const
+{
+    const double start = clip.start, from = toBeats (start), length = clip.getLength(), beats = toBeats (start + getBarsLength (start, bars)) - from;
+    std::vector<double> breaks;
+
+    for (const auto& tempo : tempos)
+        breaks.push_back (start + (tempo.beat - from) / beats * length);
+
+    retime (clip, [=, this] (double time) { return toSeconds (from + (time - start) / length * beats); }, breaks);
+}
+
+double Song::getBarsLength (double seconds, int bars) const noexcept
+{
+    const double beat = toBeats (seconds);
+    const auto bar = getBar (beat);
+    return toSeconds (getBarStart (bar.number + bars) + beat - bar.start) - seconds;
+}
+
 void Song::setTempo (double newBpm)
 {
+    if (! tempos.empty())
+    {
+        auto even = static_cast<const BeatMap&> (*this);
+        even.bpm = newBpm;
+        even.tempos.clear();
+        setBeats (even);
+        return;
+    }
+
     punchIn *= bpm / newBpm;
     punchOut *= bpm / newBpm;
 
@@ -766,7 +901,7 @@ double Song::getLength() const noexcept
 
     for (const auto& track : tracks)
         for (const auto& clip : track.noteClips)
-            length = juce::jmax (length, clip.end * getBeatLength());
+            length = juce::jmax (length, toSeconds (clip.end));
 
     return length;
 }
@@ -802,9 +937,7 @@ bool Song::hasSameRouting (const Song& other) const noexcept
 
 bool Song::hasSameClips (const Song& other) const noexcept
 {
-    const auto usesBeats = [] (const auto& t) { return ! t.noteClips.empty(); };
-
-    if (! juce::exactlyEqual (bpm, other.bpm) && std::any_of (tracks.begin(), tracks.end(), usesBeats))
+    if (static_cast<const BeatMap&> (*this) != other) // the notes, and the metronome
         return false;
 
     if (hasLoop() != other.hasLoop()
@@ -1175,6 +1308,20 @@ std::unique_ptr<juce::XmlElement> Song::toXml (const juce::File& projectFolder) 
     xml->setAttribute ("bpm", exact (bpm));
     xml->setAttribute ("beatsPerBar", beatsPerBar);
 
+    for (const auto& tempo : tempos)
+    {
+        auto* t = xml->createNewChildElement ("TEMPO");
+        t->setAttribute ("beat", exact (tempo.beat));
+        t->setAttribute ("bpm", exact (tempo.bpm));
+    }
+
+    for (const auto& metre : metres)
+    {
+        auto* m = xml->createNewChildElement ("METRE");
+        m->setAttribute ("beat", exact (metre.beat));
+        m->setAttribute ("beatsPerBar", metre.beatsPerBar);
+    }
+
     if (scale > 0)
     {
         xml->setAttribute ("scale", NoteTools::getScales()[(size_t) scale].key);
@@ -1268,6 +1415,19 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
     Song song;
     song.bpm = number (xml, "bpm", 120.0, 20.0, 400.0);
     song.beatsPerBar = juce::jlimit (1, 16, xml.getIntAttribute ("beatsPerBar", 4));
+    {
+        std::vector<Tempo> readTempos;
+        std::vector<Metre> readMetres;
+
+        for (const auto* t : xml.getChildWithTagNameIterator ("TEMPO"))
+            readTempos.push_back ({ number (*t, "beat", 0.0, 0.001, longest), number (*t, "bpm", 120.0, minBpm, maxBpm) });
+
+        for (const auto* m : xml.getChildWithTagNameIterator ("METRE"))
+            readMetres.push_back ({ number (*m, "beat", 0.0, 1.0, longest), m->getIntAttribute ("beatsPerBar", 4) });
+
+        song.setTempos (std::move (readTempos), false);
+        song.setMetres (std::move (readMetres));
+    }
     song.scaleRoot = juce::jlimit (0, 11, xml.getIntAttribute ("scaleRoot"));
 
     for (int i = 0; i < (int) NoteTools::getScales().size(); ++i)

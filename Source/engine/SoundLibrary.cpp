@@ -141,7 +141,9 @@ Sample SoundLibrary::makePreview (const Instrument& instrument, double rate)
     const PlayableInstrument playable (instrument, rate, 140.0);
     auto buffer = std::make_shared<juce::AudioBuffer<float>> (2, juce::jmax (1, (int) (length * rate)));
     buffer->clear();
-    NotePlayer player (playable, collectNotes (track, 60.0, rate)); // at 60 BPM a beat is a second
+    BeatMap beats;
+    beats.bpm = 60.0; // a beat is a second
+    NotePlayer player (playable, collectNotes (track, beats, rate));
     player.seek (0);
     player.render (0, buffer->getWritePointer (0), buffer->getWritePointer (1), buffer->getNumSamples());
 

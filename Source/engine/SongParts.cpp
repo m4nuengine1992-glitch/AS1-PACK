@@ -245,7 +245,7 @@ void forEachCurve (Track& track, const std::function<void (Curve&)>& visit)
 //==============================================================================
 void Song::cutAt (double beat)
 {
-    const double time = beat * getBeatLength();
+    const double time = toSeconds (beat);
 
     for (auto& track : tracks)
     {
@@ -273,9 +273,11 @@ Song::Part Song::copyPart (double fromBeat, double toBeat) const
     auto cut = *this;
     cut.cutAt (fromBeat);
     cut.cutAt (toBeat);
-    const double from = fromBeat * getBeatLength(), to = toBeat * getBeatLength();
+    const double from = toSeconds (fromBeat), to = toSeconds (toBeat);
     Part part;
     part.length = toBeat - fromBeat;
+    part.tempos = copyTempos (fromBeat, toBeat);
+    part.metres = copyMetres (fromBeat, toBeat);
 
     cut.forEachChannel ([&] (Track& track)
     {
@@ -292,10 +294,13 @@ Song::Part Song::copyPart (double fromBeat, double toBeat) const
     return part;
 }
 
-void Song::insertTime (double atBeat, double beats)
+void Song::insertTime (double atBeat, double beats, std::vector<Tempo> newTempos, std::vector<Metre> newMetres)
 {
     cutAt (atBeat);
-    const double at = atBeat * getBeatLength(), length = beats * getBeatLength();
+    const double at = toSeconds (atBeat);
+    const bool even = tempos.empty() && newTempos.size() < 2 && (newTempos.empty() || juce::exactlyEqual (newTempos.front().bpm, bpm));
+    insert (atBeat, beats, std::move (newTempos), std::move (newMetres));
+    const double length = even ? beats * (60.0 / bpm) : toSeconds (atBeat + beats) - at;
 
     forEachChannel ([&] (Track& track)
     {
@@ -322,20 +327,21 @@ void Song::removeTime (double fromBeat, double toBeat)
 {
     cutAt (fromBeat);
     cutAt (toBeat);
-    const double from = fromBeat * getBeatLength(), to = toBeat * getBeatLength();
+    const double from = toSeconds (fromBeat), to = toSeconds (toBeat);
+    remove (fromBeat, toBeat);
 
     forEachChannel ([&] (Track& track)
     {
-        const auto remove = [] (auto& clips, double start, double end)
+        const auto cutOut = [] (auto& clips, double start, double end)
         {
             std::erase_if (clips, [=] (const auto& clip) { return isInside (clip, start, end); });
             moveFrom (clips, end, start - end);
         };
-        remove (track.clips, from, to);
-        remove (track.noteClips, fromBeat, toBeat);
+        cutOut (track.clips, from, to);
+        cutOut (track.noteClips, fromBeat, toBeat);
 
         for (auto& take : track.takes)
-            remove (take.clips, from, to);
+            cutOut (take.clips, from, to);
 
         std::erase_if (track.takes, [] (const auto& take) { return take.clips.empty(); });
         forEachCurve (track, [&] (Curve& curve) { ::removeTime (curve, from, to); });
@@ -355,8 +361,8 @@ void Song::removeTime (double fromBeat, double toBeat)
 
 void Song::insertPart (const Part& part, double atBeat)
 {
-    insertTime (atBeat, part.length);
-    const double at = atBeat * getBeatLength();
+    insertTime (atBeat, part.length, part.tempos, part.metres);
+    const double at = toSeconds (atBeat);
     size_t index = 0;
 
     forEachChannel ([&] (Track& track)

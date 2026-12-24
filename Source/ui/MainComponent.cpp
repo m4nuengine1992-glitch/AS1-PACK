@@ -16,9 +16,9 @@ juce::String formatTime (double seconds)
 
 juce::String formatBars (double seconds, const Song& song)
 {
-    const auto beat = (juce::int64) std::floor (seconds / song.getBeatLength() + 1.0e-6);
-    const auto bar = (juce::int64) std::floor ((double) beat / song.beatsPerBar);
-    return juce::String (bar + 1) + "." + juce::String (beat - bar * song.beatsPerBar + 1);
+    const double beat = std::floor (song.toBeats (seconds) + 1.0e-6);
+    const auto bar = song.getBar (beat);
+    return juce::String (bar.number + 1) + "." + juce::String (juce::roundToInt (beat - bar.start) + 1);
 }
 
 juce::String withComma (double value, int decimals)
@@ -243,7 +243,29 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     tempo.setIncDecButtonsMode (juce::Slider::incDecButtonsNotDraggable);
     tempo.textFromValueFunction = [] (double v) { return withComma (v, juce::approximatelyEqual (v, std::round (v)) ? 0 : 2); };
     tempo.valueFromTextFunction = [] (const juce::String& t) { return t.replaceCharacter (',', '.').getDoubleValue(); };
-    tempo.onValueChange = [this] { session.edit ([this] (Song& song) { song.setTempo (tempo.getValue()); }, "tempo"); };
+    tempo.onValueChange = [this]
+    {
+        session.edit ([this] (Song& song)
+        {
+            if (song.tempos.empty())
+            {
+                song.setTempo (tempo.getValue());
+                return;
+            }
+
+            // Only the stretch the playhead is in
+            BeatMap map = song;
+            const double beat = song.toBeats (juce::jmax (0.0, engine.getPositionSeconds()));
+            double from = 0.0;
+
+            for (const auto& change : song.tempos)
+                if (change.beat <= beat + 1.0e-6)
+                    from = change.beat;
+
+            map.setTempoAt (from, tempo.getValue());
+            song.setBeats (map);
+        }, "tempo");
+    };
     tempo.setScrollWheelEnabled (false);
     tempoLabel.setText ("BPM", juce::dontSendNotification);
 
@@ -251,7 +273,17 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         metre.addItem (juce::String (beats) + "/4", beats);
 
     metre.setTooltip ("Taktart");
-    metre.onChange = [this] { session.edit ([this] (Song& song) { song.beatsPerBar = metre.getSelectedId(); }); };
+    metre.onChange = [this] { session.edit ([this] (Song& song)
+    {
+        const double beat = song.toBeats (juce::jmax (0.0, engine.getPositionSeconds()));
+        double from = 0.0;
+
+        for (const auto& change : song.metres)
+            if (change.beat <= beat + 1.0e-6)
+                from = change.beat;
+
+        song.setMetreAt (from, metre.getSelectedId());
+    }); };
 
     volume.setRange (-60.0, 6.0, 0.1);
     volume.setSkewFactorFromMidPoint (-12.0);
@@ -407,8 +439,7 @@ void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
 {
     const auto& song = session.getSong();
     const bool recording = session.isRecording();
-    tempo.setValue (song.bpm, juce::dontSendNotification);
-    metre.setSelectedId (song.beatsPerBar, juce::dontSendNotification);
+    showTempo();
     volume.setEnabled (song.master.volumeCurve.isEmpty());
 
     if (volume.isEnabled())
@@ -615,10 +646,15 @@ void MainComponent::importMidi (const juce::File& file, juce::int64 trackID, dou
 
             if (content.beatsPerBar > 0)
                 song.beatsPerBar = content.beatsPerBar;
+
+            BeatMap map = song;
+            map.setTempos (content.tempos);
+            map.setMetres (content.metres);
+            song.setBeats (map);
         }
         else
         {
-            beat = std::floor (juce::jmax (0.0, seconds) / song.getBarLength() + 1.0e-6) * song.beatsPerBar;
+            beat = song.getBar (song.toBeats (juce::jmax (0.0, seconds))).start;
         }
 
         made = MidiFiles::insert (song, content, beat, trackID);
@@ -949,6 +985,7 @@ void MainComponent::timerCallback()
     lastDeviceXRuns = xRuns;
 
     playButton.setButtonText (engine.isPlaying() ? "Stopp" : "Play");
+    showTempo();
     timeLabel.setText (formatTime (position) + "  " + formatBars (position, session.getSong()), juce::dontSendNotification);
     clipLabel.setText (arrange.describeSelection(), juce::dontSendNotification);
     statusLabel.setText (library.isSearching() ? "Suche Plugins, " + library.getSearchStatus() : describeDevice(), juce::dontSendNotification);
@@ -1251,10 +1288,22 @@ void MainComponent::toggleLoop()
         }
         else if (song.punchOut - song.punchIn < 0.05)
         {
-            song.punchIn = std::floor (juce::jmax (0.0, engine.getPositionSeconds()) / song.getBarLength() + 1.0e-6) * song.getBarLength();
-            song.punchOut = song.punchIn + song.getBarLength() * 4.0;
+            song.punchIn = song.toSeconds (song.getBar (song.toBeats (juce::jmax (0.0, engine.getPositionSeconds()))).start);
+            song.punchOut = song.punchIn + song.getBarsLength (song.punchIn, 4);
         }
     });
+}
+
+void MainComponent::showTempo()
+{
+    const auto& song = session.getSong();
+    const double beat = song.toBeats (juce::jmax (0.0, engine.getPositionSeconds())), bpm = song.getTempoAt (beat);
+
+    if (! juce::exactlyEqual (tempo.getValue(), bpm) && ! tempo.hasKeyboardFocus (true))
+        tempo.setValue (bpm, juce::dontSendNotification);
+
+    if (const int beats = song.getBar (beat).length; metre.getSelectedId() != beats && ! metre.isPopupActive())
+        metre.setSelectedId (beats, juce::dontSendNotification);
 }
 
 void MainComponent::showSpectrum (bool shouldShow)
@@ -1441,6 +1490,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (key == juce::KeyPress ('v'))            { arrange.showGainLines (! arrange.showsGainLines()); return true; }
     if (key == juce::KeyPress ('n'))            { showSpectrum (! showsSpectrum); return true; }
     if (key == juce::KeyPress ('b'))            { arrange.showTiming (! arrange.showsTiming()); return true; }
+    if (key == juce::KeyPress ('t'))            { arrange.showTempo (! arrange.showsTempo()); return true; }
     if (key == juce::KeyPress ('f'))            { arrange.zoomToFit(); return true; }
 
     return false;

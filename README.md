@@ -36,6 +36,8 @@ Songaufbau: Im Streifen über dem Lineal ziehen macht einen Teil (Intro, Part, H
 
 Time-Stretch: Rechtsklick auf einen Audio-Clip. `Diesen Loop ans Tempo anpassen` bringt ihn auf volle Takte, `Folgt dem Tempo` hält ihn beim Tempowechsel im Takt, `Tonhöhe` ändert nur den Ton. Umschalt und am rechten Rand ziehen dehnt frei.
 
+Tempospur: T (oder der Knopf links über den Spuren) blendet sie ein. Klicken und ziehen setzt einen Tempowechsel, Doppelklick lässt dich den Wert eintippen, Rechtsklick löscht ihn oder wechselt die Taktart. Umschalt macht das Ziehen feiner. Strg und ziehen an einer Taktlinie im Lineal biegt das Raster auf deine Aufnahme: Die Taktlinien daneben bleiben stehen, mit Umschalt dazu wandert alles dahinter mit. Aufnahmen bleiben dabei immer, wie sie sind; Noten, Metronom und Clips mit `Folgt dem Tempo` gehen mit. Das BPM-Feld und die Taktart oben gelten für die Stelle am Abspielkopf.
+
 Mehrere Clips: über eine leere Stelle einen Rahmen ziehen oder mit Strg anklicken. Verschieben, kopieren, teilen und löschen gilt dann für alle, auch über mehrere Spuren. Eingefügt wird ab der gewählten Spur; passt eine Spur nicht (Audio, Drums, Melodie), nimmt der Clip die nächste passende oder macht eine neue auf.
 
 Clip-Werkzeuge (Rechtsklick auf einen Clip oder eine Auswahl): stumm, Lautstärke, auf -1 dB normalisieren, rückwärts, zusammenkleben. Die Originaldateien bleiben dabei, wie sie sind. Zusammenkleben schreibt bei Audio eine neue Datei mit allen Blenden und Einstellungen.
@@ -75,8 +77,6 @@ Maus: Clip ziehen verschiebt ihn (auch auf andere Spuren), am Rand ziehen kürzt
 Reglerbewegungen in Plugin-Fenstern gehören nicht zum Undo der DAW, werden aber gespeichert. Latenz von Plugins gleicht die DAW zwischen den Spuren aus.
 
 Einmal pro Minute wird das Projekt nebenbei gesichert. Nach einem Absturz fragt die DAW beim Start, ob sie die Sicherung zurückholen soll.
-
-Audio-Clips folgen einer Tempoänderung nicht, Pattern schon. Time-Stretch gibt es noch nicht.
 
 ## Projekte
 

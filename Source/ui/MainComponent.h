@@ -107,6 +107,7 @@ private:
     LevelMeter meter;
     juce::Rectangle<int> meterArea;
     std::array<int, 16> typedNotes;     // pitch each letter key is holding, -1: none
+    void showTempo();                                        // at the playhead
     bool showsSpectrum = false;
     int typingBase = 48;
     bool typingDrums = false;

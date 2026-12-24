@@ -39,7 +39,7 @@ struct NoteEvent
 };
 
 /** All notes of a track in playing order. */
-std::vector<NoteEvent> collectNotes (const Track&, double bpm, double rate);
+std::vector<NoteEvent> collectNotes (const Track&, const BeatMap&, double rate);
 
 /** Plays notes on one of the own instruments, from any place in the song on. Not for the audio thread. */
 class NotePlayer
@@ -125,6 +125,7 @@ public:
     // Any thread
     const Strips& getStrips() const noexcept        { return strips; }
     double getRate() const noexcept                 { return rate; }
+    const BeatMap& getBeats() const noexcept        { return beats; }
     juce::int64 getID() const noexcept              { return id; }
     juce::int64 toSongFrame (juce::int64 framePosition) const noexcept;
     bool isLooping() const noexcept                 { return looping; }
@@ -179,6 +180,7 @@ private:
     /** Stretched where it has to be, and the file itself elsewhere. */
     void renderWarped (const ClipSource&, juce::int64 frame, float* const* output, int numFrames);
 
+    const BeatMap beats;
     const double rate;
     const juce::int64 id;
     const bool continues;

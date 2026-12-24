@@ -25,7 +25,7 @@ std::vector<Onset> findOnsets (juce::AudioFormatReader&);
 void keepLengths (Clip&, const std::vector<Onset>&);
 
 /** Puts the onsets of a clip on the grid. amount 1 is exactly there, 0.5 half the way. Only those that are heard. */
-void quantise (Clip&, const std::vector<Onset>&, double grid, double amount);
+void quantise (Clip&, const std::vector<Onset>&, const BeatMap&, double grid, double amount);
 
 /** Moves the words of a clip to where the same words are in the lead. Returns how many it found, 0 leaves the clip as it is.
     Nothing moves further than maxShift seconds. */

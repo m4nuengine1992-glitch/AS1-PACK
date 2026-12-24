@@ -253,7 +253,7 @@ juce::Result Session::glue (std::set<juce::int64>& clipIDs)
 
         Made whole { track.id, {}, {} };
         Song alone;
-        alone.bpm = song.bpm;
+        static_cast<BeatMap&> (alone) = song;
         alone.tracks.clear();
         auto& only = alone.addTrack (track.name);
         double start = 1.0e12, end = 0.0, rate = 0.0;
@@ -407,7 +407,7 @@ juce::Result Session::startRecording (double startSeconds, bool countIn, juce::i
         played.clear();
         lastPosition = -openEnd;
         engine.setLiveTrack (noteTrack);
-        engine.startNoteRecording (countIn ? startSeconds - song.getBarLength() : startSeconds, countIn ? startSeconds : -openEnd);
+        engine.startNoteRecording (countIn ? startSeconds + song.getBarsLength (startSeconds, -1) : startSeconds, countIn ? startSeconds : -openEnd);
         finishGesture();
         sendChangeMessage();
         return juce::Result::ok();
@@ -424,7 +424,7 @@ juce::Result Session::startRecording (double startSeconds, bool countIn, juce::i
     {
         recordFrom = song.punchIn;
         recordTo = song.punchOut;
-        playFrom = countIn ? recordFrom - song.getBarLength() : recordFrom;
+        playFrom = countIn ? recordFrom + song.getBarsLength (recordFrom, -1) : recordFrom;
         countInEnd = countIn ? recordFrom : -openEnd;
     }
     else if (punching)
@@ -435,13 +435,13 @@ juce::Result Session::startRecording (double startSeconds, bool countIn, juce::i
         // Always some run-up to get into it.
         if (startSeconds >= song.punchIn)
         {
-            playFrom = song.punchIn - song.getBarLength();
+            playFrom = song.punchIn + song.getBarsLength (song.punchIn, -1);
             countInEnd = song.punchIn;
         }
     }
     else if (countIn)
     {
-        playFrom = startSeconds - song.getBarLength();
+        playFrom = startSeconds + song.getBarsLength (startSeconds, -1);
         countInEnd = startSeconds;
     }
 
@@ -491,8 +491,9 @@ void Session::updateRecording()
 
 void Session::addPlayedNotes (bool finishHeldNotes)
 {
-    const double rate = engine.getSampleRate(), beatFrames = song.getBeatLength() * rate;
-    const double startBeat = recordFrom / song.getBeatLength(), barBeats = song.beatsPerBar;
+    const double rate = engine.getSampleRate();
+    const auto toBeat = [&] (juce::int64 frame) { return song.toBeats ((double) frame / rate); };
+    const double startBeat = song.toBeats (recordFrom);
     std::vector<Note> notes;        // start is still a place in the song here
     std::vector<PlaybackEngine::PlayedNote> held;
 
@@ -512,13 +513,13 @@ void Session::addPlayedNotes (bool finishHeldNotes)
         Note note;
         note.pitch = played[i].pitch;
         note.velocity = played[i].velocity;
-        note.start = (double) played[i].songFrame / beatFrames;
-        note.length = off == played.end() ? 0.25 : juce::jmax (0.05, (double) (off->position - played[i].position) / beatFrames);
+        note.start = toBeat (played[i].songFrame);
+        note.length = off == played.end() ? 0.25 : juce::jmax (0.05, toBeat (played[i].songFrame + off->position - played[i].position) - note.start);
 
         // Hitting the first beat a little early is normal, playing through the count-in is not.
-        if ((double) played[i].position / beatFrames >= startBeat - 0.125)
+        if (toBeat (played[i].position) >= startBeat - 0.125)
         {
-            note.start = juce::jmax (note.start, song.hasLoop() ? song.punchIn / song.getBeatLength() : startBeat);
+            note.start = juce::jmax (note.start, song.hasLoop() ? song.toBeats (song.punchIn) : startBeat);
             notes.push_back (note);
         }
     }
@@ -544,18 +545,18 @@ void Session::addPlayedNotes (bool finishHeldNotes)
                                       [&] (const auto& c) { return note.start >= c.start - 1.0e-6 && note.start < c.end - 1.0e-6; });
 
             // In a loop, the last hit of a pass can be the first beat of the next one.
-            if (clip == track->noteClips.end() && s.hasLoop() && note.start >= s.punchOut / s.getBeatLength() - 1.0e-6)
+            if (clip == track->noteClips.end() && s.hasLoop() && note.start >= s.toBeats (s.punchOut) - 1.0e-6)
             {
-                note.start -= (s.punchOut - s.punchIn) / s.getBeatLength();
+                note.start -= s.toBeats (s.punchOut) - s.toBeats (s.punchIn);
                 clip = std::find_if (track->noteClips.begin(), track->noteClips.end(),
                                      [&] (const auto& c) { return note.start >= c.start - 1.0e-6 && note.start < c.end - 1.0e-6; });
             }
 
             if (clip == track->noteClips.end())
             {
-                const double beat = s.getBeatLength(), bar = std::floor (note.start / barBeats + 1.0e-6) * barBeats;
-                const bool inLoop = s.hasLoop() && note.start >= s.punchIn / beat - 1.0e-6;
-                s.addPattern (*track, inLoop ? s.punchIn / beat : bar, inLoop ? s.punchOut / beat : bar + barBeats, note.start);
+                const auto bar = s.getBar (note.start);
+                const bool inLoop = s.hasLoop() && note.start >= s.toBeats (s.punchIn) - 1.0e-6;
+                s.addPattern (*track, inLoop ? s.toBeats (s.punchIn) : bar.start, inLoop ? s.toBeats (s.punchOut) : bar.start + bar.length, note.start);
                 clip = track->noteClips.end() - 1;
             }
 

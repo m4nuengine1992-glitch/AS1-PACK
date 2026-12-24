@@ -16,8 +16,8 @@ void ArrangeView::editSections (const std::function<void (Song&)>& change)
 double ArrangeView::snapToBar (double seconds, const juce::ModifierKeys& mods) const
 {
     const auto& song = session.getSong();
-    const double step = mods.isAltDown() ? 1.0 : song.beatsPerBar;
-    return juce::jmax (0.0, std::round (seconds / song.getBeatLength() / step) * step);
+    const double beat = song.toBeats (seconds);
+    return juce::jmax (0.0, mods.isAltDown() ? std::round (beat) : song.snapToBar (beat));
 }
 
 ArrangeView::Hit ArrangeView::hitTestSection (int x) const
@@ -26,7 +26,7 @@ ArrangeView::Hit ArrangeView::hitTestSection (int x) const
 
     for (const auto& section : song.sections)
     {
-        const int left = toX (section.start * song.getBeatLength()), right = toX (section.end * song.getBeatLength());
+        const int left = toX (song.toSeconds (section.start)), right = toX (song.toSeconds (section.end));
 
         if (x < left || x >= right)
             continue;
@@ -41,7 +41,7 @@ ArrangeView::Hit ArrangeView::hitTestSection (int x) const
 double ArrangeView::findSectionTarget (int x) const
 {
     const auto& song = session.getSong();
-    const double beat = juce::jmax (0.0, toTime (x) / song.getBeatLength());
+    const double beat = juce::jmax (0.0, song.toBeats (toTime (x)));
 
     // Never into the middle of another part
     for (const auto& section : song.sections)
@@ -60,7 +60,8 @@ void ArrangeView::startSection (const juce::MouseEvent& e)
         if (e.mods.isPopupMenu())
             return;
 
-        const double bar = session.getSong().beatsPerBar, from = std::floor (juce::jmax (0.0, dragTime) / session.getSong().getBarLength() + 1.0e-9) * bar;
+        const auto& song = session.getSong();
+        const double from = song.getBar (song.toBeats (juce::jmax (0.0, dragTime))).start;
         draggedSection = { 0, {}, from, from };
         drag = Drag::sectionNew;
         return;
@@ -83,7 +84,7 @@ void ArrangeView::startSection (const juce::MouseEvent& e)
 
 void ArrangeView::dragSection (const juce::MouseEvent& e)
 {
-    const double bar = session.getSong().beatsPerBar, beat = snapToBar (toTime (e.x), e.mods), step = e.mods.isAltDown() ? 1.0 : bar;
+    const double bar = session.getSong().getBar (draggedSection.start).length, beat = snapToBar (toTime (e.x), e.mods), step = e.mods.isAltDown() ? 1.0 : bar;
 
     if (drag == Drag::sectionNew)
         draggedSection.end = juce::jmax (draggedSection.start + bar, beat);
@@ -100,11 +101,10 @@ void ArrangeView::dragSection (const juce::MouseEvent& e)
 void ArrangeView::dropSection (Drag action, const juce::MouseEvent& e)
 {
     const auto section = draggedSection;
-    const double beatLength = session.getSong().getBeatLength();
 
     if (e.getDistanceFromDragStart() < 3)
     {
-        engine.seek ((action == Drag::sectionNew ? snapToBar (dragTime, e.mods) : section.start) * beatLength);
+        engine.seek (session.getSong().toSeconds (action == Drag::sectionNew ? snapToBar (dragTime, e.mods) : section.start));
         return;
     }
 
@@ -155,7 +155,7 @@ void ArrangeView::renameSection (juce::int64 sectionID)
         {
             renamedSection = sectionID;
             sectionName.setText (section.name, juce::dontSendNotification);
-            sectionName.setBounds (juce::jlimit (headerWidth, juce::jmax (headerWidth, getWidth() - 140), toX (section.start * song.getBeatLength())), 0, 130, sectionHeight);
+            sectionName.setBounds (juce::jlimit (headerWidth, juce::jmax (headerWidth, getWidth() - 140), toX (song.toSeconds (section.start))), 0, 130, sectionHeight);
             sectionName.setVisible (true);
             sectionName.showEditor();
         }
@@ -178,7 +178,7 @@ void ArrangeView::showSectionMenu (juce::int64 sectionID)
     names.addSeparator();
     names.addItem ("Eigener Name...", [this, sectionID] { renameSection (sectionID); });
 
-    const double bars = (section.end - section.start) / song.beatsPerBar;
+    const double bars = (section.end - section.start) / song.getBar (section.start).length;
     menu.addSectionHeader (section.name + ", " + juce::String (bars).replaceCharacter ('.', ',') + (juce::approximatelyEqual (bars, 1.0) ? " Takt" : " Takte"));
     menu.addItem (utf8 ("Kopie dahinter einfügen"), [this, section] { editSections ([&] (Song& s) { s.copySection (section.id, section.end); }); });
     menu.addItem ("Kopie ans Ende", [this, section]
@@ -186,7 +186,8 @@ void ArrangeView::showSectionMenu (juce::int64 sectionID)
         editSections ([&] (Song& s)
         {
             // The next bar after everything, parts or music
-            double end = std::ceil (s.getLength() / s.getBarLength() - 1.0e-3) * s.beatsPerBar;
+            const auto last = s.getBar (s.toBeats (s.getLength()) - 0.005);
+            double end = last.start + last.length;
 
             for (const auto& other : s.sections)
                 end = juce::jmax (end, other.end);
@@ -199,8 +200,8 @@ void ArrangeView::showSectionMenu (juce::int64 sectionID)
     {
         editSections ([&] (Song& s)
         {
-            s.punchIn = section.start * s.getBeatLength();
-            s.punchOut = section.end * s.getBeatLength();
+            s.punchIn = s.toSeconds (section.start);
+            s.punchOut = s.toSeconds (section.end);
             s.loop = true;
             s.punch = false;
         });
@@ -221,10 +222,10 @@ void ArrangeView::paintSections (juce::Graphics& g)
     g.fillRect (strip);
 
     const auto& song = session.getSong();
-    const double beat = song.getBeatLength();
+    const auto toBeatX = [&] (double beat) { return toX (song.toSeconds (beat)); };
     const auto paintSection = [&] (const Section& section, juce::Colour fill)
     {
-        const auto area = juce::Rectangle<int>::leftTopRightBottom (toX (section.start * beat), 1, toX (section.end * beat) - 1, sectionHeight - 1);
+        const auto area = juce::Rectangle<int>::leftTopRightBottom (toBeatX (section.start), 1, toBeatX (section.end) - 1, sectionHeight - 1);
         g.setColour (fill);
         g.fillRoundedRectangle (area.toFloat(), 3.0f);
         const int textX = juce::jmax (area.getX(), strip.getX()) + 8;
@@ -243,7 +244,7 @@ void ArrangeView::paintSections (juce::Graphics& g)
 
     if (drag == Drag::sectionMove && (copiesSection || sectionTarget < draggedSection.start - 1.0e-6 || sectionTarget > draggedSection.end + 1.0e-6))
     {
-        const int x = toX (sectionTarget * beat);
+        const int x = toBeatX (sectionTarget);
         g.setColour (Colours::background);
         g.fillRect (x, 0, copiesSection ? 96 : 60, sectionHeight);
         g.setColour (Colours::text);

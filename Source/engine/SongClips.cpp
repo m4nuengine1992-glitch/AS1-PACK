@@ -16,16 +16,23 @@ bool fits (const Track& track, const Song::Clips::Row& row) noexcept
 }
 }
 
-void Song::Clips::setTempo (double newBpm) noexcept
+double Song::Clips::getEnd (int repeats) const noexcept
 {
-    const double factor = bpm / newBpm;
+    const bool hasNotes = std::any_of (rows.begin(), rows.end(), [] (const auto& row) { return ! row.noteClips.empty(); });
 
-    if (juce::exactlyEqual (factor, 1.0))
-        return;
+    if (beats.tempos.empty() || ! hasNotes)
+        return start + length * repeats;
 
-    // Everything keeps its place in the bar. Only what follows the tempo gets longer or shorter.
-    for (auto& row : rows)
-        for (auto& clip : row.clips)
+    const double first = beats.toBeats (start);
+    return beats.toSeconds (first + (beats.toBeats (start + length) - first) * repeats);
+}
+
+Clip Song::place (const Clips& clips, Clip clip, double time) const
+{
+    if (clips.beats.tempos.empty() && tempos.empty())
+    {
+        // Everything keeps its place in the bar. Only what follows the tempo gets longer or shorter.
+        if (const double factor = clips.beats.bpm / bpm; ! juce::exactlyEqual (factor, 1.0))
         {
             const double before = clip.start;
 
@@ -35,14 +42,43 @@ void Song::Clips::setTempo (double newBpm) noexcept
             clip.moveBy (before * factor - before);
         }
 
-    length *= factor;
-    bpm = newBpm;
+        clip.moveBy (time);
+        return clip;
+    }
+
+    // Recordings alone keep their distances, or a verse would fall apart where the tempo sways.
+    if (std::all_of (clips.rows.begin(), clips.rows.end(), [] (const auto& row) { return row.noteClips.empty() && std::none_of (row.clips.begin(), row.clips.end(), [] (const auto& c) { return c.followsTempo; }); }))
+    {
+        clip.moveBy (time);
+        return clip;
+    }
+
+    const double shift = toBeats (time) - clips.beats.toBeats (clips.start);
+    const auto move = [&] (double t) { return toSeconds (clips.beats.toBeats (t) + shift); };
+    clip.moveBy (clips.start);
+
+    if (! clip.followsTempo)
+    {
+        clip.moveBy (move (clip.start) - clip.start);
+        return clip;
+    }
+
+    std::vector<double> breaks;
+
+    for (const auto& tempo : clips.beats.tempos)
+        breaks.push_back (clips.beats.toSeconds (tempo.beat));
+
+    for (const auto& tempo : tempos)
+        breaks.push_back (clips.beats.toSeconds (tempo.beat - shift));
+
+    retime (clip, move, breaks);
+    return clip;
 }
 
 Song::Clips Song::copyClips (const std::set<juce::int64>& ids) const
 {
     Clips copy;
-    copy.bpm = bpm;
+    copy.beats = *this;
     double from = 1.0e12, to = 0.0;
 
     for (size_t i = 0; i < tracks.size(); ++i)
@@ -62,8 +98,8 @@ Song::Clips Song::copyClips (const std::set<juce::int64>& ids) const
             if (ids.count (clip.id) > 0)
             {
                 row.noteClips.push_back (clip);
-                from = juce::jmin (from, clip.start * getBeatLength());
-                to = juce::jmax (to, clip.end * getBeatLength());
+                from = juce::jmin (from, toSeconds (clip.start));
+                to = juce::jmax (to, toSeconds (clip.end));
             }
 
         if (row.clips.empty() && row.noteClips.empty())
@@ -82,7 +118,7 @@ Song::Clips Song::copyClips (const std::set<juce::int64>& ids) const
             clip.moveBy (-from);
 
         for (auto& clip : row.noteClips)
-            clip.moveBy (-from / getBeatLength());
+            clip.moveBy (-toBeats (from));
     }
 
     copy.start = copy.isEmpty() ? 0.0 : from;
@@ -93,7 +129,6 @@ Song::Clips Song::copyClips (const std::set<juce::int64>& ids) const
 std::set<juce::int64> Song::pasteClips (Clips copy, double time, juce::int64 trackID)
 {
     std::set<juce::int64> made, taken;
-    copy.setTempo (bpm);
 
     if (copy.isEmpty())
         return made;
@@ -139,8 +174,8 @@ std::set<juce::int64> Song::pasteClips (Clips copy, double time, juce::int64 tra
 
         for (auto clip : row.clips)
         {
+            clip = place (copy, clip, time);
             clip.id = nextID++;
-            clip.moveBy (time);
             made.insert (clip.id);
             track.clips.push_back (clip);
         }
@@ -148,7 +183,7 @@ std::set<juce::int64> Song::pasteClips (Clips copy, double time, juce::int64 tra
         for (auto clip : row.noteClips)
         {
             clip.id = nextID++;
-            clip.moveBy (time / getBeatLength());
+            clip.moveBy (toBeats (time));
             made.insert (clip.id);
 
             for (auto& note : clip.notes)
@@ -179,7 +214,7 @@ void Song::moveClips (const Clips& original, double time, int rowsDown)
         {
             Track* owner = nullptr;
             auto* current = findClip (clip.id, &owner);
-            clip.moveBy (time);
+            clip = place (original, clip, time);
 
             if (current != nullptr && owner == &target)
                 *current = clip;
@@ -194,7 +229,7 @@ void Song::moveClips (const Clips& original, double time, int rowsDown)
         {
             Track* owner = nullptr;
             auto* current = findNoteClip (clip.id, &owner);
-            clip.moveBy (time / getBeatLength());
+            clip.moveBy (toBeats (time));
 
             if (current != nullptr && owner == &target)
                 *current = clip;

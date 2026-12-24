@@ -218,9 +218,8 @@ void ArrangeView::addTimingItems (juce::PopupMenu& menu, const Song::Clips& chos
     menu.addItem ("Timing zeigen (B)", true, timing, [this] { showTiming (! timing); });
 
     juce::PopupMenu grids;
-    const double beat = session.getSong().getBeatLength();
 
-    for (const auto& [name, length] : std::initializer_list<std::pair<const char*, double>> { { "Viertel", beat }, { "Achtel", beat / 2.0 }, { "Achteltriolen", beat / 3.0 }, { "Sechzehntel", beat / 4.0 }, { "Sechzehnteltriolen", beat / 6.0 } })
+    for (const auto& [name, length] : std::initializer_list<std::pair<const char*, double>> { { "Viertel", 1.0 }, { "Achtel", 1.0 / 2.0 }, { "Achteltriolen", 1.0 / 3.0 }, { "Sechzehntel", 1.0 / 4.0 }, { "Sechzehnteltriolen", 1.0 / 6.0 } })
     {
         juce::PopupMenu amounts;
 
@@ -262,7 +261,7 @@ void ArrangeView::addTimingItems (juce::PopupMenu& menu, const Song::Clips& chos
 void ArrangeView::quantiseSelection (double grid, double amount)
 {
     timing = true;
-    editSelectedAudio ([&] (Clip& clip) { AudioAnalysis::quantise (clip, getOnsets (clip.file), grid, amount); });
+    editSelectedAudio ([&] (Clip& clip) { AudioAnalysis::quantise (clip, getOnsets (clip.file), session.getSong(), grid, amount); });
     repaint();
 }
 

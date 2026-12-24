@@ -305,7 +305,7 @@ void AudioAnalysis::keepLengths (Clip& clip, const std::vector<Onset>& onsets)
     clip.warp = std::move (all);
 }
 
-void AudioAnalysis::quantise (Clip& clip, const std::vector<Onset>& onsets, double grid, double amount)
+void AudioAnalysis::quantise (Clip& clip, const std::vector<Onset>& onsets, const BeatMap& beats, double grid, double amount)
 {
     std::vector<Move> moves;
 
@@ -316,8 +316,8 @@ void AudioAnalysis::quantise (Clip& clip, const std::vector<Onset>& onsets, doub
         if (time < clip.start || time > clip.end || grid <= 0.0)
             continue;
 
-        const double target = std::round (time / grid) * grid;
-        moves.push_back ({ onset.time, time + (target - time) * amount, onset.strength - (float) (std::abs (target - time) / grid) * 0.5f });
+        const double beat = beats.toBeats (time), target = beats.toSeconds (beats.snap (beat, grid));
+        moves.push_back ({ onset.time, time + (target - time) * amount, onset.strength - (float) (std::abs (beats.toBeats (target) - beat) / grid) * 0.5f });
     }
 
     if (moves.empty())

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BeatMap.h"
 #include "Notes.h"
 
 #include <functional>
@@ -123,6 +124,9 @@ struct Clip
     bool operator== (const Clip&) const = default;
 };
 
+/** Puts a clip where move sends its moments, and lets its sound keep up. breaks are the times where the speed of move changes. */
+void retime (Clip&, const std::function<double (double)>& move, const std::vector<double>& breaks);
+
 /** A lane of recordings, kept whole whatever happens to the clips that play. They never overlap and lie where they were sung. */
 struct Take
 {
@@ -242,7 +246,7 @@ struct Track
 };
 
 /** The whole project as plain data. Copying it is how undo works. */
-struct Song
+struct Song : BeatMap // the tempo and its changes
 {
     static constexpr float silentDb = -60.0f;
     static constexpr double shortFade = 0.005;
@@ -252,8 +256,6 @@ struct Song
 
     std::vector<Track> tracks;              // groups and effect tracks too
     Track master;                           // only its mixer side is used
-    double bpm = 120.0;
-    int beatsPerBar = 4;
     int scaleRoot = 0, scale = 0;           // what the piano roll holds notes to, see NoteTools::getScales()
     std::vector<Section> sections;          // in order, without overlaps
     bool punch = false, loop = false;
@@ -296,7 +298,13 @@ struct Song
     /** Moves note starts onto the grid (in beats). Without ids: all notes. */
     void quantise (NoteClip&, double grid, const std::vector<juce::int64>& noteIDs = {}) const;
 
-    /** Changes the tempo. The marked range keeps its bars. So do audio clips that follow, the others keep their seconds. */
+    /** Moves the beats. The marked range keeps its bars. So do notes and the audio clips that follow, all others keep their seconds. */
+    void setBeats (const BeatMap&);
+
+    /** Makes a clip as long as so many bars from its start on, along with every change of the tempo. */
+    void fitToBeats (Clip&, int bars) const;
+
+    /** One tempo for the whole song. */
     void setTempo (double newBpm);
 
     /** Everything on the timeline between two beats, on all tracks. */
@@ -311,12 +319,14 @@ struct Song
         };
 
         double length = 0.0;
+        std::vector<Tempo> tempos;
+        std::vector<Metre> metres;
         std::vector<Channel> channels;
     };
 
     Part copyPart (double fromBeat, double toBeat) const;
     void insertPart (const Part&, double atBeat);           // what comes later moves back
-    void insertTime (double atBeat, double beats);
+    void insertTime (double atBeat, double beats, std::vector<Tempo> = {}, std::vector<Metre> = {});     // without any: the tempo before it goes on
     void removeTime (double fromBeat, double toBeat);       // what comes later moves up
 
     /** Clips from any tracks, to be put down elsewhere. Times count from the first one on. */
@@ -332,13 +342,14 @@ struct Song
             std::vector<NoteClip> noteClips;
         };
 
-        double bpm = 120.0, start = 0.0, length = 0.0;      // seconds
+        BeatMap beats;                                      // of the song they come from
+        double start = 0.0, length = 0.0;                   // seconds, there
         std::vector<Row> rows;                              // from top to bottom, none is empty
 
         bool isEmpty() const noexcept   { return rows.empty(); }
 
-        /** Keeps the beats, like Song::setTempo(). */
-        void setTempo (double newBpm) noexcept;
+        /** The end of the last one, or of a number of repeats, counted in beats if notes need it. */
+        double getEnd (int repeats = 1) const noexcept;
     };
 
     Clips copyClips (const std::set<juce::int64>& ids) const;
@@ -369,8 +380,9 @@ struct Song
 
     double getLength() const noexcept;
     bool hasLoop() const noexcept           { return loop && punchOut - punchIn > 0.05; }
-    double getBeatLength() const noexcept   { return 60.0 / bpm; }
-    double getBarLength() const noexcept    { return getBeatLength() * beatsPerBar; }
+
+    /** Seconds from one moment to another so many bars later. */
+    double getBarsLength (double seconds, int bars) const noexcept;
 
     /** False if the track is muted, or another one is on solo. Groups and effects stay open for what feeds them. */
     bool isAudible (const Track&) const noexcept;
@@ -390,6 +402,7 @@ struct Song
     static juce::Result fromXml (const juce::XmlElement&, const juce::File& projectFolder, Song& result);
 
 private:
+    Clip place (const Clips&, Clip, double time) const;     // where a picked up clip lies if the first one starts at a time
     void cutAt (double beat);
     void healCuts();
 };
