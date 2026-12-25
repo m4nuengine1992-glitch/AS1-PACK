@@ -6,7 +6,7 @@
 #include "PlainEditor.h"
 
 #if JUCE_MSVC
- #pragma warning (disable: 4244 4267 4305 4456 4457 4458 4838)
+ #pragma warning (disable: 4100 4244 4267 4305 4456 4457 4458 4838 4996)
 #elif JUCE_GCC || JUCE_CLANG
  #pragma GCC diagnostic ignored "-Wall"
  #pragma GCC diagnostic ignored "-Wextra"
