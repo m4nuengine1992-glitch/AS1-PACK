@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.47.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.47.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -36,6 +36,13 @@ else()
         URL https://codeload.github.com/juce-framework/JUCE/tar.gz/ae9ad0d7bc5f7a96d11c69b23c1560132aadb99a # 9.0.7
         URL_HASH SHA256=3c9aff1431b167a504db8d1723a535eb6a8179058505eaa619f6043a715a3235)
     FetchContent_MakeAvailable(juce)
+endif()
+
+# JUCE's recommended flags bring their own /EHsc along, which would win over the /EHa above.
+if(MSVC)
+    get_target_property(M4NU_JUCE_FLAGS juce_recommended_config_flags INTERFACE_COMPILE_OPTIONS)
+    string(REPLACE "/EHsc" "/EHa" M4NU_JUCE_FLAGS "${M4NU_JUCE_FLAGS}")
+    set_property(TARGET juce_recommended_config_flags PROPERTY INTERFACE_COMPILE_OPTIONS "${M4NU_JUCE_FLAGS}")
 endif()
 
 set(M4NU_ENGINE_SOURCES
