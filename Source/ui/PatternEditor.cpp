@@ -55,6 +55,44 @@ juce::String getChanceName (int percent)    { return percent == 100 ? juce::Stri
 int toStep (const Note& note)   { return juce::roundToInt (note.start * 4.0); }
 }
 
+void setPatternLength (Session& session, juce::int64 clipID, int bars)
+{
+    session.edit ([&] (Song& song)
+    {
+        Track* track = nullptr;
+        auto* clip = song.findNoteClip (clipID, &track);
+
+        if (clip == nullptr)
+            return;
+
+        const double before = clip->patternLength, after = bars * song.beatsPerBar;
+        const bool onePass = clip->getLength() <= before + 1.0e-6;
+        const auto original = clip->notes;
+
+        // Something may still be there from before it was shortened. Then that comes back.
+        if (after > before && std::none_of (original.begin(), original.end(), [&] (const auto& n) { return n.start >= before - 1.0e-6; }))
+            for (double offset = before; offset < after - 1.0e-6; offset += before)
+                for (auto note : original)
+                    if (note.start + offset < after - 1.0e-6)
+                    {
+                        note.id = song.nextID++;
+                        note.start += offset;
+                        clip->notes.push_back (note);
+                    }
+
+        clip->patternLength = after;
+
+        if (onePass)
+        {
+            clip->end = clip->start + after;
+
+            for (const auto& other : track->noteClips)
+                if (other.id != clip->id && other.start >= clip->start + 1.0e-6)
+                    clip->end = juce::jmin (clip->end, other.start);
+        }
+    });
+}
+
 //==============================================================================
 void NoteGrid::setTarget (juce::int64 newTrack, juce::int64 newClip)
 {
@@ -314,7 +352,7 @@ void StepGrid::mouseDown (const juce::MouseEvent& e)
         playNote (pitch, 0.8f);
 }
 
-void StepGrid::showStepMenu (int pitch, int step)
+void NoteGrid::showStepMenu (int pitch, int step)
 {
     const auto isHere = [=] (const Note& n) { return n.pitch == pitch && toStep (n) == step; };
     Note shown;
@@ -1261,40 +1299,7 @@ void PatternEditor::setPatternBars (int bars)
     if (clipID == 0)
         createClip();
 
-    session.edit ([&] (Song& song)
-    {
-        Track* track = nullptr;
-        auto* clip = song.findNoteClip (clipID, &track);
-
-        if (clip == nullptr)
-            return;
-
-        const double before = clip->patternLength, after = bars * song.beatsPerBar;
-        const bool onePass = clip->getLength() <= before + 1.0e-6;
-        const auto original = clip->notes;
-
-        // Something may still be there from before it was shortened. Then that comes back.
-        if (after > before && std::none_of (original.begin(), original.end(), [&] (const auto& n) { return n.start >= before - 1.0e-6; }))
-            for (double offset = before; offset < after - 1.0e-6; offset += before)
-                for (auto note : original)
-                    if (note.start + offset < after - 1.0e-6)
-                    {
-                        note.id = song.nextID++;
-                        note.start += offset;
-                        clip->notes.push_back (note);
-                    }
-
-        clip->patternLength = after;
-
-        if (onePass)
-        {
-            clip->end = clip->start + after;
-
-            for (const auto& other : track->noteClips)
-                if (other.id != clip->id && other.start >= clip->start + 1.0e-6)
-                    clip->end = juce::jmin (clip->end, other.start);
-        }
-    });
+    setPatternLength (session, clipID, bars);
 }
 
 void PatternEditor::showGrid (bool showSteps)

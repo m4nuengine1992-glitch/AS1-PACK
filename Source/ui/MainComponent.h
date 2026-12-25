@@ -2,6 +2,9 @@
 
 #include "ArrangeView.h"
 #include "BackupKeeper.h"
+#include "BeatStage.h"
+#include "MixStage.h"
+#include "VocalStage.h"
 #include "Browser.h"
 #include "InstrumentPanel.h"
 #include "MixerView.h"
@@ -56,6 +59,23 @@ private:
     void toggleLoop();
     void updateDock();
     void showSpectrum (bool);
+
+    /** The steps of the work. Each one has the whole window, with the song on a strip below. */
+    enum class Step { song, beat, vocals, mix };
+
+    void goTo (Step);
+    juce::int64 findTrackFor (Step) const;
+    void openFromSong (juce::int64 trackID, juce::int64 clipID);
+    void setClassic (bool);         // everything in one window, as before 0.38
+    void updateStage();
+    void placeStage (juce::Rectangle<int>);
+    void showDrumMenu (juce::Component& target);
+    void showInstrumentMenu (juce::Component& target);
+    juce::PopupMenu makeDrumMenu();
+    juce::PopupMenu makeSynthMenu();
+    void addInstrumentItems (juce::PopupMenu&);
+    void addAudioTrack();
+    void retakeFrom (juce::int64 trackID, double seconds);
 
     /** Letter keys as a small keyboard, if the selected track has an instrument. */
     bool canTypeNotes() const;
@@ -159,6 +179,22 @@ private:
     PluginRack rack { session, engine, library };
     juce::Label busyNotice;
     MixerView mixer { session, engine, rack };
+
+    struct StepButton final : public juce::Button
+    {
+        StepButton() : Button ({}) {}
+        void paintButton (juce::Graphics&, bool isOver, bool isDown) override;
+    };
+
+    std::array<StepButton, 4> stepButtons;
+    juce::TextButton detailButton, boardButton;     // the full editor in the beat step, all channels in the mix
+    Step step = Step::song;
+    bool classic = false;
+    std::array<juce::int64, 4> lastTracks {};       // that were worked on in each step
+    SongOverview overview { session, engine };
+    BeatStage beatStage { session, engine };
+    VocalStage vocalStage { session, engine };
+    MixStage mixStage { session, engine, rack };
     Browser browser;
     BackupKeeper backups;
     LevelMeter meter;

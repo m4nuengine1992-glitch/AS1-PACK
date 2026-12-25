@@ -611,7 +611,7 @@ juce::Result Session::punchAgain (int runUpBars)
     return result.failed() || warnings.isEmpty() ? result : juce::Result::fail (warnings);
 }
 
-double Session::findPause (double around, double within) const
+double Session::findPause (double around, double within, juce::int64 trackID) const
 {
     constexpr double window = 0.06, step = 0.01;
     const int steps = (int) std::floor (within / step);
@@ -619,7 +619,7 @@ double Session::findPause (double around, double within) const
 
     for (const auto& track : song.tracks)
     {
-        if (! track.armed || track.isInstrument())
+        if ((trackID != 0 ? track.id != trackID : ! track.armed) || track.isInstrument())
             continue;
 
         for (const auto& clip : track.clips)
@@ -957,6 +957,7 @@ void Session::newProject (Start start)
         empty.addTrack ("Beat");
 
     empty.addTrack ("Vocals").armed = true;
+    empty.scale = 1; // minor
 
     if (start == Start::vocals)
     {

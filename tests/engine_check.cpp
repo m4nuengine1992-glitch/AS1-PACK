@@ -3,6 +3,7 @@
 #include "engine/InputCheck.h"
 #include "engine/Loudness.h"
 #include "engine/AudioAnalysis.h"
+#include "engine/VocalWords.h"
 #include "engine/FlowGrid.h"
 #include "engine/AudioRepair.h"
 #include "Session.h"
@@ -783,6 +784,65 @@ static void checkLyrics (const juce::File& folder)
     check (Song::fromXml (*song.toXml (folder), folder, loaded).wasOk() && loaded.lyrics == song.lyrics, "Text steht im Projekt");
     session.edit ([] (Song& s) { s.removeContent(); });
     check (song.lyrics.empty(), "Eine Vorlage hat keinen Text");
+}
+
+static void checkWords()
+{
+    using namespace VocalWords;
+    check (countSyllables ("Schritte") == 2 && countSyllables ("im") == 1 && countSyllables ("Hm,") == 1, "Silben zaehlen");
+    Clip clip;
+    clip.id = 7;
+    clip.fileStart = clip.start = 10.0;
+    clip.fileLength = 4.0;
+    clip.end = 14.0;
+
+    // "Kein Licht im Flur, zaehle Schritte": six words, two of them with two syllables, one soft sound in between
+    const std::vector<AudioAnalysis::Onset> onsets { { 0.2, 0.4, 1.0f }, { 0.5, 0.7, 0.9f }, { 0.8, 0.9, 0.7f }, { 1.0, 1.3, 1.0f }, { 1.5, 1.65, 0.8f },
+                                                     { 1.7, 1.9, 0.4f }, { 2.0, 2.2, 0.9f }, { 2.25, 2.6, 0.5f }, { 3.2, 3.5, 1.0f } };
+    const auto text = juce::String::fromUTF8 ("Kein Licht im  Flur, zähle Schritte");
+    const auto words = place (text, { { &clip, &onsets } }, 10.0, 13.0);
+    const auto startsAt = [&] (size_t i, double time) { return words.size() == 6 && std::abs (words[i].from - time) < 1.0e-9; };
+    check (startsAt (0, 0.2) && startsAt (1, 0.5) && startsAt (2, 0.8) && startsAt (3, 1.0) && startsAt (4, 1.5) && startsAt (5, 2.0), "Jedes Wort liegt auf seinem Einsatz");
+    check (words.size() == 6 && words[3].text == "Flur," && std::abs (words[3].to - 1.3) < 1.0e-9 && std::abs (words[5].to - 2.6) < 1.0e-9 && words[0].clipID == 7, "Ein Wort endet mit seinem Klang");
+    check (place ({}, { { &clip, &onsets } }, 10.0, 13.0).size() == 8 && place (text, {}, 10.0, 13.0).empty(), "Ohne Text zaehlt jeder Einsatz, ohne Ton nichts");
+    const std::vector<AudioAnalysis::Onset> two { { 0.0, 0.9, 1.0f }, { 1.0, 1.9, 1.0f } };
+    const auto shared = place ("a b c d", { { &clip, &two } }, 10.0, 14.0);
+    bool inOrder = shared.size() == 4;
+
+    for (size_t i = 0; inOrder && i < 4; ++i)
+        inOrder = shared[i].to > shared[i].from + 0.1 && (i == 0 || shared[i].from >= shared[i - 1].to - 1.0e-9);
+
+    check (inOrder, "Mehr Woerter als Einsaetze teilen sich den Platz");
+
+    if (words.size() != 6)
+        return;
+
+    // Moving one word
+    setShift (clip, words[3], &words[2], &words[4], 0.05);
+    check (std::abs (clip.toTime (1.0) - 11.05) < 1.0e-6 && std::abs (clip.toTime (1.3) - 11.35) < 1.0e-6, "Ein Wort verschiebt sich und behaelt seine Laenge");
+    check (std::abs (clip.toTime (0.8) - 10.8) < 1.0e-6 && std::abs (clip.toTime (1.5) - 11.5) < 1.0e-6 && std::abs (clip.toTime (3.2) - 13.2) < 1.0e-6, "Seine Nachbarn bleiben");
+    check (std::abs (getShift (clip, words[3]) - 0.05) < 1.0e-6 && std::abs (getShift (clip, words[4])) < 1.0e-6, "Die Verschiebung laesst sich ablesen");
+    const auto again = place (text, { { &clip, &onsets } }, 10.0, 13.0);
+    check (again.size() == 6 && std::abs (again[3].from - 1.0) < 1.0e-9, "Danach gehoeren die Woerter noch zu denselben Einsaetzen");
+    setShift (clip, words[4], &words[3], &words[5], -0.04);
+    check (std::abs (getShift (clip, words[3]) - 0.05) < 1.0e-6 && std::abs (getShift (clip, words[4]) + 0.04) < 1.0e-6, "Zwei Woerter nebeneinander");
+    setShift (clip, words[4], &words[3], &words[5], 0.0);
+    setShift (clip, words[3], &words[2], &words[4], 0.0);
+    check (clip.warp.empty(), "Zurueck auf null ist wie nie verschoben");
+    clip.reverse();
+    setShift (clip, words[3], &words[2], &words[4], 0.05);
+    check (std::abs (getShift (clip, words[3]) - 0.05) < 1.0e-6, "Rueckwaerts geht es in dieselbe Richtung");
+    clip.reverse();
+    clip.warp.clear();
+
+    // Level
+    setGain (clip, words[3], 4.0f);
+    check (std::abs (getGain (clip, words[3]) - 4.0f) < 0.01f && std::abs (getGain (clip, words[2])) < 0.01f && std::abs (getGain (clip, words[4])) < 0.01f, "Pegel fuer ein Wort");
+    const auto points = clip.gainCurve.points.size();
+    setGain (clip, words[3], -6.0f);
+    check (clip.gainCurve.points.size() == points && std::abs (getGain (clip, words[3]) + 6.0f) < 0.01f, "Nochmal aendern macht keine neuen Punkte");
+    setGain (clip, words[3], 0.0f);
+    check (clip.gainCurve.isEmpty(), "Null dB loescht sie wieder");
 }
 
 static void checkLinks (const juce::File& folder)
@@ -4616,6 +4676,7 @@ int main (int argc, char** argv)
     if (mine()) checkQuickStart (folder);
     if (mine()) checkLinks (folder);
     if (mine()) checkLyrics (folder);
+    if (mine()) checkWords();
     if (mine()) checkPocket (folder);
     if (mine()) checkPadChannels (folder);
     if (mine()) checkTakes (folder);

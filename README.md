@@ -28,9 +28,21 @@ Den Installer für 64 und 32 Bit macht NSIS aus `tools/installer.nsi` (Aufruf st
 | Strg+Z / Strg+Y | Rückgängig / Wiederholen |
 | Strg+S / Strg+O / Strg+I / Strg+E | Speichern / Öffnen / Importieren / Exportieren |
 | F1 | Tastenkürzel anzeigen und ändern |
+| F2 / F3 / F4 / F5 | Arbeitsschritt Song / Beat / Vocals / Mix |
 | F7 / F8 / F9 | Lyrics / Browser / Mixer |
 | F | Gesamten Song anzeigen (auf Audiospuren) |
 | Strg+Mausrad / Umschalt+Mausrad | Zoom / horizontal scrollen |
+
+### Aufbau
+
+Die Oberfläche ist in vier Arbeitsschritte geteilt, umschaltbar oben in der Mitte oder mit F2 bis F5. Außer im Schritt Song liegt der gesamte Song als Streifen am unteren Rand: Ein Klick auf einen Songteil setzt den Abspielkopf, ein Klick auf eine Spur öffnet sie im passenden Schritt.
+
+- **Song:** Arrangement mit allen Spuren und der Audiobearbeitung. Ein Doppelklick auf einen Clip öffnet ihn unter Beat oder Vocals.
+- **Beat:** Links die Drums als Kreis, ein Umlauf ist ein Takt. Klicken setzt oder löscht einen Step, vertikales Ziehen auf einem Step ändert die Velocity, Rechtsklick öffnet Velocity, Roll und Wahrscheinlichkeit. Die Namen in den Ecken bestimmen den Sound des jeweiligen Rings. Rechts das Raster des ausgewählten Instruments mit den Tönen der Tonart. `Editor` öffnet Step-Sequencer, Piano Roll und Klangeditor.
+- **Vocals:** Eine Zeile je Takt mit Wellenform, Lyrics und Takes. Ein Klick auf ein Wort wählt es aus, `Timing` und `Pegel` gelten nur für dieses Wort. Ein Doppelklick bearbeitet die Zeile, die Nummern rechts wählen den Take. `Retake ab hier` nimmt ab der aktuellen Zeile neu auf. Die Zuordnung der Wörter beruht auf den erkannten Transienten und kann abweichen.
+- **Mix:** Horizontal liegt das Panorama, vertikal der Pegel, laut ist unten. Ziehen ändert beides, das Mausrad den Hall-Anteil, ein Doppelklick setzt zurück. Rechts der ausgewählte Kanal mit seinen Plugins. `Alle Kanäle` zeigt den Mixer.
+
+`Datei`, `Aufbau`, `Klassisch` schaltet auf die Ansicht mit Arrangement, Editor und Mixer in einem Fenster um. Neue Projekte beginnen in C-Moll, die Tonart steht über dem Raster und in der Piano Roll.
 
 ### Projektstart
 
@@ -114,8 +126,10 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
   - `Song`: das Projekt als reine Daten. Undo ist eine Kopie davon.
   - `Notes`: Noten, Pattern und Instrumente als Daten. `Sounds`: Werksounds, Samples und die Stimmen, die daraus Ton machen.
   - `SongStream`: ein Durchlauf durch den Song ab einer Stelle, alle Spuren vorausberechnet.
+  - `VocalWords`: ordnet die Wörter einer Zeile der Aufnahme zu.
   - `PluginHost`: besitzt die laufenden Plugins. `Mixer`: Plugins, Sends, Gruppen, Automation und Latenzausgleich.
   - `PlaybackEngine`: tauscht Streams, Metronom, Mithören. `Recording`: schreibt Aufnahmen. `Exporter`: Mix, Stems und eingefrorene Spuren. `Mp3Writer`: MP3 über Windows.
+- `Source/ui/`: die Oberfläche. `Steps`: die Arbeitsschritte. `BeatStage`, `VocalStage`, `MixStage`, `SongOverview`: ihre Flächen und der Songstreifen.
 - `Source/Session`: das offene Projekt mit Undo, Import, Aufnahme, Speichern. `SessionFiles`: Projektstände, Vorlagen und Presets.
 - `Source/PluginLibrary`: sucht VST3-Plugins, jedes in einem eigenen Prozess, damit fehlerhafte Plugins AS1 nicht beenden. `Source/BackupKeeper`: automatische Sicherung.
 - `Source/ui/`: Oberfläche. `Shortcuts`: Tastenbelegung.

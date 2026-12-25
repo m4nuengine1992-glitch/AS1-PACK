@@ -81,6 +81,14 @@ public:
     void glueSelection();
     void zoom (double factor, int aroundX);
     void zoomToFit();
+
+    /** Shared with the other views. onSounds: one of them has more to show now. */
+    juce::AudioThumbnail& getThumbnail (const juce::File&);
+    const std::vector<AudioAnalysis::Onset>* findOnsets (const juce::File&);     // null: not known yet, onSounds follows
+    std::function<void()> onSounds;
+
+    /** A double click on a clip. */
+    std::function<void (juce::int64 trackID, juce::int64 clipID)> onOpenClip;
     int getPlayheadX() const                        { return toX (engine.getPositionSeconds()); }
 
     void paint (juce::Graphics&) override;
@@ -189,7 +197,6 @@ private:
         int point = -1;                                      // of the clip's warp, or just an onset
     };
 
-    const std::vector<AudioAnalysis::Onset>* findOnsets (const juce::File&);     // null: not known yet, repaints later
     const std::vector<AudioAnalysis::Onset>& getOnsets (const juce::File&);      // waits for them
     TimingHit hitTestTiming (const Clip&, juce::Rectangle<int> bounds, juce::Point<int>) const;
     void startTiming (const juce::MouseEvent&, const Clip&, TimingHit);
@@ -224,7 +231,6 @@ private:
     void editSelectedAudio (const std::function<void (Clip&)>&);
     void repeatSelection (int times);
     void addSamplerFromSelection (bool ontoPads);
-    juce::AudioThumbnail& getThumbnail (const juce::File&);
 
     Session& session;
     PlaybackEngine& engine;

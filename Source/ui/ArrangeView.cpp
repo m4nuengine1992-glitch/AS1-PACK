@@ -60,6 +60,8 @@ void ArrangeView::changeListenerCallback (juce::ChangeBroadcaster* source)
 {
     if (source == &session)
         rebuild();
+    else if (onSounds)
+        onSounds();
 
     repaint(); // thumbnails report here too
 }
@@ -797,6 +799,12 @@ void ArrangeView::mouseDoubleClick (const juce::MouseEvent& e)
         if (! pointIsNew && ! session.isRecording())
             removePoint (index, findPoint (index, e.getPosition()));
 
+        return;
+    }
+
+    if (const auto hit = hitTestClip (e.getPosition()); onOpenClip && ! session.isRecording() && getLanes().contains (e.getPosition()) && hit.clipID != 0 && juce::isPositiveAndBelow (index, (int) song.tracks.size()) && ! gainLines && ! timing)
+    {
+        onOpenClip (song.tracks[(size_t) index].id, hit.clipID);
         return;
     }
 

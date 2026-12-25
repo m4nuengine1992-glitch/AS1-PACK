@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.37.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.38.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -78,7 +78,9 @@ set(M4NU_ENGINE_SOURCES
     Source/engine/SoundLibrary.h
     Source/engine/Sounds.h
     Source/engine/Stretcher.cpp
-    Source/engine/Stretcher.h)
+    Source/engine/Stretcher.h
+    Source/engine/VocalWords.cpp
+    Source/engine/VocalWords.h)
 
 if(M4NU_BUILD_APP)
     # Free effects by Airwindows. Built apart, so our warnings do not apply to them.
@@ -125,6 +127,7 @@ if(M4NU_BUILD_APP)
         Source/ui/Automation.h
         Source/ui/MainComponent.cpp
         Source/ui/ProjectMenus.cpp
+        Source/ui/Steps.cpp
         Source/ui/MainComponent.h
         Source/ui/ArrangeView.cpp
         Source/ui/ClipGain.cpp
@@ -153,6 +156,14 @@ if(M4NU_BUILD_APP)
     Source/ui/Shortcuts.cpp
     Source/ui/Shortcuts.h
         Source/ui/SpectrumEditor.h
+        Source/ui/BeatStage.cpp
+        Source/ui/BeatStage.h
+        Source/ui/MixStage.cpp
+        Source/ui/MixStage.h
+        Source/ui/SongOverview.cpp
+        Source/ui/SongOverview.h
+        Source/ui/VocalStage.cpp
+        Source/ui/VocalStage.h
         Source/ui/PatternEditor.h
         Source/ui/PluginRack.cpp
         Source/ui/PluginRack.h)

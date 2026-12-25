@@ -2,6 +2,13 @@
 
 #include "PluginRack.h"
 
+/** The menus of a plugin on a track and of the button for a new one, wherever they are shown. */
+void showInsertMenu (juce::Component& parent, Session&, PlaybackEngine&, PluginRack&, juce::int64 trackID, juce::int64 insertID);
+void showPluginMenu (juce::Component& button, PluginRack&, juce::int64 trackID);
+
+/** Bypass on or off. */
+void switchInsert (Session&, PluginRack&, juce::int64 trackID, juce::int64 insertID);
+
 /** All channels next to each other: plugins, sends, output, pan and fader. */
 class MixerView final : public juce::Component,
                         private juce::ChangeListener

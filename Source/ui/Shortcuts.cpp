@@ -57,6 +57,10 @@ Shortcuts::Shortcuts()
         { Action::duplicateTrack, "duplicateTrack", tracks, "Spur duplizieren", {} },
         { Action::freezeTrack, "freezeTrack", tracks, "Spur einfrieren / auftauen", {} },
 
+        { Action::stepSong, "stepSong", view, "Arbeitsschritt Song", { k (Key::F2Key) }, true },
+        { Action::stepBeat, "stepBeat", view, "Arbeitsschritt Beat", { k (Key::F3Key) }, true },
+        { Action::stepVocals, "stepVocals", view, "Arbeitsschritt Vocals", { k (Key::F4Key) }, true },
+        { Action::stepMix, "stepMix", view, "Arbeitsschritt Mix", { k (Key::F5Key) }, true },
         { Action::zoomIn, "zoomIn", view, "Vergrößern", { k ('+'), k (Key::numberPadAdd) } },
         { Action::zoomOut, "zoomOut", view, "Verkleinern", { k ('-'), k (Key::numberPadSubtract) } },
         { Action::zoomToFit, "zoomToFit", view, "Gesamten Song anzeigen", { k ('F') } },

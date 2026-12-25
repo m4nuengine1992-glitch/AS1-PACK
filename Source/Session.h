@@ -64,8 +64,8 @@ public:
         If nothing is playing, it goes in at the playhead. */
     juce::Result punchAgain (int runUpBars);
 
-    /** The quietest moment on the armed tracks nearest to a time, so that no word gets cut. */
-    double findPause (double around, double within) const;
+    /** The quietest moment on a track (0: the armed ones) nearest to a time, so that no word gets cut. */
+    double findPause (double around, double within, juce::int64 trackID = 0) const;
 
     /** Ends the recording and puts the takes on their tracks. The result carries warnings. */
     juce::Result stopRecording();

@@ -14,6 +14,9 @@ juce::Colour getPadColour (int slot);
 
 juce::String getNoteName (int pitch);
 
+/** Makes a pattern so many bars long. What is in it is repeated to fill it. */
+void setPatternLength (Session&, juce::int64 clipID, int bars);
+
 /** What the step sequencer and the piano roll have in common: one pattern on one track. */
 class NoteGrid : public juce::Component
 {
@@ -38,6 +41,9 @@ protected:
     virtual int getPlayheadX (double beat) const = 0;
     virtual void targetChanged() {}
     void mouseUp (const juce::MouseEvent&) override;
+
+    /** Velocity, roll and chance of what begins on a 16th. */
+    void showStepMenu (int pitch, int step);
 
     Session& session;
     PlaybackEngine& engine;
@@ -67,7 +73,6 @@ private:
     int getRowAt (int y) const;
     int getPad (int row) const;
     void applyAt (juce::Point<int>);
-    void showStepMenu (int pitch, int step);
     int getPlayheadX (double beat) const override;
 
     enum class Paint { none, add, erase };

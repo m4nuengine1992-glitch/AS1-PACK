@@ -84,6 +84,79 @@ struct SendRow final : public juce::Slider
 }
 
 //==============================================================================
+void showPluginMenu (juce::Component& button, PluginRack& rack, juce::int64 trackID)
+{
+    juce::PopupMenu menu;
+
+    if (rack.addPresetsTo)
+    {
+        rack.addPresetsTo (menu, trackID);
+        menu.addSeparator();
+    }
+
+    rack.addToMenu (menu, false, [&rack, trackID] (const auto& entry) { rack.add (trackID, entry); });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (button).withDeletionCheck (button));
+}
+
+void switchInsert (Session& session, PluginRack& rack, juce::int64 trackID, juce::int64 insertID)
+{
+    // The plugins of a frozen track are not there. Opening one says so.
+    if (const auto* track = session.getSong().findTrack (trackID); track != nullptr && track->isFrozen())
+        rack.open (insertID);
+    else
+        session.edit ([=] (Song& song)
+        {
+            if (auto* own = song.findTrack (trackID))
+                if (auto* insert = own->findInsert (insertID))
+                    insert->bypass = ! insert->bypass;
+        });
+}
+
+void showInsertMenu (juce::Component& parent, Session& session, PlaybackEngine& engine, PluginRack& rack, juce::int64 trackID, juce::int64 insertID)
+{
+    const auto* track = session.getSong().findTrack (trackID);
+
+    if (track == nullptr)
+        return;
+
+    const auto it = std::find_if (track->inserts.begin(), track->inserts.end(), [&] (const auto& i) { return i.id == insertID; });
+
+    if (it == track->inserts.end())
+        return;
+
+    const auto edit = [&session, trackID] (const std::function<void (Track&)>& change)
+    {
+        session.edit ([&] (Song& song) { if (auto* own = song.findTrack (trackID)) change (*own); });
+    };
+    const int index = (int) (it - track->inserts.begin()), first = track->playsPlugin() ? 1 : 0; // the instrument stays where it is
+    const bool idle = ! session.isRecording();
+    const auto swap = [edit] (int a, int b) { edit ([=] (Track& t) { std::swap (t.inserts[(size_t) a], t.inserts[(size_t) b]); }); };
+    juce::PopupMenu menu;
+    menu.addItem (utf8 ("Fenster öffnen"), [&rack, insertID] { rack.open (insertID); });
+    menu.addItem (it->bypass || track->isFrozen() ? "Aktivieren" : "Bypass", idle, false, [&session, &rack, trackID, insertID] { switchInsert (session, rack, trackID, insertID); });
+
+    if (const auto slot = engine.getPlugins().find (insertID); it->sidechain != 0 || (slot != nullptr && slot->acceptsSidechain()))
+    {
+        const auto listenTo = [edit, &rack, insertID] (juce::int64 source) { edit ([=] (Track& t) { if (auto* insert = t.findInsert (insertID)) insert->sidechain = source; }); rack.open (insertID); }; // its window was closed on the way
+        const auto& song = session.getSong();
+        juce::PopupMenu sources;
+        sources.addItem ("Keiner", idle, it->sidechain == 0, [=] { listenTo (0); });
+
+        for (const auto& other : song.tracks)
+            if (other.id != trackID && (other.id == it->sidechain || song.canListen (trackID, other.id)))
+                sources.addItem (other.name, idle, other.id == it->sidechain, [=, id = other.id] { listenTo (id); });
+
+        menu.addSubMenu (utf8 ("Sidechain-Quelle"), sources);
+    }
+
+    menu.addSeparator();
+    menu.addItem ("Nach oben", idle && index > first, false, [=] { swap (index, index - 1); });
+    menu.addItem ("Nach unten", idle && index >= first && index + 1 < (int) track->inserts.size(), false, [=] { swap (index, index + 1); });
+    menu.addItem ("Entfernen", idle && index >= first, false, [edit, insertID] { edit ([insertID] (Track& t) { std::erase_if (t.inserts, [insertID] (const auto& i) { return i.id == insertID; }); }); });
+    menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (parent));
+}
+
+//==============================================================================
 class MixerView::Channel final : public juce::Component
 {
 public:
@@ -196,8 +269,8 @@ public:
         {
             auto& row = *inserts.emplace_back (std::make_unique<InsertRow>());
             row.onOpen = [this, &row] { view.rack.open (row.id); };
-            row.onSwitch = [this, &row] { if (const auto* own = session.getSong().findTrack (trackID); own != nullptr && own->isFrozen()) view.rack.open (row.id); else edit ([id = row.id] (Track& t) { if (auto* insert = t.findInsert (id)) insert->bypass = ! insert->bypass; }, {}); };
-            row.onMenu = [this, &row] { showInsertMenu (row); };
+            row.onSwitch = [this, &row] { switchInsert (session, view.rack, trackID, row.id); };
+            row.onMenu = [this, &row] { showInsertMenu (*this, session, view.engine, view.rack, trackID, row.id); };
             list.addAndMakeVisible (row);
         }
 
@@ -365,55 +438,7 @@ private:
                       mergeKey.isEmpty() ? juce::String() : mergeKey + juce::String (trackID));
     }
 
-    void showPluginMenu()
-    {
-        juce::PopupMenu menu;
-
-        if (view.rack.addPresetsTo)
-        {
-            view.rack.addPresetsTo (menu, trackID);
-            menu.addSeparator();
-        }
-
-        view.rack.addToMenu (menu, false, [this] (const auto& entry) { view.rack.add (trackID, entry); });
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (addPlugin).withDeletionCheck (*this));
-    }
-
-    void showInsertMenu (const InsertRow& row)
-    {
-        const auto* track = session.getSong().findTrack (trackID);
-        const auto it = std::find_if (track->inserts.begin(), track->inserts.end(), [&] (const auto& i) { return i.id == row.id; });
-
-        if (it == track->inserts.end())
-            return;
-
-        const int index = (int) (it - track->inserts.begin()), first = track->playsPlugin() ? 1 : 0; // the instrument stays where it is
-        const bool idle = ! session.isRecording();
-        const auto swap = [this] (int a, int b) { edit ([=] (Track& t) { std::swap (t.inserts[(size_t) a], t.inserts[(size_t) b]); }, {}); };
-        juce::PopupMenu menu;
-        menu.addItem (utf8 ("Fenster öffnen"), [this, id = row.id] { view.rack.open (id); });
-        menu.addItem (row.bypass ? "Aktivieren" : "Bypass", idle, false, [&row] { row.onSwitch(); });
-
-        if (const auto slot = view.engine.getPlugins().find (row.id); it->sidechain != 0 || (slot != nullptr && slot->acceptsSidechain()))
-        {
-            const auto listenTo = [this, id = row.id] (juce::int64 source) { edit ([=] (Track& t) { if (auto* insert = t.findInsert (id)) insert->sidechain = source; }, {}); view.rack.open (id); }; // its window was closed on the way
-            const auto& song = session.getSong();
-            juce::PopupMenu sources;
-            sources.addItem ("Keiner", idle, it->sidechain == 0, [=] { listenTo (0); });
-
-            for (const auto& other : song.tracks)
-                if (other.id != trackID && (other.id == it->sidechain || song.canListen (trackID, other.id)))
-                    sources.addItem (other.name, idle, other.id == it->sidechain, [=, id = other.id] { listenTo (id); });
-
-            menu.addSubMenu (utf8 ("Sidechain-Quelle"), sources);
-        }
-
-        menu.addSeparator();
-        menu.addItem ("Nach oben", idle && index > first, false, [=] { swap (index, index - 1); });
-        menu.addItem ("Nach unten", idle && index >= first && index + 1 < (int) track->inserts.size(), false, [=] { swap (index, index + 1); });
-        menu.addItem ("Entfernen", idle && index >= first, false, [this, id = row.id] { edit ([id] (Track& t) { std::erase_if (t.inserts, [id] (const auto& i) { return i.id == id; }); }, {}); });
-        menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
-    }
+    void showPluginMenu()       { ::showPluginMenu (addPlugin, view.rack, trackID); }
 
     void addSendTo (juce::int64 target)
     {
