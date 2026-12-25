@@ -10,6 +10,8 @@ Nötig: Visual Studio 2022 (Desktopentwicklung mit C++) und CMake 3.22 oder neue
 
 `tools\build.cmd` baut beide Versionen, lässt die Prüfungen laufen und legt die Programme in `out\` ab.
 
+Den Installer für 64 und 32 Bit macht NSIS aus `tools/installer.nsi` (Aufruf steht oben in der Datei). Er braucht keine Admin-Rechte und fasst Songs und Einstellungen nicht an.
+
 ## Bedienung
 
 | Taste | Funktion |

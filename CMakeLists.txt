@@ -102,6 +102,7 @@ if(M4NU_BUILD_APP)
     juce_add_gui_app(M4NUDAW
         COMPANY_NAME "M4NU"
         PRODUCT_NAME "AS1"
+        ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.png"
         NEEDS_WEB_BROWSER FALSE
         NEEDS_CURL FALSE)
 
