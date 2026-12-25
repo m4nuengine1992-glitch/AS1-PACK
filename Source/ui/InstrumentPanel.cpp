@@ -298,6 +298,8 @@ void InstrumentPanel::showPadMenu()
                     auto fresh = sound;
                     fresh.volume = i.pads[(size_t) pad].volume;
                     fresh.pan = i.pads[(size_t) pad].pan;
+                    fresh.mute = i.pads[(size_t) pad].mute;
+                    fresh.solo = i.pads[(size_t) pad].solo;
                     i.pads[(size_t) pad] = fresh;
                 });
                 engine.handleMidi (juce::MidiMessage::noteOn (1, Instrument::firstPadNote + pad, 0.8f));

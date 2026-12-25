@@ -11,6 +11,7 @@ public:
 
     void setBar (int newBar);
     void selectPad (int pad);
+    int getSelectedPad() const                              { return pad; }
     void update();
 
     std::function<void()> onTouched;
@@ -23,7 +24,7 @@ public:
     void mouseExit (const juce::MouseEvent&) override;
 
 private:
-    /** step -1: on the name */
+    /** step -1: on the name, or one of the two buttons next to it */
     struct Place
     {
         int row = -1, step = -1;
@@ -31,7 +32,7 @@ private:
         bool operator== (const Place&) const = default;
     };
 
-    static constexpr int nameWidth = 112, groupGap = 6, numRows = Instrument::numPads;
+    static constexpr int nameWidth = 156, groupGap = 6, muteStep = -2, soloStep = -3, numRows = Instrument::numPads;
 
     // Rows are in the order of the pads on screen, see Instrument::getPadOrder().
     int getNumSteps() const                                 { return session.getSong().beatsPerBar * 4; }
@@ -39,6 +40,7 @@ private:
     int toX (int step) const;
     juce::Rectangle<int> getRowArea (int row) const;
     juce::Rectangle<int> getCell (Place) const;
+    juce::Rectangle<int> getButton (int row, int step) const;       // muteStep or soloStep
     Place getPlaceAt (juce::Point<int>) const;
     const Note* findNote (int pitch, int step) const;       // step in the whole pattern
     void add (Place);
@@ -108,7 +110,7 @@ public:
     std::function<void (int pad)> onPadTouched;
 
     void setSelected (juce::int64 trackID, juce::int64 clipID);
-    void selectPad (int pad)            { steps.selectPad (pad); }
+    void selectPad (int pad)            { steps.selectPad (pad); refreshPad(); }
     void update();
 
     void paint (juce::Graphics&) override;
@@ -128,6 +130,8 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override     { refresh(); }
     void refresh();
     void refreshSide (Side&, NoteGrid&, bool drums);
+    void refreshPad();
+    void setUpPadValue (juce::Slider&, const juce::String& name, const char* unit, float Pad::*, double low, double high);
     void setUpSide (Side&, NoteGrid&);
     void showBar (Side&, int bar);
     void layOutBars (Side&, juce::Rectangle<int>);
@@ -139,6 +143,7 @@ private:
     Side drums, melody;
     DrumRows steps;
     ScaleGrid notes;
+    juce::Slider padVolume, padTune;                        // of the selected pad
     juce::ComboBox scaleRoot, scale;
     juce::TextButton lower, higher, addDrums, addMelody, editDrums, editMelody;
     std::vector<std::unique_ptr<juce::TextButton>> voices;  // drum tracks first, then the others

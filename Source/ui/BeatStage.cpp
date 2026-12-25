@@ -69,11 +69,17 @@ juce::Rectangle<int> DrumRows::getCell (Place place) const
     return { toX (place.step), row.getY(), toX (place.step + 1) - toX (place.step) - 3, row.getHeight() };
 }
 
+juce::Rectangle<int> DrumRows::getButton (int row, int step) const
+{
+    const auto area = getRowArea (row);
+    return { nameWidth - (step == soloStep ? 26 : 48), area.getY(), 20, area.getHeight() };
+}
+
 DrumRows::Place DrumRows::getPlaceAt (juce::Point<int> point) const
 {
     for (int row = 0; row < numRows; ++row)
         if (getRowArea (row).expanded (0, 2).contains (point))
-            return { row, point.x < nameWidth ? -1 : juce::jmin (getNumSteps() - 1, (point.x - nameWidth) * getNumSteps() / juce::jmax (1, getWidth() - nameWidth)) };
+            return { row, point.x < nameWidth ? (point.x >= nameWidth - 27 ? soloStep : point.x >= nameWidth - 50 ? muteStep : -1) : juce::jmin (getNumSteps() - 1, (point.x - nameWidth) * getNumSteps() / juce::jmax (1, getWidth() - nameWidth)) };
 
     return {};
 }
@@ -105,18 +111,30 @@ void DrumRows::paint (juce::Graphics& g)
         const auto colour = getPadColour (row);
         const auto area = getRowArea (row);
         const bool used = clip != nullptr && std::any_of (clip->notes.begin(), clip->notes.end(), [pitch] (const auto& n) { return n.pitch == pitch; });
-        const auto name = area.withWidth (nameWidth - 6);
+        const bool exists = juce::isPositiveAndBelow (rowPad, (int) track->instrument.pads.size()), heard = track->instrument.isPadHeard (rowPad);
+        const auto name = area.withWidth (nameWidth - 50);
         g.setColour (soundingPitch == pitch ? Colours::outline : rowPad == pad ? Colours::key : Colours::panel);
         g.fillRoundedRectangle (name.toFloat(), 3.0f);
-        g.setColour (colour);
+        g.setColour (colour.withMultipliedAlpha (heard ? 1.0f : 0.4f));
         g.fillRect (name.withWidth (3));
-        g.setColour (used || rowPad == pad ? Colours::text : Colours::dim);
+        g.setColour ((used || rowPad == pad ? Colours::text : Colours::dim).withMultipliedAlpha (heard ? 1.0f : 0.5f));
         g.setFont (juce::FontOptions (15.0f, used ? juce::Font::bold : juce::Font::plain));
-        g.drawText (juce::isPositiveAndBelow (rowPad, (int) track->instrument.pads.size()) ? track->instrument.pads[(size_t) rowPad].name : juce::String(),
+        g.drawText (exists ? track->instrument.pads[(size_t) rowPad].name : juce::String(),
                     name.withTrimmedLeft (11).withTrimmedRight (17), juce::Justification::centredLeft, true);
         g.setColour (Colours::dim);
         g.setFont (juce::FontOptions (12.0f));
         g.drawText (padKeys.substring (row, row + 1).toUpperCase(), name.withTrimmedRight (6), juce::Justification::centredRight, false);
+
+        for (const int button : { muteStep, soloStep })
+        {
+            const auto bounds = getButton (row, button).toFloat();
+            const bool on = exists && (button == muteStep ? track->instrument.pads[(size_t) rowPad].mute : track->instrument.pads[(size_t) rowPad].solo);
+            g.setColour (on ? (button == muteStep ? Colours::accent : Colours::wave) : hovered == Place { row, button } ? Colours::outline : Colours::panel);
+            g.fillRoundedRectangle (bounds, 3.0f);
+            g.setColour (on ? Colours::onAccent : Colours::dim);
+            g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+            g.drawText (button == muteStep ? "M" : "S", bounds, juce::Justification::centred, false);
+        }
 
         for (int step = 0; step < steps; ++step)
         {
@@ -134,9 +152,10 @@ void DrumRows::paint (juce::Graphics& g)
             if (note != nullptr)
             {
                 // The louder, the higher
-                g.setColour (colour.withAlpha (0.3f));
+                const auto fill = getPadColour (row).withMultipliedSaturation (heard ? 1.0f : 0.25f).withMultipliedBrightness (heard ? 1.0f : 0.55f);
+                g.setColour (fill.withAlpha (0.3f));
                 g.fillRoundedRectangle (cell, 3.0f);
-                g.setColour (colour.withAlpha (0.45f + 0.5f * note->chance));
+                g.setColour (fill.withAlpha (0.45f + 0.5f * note->chance));
                 g.fillRoundedRectangle (cell.withTop (cell.getBottom() - cell.getHeight() * juce::jlimit (0.12f, 1.0f, note->velocity)), 3.0f);
 
                 if (note->rolls > 1)
@@ -201,6 +220,22 @@ void DrumRows::mouseDown (const juce::MouseEvent& e)
 
     if (place.row < 0)
         return;
+
+    if (place.step == muteStep || place.step == soloStep)
+    {
+        session.edit ([&] (Song& song)
+        {
+            auto* track = song.findTrack (trackID);
+
+            if (const auto index = (size_t) getPad (place.row); track != nullptr && index < track->instrument.pads.size())
+            {
+                auto& target = track->instrument.pads[index];
+                auto& value = place.step == muteStep ? target.mute : target.solo;
+                value = ! value;
+            }
+        });
+        return;
+    }
 
     const int pitch = Instrument::firstPadNote + getPad (place.row), step = bar * getNumSteps() + place.step;
     selectPad (getPad (place.row));
@@ -587,7 +622,12 @@ BeatStage::BeatStage (Session& s, PlaybackEngine& e)  : session (s), engine (e),
     setUpSide (melody, notes);
     steps.onTouched = [this] { if (onSelect && drums.trackID != selectedTrack) onSelect (drums.trackID, drums.clipID); };
     notes.onTouched = [this] { if (onSelect && melody.trackID != selectedTrack) onSelect (melody.trackID, melody.clipID); };
-    steps.onPitchTouched = [this] (int pitch) { if (onPadTouched) onPadTouched (pitch); };
+    steps.onPitchTouched = [this] (int pitch) { refreshPad(); if (onPadTouched) onPadTouched (pitch); };
+    setUpPadValue (padVolume, "Pegel", " dB", &Pad::volume, -60.0, 12.0);
+    setUpPadValue (padTune, utf8 ("Tonhöhe"), " HT", &Pad::tune, -24.0, 24.0);
+    padVolume.setSkewFactorFromMidPoint (-6.0);
+    padVolume.setTooltip (utf8 ("Pegel des ausgewählten Sounds. Doppelklick setzt zurück"));
+    padTune.setTooltip (utf8 ("Tonhöhe des ausgewählten Sounds in Halbtönen. Doppelklick setzt zurück"));
 
     for (int i = 0; i < 12; ++i)
         scaleRoot.addItem (getNoteName (i).upToFirstOccurrenceOf ("-", false, false), i + 1);
@@ -625,6 +665,53 @@ BeatStage::BeatStage (Session& s, PlaybackEngine& e)  : session (s), engine (e),
 }
 
 BeatStage::~BeatStage()     { session.removeChangeListener (this); }
+
+void BeatStage::setUpPadValue (juce::Slider& slider, const juce::String& name, const char* unit, float Pad::* member, double low, double high)
+{
+    slider.setSliderStyle (juce::Slider::LinearBar);
+    slider.setRange (low, high, 0.1);
+    slider.setColour (juce::Slider::trackColourId, Colours::clip);
+    slider.textFromValueFunction = [name, unit, low, isVolume = member == &Pad::volume] (double v)
+    {
+        return name + " " + (isVolume && v <= low + 0.05 ? juce::String ("aus") : juce::String (v, 1).replaceCharacter ('.', ',') + unit);
+    };
+    slider.setDoubleClickReturnValue (true, 0.0);
+    slider.setTextBoxIsEditable (false);
+    slider.setScrollWheelEnabled (false);
+    slider.setWantsKeyboardFocus (false);
+    slider.onDragStart = slider.onDragEnd = [this] { session.finishGesture(); };
+    slider.onValueChange = [this, &slider, name, member]
+    {
+        const int pad = steps.getSelectedPad();
+        session.edit ([&] (Song& song)
+        {
+            if (auto* track = song.findTrack (drums.trackID); track != nullptr && juce::isPositiveAndBelow (pad, (int) track->instrument.pads.size()))
+                track->instrument.pads[(size_t) pad].*member = (float) slider.getValue();
+        }, "pad" + name + juce::String (drums.trackID) + "/" + juce::String (pad));
+    };
+    addAndMakeVisible (slider);
+}
+
+void BeatStage::refreshPad()
+{
+    const auto* track = session.getSong().findTrack (drums.trackID);
+    const int pad = steps.getSelectedPad();
+    const bool exists = track != nullptr && juce::isPositiveAndBelow (pad, (int) track->instrument.pads.size());
+
+    for (auto* slider : { &padVolume, &padTune })
+    {
+        slider->setVisible (exists);
+        slider->setEnabled (! session.isRecording());
+    }
+
+    if (exists)
+    {
+        padVolume.setValue (track->instrument.pads[(size_t) pad].volume, juce::dontSendNotification);
+        padTune.setValue (track->instrument.pads[(size_t) pad].tune, juce::dontSendNotification);
+        padVolume.updateText();
+        padTune.updateText();
+    }
+}
 
 bool BeatStage::belongs (const Track& track, bool isDrums) const
 {
@@ -687,6 +774,7 @@ void BeatStage::refresh()
 
     refreshSide (drums, steps, true);
     refreshSide (melody, notes, false);
+    refreshPad();
 
     if (ids != voiceIDs)
     {
@@ -879,6 +967,10 @@ void BeatStage::resized()
     drumSide.removeFromBottom (6);
     drums.length.setBounds (below.removeFromLeft (92));
     below.removeFromLeft (8);
+    padTune.setBounds (below.removeFromRight (122));
+    below.removeFromRight (4);
+    padVolume.setBounds (below.removeFromRight (122));
+    below.removeFromRight (8);
     layOutBars (drums, below);
     steps.setBounds (drumSide);
 

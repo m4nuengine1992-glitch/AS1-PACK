@@ -247,7 +247,7 @@ void StepGrid::paint (juce::Graphics& g)
     {
         const int index = getPad (row);
         const auto first = getCell (row, 0);
-        const auto colour = getPadColour (row);
+        const auto colour = getPadColour (row).withMultipliedAlpha (track->instrument.isPadHeard (index) ? 1.0f : 0.4f);
         const juce::Rectangle<int> name (0, first.getY(), nameWidth - 4, first.getHeight() - 2);
         const bool selected = index == pad, sounding = soundingPitch == Instrument::firstPadNote + index;
         const bool used = clip != nullptr && std::any_of (clip->notes.begin(), clip->notes.end(), [&] (const auto& n) { return n.pitch == Instrument::firstPadNote + index && toStep (n) < numSteps; });

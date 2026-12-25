@@ -49,6 +49,7 @@ struct Pad
     double start = 0.0, end = 0.0; // seconds in the file, end 0: up to its end
     float volume = 0.0f, pan = 0.0f, tune = 0.0f;
     int chokeGroup = 0;         // pads of the same group cut each other off. 0: none
+    bool mute = false, solo = false;
 
     bool operator== (const Pad&) const = default;
 };
@@ -111,6 +112,9 @@ struct Instrument
     /** Which pad sits where on screen, top left first: kicks and effects, snares, hats, toms, four of each.
         Notes and files keep the numbers of the pads. A chopped sample stays in its own order. */
     std::array<int, numPads> getPadOrder() const;
+    /** False if the pad is muted, or another one of the kit is on solo. */
+    bool isPadHeard (int pad) const noexcept;
+
     bool isChopped() const;     // all pads are slices of one file
 
     /** The kit all pads come from, or -1 if some of them were changed. */

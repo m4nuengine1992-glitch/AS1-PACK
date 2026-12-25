@@ -1842,6 +1842,19 @@ static void checkBeats (const juce::File& folder)
         check (changed.getPadOrder()[1] == 1 && changed.getPadOrder()[15] == 15, "Zerschnittener Sample bleibt in seiner Reihenfolge");
     }
 
+    {
+        auto muted = drums;
+        muted.pads[2].mute = true;
+        const PlayableInstrument without (muted, 44100.0), whole (drums, 44100.0);
+        check (muted.isPadHeard (0) && ! muted.isPadHeard (2) && without.findZone (36) != nullptr && without.findZone (38) == nullptr && whole.findZone (38) != nullptr,
+               "Stummes Pad spielt nicht, die anderen schon");
+        muted.pads[6].solo = muted.pads[2].solo = true;
+        check (muted.isPadHeard (6) && ! muted.isPadHeard (0) && ! muted.isPadHeard (2), "Solo laesst nur dieses Pad spielen, Stumm geht vor");
+        const PlayableInstrument alone (muted, 44100.0);
+        check (alone.findZone (36) == nullptr && alone.findZone (42) != nullptr && alone.getGroup (44) == 0 && whole.getGroup (44) != 0, "Unhoerbare Pads schneiden keine anderen ab");
+        check (muted.getKit() == 0, "Stumm und Solo aendern das Kit nicht");
+    }
+
     const PlayableInstrument kit (drums, 44100.0);
     const auto frameOf = [] (double beat) { return (int) std::llround (beat * 60.0 / 93.0 * 44100.0); };
     auto song = beatSong (drums, 4.0, 8.0);
@@ -3439,6 +3452,8 @@ static void checkLivePlaying (const juce::File& folder)
         pad.file = sample;
         pad.builtIn = -1;
         pad.tune = -3.5f;
+        pad.mute = true;
+        song.findTrack (trackID)->instrument.pads[5].solo = true;
         auto& synth = song.addTrack ("Bass");
         synth.instrument = synthPreset (1);
         song.findTrack (trackID)->noteClips[0].swing = 0.2f;

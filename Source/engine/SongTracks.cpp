@@ -416,6 +416,9 @@ Song Song::makePreset (juce::int64 trackID) const
         track.sends.clear();
         track.mute = track.solo = track.armed = track.folded = false;
 
+        for (auto& pad : track.instrument.pads)
+            pad.mute = pad.solo = false;
+
         for (auto& insert : track.inserts)
         {
             insert.id = preset.nextID++;

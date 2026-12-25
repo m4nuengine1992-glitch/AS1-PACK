@@ -1041,6 +1041,12 @@ void writeInstrument (juce::XmlElement& parent, const Instrument& instrument, co
             p->setAttribute ("pan", exact (pad.pan));
             p->setAttribute ("tune", exact (pad.tune));
             p->setAttribute ("chokeGroup", pad.chokeGroup);
+
+            if (pad.mute)
+                p->setAttribute ("mute", 1);
+
+            if (pad.solo)
+                p->setAttribute ("solo", 1);
         }
     }
     else if (instrument.type == Type::sampler)
@@ -1098,6 +1104,8 @@ Instrument readInstrument (const juce::XmlElement& parent, const juce::File& fol
             pad.pan = (float) number (*p, "pan", 0.0, -1.0, 1.0);
             pad.tune = (float) number (*p, "tune", 0.0, -24.0, 24.0);
             pad.chokeGroup = juce::jlimit (0, 8, p->getIntAttribute ("chokeGroup"));
+            pad.mute = p->getBoolAttribute ("mute");
+            pad.solo = p->getBoolAttribute ("solo");
         }
 
         instrument.pads.resize ((size_t) Instrument::numPads);

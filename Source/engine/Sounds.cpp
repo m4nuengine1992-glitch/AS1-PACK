@@ -125,6 +125,12 @@ std::array<int, Instrument::numPads> Instrument::getPadOrder() const
              5, 7, 9, 11 };     // toms, bell
 }
 
+bool Instrument::isPadHeard (int pad) const noexcept
+{
+    return juce::isPositiveAndBelow (pad, (int) pads.size()) && ! pads[(size_t) pad].mute
+        && (pads[(size_t) pad].solo || std::none_of (pads.begin(), pads.end(), [] (const auto& p) { return p.solo; }));
+}
+
 int Instrument::getKit() const
 {
     if ((int) pads.size() != numPads || pads.front().builtIn < 0)
@@ -461,9 +467,15 @@ PlayableInstrument::PlayableInstrument (const Instrument& instrument, double out
     }
     else if (type == Instrument::Type::drums)
     {
-        for (const auto& pad : instrument.pads)
+        for (int i = 0; i < (int) instrument.pads.size(); ++i)
         {
+            const auto& pad = instrument.pads[(size_t) i];
             auto& zone = zones.emplace_back();
+
+            // Without a sample it neither sounds nor cuts off others.
+            if (! instrument.isPadHeard (i))
+                continue;
+
             zone.sample = pad.builtIn >= 0 ? SampleStore::get().getBuiltIn (pad.builtIn, rate)
                         : pad.file != juce::File() ? SampleStore::get().load (pad.file, rate) : nullptr;
             setRegion (zone, pad.start, pad.end);
