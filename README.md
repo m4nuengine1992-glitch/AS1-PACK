@@ -138,6 +138,7 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
   - `PlaybackEngine`: tauscht Streams, Metronom, Mithören. `Recording`: schreibt Aufnahmen. `Exporter`: Mix, Stems und eingefrorene Spuren. `Mp3Writer`: MP3 über Windows.
 - `Source/ui/`: die Oberfläche. `Steps`: die Arbeitsschritte. `BeatStage`, `VocalStage`, `MixStage`, `ReferencePanel`, `SongOverview`: ihre Flächen und der Songstreifen. `HistoryPanel`: der Verlauf.
 - `Source/Session`: das offene Projekt mit Undo, Import, Aufnahme, Speichern. `SessionFiles`: Projektstände, Vorlagen und Presets. `ProjectPackage`: Projekt samt Audio in einer Datei.
+- `Source/Manual`: Anleitung und Lizenzen unter `Datei`, `Hilfe`. Die Anleitung entsteht aus den Abschnitten Bedienung und Dateien dieser README.
 - `Source/PluginLibrary`: sucht VST3-Plugins, jedes in einem eigenen Prozess, damit fehlerhafte Plugins AS1 nicht beenden. `Source/BackupKeeper`: automatische Sicherung. `Source/CrashNote`: hält fest, in welchem Plugin AS1 abgestürzt ist.
 - `Source/ui/`: Oberfläche. `Shortcuts`: Tastenbelegung.
 - `plugins/`: Hall und Delay. V0K4LZ und Master Channel sind bewusst nicht dabei, sie bleiben Einzel-Plugins. Dazu freie Plugins anderer, alle unter MIT-Lizenz, die Lizenztexte stehen in `Lizenzen.txt` und müssen beim Weitergeben dabei sein: `airwindows/` (Chris Johnson, Paul Walker), `mda/` (Paul Kellett, M.I. Hollemans), `signalsmith/` (Geraint Luff, verwendet in Pitch & Formant).

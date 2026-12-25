@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.46.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.47.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -111,6 +111,8 @@ if(M4NU_BUILD_APP)
         plugins/PlainEditor.h
         plugins/SpaceEffects.cpp)
 
+    juce_add_binary_data(M4NUTexts SOURCES README.md Lizenzen.txt)
+
     juce_add_gui_app(M4NUDAW
         COMPANY_NAME "M4NU"
         PRODUCT_NAME "AS1"
@@ -126,6 +128,8 @@ if(M4NU_BUILD_APP)
         Source/Main.cpp
         Source/CrashNote.cpp
         Source/CrashNote.h
+        Source/Manual.cpp
+        Source/Manual.h
         Source/PluginCheck.cpp
         Source/PluginCheck.h
         Source/PluginLibrary.cpp
@@ -193,6 +197,7 @@ if(M4NU_BUILD_APP)
 
     target_link_libraries(M4NUDAW PRIVATE
         M4NUAirwindows
+        M4NUTexts
         juce::juce_audio_utils
         juce::juce_dsp
         juce::juce_opengl

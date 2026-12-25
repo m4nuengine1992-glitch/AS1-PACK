@@ -1,5 +1,6 @@
 #include "MainComponent.h"
 #include "../CrashNote.h"
+#include "../Manual.h"
 #include "../ProjectPackage.h"
 #include "HistoryPanel.h"
 #include "LyricsPanel.h"
@@ -790,6 +791,13 @@ void MainComponent::showFileMenu()
     layouts.addItem ("Klassisch", true, classic, [this] { setClassic (true); });
     menu.addSubMenu ("Aufbau", layouts);
     menu.addItem (keys.label (utf8 ("Tastenkürzel..."), Action::shortcuts), [this] { showShortcuts(); });
+    juce::PopupMenu help;
+    const auto tell = [this] (const juce::Result& result) { if (result.failed()) showProblem (result.getErrorMessage()); };
+    help.addItem ("Anleitung", [tell] { tell (Manual::open (getDataFolder())); });
+    help.addItem ("Lizenzen", [tell] { tell (Manual::openLicences (getDataFolder())); });
+    help.addSeparator();
+    help.addItem (juce::String ("AS1 ") + JUCE_APPLICATION_VERSION_STRING + (sizeof (void*) == 8 ? ", 64 Bit" : ", 32 Bit"), false, false, [] {});
+    menu.addSubMenu ("Hilfe", help);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (fileButton).withDeletionCheck (*this));
 }
 
