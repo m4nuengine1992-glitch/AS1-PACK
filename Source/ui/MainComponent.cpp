@@ -515,7 +515,8 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     session.addChangeListener (this);
     changeListenerCallback (nullptr);
     const auto screen = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
-    setSize (1280, screen != nullptr ? juce::jlimit (560, 860, juce::roundToInt (screen->userBounds.getHeight()) - 60) : 700);
+    setSize (screen != nullptr ? juce::jlimit (1280, 1600, juce::roundToInt (screen->userBounds.getWidth()) - 60) : 1280,
+             screen != nullptr ? juce::jlimit (560, 1000, juce::roundToInt (screen->userBounds.getHeight()) - 60) : 700);
     startTimerHz (30);
     logStart (utf8 ("Oberfläche gebaut"));
 
@@ -690,6 +691,12 @@ void MainComponent::showFileMenu()
         settings.setValue ("showInstalledPlugins", ! shows);
         rack.setShowsInstalled (! shows);
     });
+    juce::PopupMenu sizes;
+
+    for (const int percent : { 70, 80, 90, 100, 110, 125 })
+        sizes.addItem (juce::String (percent) + " %", true, percent == juce::roundToInt (getViewScale (settings) * 100.0f), [this, percent] { setViewScale (percent); });
+
+    menu.addSubMenu (utf8 ("Ansichtsgröße"), sizes);
     menu.addItem (keys.label (utf8 ("Tastenkürzel..."), Action::shortcuts), [this] { showShortcuts(); });
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (fileButton).withDeletionCheck (*this));
 }
@@ -1392,6 +1399,26 @@ void MainComponent::punchAgain()
 
     if (result.failed())
         showProblem (result.getErrorMessage());
+}
+
+float MainComponent::getViewScale (juce::PropertiesFile& settings)
+{
+    return (float) juce::jlimit (70, 125, settings.getIntValue ("viewScale", 80)) * 0.01f;
+}
+
+void MainComponent::setViewScale (int percent)
+{
+    const float before = getViewScale (settings);
+    settings.setValue ("viewScale", percent);
+    const float after = getViewScale (settings);
+
+    // The window keeps its place and size on the screen, only what is in it gets smaller.
+    auto* window = getTopLevelComponent();
+    const auto bounds = (window->getBounds().toFloat() * (before / after)).toNearestInt();
+    juce::Desktop::getInstance().setGlobalScaleFactor (after);
+
+    if (auto* document = dynamic_cast<juce::DocumentWindow*> (window); document == nullptr || ! document->isFullScreen())
+        window->setBounds (bounds);
 }
 
 void MainComponent::showRunUpMenu()

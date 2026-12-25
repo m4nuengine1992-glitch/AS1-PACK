@@ -25,6 +25,7 @@ public:
         options.folderName = "M4NU";
         options.osxLibrarySubFolder = "Application Support";
         settings = std::make_unique<juce::PropertiesFile> (options);
+        juce::Desktop::getInstance().setGlobalScaleFactor (MainComponent::getViewScale (*settings)); // before the first window
         window = std::make_unique<Window> (*settings);
 
         if (const auto path = commandLine.unquoted().trim(); juce::File::isAbsolutePath (path))

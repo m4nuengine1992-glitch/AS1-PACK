@@ -23,6 +23,9 @@ public:
     explicit MainComponent (juce::PropertiesFile&);
     ~MainComponent() override;
 
+    /** How big everything is drawn, 1 is the size it was designed in. */
+    static float getViewScale (juce::PropertiesFile&);
+
     /** A project or an audio file. */
     void openFile (const juce::File&);
 
@@ -101,6 +104,7 @@ private:
     bool hasMicrophone();       // says so if not
     void punchAgain();
     void showRunUpMenu();
+    void setViewScale (int percent);
     void stopRecording();
     void seekToStart();
 

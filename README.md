@@ -99,6 +99,7 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
 - **Spur-Presets:** Speichern Instrument und Plugin-Kette einer Spur. Lautstärke, Pan, Sends und Automation sind nicht enthalten.
 - **Automatische Sicherung:** Einmal pro Minute. Nach einem Absturz bietet AS1 die Wiederherstellung an.
 - **Fehlende Dateien:** Beim Öffnen oder über `Datei` kann ein Ordner einschließlich Unterordnern durchsucht werden.
+- **Ansichtsgröße:** `Datei`, `Ansichtsgröße` skaliert die gesamte Oberfläche von 70 % bis 125 %, Standard sind 80 %.
 - **Tastenkürzel:** F1 zeigt alle Belegungen. Bereits vergebene Tasten werden der neuen Funktion zugewiesen, die bisherige Funktion wird angezeigt.
 
 ## Dateien
