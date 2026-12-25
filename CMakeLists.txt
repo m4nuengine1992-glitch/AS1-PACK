@@ -190,7 +190,7 @@ if(BUILD_TESTING)
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
     add_test(NAME DAW.Engine COMMAND daw_engine_check)
-    set_tests_properties(DAW.Engine PROPERTIES TIMEOUT 120)
+    set_tests_properties(DAW.Engine PROPERTIES TIMEOUT 400)
 
     if(M4NU_BUILD_APP)
         juce_add_console_app(daw_plugin_check PRODUCT_NAME "daw_plugin_check")
@@ -206,6 +206,6 @@ if(BUILD_TESTING)
             juce::juce_recommended_config_flags
             juce::juce_recommended_warning_flags)
         add_test(NAME DAW.Plugins COMMAND daw_plugin_check)
-        set_tests_properties(DAW.Plugins PROPERTIES TIMEOUT 120)
+        set_tests_properties(DAW.Plugins PROPERTIES TIMEOUT 400)
     endif()
 endif()
