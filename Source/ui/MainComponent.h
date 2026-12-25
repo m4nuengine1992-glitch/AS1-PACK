@@ -4,6 +4,7 @@
 #include "BackupKeeper.h"
 #include "BeatStage.h"
 #include "MixStage.h"
+#include "Workspace.h"
 #include "VocalStage.h"
 #include "Browser.h"
 #include "InstrumentPanel.h"
@@ -69,8 +70,15 @@ private:
     void setClassic (bool);         // everything in one window, as before 0.38
     void updateStage();
     void hideDoubles (bool showsMixer);
-    void updateMiddle();            // what is open between the channels of the mix step
-    void placeMix (juce::Rectangle<int>);
+    void updateNotes();             // which tracks piano roll and pads show
+
+    /** The panels of a step and where they are. */
+    static Layout getUsualLayout (Step);
+    void setUpWorkspace();
+    void layoutChanged();
+    void showPanel (const juce::String& id, bool);
+    void showEditor (bool);         // piano roll and sound in place of the beat grid
+    juce::PopupMenu makeLayoutMenu();
     juce::int64 findPatternOf (juce::int64 trackID) const;     // the selected one or the one at the playhead
     void playOn (juce::int64 trackID);          // the next notes sound on this track
     void placeStage (juce::Rectangle<int>);
@@ -182,24 +190,19 @@ private:
     /** Between two areas: dragging it changes their sizes. */
     struct Divider final : public juce::Component
     {
-        explicit Divider (bool isUpright = false);
+        Divider();
         std::function<void()> onStart, onReset;
         std::function<void (int distance)> onMove;
         void paint (juce::Graphics&) override;
         void mouseEnter (const juce::MouseEvent&) override          { repaint(); }
         void mouseExit (const juce::MouseEvent&) override           { repaint(); }
         void mouseDown (const juce::MouseEvent&) override           { onStart(); }
-        void mouseDrag (const juce::MouseEvent& e) override         { onMove (upright ? e.getScreenX() - e.getMouseDownScreenX() : e.getScreenY() - e.getMouseDownScreenY()); }
+        void mouseDrag (const juce::MouseEvent& e) override         { onMove (e.getScreenY() - e.getMouseDownScreenY()); }
         void mouseDoubleClick (const juce::MouseEvent&) override    { onReset(); }
-        const bool upright;
     };
 
-    Divider dockDivider, overviewDivider, mixDivider;
-    Divider padsDivider { true };                   // between drum pads and piano roll in the mix step
-    double padsShare = 0.4;                         // of the free field
-    juce::int64 middleTrack = 0, padsTrack = 0;     // that are open there
-    int mixHeight = 0;                              // of the channels below the tracks. 0: about half
-    int overviewHeight = 0;                         // of the song strip below the steps. 0: as it fits
+    Divider dockDivider;
+    juce::int64 rollTrack = 0, padsTrack = 0;       // that piano roll and pads show
     int dockHeight = 0, heightBefore = 0;           // of the editor below the song. 0: as it fits
 
     struct StepButton final : public juce::Button
@@ -209,15 +212,18 @@ private:
     };
 
     std::array<StepButton, 4> stepButtons;
+    juce::TextButton layoutButton { utf8 ("Ansicht") };
     juce::TextButton detailButton;                  // the full editor in the beat step
     Step step = Step::song;
     bool classic = false;
+    std::array<Layout, 4> layouts;                  // of each step
     std::array<juce::int64, 4> lastTracks {};       // that were worked on in each step
     SongOverview overview { session, engine };
     BeatStage beatStage { session, engine };
     VocalStage vocalStage { session, engine };
     MixStage mixStage { session, engine };
     Browser browser;
+    Workspace workspace;
     BackupKeeper backups;
     juce::String crashedPlugin;         // took the last session down
     LevelMeter meter;

@@ -347,6 +347,12 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     mixerButton.setToggleState (settings.getBoolValue ("mixer") && ! dockButton.getToggleState(), juce::dontSendNotification);
     setUpToggle (browserButton, "Browser", "Samples, Kits und Sounds durchsuchen", "browserOpen", false, [this] (bool on)
     {
+        if (! classic && ! layouts[0].isEmpty())
+        {
+            showPanel ("browser", on);
+            return;
+        }
+
         browser.setVisible (on);
         resized();
     });
@@ -466,19 +472,10 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         addChildComponent (button);
     }
 
-    const auto setUpDetail = [this] (juce::TextButton& button, const char* text, const char* tooltip, const char* key, Action action)
-    {
-        Stage::setUp (button, text, {}, [this, &button, key]
-        {
-            settings.setValue (key, button.getToggleState());
-            updateStage();
-        });
-        button.setClickingTogglesState (true);
-        button.setToggleState (settings.getBoolValue (key), juce::dontSendNotification);
-        Shortcuts::get().setTip (button, utf8 (tooltip), action);
-        addChildComponent (button);
-    };
-    setUpDetail (detailButton, "Editor", "Step-Sequencer, Piano Roll und Klangeditor der ausgewählten Spur", "beatEditor", Action::editor);
+    Stage::setUp (detailButton, "Editor", {}, [this] { showEditor (detailButton.getToggleState()); });
+    detailButton.setClickingTogglesState (true);
+    Shortcuts::get().setTip (detailButton, utf8 ("Step-Sequencer, Piano Roll und Klangeditor der ausgewählten Spur"), Action::editor);
+    addChildComponent (detailButton);
     addChildComponent (flow);
     addChildComponent (browser);
 
@@ -565,14 +562,14 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     {
         const auto* track = session.getSong().findTrack (trackID);
 
-        // In the mix step the notes open between the channels.
         if (classic)
             return;
 
-        if (step == Step::mix && track != nullptr && track->isInstrument())
+        // Notes open where the piano roll is, or in the mix step.
+        if ((step == Step::mix || workspace.shows ("roll")) && track != nullptr && track->isInstrument())
         {
             arrange.select (trackID, clipID);
-            mixStage.rollButton.setToggleState (true, juce::sendNotification);
+            showPanel ("roll", true);
         }
         else
             openFromSong (trackID, clipID);
@@ -604,32 +601,9 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     vocalStage.onAddTrack = [this] { addAudioTrack(); };
     vocalStage.onLyrics = [this] { showLyrics (0); };
     vocalStage.onRetake = [this] (juce::int64 trackID, double seconds) { retakeFrom (trackID, seconds); };
-    mixStage.onMiddle = [this] { placeMix (mixStage.getMiddle() + mixStage.getPosition()); };
-    mixStage.rollButton.setToggleState (settings.getBoolValue ("mixRoll", true), juce::dontSendNotification);
-    mixStage.padsButton.setToggleState (settings.getBoolValue ("mixPads"), juce::dontSendNotification);
-    Shortcuts::get().setTip (mixStage.rollButton, utf8 ("Piano Roll oder Step-Sequencer zwischen den Kanälen und den Plugins"), Action::editor);
-    mixStage.padsButton.setTooltip (utf8 ("Drumpads zwischen den Kanälen und den Plugins, neben der Piano Roll"));
-    mixStage.rollButton.onClick = mixStage.padsButton.onClick = [this]
-    {
-        settings.setValue ("mixRoll", mixStage.rollButton.getToggleState());
-        settings.setValue ("mixPads", mixStage.padsButton.getToggleState());
-        updateStage();
-    };
-    padsShare = settings.getDoubleValue ("padsShare", 0.4);
-    padsDivider.onStart = [this] { heightBefore = instrumentPanel.getWidth(); };
-    padsDivider.onMove = [this] (int distance)
-    {
-        padsShare = juce::jlimit (0.15, 0.85, (heightBefore + distance) / (double) juce::jmax (1, mixer.getMiddle().getWidth()));
-        settings.setValue ("padsShare", padsShare);
-        resized();
-    };
-    padsDivider.onReset = [this]
-    {
-        padsShare = 0.4;
-        settings.setValue ("padsShare", padsShare);
-        resized();
-    };
-    addChildComponent (padsDivider);
+    mixStage.onHeight = [this] { resized(); };
+    beatStage.onSound = [this] (juce::int64 trackID) { playOn (trackID); };
+    setUpWorkspace();
     classic = settings.getBoolValue ("classicLayout");
     dockHeight = settings.getIntValue ("dockHeight");
     dockDivider.onStart = [this] { heightBefore = patternEditor.getHeight(); };
@@ -646,36 +620,6 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         resized();
     };
     addChildComponent (dockDivider);
-    overviewHeight = settings.getIntValue ("overviewHeight");
-    overviewDivider.onStart = [this] { heightBefore = overview.getHeight(); };
-    overviewDivider.onMove = [this] (int distance)
-    {
-        overviewHeight = juce::jmax (52, heightBefore - distance);
-        settings.setValue ("overviewHeight", overviewHeight);
-        resized();
-    };
-    overviewDivider.onReset = [this]
-    {
-        overviewHeight = 0;
-        settings.setValue ("overviewHeight", 0);
-        resized();
-    };
-    addChildComponent (overviewDivider);
-    mixHeight = settings.getIntValue ("deskHeight");
-    mixDivider.onStart = [this] { heightBefore = mixStage.getHeight(); };
-    mixDivider.onMove = [this] (int distance)
-    {
-        mixHeight = juce::jmax (250, heightBefore - distance);
-        settings.setValue ("deskHeight", mixHeight);
-        resized();
-    };
-    mixDivider.onReset = [this]
-    {
-        mixHeight = 0;
-        settings.setValue ("deskHeight", 0);
-        resized();
-    };
-    addChildComponent (mixDivider);
     vocalStage.setLineHeight (settings.getIntValue ("vocalLineHeight", 100));
     vocalStage.onLineHeight = [this] (int height) { settings.setValue ("vocalLineHeight", height); };
     step = (Step) juce::jlimit (0, 3, settings.getIntValue ("step"));
@@ -884,10 +828,14 @@ void MainComponent::showFileMenu()
         sizes.addItem (juce::String (percent) + " %", true, percent == juce::roundToInt (getViewScale (settings) * 100.0f), [this, percent] { setViewScale (percent); });
 
     menu.addSubMenu (utf8 ("Ansichtsgröße"), sizes);
-    juce::PopupMenu layouts;
-    layouts.addItem ("Arbeitsschritte", true, ! classic, [this] { setClassic (false); });
-    layouts.addItem ("Klassisch", true, classic, [this] { setClassic (true); });
-    menu.addSubMenu ("Aufbau", layouts);
+    juce::PopupMenu kinds;
+    kinds.addItem ("Arbeitsschritte", true, ! classic, [this] { setClassic (false); });
+    kinds.addItem ("Klassisch", true, classic, [this] { setClassic (true); });
+    menu.addSubMenu ("Aufbau", kinds);
+
+    if (! classic)
+        menu.addSubMenu ("Ansicht und Vorlagen", makeLayoutMenu());
+
     menu.addItem (keys.label (utf8 ("Tastenkürzel..."), Action::shortcuts), [this] { showShortcuts(); });
     juce::PopupMenu help;
     const auto tell = [this] (const juce::Result& result) { if (result.failed()) showProblem (result.getErrorMessage()); };
@@ -2422,9 +2370,8 @@ void MainComponent::updateDock()
         return;
     }
 
-    mixer.setDesk (false, false);
+    mixer.setDesk (false);
     hideDoubles (showMixer);
-    padsDivider.setVisible (false);
 
     if (show)
     {
@@ -2658,12 +2605,11 @@ bool MainComponent::perform (Action action)
         case Action::pocket:            showPocket(); break;
         case Action::editor:
             if (! classic && step == Step::mix)
-                click (mixStage.rollButton);
+                showPanel ("roll", ! workspace.shows ("roll"));
             else if (! classic && step != Step::beat)
             {
                 goTo (Step::beat);
-                detailButton.setToggleState (true, juce::sendNotification);
-                updateStage();
+                showEditor (true);
             }
             else
                 click (classic ? dockButton : detailButton);

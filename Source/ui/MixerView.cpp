@@ -2,7 +2,7 @@
 
 namespace
 {
-constexpr int wideChannel = 172, tallChannel = 124, tallFrom = 350, rowHeight = 21, narrowChannel = 58, slotsWidth = 216;
+constexpr int wideChannel = 172, tallChannel = 124, tallFrom = 350, rowHeight = 21, narrowChannel = 58;
 
 juce::String toDecibels (double v)
 {
@@ -428,8 +428,6 @@ public:
         {
             g.setColour (Colours::dim);
             g.setFont (juce::FontOptions (11.5f));
-            g.drawText ("Plugins und Sends", name.getBounds().translated (0, 20).withHeight (16), juce::Justification::centredLeft, false);
-
             if (output.isVisible())
                 g.drawText ("Ausgang", output.getBounds().withX (name.getX()).withWidth (60), juce::Justification::centredLeft, false);
 
@@ -502,7 +500,8 @@ public:
     {
         auto area = getLocalBounds().withTrimmedRight (4).reduced (8, 6);
         name.setBounds (area.removeFromTop (20));
-        area.removeFromTop (20);
+        area.removeFromTop (4);
+        area.setWidth (juce::jmin (area.getWidth(), 340));
         automation.setBounds (area.removeFromBottom (22));
 
         if (output.isVisible())
@@ -727,7 +726,6 @@ MixerView::MixerView (Session& s, PlaybackEngine& e, PluginRack& r)  : session (
     master = std::make_unique<Channel> (*this, Song::masterID);
     addAndMakeVisible (*master);
     slots = std::make_unique<Channel> (*this, Song::masterID, Channel::Look::slots);
-    addChildComponent (*slots);
     session.addChangeListener (this);
     refresh();
 }
@@ -777,23 +775,20 @@ void MixerView::refreshSlots()
     slots->refresh (false);
 }
 
-void MixerView::setDesk (bool isDesk, bool keepsMiddleFree)
+juce::Component& MixerView::getSlots()      { return *slots; }
+
+void MixerView::setDesk (bool isDesk)
 {
-    if (std::exchange (freeMiddle, keepsMiddleFree) == keepsMiddleFree && desk == isDesk)
+    if (std::exchange (desk, isDesk) == isDesk)
         return;
 
-    if (std::exchange (desk, isDesk) != isDesk)
-    {
-        masterSelected = masterSelected && desk;
-        slots->setVisible (desk);
-        master->setLook (desk ? Channel::Look::narrow : Channel::Look::full);
+    masterSelected = masterSelected && desk;
+    master->setLook (desk ? Channel::Look::narrow : Channel::Look::full);
 
-        for (auto& channel : channels)
-            channel->setLook (desk ? Channel::Look::narrow : Channel::Look::full);
+    for (auto& channel : channels)
+        channel->setLook (desk ? Channel::Look::narrow : Channel::Look::full);
 
-        refresh();
-    }
-
+    refresh();
     resized();
 }
 
@@ -852,19 +847,8 @@ void MixerView::resized()
 
     if (desk)
     {
-        slots->setBounds (area.removeFromRight (slotsWidth));
-        area.removeFromRight (4);
         master->setBounds (area.removeFromLeft (channelWidth));
         area.removeFromLeft (4);
-        middle = {};
-
-        if (freeMiddle)
-        {
-            // The channels take what they need, but never more than a good third
-            const int taken = juce::jmin (width, juce::jmax (2 * channelWidth, area.getWidth() * 36 / 100 / channelWidth * channelWidth));
-            middle = area.withTrimmedLeft (taken + 4);
-            area.setWidth (taken);
-        }
     }
     else
     {

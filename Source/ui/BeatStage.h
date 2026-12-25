@@ -119,6 +119,7 @@ public:
     std::function<void (double)> onSplit;                   // the part of the width the drums have
     std::function<void()> onEditor;                         // the sound and all details of the selected track
     std::function<void (int pad)> onPadTouched;
+    std::function<void (juce::int64 trackID)> onSound;      // right before one of its notes is played
 
     void setSelected (juce::int64 trackID, juce::int64 clipID);
     void selectPad (int pad)            { steps.selectPad (pad); refreshPad(); }

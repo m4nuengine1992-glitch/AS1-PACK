@@ -1,5 +1,6 @@
 // Runs the effects on board without a window: sound, settings, latency and load.
 
+#include "../Source/ui/Layout.h"
 #include "BuiltInPlugins.h"
 #include "engine/TruePeak.h"
 #include "ui/Shortcuts.h"
@@ -347,6 +348,88 @@ int main()
         check (actionOf (Key ('s', ctrl, 0)) == "save" && actionOf (Key ('h')) == "punch" && ! keys.isChanged (Action::save), "Tasten: eine zuruecksetzen");
         keys.resetAll();
         check (actionOf (Key ('h')) == "-" && keys.toXml()->getNumChildElements() == 0, "Tasten: alle zuruecksetzen");
+    }
+
+    {
+        using Side = Layout::Side;
+        const juce::StringArray known { "a", "b", "c", "d" };
+        const auto smallest = [] (const juce::String&) { return juce::Point<int> (100, 80); };
+        const juce::Rectangle<int> area (0, 0, 1008, 608);
+
+        // Everything is covered, nothing twice
+        const auto fits = [&] (Layout& l, juce::Rectangle<int> whole, int gap)
+        {
+            const auto result = l.arrange (whole, gap, smallest);
+            juce::int64 covered = 0;
+            bool apart = true;
+
+            for (size_t i = 0; i < result.places.size(); ++i)
+            {
+                covered += (juce::int64) result.places[i].area.getWidth() * result.places[i].area.getHeight();
+                apart = apart && whole.contains (result.places[i].area);
+
+                for (size_t j = 0; j < i; ++j)
+                    apart = apart && ! result.places[i].area.intersects (result.places[j].area);
+            }
+
+            for (const auto& line : result.lines)
+                covered += (juce::int64) line.area.getWidth() * line.area.getHeight();
+
+            return apart && covered == (juce::int64) whole.getWidth() * whole.getHeight();
+        };
+        const auto placeOf = [&] (Layout& l, const juce::String& id)
+        {
+            for (const auto& p : l.arrange (area, 8, smallest).places)
+                if (p.panel == id)
+                    return p.area;
+
+            return juce::Rectangle<int>();
+        };
+
+        Layout layout ("a");
+        check (! layout.remove ("a") && placeOf (layout, "a") == area, "Ansicht: das letzte Element bleibt");
+        layout.dock ("b", {}, Side::right, 0.3);
+        layout.dock ("c", "a", Side::bottom, 0.5);
+        check (placeOf (layout, "a") == juce::Rectangle<int> (0, 0, 700, 300) && placeOf (layout, "c") == juce::Rectangle<int> (0, 308, 700, 300) && placeOf (layout, "b") == juce::Rectangle<int> (708, 0, 300, 608), "Ansicht: andocken rechts und darunter");
+        layout.dock ("b", "c", Side::left, 0.5);
+        check (layout.getPanels().size() == 3 && placeOf (layout, "b") == juce::Rectangle<int> (0, 308, 500, 300) && placeOf (layout, "a").getWidth() == 1008, "Ansicht: verschieben schliesst die Luecke");
+        layout.swap ("a", "c");
+        check (placeOf (layout, "c") == juce::Rectangle<int> (0, 0, 1008, 300), "Ansicht: tauschen");
+        layout.replace ("c", "d");
+        layout.replace ("a", "d");
+        check (layout.contains ("d") && ! layout.contains ("c") && layout.contains ("a"), "Ansicht: ersetzen, aber nie doppelt");
+        layout.arrange (area, 8, smallest).lines.front().node->share = 0.98;
+        check (placeOf (layout, "a").getHeight() == 80 && fits (layout, area, 8), "Ansicht: kleinste Groesse bleibt");
+        check (fits (layout, { 5, 5, 150, 90 }, 8) && fits (layout, {}, 8), "Ansicht: auch in zu wenig Platz ohne Ueberlappung");
+        const auto text = layout.toString();
+        auto back = Layout::fromString (text, known);
+        check (text.isNotEmpty() && back.toString() == text && placeOf (back, "a") == placeOf (layout, "a"), "Ansicht: gespeichert und geladen");
+        check (Layout::fromString ("kaputt <", known).isEmpty() && Layout::fromString ({}, known).isEmpty() && Layout::fromString ("<SPLIT share=\"nan\"><PANEL id=\"x\"/><SPLIT/></SPLIT>", known).isEmpty(), "Ansicht: Unsinn wird abgelehnt");
+        check (Layout::fromString ("<SPLIT share=\"9\"><PANEL id=\"a\"/><SPLIT><PANEL id=\"a\"/><PANEL id=\"b\"/></SPLIT></SPLIT>", known).getPanels() == juce::StringArray { "a", "b" }, "Ansicht: doppelte Elemente fallen weg");
+
+        // Anything the mouse can do
+        juce::Random random (50);
+        bool allFit = true;
+
+        for (int i = 0; i < 3000; ++i)
+        {
+            const auto one = known[random.nextInt (4)], other = random.nextInt (5) == 0 ? juce::String() : known[random.nextInt (4)];
+
+            switch (random.nextInt (5))
+            {
+                case 0:  layout.remove (one); break;
+                case 1:  layout.swap (one, other); break;
+                case 2:  layout.replace (one, known[random.nextInt (4)]); break;
+                default: layout.dock (one, other, (Side) random.nextInt (4), random.nextDouble()); break;
+            }
+
+            auto panels = layout.getPanels();
+            const int count = panels.size();
+            panels.removeDuplicates (false);
+            allFit = allFit && count > 0 && panels.size() == count && fits (layout, area, 8) && Layout::fromString (layout.toString(), known).getPanels() == layout.getPanels();
+        }
+
+        check (allFit, "Ansicht: 3000 zufaellige Aenderungen");
     }
 
     std::cout << (failures == 0 ? "ALLES OK" : juce::String (failures) + " FEHLER") << std::endl;

@@ -622,6 +622,7 @@ BeatStage::BeatStage (Session& s, PlaybackEngine& e)  : session (s), engine (e),
     setUpSide (melody, notes);
     steps.onTouched = [this] { if (onSelect && drums.trackID != selectedTrack) onSelect (drums.trackID, drums.clipID); };
     notes.onTouched = [this] { if (onSelect && melody.trackID != selectedTrack) onSelect (melody.trackID, melody.clipID); };
+    steps.onSound = notes.onSound = [this] (juce::int64 id) { if (onSound) onSound (id); };
     steps.onPitchTouched = [this] (int pitch) { refreshPad(); if (onPadTouched) onPadTouched (pitch); };
     setUpPadValue (padVolume, "Pegel", " dB", &Pad::volume, -60.0, 12.0);
     setUpPadValue (padTune, utf8 ("Tonhöhe"), " HT", &Pad::tune, -24.0, 24.0);

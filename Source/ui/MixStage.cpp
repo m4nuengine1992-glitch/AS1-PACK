@@ -57,7 +57,16 @@ void MixStage::refresh()
                                 : utf8 ("Unbenutzt. Beginnt als Kopie des aktuellen Mix"));
     }
 
-    resized(); // the reference track takes more room once there is one
+    // The reference track takes more room once there is one.
+    if (std::exchange (lastHeight, getIdealHeight()) != getIdealHeight() && onHeight)
+        onHeight();
+
+    resized();
+}
+
+int MixStage::getIdealHeight() const
+{
+    return session.getSong().reference == juce::File() ? 28 : 28 + 8 + reference.getIdealHeight();
 }
 
 void MixStage::resized()
@@ -82,11 +91,5 @@ void MixStage::resized()
     else
     {
         reference.setBounds (area.removeFromBottom (reference.getIdealHeight()));
-        area.removeFromBottom (8);
     }
-
-    area.removeFromTop (8);
-
-    if (std::exchange (middle, area) != area && onMiddle)
-        onMiddle();
 }
