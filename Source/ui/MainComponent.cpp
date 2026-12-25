@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "../CrashNote.h"
 #include "../ProjectPackage.h"
 #include "HistoryPanel.h"
 #include "LyricsPanel.h"
@@ -246,6 +247,12 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
       browser (session, engine, settings, getDefaultFolder().getChildFile ("Sounds")),
       backups (session, getDataFolder().getChildFile ("Sicherungen"))
 {
+    // Left out until somebody wants it back, so that no project can crash with it right away.
+    getDataFolder().createDirectory();
+    CrashNote::watch (getDataFolder());
+    crashedPlugin = CrashNote::take();
+    library.block (crashedPlugin);
+
     Shortcuts::get().fromXml (settings.getXmlValue ("shortcuts").get());
     logStart (juce::String ("Version ") + JUCE_APPLICATION_VERSION_STRING + (sizeof (void*) == 8 ? ", 64 Bit" : ", 32 Bit"));
     typedNotes.fill (-1);
@@ -1640,6 +1647,7 @@ void MainComponent::timerCallback()
     engine.collectLiveSounds();
     engine.updatePlugins();
     rack.update();
+    rack.tellCrashed();
 
     if (engine.getPlugins().wasTouched())
         session.markAsChanged();
@@ -1999,21 +2007,31 @@ void MainComponent::showBusTrack (juce::int64 trackID)
 bool MainComponent::offerBackup()
 {
     const auto file = backups.getLeftOver();
+    const auto culprit = std::exchange (crashedPlugin, {});
+    const auto name = juce::File (culprit).getFileNameWithoutExtension();
 
     if (file == juce::File())
-        return false;
+    {
+        // Nothing to bring back, but the next project may have the same plugin in it.
+        if (culprit.isEmpty())
+            return false;
+
+        showProblem (utf8 ("AS1 wurde durch einen Absturz des Plugins ") + name + utf8 (" beendet.\n\nDas Plugin wird vorerst nicht geladen. Ein Klick auf den Plugin-Eintrag in der Spur lädt es wieder."));
+        return true;
+    }
 
     ask (juce::MessageBoxOptions()
         .withIconType (juce::MessageBoxIconType::NoIcon)
         .withTitle ("Sicherung gefunden")
-        .withMessage (utf8 ("AS1 wurde nicht ordnungsgemäß beendet. Verfügbare Sicherung: ")
+        .withMessage ((culprit.isEmpty() ? utf8 ("AS1 wurde nicht ordnungsgemäß beendet.") : utf8 ("AS1 wurde durch einen Absturz des Plugins ") + name + " beendet.") + utf8 (" Verfügbare Sicherung: ")
                           + file.getLastModificationTime().formatted ("%d.%m.%Y, %H:%M") + " Uhr.\n\n"
-                          + utf8 ("Bei erneuten Problemen \"Ohne VST3\" wählen. Plugins können anschließend einzeln geladen werden."))
+                          + (culprit.isEmpty() ? utf8 ("Bei erneuten Problemen \"Ohne VST3\" wählen. Plugins können anschließend einzeln geladen werden.")
+                                               : utf8 ("\"Ohne Plugin\" stellt das Projekt ohne ") + name + utf8 (" her. Ein Klick auf den Plugin-Eintrag in der Spur lädt es wieder.")))
         .withButton ("Wiederherstellen", 1)
-        .withButton ("Ohne VST3", 2)
+        .withButton (culprit.isEmpty() ? "Ohne VST3" : "Ohne Plugin", 2)
         .withButton ("Verwerfen", 3)
         .withAssociatedComponent (this),
-        [safe = juce::Component::SafePointer<MainComponent> (this), file] (int result)
+        [safe = juce::Component::SafePointer<MainComponent> (this), file, culprit] (int result)
         {
             if (safe == nullptr)
                 return;
@@ -2028,7 +2046,10 @@ bool MainComponent::offerBackup()
                 return; // asked again next time
 
             safe->engine.stop();
-            safe->library.setExternalAllowed (result == 1);
+            safe->library.setExternalAllowed (result == 1 || culprit.isNotEmpty());
+
+            if (result == 1)
+                safe->library.allow();
 
             if (const auto opened = safe->session.openBackup (file); opened.failed())
             {

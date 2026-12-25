@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.45.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.46.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,6 +8,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 # One self-contained .exe: no separate Visual C++ runtime needed on the target PC.
 if(MSVC)
+    # A crash inside a plugin arrives as an exception, see PluginGuard.
+    string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/EHa>)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     add_compile_options(/utf-8)
 endif()
@@ -121,6 +124,8 @@ if(M4NU_BUILD_APP)
         Source/BackupKeeper.cpp
         Source/BackupKeeper.h
         Source/Main.cpp
+        Source/CrashNote.cpp
+        Source/CrashNote.h
         Source/PluginCheck.cpp
         Source/PluginCheck.h
         Source/PluginLibrary.cpp

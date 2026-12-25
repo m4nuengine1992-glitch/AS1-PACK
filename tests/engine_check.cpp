@@ -3881,10 +3881,21 @@ static void checkRealtime (const juce::File& folder)
 }
 
 //==============================================================================
+/** What a bad plugin does. On Windows the real thing, elsewhere the closest there is. */
+static void crash()
+{
+   #if JUCE_MSVC
+    volatile int* volatile nowhere = nullptr;
+    *nowhere = 1;
+   #else
+    throw 1;
+   #endif
+}
+
 /** A plugin whose every move is known: late by a set number of frames, a gain, a tail, or a click for each note. */
 struct TestPlugin final : public juce::AudioProcessor
 {
-    enum class Kind { effect, echo, synth, broken, minus };
+    enum class Kind { effect, echo, synth, broken, minus, crashing };
 
     TestPlugin (Kind k, int delay)
         : AudioProcessor (k == Kind::minus ? BusesProperties().withInput ("In", juce::AudioChannelSet::stereo()).withInput ("Side", juce::AudioChannelSet::stereo(), false).withOutput ("Out", juce::AudioChannelSet::stereo())
@@ -3934,6 +3945,9 @@ struct TestPlugin final : public juce::AudioProcessor
             return;
         }
 
+        if (kind == Kind::crashing && (total += audio.getNumSamples()) > frames)
+            crash();
+
         if (kind == Kind::broken)
         {
             audio.setSample (0, 0, std::numeric_limits<float>::quiet_NaN());
@@ -3963,7 +3977,7 @@ struct TestPlugin final : public juce::AudioProcessor
     void setCurrentProgram (int) override                           {}
     const juce::String getProgramName (int) override                { return {}; }
     void changeProgramName (int, const juce::String&) override      {}
-    void getStateInformation (juce::MemoryBlock& state) override    { const float g = gain->get(); state.replaceAll (&g, sizeof (g)); }
+    void getStateInformation (juce::MemoryBlock& state) override    { if (kind == Kind::crashing && total > frames) crash(); const float g = gain->get(); state.replaceAll (&g, sizeof (g)); }
 
     void setStateInformation (const void* data, int size) override
     {
@@ -3993,6 +4007,8 @@ static std::unique_ptr<juce::AudioProcessor> makeTestPlugin (const Insert& inser
     if (kind == "echo")     return std::make_unique<TestPlugin> (TestPlugin::Kind::echo, delay);
     if (kind == "synth")    return std::make_unique<TestPlugin> (TestPlugin::Kind::synth, 0);
     if (kind == "minus")    return std::make_unique<TestPlugin> (TestPlugin::Kind::minus, 0);
+    if (kind == "load")     crash();
+    if (kind == "crash")    return std::make_unique<TestPlugin> (TestPlugin::Kind::crashing, delay);
     if (kind == "broken")   return std::make_unique<TestPlugin> (TestPlugin::Kind::broken, 0);
 
     error = "gibt es nicht";
@@ -4259,6 +4275,50 @@ static void checkHistoryStates (const juce::File& folder)
     }
 
     check (states.size() == 61 && same, "Verlauf: 200 Spruenge zwischen 61 Staenden, jeder kommt genau so zurueck");
+}
+
+/** A plugin that crashes is switched off, everything else goes on. */
+static void checkCrashes (const juce::File& folder)
+{
+    const double rate = 44100.0;
+    const auto noise = makeNoise (2, 44100 * 2, 950);
+    PlaybackEngine engine (makeTestPlugin);
+    Session session (engine, folder.getChildFile ("Abstuerze"));
+    session.importAudio (writeWav (folder, "absturz.wav", noise, rate), session.getSong().tracks[0].id, 0.0);
+    const auto track = session.getSong().tracks[0].id;
+    juce::int64 insert = 0;
+    session.edit ([&] (Song& s)
+    {
+        s.findTrack (track)->inserts.push_back (makeInsert (s, "crash:60000"));
+        insert = s.findTrack (track)->inserts[0].id;
+        const float gain = 0.5f;
+        s.findTrack (track)->inserts[0].state.replaceAll (&gain, sizeof (gain));
+    });
+    const auto settings = session.getSongWithPlugins().findTrack (track)->inserts[0].state;
+    check (engine.getPlugins().find (insert)->getProcessor() != nullptr && engine.getPlugins().takeCrashed().empty(), "Plugin laeuft erst einmal");
+
+    const auto out = play (engine, 0.0, 80000);
+    const auto slot = engine.getPlugins().find (insert);
+    check (slot->hasCrashed() && slot->getProcessor() == nullptr, "Absturz beim Abspielen: das Plugin ist aus");
+    check (maxDifference (out, 70000, noise, 70000, 10000) < 1.0e-5f, "Absturz beim Abspielen: der Ton geht daran vorbei weiter");
+    check (engine.getPlugins().takeCrashed() == std::vector<juce::int64> { insert } && engine.getPlugins().takeCrashed().empty(), "Der Absturz wird einmal gemeldet");
+    check (session.getSongWithPlugins().findTrack (track)->inserts[0].state == settings, "Die letzten Einstellungen bleiben fuers Speichern");
+    check (session.save (folder.getChildFile ("Abstuerze").getChildFile ("danach" + juce::String (Session::getExtension()))).wasOk(), "Speichern geht danach noch");
+
+    session.edit ([&] (Song& s) { s.findTrack (track)->inserts.clear(); });
+    session.undo();
+    session.edit ([&] (Song& s) { s.findTrack (track)->inserts.push_back (makeInsert (s, "load:0")); });
+    const auto id = session.getSong().findTrack (track)->inserts.back().id;
+    check (engine.getPlugins().find (id)->getProcessor() == nullptr && engine.getPlugins().find (id)->getError().isNotEmpty(), "Absturz beim Laden: es gibt eine Meldung");
+
+    PluginHost offline (makeTestPlugin);
+    offline.update (session.getSong());
+    offline.prepare (rate, true);
+    ExportSettings plain;
+    plain.sampleRate = rate;
+    const auto target = folder.getChildFile ("abgestuerzt.wav");
+    const auto report = exportSong (session.getSong(), target, plain, offline, [] (double) { return true; });
+    check (report.result.failed() && ! target.existsAsFile(), "Absturz beim Export: keine halbe Datei, sondern eine Meldung");
 }
 
 /** Sends before the fader, and several mixes of one song. */
@@ -5332,6 +5392,7 @@ int main (int argc, char** argv)
     if (mine()) checkPlugins (folder);
     if (mine()) checkMixes (folder);
     if (mine()) checkSharedTracks (folder);
+    if (mine()) checkCrashes (folder);
     if (mine()) checkHistoryStates (folder);
     if (mine()) checkAutomation (folder);
     if (mine()) checkPluginInstrument (folder);

@@ -35,6 +35,12 @@ PluginHost::Slot::Slot (const Insert& insert, std::unique_ptr<juce::AudioProcess
     if (processor == nullptr)
         return;
 
+    if (! run ([&] { setUp (insert); }))
+        prepared = false;
+}
+
+void PluginHost::Slot::setUp (const Insert& insert)
+{
     // Stereo in and out if the plugin can, and nothing on extra buses, except for a side chain that is used.
     processor->disableNonMainBuses();
     auto layout = processor->getBusesLayout();
@@ -57,7 +63,33 @@ PluginHost::Slot::Slot (const Insert& insert, std::unique_ptr<juce::AudioProcess
         }
 
     if (! insert.state.isEmpty())
+    {
+        lastState = insert.state;
         processor->setStateInformation (insert.state.getData(), (int) insert.state.getSize());
+    }
+}
+
+juce::String PluginHost::Slot::getError() const
+{
+    return hasCrashed() ? juce::String::fromUTF8 ("Das Plugin ist abgestürzt und wurde abgeschaltet. Ein Neustart von AS1 lädt es wieder.") : error;
+}
+
+bool PluginHost::Slot::getState (juce::MemoryBlock& state)
+{
+    juce::MemoryBlock now;
+
+    if (! run ([&] { processor->getStateInformation (now); }))
+    {
+        if (processor == nullptr || lastState.isEmpty())
+            return false;
+
+        state = lastState; // better than nothing
+        return true;
+    }
+
+    lastState = now;
+    state = std::move (now);
+    return true;
 }
 
 PluginHost::Slot::~Slot()
@@ -69,14 +101,20 @@ PluginHost::Slot::~Slot()
     processor->setPlayHead (nullptr);
 
     if (prepared)
-        processor->releaseResources();
+        run ([this] { processor->releaseResources(); });
+
+    // Nobody knows what is left of a crashed one, so it stays where it is until the program ends.
+    if (! run ([this] { processor.reset(); }))
+        processor.release();
 }
 
 void PluginHost::Slot::prepare (double rate, bool offline)
 {
-    if (processor == nullptr)
-        return;
+    run ([&] { prepareUnguarded (rate, offline); });
+}
 
+void PluginHost::Slot::prepareUnguarded (double rate, bool offline)
+{
     processor->removeListener (this);
 
     if (prepared)
@@ -103,7 +141,7 @@ juce::String PluginHost::Slot::getKey (const juce::AudioProcessorParameter& para
 
 juce::AudioProcessorParameter* PluginHost::Slot::findParameter (const juce::String& key) const
 {
-    if (processor != nullptr)
+    if (getProcessor() != nullptr)
         for (auto* parameter : processor->getParameters())
             if (getKey (*parameter) == key)
                 return parameter;
@@ -171,8 +209,7 @@ void PluginHost::Slot::process (float* left, float* right, int numFrames, juce::
         if (! processor->isSuspended())
         {
             juce::AudioBuffer<float> view (work.getArrayOfWritePointers(), work.getNumChannels(), numFrames);
-            processor->processBlock (view, midi);
-            working = outputs > 0;
+            working = run ([&] { processor->processBlock (view, midi); }) && outputs > 0;
         }
     }
 
@@ -255,7 +292,11 @@ std::shared_ptr<PluginHost::Slot> PluginHost::load (const Insert& insert)
     if (const auto kept = keptStates.find (insert.id); kept != keptStates.end())
         copy.state = kept->second;
 
-    auto processor = factory ? factory (copy, rate, blockSize, error) : nullptr;
+    std::unique_ptr<juce::AudioProcessor> processor;
+
+    if (factory && ! PluginGuard::run ([&] { processor = factory (copy, rate, blockSize, error); }))
+        error = juce::String::fromUTF8 ("Das Plugin ist beim Laden abgestürzt.");
+
     auto slot = std::make_shared<Slot> (copy, std::move (processor), error);
 
     if (slot->processor != nullptr)
@@ -283,8 +324,7 @@ bool PluginHost::update (const Song& song)
             if (existing != slots.end() && existing->second->acceptsSidechain() && existing->second->listens != (insert.sidechain != 0))
             {
                 auto& state = keptStates[insert.id];
-                state.reset();
-                existing->second->processor->getStateInformation (state);
+                existing->second->getState (state);
                 next[insert.id] = load (insert);
                 changed = true;
             }
@@ -320,7 +360,7 @@ void PluginHost::releaseUnused()
             onRelease (slot->id);
 
         if (slot->processor != nullptr)
-            slot->processor->getStateInformation (keptStates[slot->id]);
+            slot->getState (keptStates[slot->id]);
     }
 
     unused.clear();
@@ -334,7 +374,7 @@ void PluginHost::retryFailed (const Song& song)
             return;
 
         for (const auto& insert : track.inserts)
-            if (auto& slot = slots[insert.id]; slot == nullptr || slot->processor == nullptr)
+            if (auto& slot = slots[insert.id]; slot == nullptr || (slot->getProcessor() == nullptr && ! slot->hasCrashed()))
                 slot = load (insert);
     });
 }
@@ -359,11 +399,8 @@ void PluginHost::storeStates (Song& song) const
     song.forEachChannel ([this] (Track& track)
     {
         for (auto& insert : track.inserts)
-            if (const auto slot = find (insert.id); slot != nullptr && slot->processor != nullptr)
-            {
-                insert.state.reset();
-                slot->processor->getStateInformation (insert.state);
-            }
+            if (const auto slot = find (insert.id); slot != nullptr)
+                slot->getState (insert.state);
     });
 }
 
@@ -374,16 +411,12 @@ PluginHost::States PluginHost::getStates (const Song& song) const
     {
         for (const auto& insert : track.inserts)
         {
-            if (const auto slot = find (insert.id); slot != nullptr && slot->processor != nullptr)
-            {
-                auto& state = states[insert.id];
-                state.reset();
-                slot->processor->getStateInformation (state);
-            }
+            juce::MemoryBlock state;
+
+            if (const auto slot = find (insert.id); slot != nullptr && slot->getState (state))
+                states[insert.id] = std::move (state);
             else
-            {
                 states.try_emplace (insert.id, insert.state);
-            }
         }
     });
     return states;
@@ -396,15 +429,14 @@ void PluginHost::setStates (const States& states)
         if (state.isEmpty())
             continue;
 
-        if (const auto slot = find (id); slot != nullptr && slot->processor != nullptr)
+        if (const auto slot = find (id); slot != nullptr && slot->getProcessor() != nullptr)
         {
             juce::MemoryBlock now;
-            slot->processor->getStateInformation (now);
 
-            if (now == state)
+            if (! slot->getState (now) || now == state)
                 continue;
 
-            slot->processor->setStateInformation (state.getData(), (int) state.getSize());
+            slot->run ([&] { slot->processor->setStateInformation (state.getData(), (int) state.getSize()); });
             slot->touched = false; // that was nobody turning a knob
         }
         else
@@ -414,13 +446,24 @@ void PluginHost::setStates (const States& states)
     }
 }
 
+std::vector<juce::int64> PluginHost::takeCrashed()
+{
+    std::vector<juce::int64> result;
+
+    for (auto& [id, slot] : slots)
+        if (slot->hasCrashed() && ! std::exchange (slot->crashTold, true))
+            result.push_back (id);
+
+    return result;
+}
+
 bool PluginHost::updateLatencies()
 {
     bool changed = false;
 
     for (auto& [id, slot] : slots)
     {
-        if (slot->processor == nullptr || ! slot->latencyChanged.exchange (false))
+        if (slot->getProcessor() == nullptr || ! slot->latencyChanged.exchange (false))
             continue;
 
         const int latest = juce::jlimit (0, 1 << 20, slot->processor->getLatencySamples());
@@ -436,7 +479,7 @@ bool PluginHost::wasTouched()
 
     for (auto& [id, slot] : slots)
     {
-        if (! slot->touched.exchange (false))
+        if (! slot->touched.exchange (false) || slot->getProcessor() == nullptr)
             continue;
 
         any = true;

@@ -187,6 +187,7 @@ private:
     MixStage mixStage { session, engine, rack };
     Browser browser;
     BackupKeeper backups;
+    juce::String crashedPlugin;         // took the last session down
     LevelMeter meter;
     juce::Rectangle<int> meterArea;
     std::array<int, 16> typedNotes;     // pitch each letter key is holding, -1: none

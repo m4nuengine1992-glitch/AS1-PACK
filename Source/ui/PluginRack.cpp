@@ -6,7 +6,8 @@ struct PluginRack::Window final : public juce::DocumentWindow
         : DocumentWindow (title, Colours::panel, closeButton), rack (r), insertID (id)
     {
         setUsingNativeTitleBar (true);
-        auto* editor = processor.createEditorAndMakeActive();
+        juce::AudioProcessorEditor* editor = nullptr;
+        PluginGuard::run ([&] { editor = processor.createEditorAndMakeActive(); });
 
         if (editor == nullptr)
             editor = new juce::GenericAudioProcessorEditor (processor);
@@ -63,7 +64,49 @@ PluginRack::~PluginRack()
     engine.getPlugins().onRelease = nullptr;
 }
 
-void PluginRack::close (juce::int64 insertID)      { windows.erase (insertID); }
+void PluginRack::close (juce::int64 insertID)
+{
+    const auto window = windows.find (insertID);
+
+    if (window == windows.end())
+        return;
+
+    // What belongs to a crashed plugin is only hidden. Taking it apart could be the next crash.
+    if (const auto slot = engine.getPlugins().find (insertID); slot != nullptr && slot->hasCrashed())
+    {
+        window->second->setVisible (false);
+        window->second.release();
+    }
+
+    windows.erase (window);
+}
+
+void PluginRack::tellCrashed()
+{
+    juce::StringArray names;
+
+    for (const auto id : engine.getPlugins().takeCrashed())
+    {
+        close (id);
+        names.add (getTitle (id));
+    }
+
+    if (! names.isEmpty() && onProblem)
+        onProblem (utf8 ("Plugin abgestürzt und abgeschaltet: ") + names.joinIntoString (", ")
+                   + utf8 (".\n\nDie Spur läuft ohne das Plugin weiter. Projekt speichern und AS1 neu starten. Danach wird das Plugin mit den letzten bekannten Einstellungen geladen."));
+}
+
+juce::String PluginRack::getTitle (juce::int64 insertID) const
+{
+    juce::String title;
+    session.getSong().forEachChannel ([&] (const Track& track)
+    {
+        for (const auto& insert : track.inserts)
+            if (insert.id == insertID)
+                title = insert.name + " - " + track.name;
+    });
+    return title;
+}
 
 void PluginRack::update()
 {
@@ -194,6 +237,9 @@ void PluginRack::addInstrumentTrack (const PluginLibrary::Entry& entry, std::fun
 
 void PluginRack::addNow (juce::int64 trackID, const PluginLibrary::Entry& entry)
 {
+    if (library.isBlocked (entry.plugin))
+        library.allow();
+
     juce::int64 made = 0;
     juce::MouseCursor::showWaitCursor();
     session.edit ([&] (Song& song)
@@ -212,6 +258,9 @@ void PluginRack::addNow (juce::int64 trackID, const PluginLibrary::Entry& entry)
 
 juce::int64 PluginRack::addInstrumentTrackNow (const PluginLibrary::Entry& entry)
 {
+    if (library.isBlocked (entry.plugin))
+        library.allow();
+
     juce::int64 made = 0, insert = 0;
     juce::MouseCursor::showWaitCursor();
     session.edit ([&] (Song& song)
@@ -286,13 +335,7 @@ void PluginRack::open (juce::int64 insertID)
         return;
     }
 
-    juce::String title;
-    session.getSong().forEachChannel ([&] (const Track& track)
-    {
-        for (const auto& insert : track.inserts)
-            if (insert.id == insertID)
-                title = insert.name + " - " + track.name;
-    });
+    const auto title = getTitle (insertID);
 
     if (slot->getProcessor() != nullptr)
     {
@@ -300,9 +343,18 @@ void PluginRack::open (juce::int64 insertID)
         return;
     }
 
-    if (! library.isExternalAllowed())
+    juce::String plugin;
+    session.getSong().forEachChannel ([&] (const Track& track)
+    {
+        for (const auto& insert : track.inserts)
+            if (insert.id == insertID)
+                plugin = insert.plugin;
+    });
+
+    if (! library.isExternalAllowed() || library.isBlocked (plugin))
     {
         library.setExternalAllowed (true);
+        library.allow();
         engine.retryPlugins();
         session.markAsChanged();
 

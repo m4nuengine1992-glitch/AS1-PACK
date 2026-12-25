@@ -269,6 +269,20 @@ void PluginLibrary::save() const
     xml.writeTo (listFile);
 }
 
+/** A VST3 can be a folder with the real file somewhere in it. */
+static bool isInside (const juce::String& path, const juce::String& plugin)
+{
+    const juce::File inner (path), outer (plugin);
+    return path.isNotEmpty() && plugin.isNotEmpty() && (inner == outer || inner.isAChildOf (outer));
+}
+
+bool PluginLibrary::isBlocked (const juce::String& insertedPlugin) const
+{
+    juce::PluginDescription description;
+    const auto xml = blocked.isNotEmpty() ? juce::parseXML (insertedPlugin) : nullptr;
+    return xml != nullptr && description.loadFromXml (*xml) && isInside (blocked, description.fileOrIdentifier);
+}
+
 //==============================================================================
 std::unique_ptr<juce::AudioProcessor> PluginLibrary::create (const Insert& insert, double rate, int blockSize, juce::String& error)
 {
@@ -305,6 +319,12 @@ std::unique_ptr<juce::AudioProcessor> PluginLibrary::create (const Insert& inser
             for (const auto& description : scanned.plugins)
                 if (description.uniqueId == wanted.uniqueId && description.name == wanted.name)
                     wanted = description;
+    }
+
+    if (isBlocked (insert.plugin) || isInside (blocked, wanted.fileOrIdentifier))
+    {
+        error = juce::String::fromUTF8 ("Nach einem Absturz nicht geladen.");
+        return nullptr;
     }
 
     if (! juce::File (wanted.fileOrIdentifier).exists())

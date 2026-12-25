@@ -42,6 +42,11 @@ public:
     void setExternalAllowed (bool allowed)      { externalAllowed = allowed; }
     bool isExternalAllowed() const noexcept     { return externalAllowed; }
 
+    /** Leaves out one VST3 file until allow() is called, because it took the program down. Takes any path inside it. */
+    void block (const juce::String& path)       { blocked = path; }
+    bool isBlocked (const juce::String& insertedPlugin) const;
+    void allow()                                { blocked.clear(); }
+
     /** The factory for a PluginHost. Message thread. */
     std::unique_ptr<juce::AudioProcessor> create (const Insert&, double rate, int blockSize, juce::String& error);
 
@@ -67,7 +72,7 @@ private:
     juce::AudioPluginFormatManager formats;
     mutable juce::CriticalSection lock;
     std::map<juce::String, Scanned> files;
-    juce::String status;
+    juce::String status, blocked;
     bool searched = false, externalAllowed = true;
     std::atomic<bool> everywhere { true };
 

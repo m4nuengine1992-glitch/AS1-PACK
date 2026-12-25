@@ -458,6 +458,9 @@ void Mixer::processNode (Graph& g, size_t index, juce::int64 arrivalFrame, juce:
     {
         for (auto& automation : plugin.automation)
         {
+            if (plugin.slot->hasCrashed())
+                break;
+
             const float value = juce::jlimit (0.0f, 1.0f, automation.curve.getValue (arrivalFrame));
 
             if (std::abs (value - automation.last) < 1.0e-5f)

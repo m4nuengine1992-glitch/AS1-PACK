@@ -211,6 +211,16 @@ static ExportReport renderToFile (const Song& original, juce::int64 onlyTrack, c
         }
     }
 
+    song.forEachChannel ([&] (const Track& track)
+    {
+        for (const auto& insert : track.inserts)
+            if (const auto slot = plugins.find (insert.id); slot != nullptr && slot->hasCrashed() && report.result.wasOk())
+                report.result = juce::Result::fail (juce::String::fromUTF8 ("Plugin beim Export abgestürzt: ") + insert.name + " (" + track.name + ")");
+    });
+
+    if (report.result.failed())
+        return report;
+
     if (target != juce::File() && ! temporary.overwriteTargetFileWithTemporary())
         report.result = writeError;
 

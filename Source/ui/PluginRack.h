@@ -44,12 +44,16 @@ public:
     /** Call regularly. */
     void update();
 
+    /** Says so if a plugin has crashed. Call regularly. */
+    void tellCrashed();
+
     /** Makes room for a dialog of the system. */
     void setDialogOpen (bool isOpen)            { dialogOpen = isOpen; update(); }
 
     PluginLibrary& getLibrary() noexcept        { return library; }
 
 private:
+    juce::String getTitle (juce::int64 insertID) const;
     struct Window;
 
     void whenShown (const PluginLibrary::Entry&, std::function<void()> load);

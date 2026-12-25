@@ -51,6 +51,26 @@ struct SongPlayHead final : public juce::AudioPlayHead
     const BeatMap* beats = nullptr;     // only valid while processing
 };
 
+/** Calls into plugins. One that crashes there does not take the program with it.
+    On Windows this relies on /EHa, which lets a crash arrive as an exception. */
+struct PluginGuard
+{
+    /** Returns false if the call crashed. Any thread, no allocation as long as all goes well. */
+    template <typename Function>
+    static bool run (Function&& function) noexcept
+    {
+        try
+        {
+            function();
+            return true;
+        }
+        catch (...)
+        {
+            return false;
+        }
+    }
+};
+
 /** Owns the running plugins of a song. Message thread, except where noted. */
 class PluginHost
 {
@@ -66,14 +86,34 @@ public:
         Slot (const Insert&, std::unique_ptr<juce::AudioProcessor>, const juce::String& error);
         ~Slot() override;
 
-        /** Null if the plugin could not be loaded. */
-        juce::AudioProcessor* getProcessor() const noexcept     { return processor.get(); }
-        const juce::String& getError() const noexcept           { return error; }
+        /** Null if the plugin could not be loaded or has crashed. */
+        juce::AudioProcessor* getProcessor() const noexcept     { return hasCrashed() ? nullptr : processor.get(); }
+        juce::String getError() const;
+
+        /** It is not called any more, the sound goes past it. Any thread. */
+        bool hasCrashed() const noexcept                        { return crashed.load (std::memory_order_acquire); }
+
+        /** Calls something in the plugin that may go wrong. Returns false if it crashed or had done so before. */
+        template <typename Function>
+        bool run (Function&& function) noexcept
+        {
+            if (getProcessor() == nullptr)
+                return false;
+
+            if (PluginGuard::run (function))
+                return true;
+
+            crashed.store (true, std::memory_order_release);
+            return false;
+        }
+
+        /** Its settings. False if there are none to be had, then state stays as it was. */
+        bool getState (juce::MemoryBlock& state);
         juce::int64 getID() const noexcept                      { return id; }
         int getLatency() const noexcept                         { return latency; }
 
         /** True if it can listen to another track. */
-        bool acceptsSidechain() const noexcept                  { return processor != nullptr && processor->getBusCount (true) > 1; }
+        bool acceptsSidechain() const noexcept                  { return getProcessor() != nullptr && processor->getBusCount (true) > 1; }
 
         /** Null if there is none of that key. */
         juce::AudioProcessorParameter* findParameter (const juce::String& key) const;
@@ -87,7 +127,9 @@ public:
     private:
         friend class PluginHost;
 
+        void setUp (const Insert&);
         void prepare (double rate, bool offline);
+        void prepareUnguarded (double rate, bool offline);
         void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override;
         void audioProcessorParameterChangeGestureBegin (juce::AudioProcessor*, int) override;
         void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override;
@@ -103,6 +145,9 @@ public:
         bool prepared = false;
         std::atomic<bool> latencyChanged { false }, touched { false };
         std::atomic<int> lastParameter { -1 };
+        std::atomic<bool> crashed { false };
+        bool crashTold = false;                 // message thread, like the next one
+        juce::MemoryBlock lastState;            // from the last time somebody asked
     };
 
     explicit PluginHost (Factory = {});
@@ -137,6 +182,9 @@ public:
 
     /** Gives plugins these settings, now or when they get loaded again. Those that have them already are left alone. */
     void setStates (const States&);
+
+    /** Plugins that have crashed since the last call. */
+    std::vector<juce::int64> takeCrashed();
 
     /** True if a plugin has a new latency since the last call. The mixer has to be rebuilt then. */
     bool updateLatencies();

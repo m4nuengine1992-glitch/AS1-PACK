@@ -115,6 +115,7 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
 - **Vorlagen:** Jedes Projekt lässt sich als Vorlage speichern, mit oder ohne Clips, und als Standardvorlage festlegen.
 - **Spur-Presets:** Speichern Instrument und Plugin-Kette einer Spur. Lautstärke, Pan, Sends und Automation sind nicht enthalten.
 - **Automatische Sicherung:** Einmal pro Minute. Nach einem Absturz bietet AS1 die Wiederherstellung an.
+- **Plugin-Abstürze:** Ein Plugin, das beim Laden, Abspielen oder Speichern abstürzt, wird abgeschaltet und gemeldet. Die Spur läuft ohne das Plugin weiter, seine letzten bekannten Einstellungen bleiben im Projekt. Reißt ein Plugin AS1 mit, nennt der nächste Start das Plugin, und das Projekt lässt sich ohne dieses Plugin wiederherstellen. Ein Klick auf den Plugin-Eintrag lädt es wieder. Nicht jeder Absturz lässt sich abfangen.
 - **Fehlende Dateien:** Beim Öffnen oder über `Datei` kann ein Ordner einschließlich Unterordnern durchsucht werden.
 - **Ansichtsgröße:** `Datei`, `Ansichtsgröße` skaliert die gesamte Oberfläche von 70 % bis 125 %, Standard sind 80 %.
 - **Tastenkürzel:** F1 zeigt alle Belegungen. Bereits vergebene Tasten werden der neuen Funktion zugewiesen, die bisherige Funktion wird angezeigt.
@@ -137,7 +138,7 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
   - `PlaybackEngine`: tauscht Streams, Metronom, Mithören. `Recording`: schreibt Aufnahmen. `Exporter`: Mix, Stems und eingefrorene Spuren. `Mp3Writer`: MP3 über Windows.
 - `Source/ui/`: die Oberfläche. `Steps`: die Arbeitsschritte. `BeatStage`, `VocalStage`, `MixStage`, `ReferencePanel`, `SongOverview`: ihre Flächen und der Songstreifen. `HistoryPanel`: der Verlauf.
 - `Source/Session`: das offene Projekt mit Undo, Import, Aufnahme, Speichern. `SessionFiles`: Projektstände, Vorlagen und Presets. `ProjectPackage`: Projekt samt Audio in einer Datei.
-- `Source/PluginLibrary`: sucht VST3-Plugins, jedes in einem eigenen Prozess, damit fehlerhafte Plugins AS1 nicht beenden. `Source/BackupKeeper`: automatische Sicherung.
+- `Source/PluginLibrary`: sucht VST3-Plugins, jedes in einem eigenen Prozess, damit fehlerhafte Plugins AS1 nicht beenden. `Source/BackupKeeper`: automatische Sicherung. `Source/CrashNote`: hält fest, in welchem Plugin AS1 abgestürzt ist.
 - `Source/ui/`: Oberfläche. `Shortcuts`: Tastenbelegung.
 - `plugins/`: Hall und Delay. V0K4LZ und Master Channel sind bewusst nicht dabei, sie bleiben Einzel-Plugins. Dazu freie Plugins anderer, alle unter MIT-Lizenz, die Lizenztexte stehen in `Lizenzen.txt` und müssen beim Weitergeben dabei sein: `airwindows/` (Chris Johnson, Paul Walker), `mda/` (Paul Kellett, M.I. Hollemans), `signalsmith/` (Geraint Luff, verwendet in Pitch & Formant).
 - `tests/engine_check.cpp`: prüft Kern und Projektverwaltung ohne Audiogerät. `tests/plugin_check.cpp`: prüft die eingebauten Plugins. `tests/load_check.cpp`: misst Ladezeiten, Speicher und Auslastung mit einem Projekt aus 58 Spuren (Ziel `daw_load_check`, wird nur auf Anforderung gebaut). `tools/check-plugins.ps1` lädt alle installierten VST3 einzeln und protokolliert Fehler.
