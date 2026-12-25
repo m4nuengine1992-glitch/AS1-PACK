@@ -33,6 +33,22 @@ public:
     void undo();
     void redo();
 
+    /** One change, as it is shown in the list. */
+    struct HistoryStep
+    {
+        juce::String text;
+        juce::Time time;
+    };
+
+    /** The oldest one first, with those that were undone at the end. */
+    std::vector<HistoryStep> getHistory() const;
+
+    /** How many of them count at the moment. */
+    size_t getHistoryPosition() const noexcept      { return past.size(); }
+
+    /** Undoes or redoes until so many count. */
+    void goToHistory (size_t position);
+
     //==============================================================================
     /** Listens to the beat on a track, gives the song its tempo and puts its first beat on the grid. The sound stays as it is.
         Returns the tempo, 0 if there is none to be found. */
@@ -200,7 +216,18 @@ private:
     const juce::File scratchFolder;
     mutable juce::AudioFormatManager formats;
     Song song;
-    std::vector<Song> past, future;
+
+    /** The other side of a change: what was there before for the past, what came of it for the future (the next one last). */
+    struct Stored
+    {
+        Song song;
+        HistoryStep step;       // the text of the newest one in the past is still open, since more may be merged into it
+    };
+
+    void stepBack();
+    void stepForward();
+
+    std::vector<Stored> past, future;
     std::unique_ptr<Song> beforeLinks;      // what linked parts were like when they last agreed. Null: they do
     juce::String lastMergeKey;
     juce::File file;

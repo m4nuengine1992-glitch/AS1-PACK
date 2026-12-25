@@ -108,6 +108,7 @@ private:
     void freezeTracks (const std::set<juce::int64>& trackIDs);
     void showExport();
     void showPocket();
+    void showHistory();
     void showLyrics (int bar = -1);                          // -1: opens or closes the window
     void showStart();
     void showMissingFiles();
@@ -149,8 +150,8 @@ private:
     DeviceIO output { engine };
     Session session;
 
-    Stage::MenuButton againButton;
-    juce::TextButton fileButton, startButton, playButton, recordButton, undoButton, redoButton,
+    Stage::MenuButton againButton, undoButton, redoButton;
+    juce::TextButton fileButton, startButton, playButton, recordButton,
                      metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, mixerButton, pocketButton, lyricsButton, browserButton, snapButton, monitorButton, addTrackButton, deviceButton;
     juce::Slider tempo { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
     juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
@@ -197,7 +198,7 @@ private:
     juce::TooltipWindow tooltips { this };
 
     juce::Component::SafePointer<juce::DialogWindow> shortcutWindow;
-    std::unique_ptr<juce::DialogWindow> pocketWindow, lyricsWindow, startWindow;
+    std::unique_ptr<juce::DialogWindow> pocketWindow, historyWindow, lyricsWindow, startWindow;
     InputCheck recordCheck;         // while recording
     float recordPeak = 0.0f;
     double recordingRate = 0.0;

@@ -30,6 +30,7 @@ Shortcuts::Shortcuts()
 
         { Action::undo, "undo", editing, "Rückgängig", { k ('Z', ctrl) } },
         { Action::redo, "redo", editing, "Wiederholen", { k ('Y', ctrl) } },
+        { Action::history, "history", editing, "Verlauf", { k ('Z', ctrl | alt) } },
         { Action::copy, "copy", editing, "Kopieren", { k ('C', ctrl) } },
         { Action::cut, "cut", editing, "Ausschneiden", { k ('X', ctrl) } },
         { Action::paste, "paste", editing, "Einfügen", { k ('V', ctrl) } },

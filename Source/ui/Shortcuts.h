@@ -9,7 +9,7 @@
 enum class Action
 {
     play, record, again, toStart, loop, punch, metronome, countIn, monitor,
-    undo, redo, copy, cut, paste, selectAll, duplicate, remove, split, mute, glue, normalise, reverse,
+    undo, redo, history, copy, cut, paste, selectAll, duplicate, remove, split, mute, glue, normalise, reverse,
     earlier, later, muchEarlier, muchLater, sampleEarlier, sampleLater,
     trackUp, trackDown, addTrack, trackMute, trackSolo, trackArm, duplicateTrack, freezeTrack,
     zoomIn, zoomOut, zoomToFit, snap, gainLines, timing, spectrum, tempo, flow, pocket, lyrics, editor, mixer, browser, typing,

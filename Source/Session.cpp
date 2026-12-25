@@ -1,6 +1,7 @@
 #include "Session.h"
 #include "engine/AudioAnalysis.h"
 #include "engine/Exporter.h"
+#include "engine/SongChanges.h"
 
 #include <algorithm>
 #include <cmath>
@@ -71,7 +72,10 @@ void Session::edit (const std::function<void (Song&)>& change, const juce::Strin
 
     if (mergeKey.isEmpty() || mergeKey != lastMergeKey)
     {
-        past.push_back (std::move (before));
+        if (! past.empty() && past.back().step.text.isEmpty())
+            past.back().step.text = describeChange (past.back().song, before);
+
+        past.push_back ({ std::move (before), { {}, juce::Time::getCurrentTime() } });
 
         if (past.size() > maxUndoSteps)
             past.erase (past.begin());
@@ -150,10 +154,7 @@ void Session::undo()
     if (past.empty() || isRecording())
         return;
 
-    future.push_back (std::move (song));
-    auto previous = std::move (past.back());
-    past.pop_back();
-    replaceSong (std::move (previous), false);
+    goToHistory (past.size() - 1);
 }
 
 void Session::redo()
@@ -161,10 +162,59 @@ void Session::redo()
     if (future.empty() || isRecording())
         return;
 
-    past.push_back (std::move (song));
+    goToHistory (past.size() + 1);
+}
+
+void Session::stepBack()
+{
+    auto last = std::move (past.back());
+    past.pop_back();
+
+    if (last.step.text.isEmpty())
+        last.step.text = describeChange (last.song, song);
+
+    std::swap (last.song, song);
+    future.push_back (std::move (last));
+}
+
+void Session::stepForward()
+{
     auto next = std::move (future.back());
     future.pop_back();
-    replaceSong (std::move (next), false);
+    std::swap (next.song, song);
+    past.push_back (std::move (next));
+}
+
+void Session::goToHistory (size_t position)
+{
+    position = juce::jmin (position, past.size() + future.size());
+
+    if (position == past.size() || isRecording())
+        return;
+
+    while (past.size() > position)
+        stepBack();
+
+    while (past.size() < position)
+        stepForward();
+
+    replaceSong (Song (song), false);
+}
+
+std::vector<Session::HistoryStep> Session::getHistory() const
+{
+    std::vector<HistoryStep> steps;
+
+    for (const auto& entry : past)
+        steps.push_back (entry.step);
+
+    if (! steps.empty() && steps.back().text.isEmpty())
+        steps.back().text = describeChange (past.back().song, song);
+
+    for (auto entry = future.rbegin(); entry != future.rend(); ++entry)
+        steps.push_back (entry->step);
+
+    return steps;
 }
 
 void Session::replaceSong (Song next, bool resetHistory)

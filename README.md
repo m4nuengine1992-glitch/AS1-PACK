@@ -26,6 +26,7 @@ Den Installer für 64 und 32 Bit macht NSIS aus `tools/installer.nsi` (Aufruf st
 | Strg+A | Alles auswählen |
 | Strg+D | Auswahl duplizieren |
 | Strg+Z / Strg+Y | Rückgängig / Wiederholen |
+| Strg+Alt+Z | Verlauf: alle Bearbeitungsschritte als Liste |
 | Strg+S / Strg+O / Strg+I / Strg+E | Speichern / Öffnen / Importieren / Exportieren |
 | F1 | Tastenkürzel anzeigen und ändern |
 | F2 / F3 / F4 / F5 | Arbeitsschritt Song / Beat / Vocals / Mix |
@@ -108,6 +109,7 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
 
 ### Projekte
 
+- **Verlauf:** `Datei`, `Verlauf` oder ein Rechtsklick auf `Undo` öffnet die Liste der letzten 500 Bearbeitungsschritte. Ein Klick stellt den Stand nach diesem Schritt her. Spätere Schritte bleiben erhalten, bis eine neue Änderung folgt. Der Verlauf gilt bis zum Schließen des Projekts.
 - **Projektstände:** Strg+Umschalt+S speichert den aktuellen Stand unter einem Namen. Vor dem Wiederherstellen wird der geöffnete Stand automatisch gesichert.
 - **Vorlagen:** Jedes Projekt lässt sich als Vorlage speichern, mit oder ohne Clips, und als Standardvorlage festlegen.
 - **Spur-Presets:** Speichern Instrument und Plugin-Kette einer Spur. Lautstärke, Pan, Sends und Automation sind nicht enthalten.
@@ -126,11 +128,12 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
   - `Song`: das Projekt als reine Daten. Undo ist eine Kopie davon.
   - `Notes`: Noten, Pattern und Instrumente als Daten. `Sounds`: Werksounds, Samples und die Stimmen, die daraus Ton machen.
   - `SongVariants`: Pattern-Varianten einer Spur.
+  - `SongChanges`: benennt den Unterschied zwischen zwei Ständen für den Verlauf.
   - `SongStream`: ein Durchlauf durch den Song ab einer Stelle, alle Spuren vorausberechnet.
   - `VocalWords`: ordnet die Wörter einer Zeile der Aufnahme zu.
   - `PluginHost`: besitzt die laufenden Plugins. `Mixer`: Plugins, Sends, Gruppen, Automation und Latenzausgleich.
   - `PlaybackEngine`: tauscht Streams, Metronom, Mithören. `Recording`: schreibt Aufnahmen. `Exporter`: Mix, Stems und eingefrorene Spuren. `Mp3Writer`: MP3 über Windows.
-- `Source/ui/`: die Oberfläche. `Steps`: die Arbeitsschritte. `BeatStage`, `VocalStage`, `MixStage`, `ReferencePanel`, `SongOverview`: ihre Flächen und der Songstreifen.
+- `Source/ui/`: die Oberfläche. `Steps`: die Arbeitsschritte. `BeatStage`, `VocalStage`, `MixStage`, `ReferencePanel`, `SongOverview`: ihre Flächen und der Songstreifen. `HistoryPanel`: der Verlauf.
 - `Source/Session`: das offene Projekt mit Undo, Import, Aufnahme, Speichern. `SessionFiles`: Projektstände, Vorlagen und Presets.
 - `Source/PluginLibrary`: sucht VST3-Plugins, jedes in einem eigenen Prozess, damit fehlerhafte Plugins AS1 nicht beenden. `Source/BackupKeeper`: automatische Sicherung.
 - `Source/ui/`: Oberfläche. `Shortcuts`: Tastenbelegung.

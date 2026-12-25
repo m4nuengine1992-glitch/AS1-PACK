@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "HistoryPanel.h"
 #include "LyricsPanel.h"
 #include "PocketPanel.h"
 #include "StartPanel.h"
@@ -294,6 +295,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     againButton.onMenu = [this] { showRunUpMenu(); };
     setUp (undoButton, "Undo", "", [this] { session.undo(); });
     setUp (redoButton, "Redo", "", [this] { session.redo(); });
+    undoButton.onMenu = redoButton.onMenu = [this] { showHistory(); };
     setUp (addTrackButton, "+ Spur", "Neue Spur: Audio, Drums, Synth, Sampler, Plugin, Gruppe oder Effekt", [this] { showTrackMenu(); });
     setUp (deviceButton, "Audiogerät", "Mikrofon, Lautsprecher, Latenz", [this] { showDeviceSettings(); });
 
@@ -360,7 +362,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
              { &pocketButton, Action::pocket, "Zeitversatz je Spur und Drum-Gruppe" },
              { &lyricsButton, Action::lyrics, "Lyrics taktweise bearbeiten und bei Wiedergabe und Aufnahme anzeigen" },
              { &againButton, Action::again, "Letzte Stelle mit Pre-Roll neu aufnehmen. Erneutes Auslösen im Pre-Roll springt einen Takt weiter zurück. Vorherige Takes bleiben erhalten. Rechtsklick: Pre-Roll-Länge" },
-             { &undoButton, Action::undo, "Rückgängig" },        { &redoButton, Action::redo, "Wiederholen" } })
+             { &undoButton, Action::undo, "Rückgängig. Rechtsklick: Verlauf" },        { &redoButton, Action::redo, "Wiederholen. Rechtsklick: Verlauf" } })
         Shortcuts::get().setTip (*button, utf8 (text), action);
 
     for (const auto& [button, action] : std::initializer_list<std::pair<juce::TextButton*, Action>> {
@@ -746,6 +748,7 @@ void MainComponent::showFileMenu()
     menu.addItem (keys.label ("Speichern unter...", Action::saveAs), [this] { save (true); });
     menu.addSubMenu (utf8 ("Projektstände"), makeVersionMenu());
     menu.addSeparator();
+    menu.addItem (keys.label ("Verlauf...", Action::history), [this] { showHistory(); });
     menu.addItem (keys.label ("Audio oder MIDI importieren...", Action::import), [this] { chooseImport (false); });
     menu.addItem (keys.label ("Exportieren...", Action::exportAudio), [this] { showExport(); });
     menu.addItem ("Noten als MIDI speichern...", [this] { chooseMidiTarget (0); });
@@ -1130,6 +1133,29 @@ void MainComponent::showPocket()
     pocketWindow->setAlwaysOnTop (true);
     pocketWindow->setVisible (true);
     pocketWindow->getContentComponent()->grabKeyboardFocus();
+}
+
+void MainComponent::showHistory()
+{
+    if (historyWindow != nullptr && historyWindow->isVisible())
+    {
+        historyWindow->setVisible (false);
+        return;
+    }
+
+    auto panel = std::make_unique<HistoryPanel> (session);
+    panel->onKey = [this] (const juce::KeyPress& key) { return keyPressed (key); };
+    juce::DialogWindow::LaunchOptions options;
+    options.dialogTitle = "Verlauf";
+    options.dialogBackgroundColour = Colours::background;
+    options.content.setOwned (panel.release());
+    options.componentToCentreAround = this;
+    options.useNativeTitleBar = true;
+    options.resizable = true;
+    historyWindow.reset (options.create()); // the song has to go on playing under it, so it blocks nothing
+    historyWindow->setAlwaysOnTop (true);
+    historyWindow->setVisible (true);
+    historyWindow->getContentComponent()->grabKeyboardFocus();
 }
 
 void MainComponent::showLyrics (int bar)
@@ -2341,6 +2367,7 @@ bool MainComponent::perform (Action action)
         case Action::tempo:             arrange.showTempo (! arrange.showsTempo()); break;
         case Action::flow:              showFlow (! flow.isVisible()); break;
         case Action::lyrics:            showLyrics(); break;
+        case Action::history:           showHistory(); break;
         case Action::pocket:            showPocket(); break;
         case Action::editor:
             if (! classic && step != Step::beat)

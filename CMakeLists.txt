@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.41.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.42.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -69,6 +69,7 @@ set(M4NU_ENGINE_SOURCES
     Source/engine/AudioRepair.h
     Source/engine/SongClips.cpp
     Source/engine/SongParts.cpp
+    Source/engine/SongChanges.cpp
     Source/engine/SongVariants.cpp
     Source/engine/SongTracks.cpp
     Source/engine/Song.h
@@ -160,6 +161,7 @@ if(M4NU_BUILD_APP)
         Source/ui/BeatStage.cpp
         Source/ui/BeatStage.h
         Source/ui/MixStage.cpp
+    Source/ui/HistoryPanel.cpp
     Source/ui/ReferencePanel.cpp
         Source/ui/MixStage.h
         Source/ui/SongOverview.cpp

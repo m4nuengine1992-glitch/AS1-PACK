@@ -1909,6 +1909,102 @@ static void checkVariants (const juce::File& folder)
     }
 }
 
+/** Every step of the history gets a name from what changed, and any of them can be gone back to. */
+static void checkHistory (const juce::File& folder)
+{
+    PlaybackEngine engine;
+    engine.prepare (48000);
+    Session session (engine, folder.getChildFile ("Verlauf"));
+    juce::int64 drums = 0, voice = 0, pattern = 0, clipID = 0;
+    juce::StringArray expected;
+    std::vector<Song> states { session.getSong() };
+    const auto step = [&] (const char* name, const std::function<void (Song&)>& change)
+    {
+        session.edit (change);
+        expected.add (juce::String::fromUTF8 (name));
+        states.push_back (session.getSong());
+    };
+    const auto isLike = [&] (size_t index) { return session.getSong().toXml ({})->toString() == states[index].toXml ({})->toString(); };
+
+    check (session.getHistory().empty() && session.getHistoryPosition() == 0, "Verlauf: ein neues Projekt hat keinen");
+    step ("Spur hinzugefügt: Drums", [&] (Song& s) { auto& t = s.addTrack ("Drums"); t.instrument = Instrument::makeDrums (0); drums = t.id; });
+    step ("Drums: Pattern eingefügt", [&] (Song& s) { NoteClip c; c.id = pattern = s.nextID++; s.findTrack (drums)->noteClips.push_back (c); });
+    step ("Drums: Note gesetzt", [&] (Song& s) { s.findNoteClip (pattern)->notes.push_back (makeNote (s, 0.0, 0.25, 36)); });
+    step ("Drums: 2 Noten gesetzt", [&] (Song& s) { for (double beat : { 1.0, 2.0 }) s.findNoteClip (pattern)->notes.push_back (makeNote (s, beat, 0.25, 38)); });
+    step ("Drums: Velocity", [&] (Song& s) { s.findNoteClip (pattern)->notes[0].velocity = 0.3f; });
+    step ("Drums: Noten verschoben", [&] (Song& s) { s.findNoteClip (pattern)->notes[0].start = 0.5; });
+    step ("Drums: Variante B", [&] (Song& s) { s.useVariant ({ pattern }, 2); });
+    step ("Drums: Note gelöscht", [&] (Song& s) { s.findNoteClip (pattern)->notes.pop_back(); });
+    step ("Drums: Pattern geteilt", [&] (Song& s) { s.splitNoteClip (pattern, 2.0); });
+    step ("Drums: Pegel -3,0 dB", [&] (Song& s) { s.findTrack (drums)->volume = -3.0f; });
+    step ("Drums: Stumm ein", [&] (Song& s) { s.findTrack (drums)->mute = true; });
+    const auto pad = session.getSong().findTrack (drums)->instrument.pads[0].name;
+    step (("Drums: " + pad + " solo ein").toRawUTF8(), [&] (Song& s) { s.findTrack (drums)->instrument.pads[0].solo = true; });
+    step ("Spur hinzugefügt: Stimme", [&] (Song& s) { voice = s.addTrack ("Stimme").id; });
+    step ("Stimme: Clip eingefügt", [&] (Song& s)
+    {
+        Clip c;
+        c.id = clipID = s.nextID++;
+        c.file = folder.getChildFile ("gibt es nicht.wav");
+        c.end = c.fileLength = 4.0;
+        s.findTrack (voice)->clips.push_back (c);
+    });
+    step ("Stimme: Clip verschoben", [&] (Song& s) { s.findClip (clipID)->moveBy (1.0); });
+    step ("Stimme: Clip-Gain 2,5 dB", [&] (Song& s) { s.findClip (clipID)->gain = 2.5f; });
+    step ("Stimme: Clip umgekehrt", [&] (Song& s) { s.findClip (clipID)->reverse(); });
+    step ("Stimme: Clip geteilt", [&] (Song& s) { s.splitClip (clipID, 3.0); });
+    step ("Stimme: Clip gelöscht", [&] (Song& s) { s.removeClip (clipID); });
+    step ("Stimme: Hall hinzugefügt", [&] (Song& s) { Insert i; i.id = s.nextID++; i.plugin = "m4nu:hall"; i.name = "Hall"; s.findTrack (voice)->inserts.push_back (i); });
+    step ("Stimme: Hall Bypass ein", [&] (Song& s) { s.findTrack (voice)->inserts[0].bypass = true; });
+    step ("Stimme: umbenannt, vorher Stimme", [&] (Song& s) { s.findTrack (voice)->name = "Stimme"; });
+    expected.remove (expected.size() - 1);      // the same name again changes nothing
+    expected.add (juce::String::fromUTF8 ("Änderung"));
+    step ("2 Spuren: Solo ein", [&] (Song& s) { for (auto id : { drums, voice }) s.findTrack (id)->solo = true; });
+    step ("Songteil hinzugefügt: Hook", [&] (Song& s) { s.addSection ("Hook", 0.0, 4.0); });
+    step ("Tempo 92,5 BPM", [&] (Song& s) { s.setTempo (92.5); });
+    step ("Master: Pegel -1,0 dB", [&] (Song& s) { s.master.name = "Master"; s.master.volume = -1.0f; });
+    step ("Loop ein", [&] (Song& s) { s.loop = true; });
+    step ("Spur entfernt: Drums", [&] (Song& s) { s.removeTrack (drums); });
+
+    const auto readsAsExpected = [&]
+    {
+        const auto steps = session.getHistory();
+        bool same = (int) steps.size() == expected.size();
+
+        for (int i = 0; i < juce::jmin (expected.size(), (int) steps.size()); ++i)
+            if (steps[(size_t) i].text != expected[i])
+            {
+                std::printf ("    %d: \"%s\" statt \"%s\"\n", i, steps[(size_t) i].text.toRawUTF8(), expected[i].toRawUTF8());
+                same = false;
+            }
+
+        return same;
+    };
+
+    check (readsAsExpected(), "Verlauf: jeder Schritt heisst nach dem, was sich geaendert hat");
+    bool right = true;
+
+    for (const size_t index : { (size_t) 5, (size_t) 20, (size_t) 0, states.size() - 1, (size_t) 11, (size_t) 12 })
+    {
+        session.goToHistory (index);
+        right = right && session.getHistoryPosition() == index && isLike (index) && session.canUndo() == (index > 0) && session.canRedo() == (index + 1 < states.size());
+    }
+
+    check (right, "Verlauf: jeder Stand laesst sich herstellen, in beide Richtungen");
+    check (readsAsExpected(), "Verlauf: die Liste bleibt dabei, wie sie war");
+    session.undo();
+    session.redo();
+    session.redo();
+    check (isLike (13) && readsAsExpected(), "Verlauf: Rueckgaengig und Wiederholen gehen darin weiter");
+    session.goToHistory (10000);
+    check (isLike (states.size() - 1), "Verlauf: hinter dem Ende ist Schluss");
+    session.goToHistory (3);
+    session.edit ([&] (Song& s) { s.findTrack (drums)->pan = 0.2f; }, "pan");
+    session.edit ([&] (Song& s) { s.findTrack (drums)->pan = 0.5f; }, "pan");
+    const auto steps = session.getHistory();
+    check (steps.size() == 4 && steps.back().text == "Drums: Pan" && ! session.canRedo(), "Verlauf: eine neue Aenderung ersetzt, was danach kam, eine Geste ist ein Schritt");
+}
+
 static void checkReference (const juce::File& folder)
 {
     const int rate = 48000;
@@ -4869,6 +4965,7 @@ int main (int argc, char** argv)
     if (mine()) checkLyrics (folder);
     if (mine()) checkVariants (folder);
     if (mine()) checkReference (folder);
+    if (mine()) checkHistory (folder);
     if (mine()) checkWords();
     if (mine()) checkPocket (folder);
     if (mine()) checkPadChannels (folder);
