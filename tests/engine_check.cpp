@@ -1909,6 +1909,87 @@ static void checkVariants (const juce::File& folder)
     }
 }
 
+static void checkReference (const juce::File& folder)
+{
+    const int rate = 48000;
+    PlaybackEngine engine;
+    engine.prepare (rate);
+    Session session (engine, folder.getChildFile ("Referenz"));
+    const auto mixAudio = makeNoise (2, rate * 4, 11), other = makeNoise (2, rate, 12);
+    const auto file = writeWav (folder, "mix fuer referenz.wav", mixAudio, rate), track = writeWav (folder, "referenz.wav", other, rate);
+    session.edit ([&] (Song& song)
+    {
+        auto& t = song.addTrack ("Mix");
+        Clip clip;
+        clip.id = song.nextID++;
+        clip.file = file;
+        clip.fileLength = clip.end = 4.0;
+        t.clips.push_back (clip);
+        song.reference = track;
+        song.referenceStart = 0.5;
+        song.referenceMatched = false;
+    });
+    const auto play = [&] (int frames)
+    {
+        Buffer out (2, frames);
+
+        for (int done = 0; done < frames; done += 480)
+        {
+            juce::Thread::sleep (1);
+            processBlock (engine, out.getWritePointer (0, done), out.getWritePointer (1, done), juce::jmin (480, frames - done));
+        }
+
+        return out;
+    };
+    const auto isLike = [] (const Buffer& a, int from, const Buffer& b, int fromB, int count, float gain)
+    {
+        float most = 0.0f;
+
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < count; ++i)
+                most = juce::jmax (most, std::abs (a.getSample (c, from + i) - gain * b.getSample (c, fromB + i)));
+
+        return most < 1.0e-4f;
+    };
+
+    while (! engine.isReady())
+    {
+        play (480);
+        juce::Thread::sleep (2);
+    }
+
+    engine.setReference (std::make_shared<const Buffer> (other));
+    engine.setReferenceStart (0.5);
+    engine.setReferenceGain (juce::Decibels::gainToDecibels (0.5f));
+    engine.listenToReference (true);
+    auto out = play (4800);
+    check (out.getMagnitude (0, 4800) < 1.0e-6f && engine.getReferenceSeconds() < 0.0, "Referenz schweigt, solange der Song steht");
+
+    juce::AudioBuffer<float> kept;
+    engine.readMix (kept);
+    engine.play();
+    out = play (rate);
+    check (isLike (out, 480, other, rate / 2 + 480, rate / 2 - 480, 0.5f), "Referenz spielt ab ihrer Startstelle statt des Mix");
+    check (isLike (out, rate / 2 + 1, other, rate / 2 + 1, rate / 2 - 1, 0.5f), "Am Ende springt sie an ihre Startstelle zurueck");
+    const int count = engine.readMix (kept);
+    check (count == rate && isLike (kept, 480, mixAudio, 480, count - 480, 1.0f), "Der Mix wird waehrenddessen weiter gemessen");
+
+    engine.listenToReference (false);
+    out = play (4800);
+    check (isLike (out, 480, mixAudio, rate + 480, 4320, 1.0f) && engine.getReferenceSeconds() < 0.0, "Zurueck zum Mix an der richtigen Stelle");
+    engine.setReference (nullptr);
+    engine.listenToReference (true);
+    out = play (4800);
+    check (isLike (out, 0, mixAudio, rate + 4800, 4800, 1.0f), "Ohne Referenz bleibt der Mix");
+    engine.stop();
+
+    const auto project = folder.getChildFile ("Mit Referenz.m4nu");
+    const bool saved = session.save (project).wasOk();
+    session.newProject();
+    check (saved && session.getSong().reference == juce::File() && session.open (project).wasOk() && session.getSong().reference == track
+            && juce::exactlyEqual (session.getSong().referenceStart, 0.5) && ! session.getSong().referenceMatched && session.getMissingFiles().isEmpty(), "Referenz wird mit dem Projekt gespeichert");
+}
+
 static void checkBeats (const juce::File& folder)
 {
     // 93 BPM: no beat falls on a whole frame.
@@ -4787,6 +4868,7 @@ int main (int argc, char** argv)
     if (mine()) checkLinks (folder);
     if (mine()) checkLyrics (folder);
     if (mine()) checkVariants (folder);
+    if (mine()) checkReference (folder);
     if (mine()) checkWords();
     if (mine()) checkPocket (folder);
     if (mine()) checkPadChannels (folder);

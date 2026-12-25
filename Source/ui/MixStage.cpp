@@ -450,7 +450,7 @@ MixStage::MixStage (Session& s, PlaybackEngine& e, PluginRack& r)  : session (s)
     viewport.setScrollBarThickness (8);
     list.setInterceptsMouseClicks (false, true);
 
-    for (auto* component : std::initializer_list<juce::Component*> { &field, &name, &volumeLabel, &panLabel, &roomLabel, &pluginLabel, &volume, &pan, &room, &mute, &solo, &automation, &master, &addPlugin, &viewport })
+    for (auto* component : std::initializer_list<juce::Component*> { &field, &reference, &name, &volumeLabel, &panLabel, &roomLabel, &pluginLabel, &volume, &pan, &room, &mute, &solo, &automation, &master, &addPlugin, &viewport })
         addAndMakeVisible (component);
 
     session.addChangeListener (this);
@@ -590,6 +590,7 @@ void MixStage::refresh()
 void MixStage::update()
 {
     field.update();
+    reference.update();
     meter.update (engine.getTrackPeak (trackID, 0), engine.getTrackPeak (trackID, 1));
     repaint (meterArea);
 
@@ -622,6 +623,8 @@ void MixStage::resized()
     auto area = getLocalBounds();
     auto channel = area.removeFromRight (juce::jlimit (300, 380, area.getWidth() * 28 / 100));
     area.removeFromRight (20);
+    reference.setBounds (area.removeFromBottom (reference.getIdealHeight()));
+    area.removeFromBottom (8);
     field.setBounds (area);
 
     auto top = channel.removeFromTop (34);

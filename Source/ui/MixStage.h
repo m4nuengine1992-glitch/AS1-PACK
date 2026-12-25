@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MixerView.h"
+#include "ReferencePanel.h"
 #include "SongOverview.h"
 
 /** The mix as a place: left and right is the pan, near (below) is loud, the ring around a track is its share of the reverb. */
@@ -60,6 +61,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void visibilityChanged() override                       { if (! isVisible()) reference.stopListening(); }
 
 private:
     struct PluginRow;
@@ -76,6 +78,7 @@ private:
     PluginRack& rack;
     juce::int64 trackID = 0;                                // or Song::masterID
     MixField field;
+    ReferencePanel reference { session, engine };
     juce::Label name, volumeLabel, panLabel, roomLabel, pluginLabel;
     juce::TextButton mute, solo, automation, master, addPlugin;
     juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight }, pan { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight },

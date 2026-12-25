@@ -296,6 +296,9 @@ struct Song : BeatMap // the tempo and its changes
     bool punch = false, loop = false;
     bool autoCrossfade = true;              // where audio clips overlap
     double punchIn = 0.0, punchOut = 0.0;   // the marked range, used by punch and loop
+    juce::File reference;                   // a finished song to compare the mix with. Never part of an export, stays where it is on the disk
+    double referenceStart = 0.0;            // seconds in the file it plays from
+    bool referenceMatched = true;           // as loud as the mix
     juce::int64 nextID = 1;
 
     Track& addTrack (const juce::String& name, Track::Role = Track::Role::track);

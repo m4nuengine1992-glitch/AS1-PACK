@@ -1444,6 +1444,14 @@ std::unique_ptr<juce::XmlElement> Song::toXml (const juce::File& projectFolder) 
     xml->setAttribute ("punchIn", exact (punchIn));
     xml->setAttribute ("punchOut", exact (punchOut));
 
+    if (reference != juce::File())
+    {
+        auto* r = xml->createNewChildElement ("REFERENCE");
+        r->setAttribute ("file", toPath (reference, projectFolder));
+        r->setAttribute ("start", exact (referenceStart));
+        r->setAttribute ("matched", referenceMatched ? 1 : 0);
+    }
+
     for (const auto& section : sections)
     {
         auto* s = xml->createNewChildElement ("SECTION");
@@ -1556,6 +1564,13 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
         song.setMetres (std::move (readMetres));
     }
     song.scaleRoot = juce::jlimit (0, 11, xml.getIntAttribute ("scaleRoot"));
+
+    if (const auto* r = xml.getChildByName ("REFERENCE"))
+    {
+        song.reference = fromPath (r->getStringAttribute ("file"), projectFolder);
+        song.referenceStart = number (*r, "start", 0.0, 0.0, longest);
+        song.referenceMatched = r->getBoolAttribute ("matched", true);
+    }
 
     for (int i = 0; i < (int) NoteTools::getScales().size(); ++i)
         if (xml.getStringAttribute ("scale") == NoteTools::getScales()[(size_t) i].key)

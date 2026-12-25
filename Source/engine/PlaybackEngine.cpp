@@ -4,6 +4,9 @@
 
 PlaybackEngine::PlaybackEngine (PluginHost::Factory factory)  : juce::Thread ("M4NU disk"), plugins (std::move (factory))
 {
+    for (auto& frames : mixFrames)
+        frames.resize ((size_t) mixFifo.getTotalSize());
+
     mixer.updateStrips (song, monitoring);
     rebuildMixer();
     prepare (sampleRate.load());
@@ -105,6 +108,95 @@ void PlaybackEngine::collectLiveSounds()
         return sound.get() != live.load() && ! audioBusy.load() && sound->voices.load() == 0;
     });
     std::erase_if (previews, [this] (const auto& p) { return p.get() != previewWanted.load() && ! audioBusy.load() && p.get() != previewPlaying.load(); });
+    std::erase_if (references, [this] (const auto& r) { return r.get() != reference.load() && ! audioBusy.load(); });
+}
+
+//==============================================================================
+void PlaybackEngine::setReference (Sample sample)
+{
+    if (sample == nullptr || sample->getNumChannels() < 2 || sample->getNumSamples() == 0)
+    {
+        reference = nullptr;
+        referenceWanted = false;
+    }
+    else
+    {
+        references.push_back (std::make_unique<Sample> (std::move (sample)));
+        reference = references.back().get();
+    }
+
+    collectLiveSounds();
+}
+
+int PlaybackEngine::readMix (juce::AudioBuffer<float>& target)
+{
+    const auto scope = mixFifo.read (mixFifo.getNumReady());
+    const int count = scope.blockSize1 + scope.blockSize2;
+    target.setSize (2, juce::jmax (target.getNumSamples(), count), false, false, true);
+
+    for (int channel = 0; channel < 2; ++channel)
+    {
+        const auto* source = mixFrames[(size_t) channel].data();
+        target.copyFrom (channel, 0, source + scope.startIndex1, scope.blockSize1);
+
+        if (scope.blockSize2 > 0)
+            target.copyFrom (channel, scope.blockSize1, source + scope.startIndex2, scope.blockSize2);
+    }
+
+    return count;
+}
+
+void PlaybackEngine::keepMix (const float* left, const float* right, int numFrames) noexcept
+{
+    // Nobody may be reading. Then the rest is dropped.
+    const auto scope = mixFifo.write (juce::jmin (numFrames, mixFifo.getFreeSpace()));
+    const float* from[] { left, right };
+
+    for (size_t channel = 0; channel < 2; ++channel)
+    {
+        std::copy_n (from[channel], scope.blockSize1, mixFrames[channel].data() + scope.startIndex1);
+        std::copy_n (from[channel] + scope.blockSize1, scope.blockSize2, mixFrames[channel].data() + scope.startIndex2);
+    }
+}
+
+void PlaybackEngine::blendReference (bool shouldPlay, float* left, float* right, int numFrames) noexcept
+{
+    const auto* wanted = reference.load();
+
+    if (std::exchange (referencePlaying, wanted) != wanted)
+        referenceLevel = 0.0f;
+
+    const float target = shouldPlay && wanted != nullptr && referenceWanted.load() ? 1.0f : 0.0f;
+
+    if (wanted == nullptr || (target <= 0.0f && referenceLevel <= 0.0f))
+    {
+        referenceAt = -1;
+        return;
+    }
+
+    const auto& audio = **wanted;
+    const int length = audio.getNumSamples();
+    const int start = juce::jlimit (0, length - 1, (int) juce::jmin ((double) length, referenceStart.load() * sampleRate.load()));
+
+    if (referenceLevel <= 0.0f)
+        referencePosition = start;
+
+    const float gain = referenceGain.load(), step = 1.0f / (float) fadeFrames;
+    const float* in[] { audio.getReadPointer (0), audio.getReadPointer (1) };
+
+    for (int i = 0; i < numFrames; ++i)
+    {
+        referenceLevel = target > referenceLevel ? juce::jmin (target, referenceLevel + step) : juce::jmax (target, referenceLevel - step);
+
+        if (referencePosition >= length)
+            referencePosition = start;
+
+        left[i] += (in[0][referencePosition] * gain - left[i]) * referenceLevel;
+        right[i] += (in[1][referencePosition] * gain - right[i]) * referenceLevel;
+        ++referencePosition;
+    }
+
+    referenceAt = referenceLevel > 0.0f ? referencePosition : -1;
 }
 
 void PlaybackEngine::playPreview (Sample sample, float volumeDb)
@@ -864,6 +956,9 @@ void PlaybackEngine::processBlock (const float* const* inputs, int numInputs, in
         return usable ? active->toSongFrame (blockStart - framesOlder) : 0;
     });
 
+    if (playsNow)
+        keepMix (left, right, numFrames);
+
     // The clicks have to wait for the plugins like everything else.
     const int late = mixer.getLatency();
 
@@ -875,6 +970,7 @@ void PlaybackEngine::processBlock (const float* const* inputs, int numInputs, in
         done += count;
     }
 
+    blendReference (playsNow && currentTake == nullptr, left, right, numFrames);
     addPreview (left, right, numFrames);
     float* outputs[] { left, right };
 

@@ -73,6 +73,21 @@ public:
     void playPreview (Sample, float volumeDb = 0.0f);
     bool isPreviewing() const noexcept              { return previewPlaying.load() != nullptr; }
 
+    /** A finished song to compare the mix with. It has to be at the rate of the engine, null takes it away. */
+    void setReference (Sample);
+    void setReferenceStart (double seconds) noexcept    { referenceStart = seconds; }
+    void setReferenceGain (float decibels) noexcept     { referenceGain = juce::Decibels::decibelsToGain (decibels); }
+
+    /** While the song plays, the reference is heard in place of the mix, each time from its start. Not during a recording. */
+    void listenToReference (bool shouldListen) noexcept { referenceWanted = shouldListen; }
+    bool isReferenceWanted() const noexcept             { return referenceWanted.load(); }
+
+    /** Where the reference is in its file, -1: not heard. */
+    double getReferenceSeconds() const noexcept         { const auto at = referenceAt.load(); return at < 0 ? -1.0 : (double) at / sampleRate.load(); }
+
+    /** What the mixer has put out since the last call while playing, without reference and clicks. Returns the number of frames. */
+    int readMix (juce::AudioBuffer<float>&);
+
     /** Frees live sounds that are no longer needed. Call now and then. */
     void collectLiveSounds();
 
@@ -182,6 +197,8 @@ private:
     bool render (SongStream&, float& level, float target, int numFrames) noexcept;
     void playLiveNotes (bool captureNotes, int numFrames) noexcept;
     void addPreview (float* left, float* right, int numFrames) noexcept;
+    void keepMix (const float* left, const float* right, int numFrames) noexcept;
+    void blendReference (bool shouldPlay, float* left, float* right, int numFrames) noexcept;
     void addClicks (juce::int64 position, float* left, float* right, int numFrames) noexcept;
     bool activeRateMatches() const noexcept;
 
@@ -223,6 +240,20 @@ private:
     std::vector<std::unique_ptr<Preview>> previews;
     std::atomic<Preview*> previewWanted { nullptr };    // written by the message thread
     std::atomic<Preview*> previewPlaying { nullptr };   // written by the audio thread
+
+    std::vector<std::unique_ptr<Sample>> references;
+    std::atomic<const Sample*> reference { nullptr };
+    std::atomic<bool> referenceWanted { false };
+    std::atomic<double> referenceStart { 0.0 };
+    std::atomic<float> referenceGain { 1.0f };
+    std::atomic<juce::int64> referenceAt { -1 };        // written by the audio thread
+    const Sample* referencePlaying = nullptr;           // the rest: audio thread
+    int referencePosition = 0;
+    float referenceLevel = 0.0f;
+
+    // Audio thread -> message thread
+    juce::AbstractFifo mixFifo { 1 << 17 };
+    std::array<std::vector<float>, 2> mixFrames;
 
     // Any thread -> audio thread, senders take the lock
     std::mutex liveLock;
