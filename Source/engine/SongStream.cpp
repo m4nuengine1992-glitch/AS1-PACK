@@ -5,20 +5,21 @@
 #include <limits>
 #include <tuple>
 
-std::shared_ptr<juce::AudioFormatReader> SourceCache::get (const juce::File& file)
+std::shared_ptr<SourceCache::Source> SourceCache::get (const juce::File& file)
 {
-    auto& entry = readers[file.getFullPathName()];
+    auto& entry = open[file.getFullPathName()];
 
     if (auto existing = entry.lock())
         return existing;
 
-    std::shared_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+    auto source = std::make_shared<Source>();
+    source->reader.reset (formats.createReaderFor (file));
 
-    if (reader != nullptr && (reader->sampleRate <= 0.0 || reader->numChannels == 0))
-        reader.reset();
+    if (source->reader == nullptr || source->reader->sampleRate <= 0.0 || source->reader->numChannels == 0)
+        source.reset();
 
-    entry = reader;
-    return reader;
+    entry = source;
+    return source;
 }
 
 //==============================================================================
@@ -192,51 +193,75 @@ void NotePlayer::render (juce::int64 songFrame, float* left, float* right, int n
 }
 
 //==============================================================================
+/** What one track plays, decoded ahead into a ring. Several streams can read from it, each at its own position. */
 struct SongStream::TrackStream
 {
-    TrackStream (int ringSize) : fifo (ringSize), ring (2, ringSize)    { ring.clear(); }
+    TrackStream (juce::int64 track, juce::int64 channelID, int ringSize, juce::int64 startFrame, juce::int64 endFrame)
+        : owner (track), channel (channelID), start (startFrame), end (endFrame), writeFrame (startFrame), ring (2, ringSize)
+    {
+        ring.clear();
+    }
 
-    std::shared_ptr<ChannelStrip> strip;
+    const juce::int64 owner, channel;   // ids: the track it belongs to, and the one it is heard on. Different for pads with a channel of their own
+    const juce::int64 start, end;       // positions, there is silence from end on
     std::vector<ClipSource> clips;
-    juce::int64 end = 0;                // silence from here on
 
     // Instrument tracks
     std::shared_ptr<const PlayableInstrument> instrument;
     std::unique_ptr<NotePlayer> notes;
 
-    juce::int64 writeFrame = 0;         // disk thread
-    std::atomic<bool> complete { false };
-
-    juce::int64 readFrame = 0;          // audio thread
-    float open = -1.0f;                 // how far it is heard, see ChannelStrip::direct. -1: not known yet
-
-    juce::AbstractFifo fifo;
+    // Frame n is at n % size. The disk thread writes only over what every reader has behind it.
+    std::atomic<juce::int64> writeFrame;
     juce::AudioBuffer<float> ring;
+    std::vector<const SongStream*> readers;     // disk thread
 
-    /** Drops frames that are already in the past. */
-    void catchUp (juce::int64 frame) noexcept
+    int getSize() const noexcept                { return ring.getNumSamples(); }
+    int toIndex (juce::int64 frame) const noexcept  { const int rest = (int) (frame % getSize()); return rest < 0 ? rest + getSize() : rest; } // a count-in is negative
+    bool isComplete() const noexcept            { return writeFrame.load (std::memory_order_acquire) >= end; }
+
+    /** Frames that are ready from there on. */
+    juce::int64 getReserve (juce::int64 position) const noexcept    { return writeFrame.load (std::memory_order_acquire) - position; }
+
+    /** True if everything from there on that was decoded is still in the ring. */
+    bool stillHas (juce::int64 position) const noexcept
     {
-        if (const auto late = juce::jmin (frame - readFrame, (juce::int64) fifo.getNumReady()); late > 0)
-        {
-            fifo.finishedRead ((int) late);
-            readFrame += late;
-        }
+        return position >= start && position >= writeFrame.load (std::memory_order_relaxed) - getSize();
     }
 
-    bool canDeliver (juce::int64 frame, int numFrames) const noexcept
+    bool hasRoom (int numFrames) const noexcept
     {
-        const auto needed = juce::jmin (frame + numFrames, end) - readFrame;
-        return needed <= fifo.getNumReady();
+        const auto written = writeFrame.load (std::memory_order_relaxed);
+        return std::all_of (readers.begin(), readers.end(), [&] (const auto* reader)
+        {
+            return written + numFrames - reader->position.load (std::memory_order_acquire) <= getSize();
+        });
+    }
+
+    /** Calls copy (index in the ring, index in the block, count) for one or two pieces. */
+    template <typename Copy>
+    void forEachPiece (juce::int64 frame, int numFrames, Copy&& copy) const
+    {
+        const int index = toIndex (frame), first = juce::jmin (numFrames, getSize() - index);
+        copy (index, 0, first);
+
+        if (first < numFrames)
+            copy (0, first, numFrames - first);
+    }
+
+    bool canDeliver (juce::int64 position, int numFrames) const noexcept
+    {
+        return getReserve (position) >= juce::jmin ((juce::int64) numFrames, end - position);
     }
 };
 
 //==============================================================================
-SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCache& cache, double outputRate,
-                        juce::int64 startSongFrame, juce::int64 firstPosition, juce::int64 streamID, bool continuesPrevious)
-    : beats (song), rate (outputRate), id (streamID), continues (continuesPrevious), strips (channelStrips),
-      startSong (startSongFrame), startPosition (firstPosition), position (firstPosition),
-      chunk (2, chunkSize), clipChunk (2, chunkSize), blendChunk (2, chunkSize)
+SongStream::SongStream (std::shared_ptr<const Song> newSong, const Strips& channelStrips, SourceCache& cache, double outputRate,
+                        juce::int64 startSongFrame, juce::int64 firstPosition, juce::int64 streamID, bool continuesPrevious,
+                        const std::vector<std::unique_ptr<SongStream>>& older)
+    : wholeSong (std::move (newSong)), beats (*wholeSong), rate (outputRate), id (streamID), continues (continuesPrevious), strips (channelStrips),
+      startSong (startSongFrame), startPosition (firstPosition), position (firstPosition)
 {
+    const auto& song = *wholeSong;
     jassert (strips.size() == song.tracks.size());
     const auto toFrame = [this] (double seconds) { return (juce::int64) std::llround (seconds * rate); };
 
@@ -247,10 +272,15 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
     const auto toPosition = [this] (juce::int64 songFrame) { return songFrame - startSong + startPosition; };
 
     std::map<double, std::shared_ptr<const Resampler>> resamplers;
-    int sourceSize = 0;
+    const auto similar = std::find_if (older.rbegin(), older.rend(), [this] (const auto& other) { return runsLike (*other); });
+    const int ringSize = juce::jmax (chunkSize * 4, (int) (rate * 2.0));
 
     for (size_t i = 0; i < song.tracks.size(); ++i)
     {
+        if (similar != older.rend() && shareTrack (i, **similar))
+            continue;
+
+        auto& songEnd = trackEnds[song.tracks[i].id];
         std::vector<ClipSource> clips;
         std::vector<std::pair<const Clip*, std::shared_ptr<Stretcher>>> stretched;
         juce::int64 trackEnd = 0;
@@ -279,7 +309,7 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
             ClipSource c { nullptr, nullptr, nullptr, toFrame (clip.fileStart), toFrame (clip.start), toFrame (clip.end),
                            toFrame (clip.fadeIn), toFrame (clip.fadeOut), clip.fadeInCurve, clip.fadeOutCurve,
                            juce::Decibels::decibelsToGain (clip.gain, -100.0f) * (clip.inverted ? -1.0f : 1.0f), clip.reversed ? toFrame (clip.fileLength / clip.stretch) : 0 };
-            end = juce::jmax (end, c.end);
+            songEnd = juce::jmax (songEnd, c.end);
 
             for (const auto& point : clip.gainCurve.points)
                 c.gainCurve.points.push_back ({ (clip.toTime (point.time) - clip.fileStart) * rate, point.value });
@@ -308,15 +338,19 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
             if (clip.muted || (c.end <= startSong && ! looping))
                 continue;
 
-            c.reader = cache.get (clip.file);
+            c.source = cache.get (clip.file);
 
-            if (c.reader == nullptr)
+            if (c.source == nullptr)
+            {
+                incomplete.insert (song.tracks[i].id);
                 continue;
+            }
 
-            auto& resampler = resamplers[c.reader->sampleRate];
+            const double fileRate = c.source->reader->sampleRate;
+            auto& resampler = resamplers[fileRate];
 
             if (resampler == nullptr)
-                resampler = std::make_shared<const Resampler> (c.reader->sampleRate, rate);
+                resampler = std::make_shared<const Resampler> (fileRate, rate);
 
             c.resampler = resampler;
 
@@ -363,9 +397,6 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
                     stretched.emplace_back (&clip, c.stretcher);
             }
 
-            if (! resampler->isPassThrough())
-                sourceSize = juce::jmax (sourceSize, (int) std::ceil (chunkSize * resampler->toSourcePosition (1)) + 2 * resampler->getHalfWidth() + 4);
-
             trackEnd = juce::jmax (trackEnd, c.end);
             clips.push_back (std::move (c));
         }
@@ -382,7 +413,7 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
             midiTracks.push_back ({ strips[i], keepEarlyNotes (collectNotes (song.tracks[i], song, rate)) });
 
             for (const auto& clip : song.tracks[i].noteClips)
-                end = juce::jmax (end, toFrame (song.toSeconds (clip.end)));
+                songEnd = juce::jmax (songEnd, toFrame (song.toSeconds (clip.end)));
         }
         else if (! song.tracks[i].noteClips.empty())
         {
@@ -395,10 +426,10 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
             notes = std::make_unique<NotePlayer> (*instrument, std::move (own));
 
             for (const auto& clip : song.tracks[i].noteClips)
-                end = juce::jmax (end, toFrame (song.toSeconds (clip.end)));
+                songEnd = juce::jmax (songEnd, toFrame (song.toSeconds (clip.end)));
 
             trackEnd = juce::jmax (trackEnd, notes->getEnd());
-            end = juce::jmax (end, trackEnd);
+            songEnd = juce::jmax (songEnd, trackEnd);
         }
 
         std::vector<NoteEvent> events;
@@ -426,42 +457,101 @@ SongStream::SongStream (const Song& song, const Strips& channelStrips, SourceCac
                 if (instrument == nullptr) // frozen
                     instrument = std::make_shared<const PlayableInstrument> (track.instrument, rate, song.bpm);
 
-                auto part = std::make_unique<TrackStream> (juce::jmax (chunkSize * 4, (int) (rate * 2.0)));
-                part->instrument = instrument;
-                part->notes = std::make_unique<NotePlayer> (*instrument, std::move (own));
-                const auto partEnd = part->notes->getEnd();
-                end = juce::jmax (end, partEnd);
+                auto player = std::make_unique<NotePlayer> (*instrument, std::move (own));
+                const auto partEnd = player->getEnd();
+                songEnd = juce::jmax (songEnd, partEnd);
 
                 if (partEnd <= startSong && ! looping)
                     continue;
 
-                part->strip = strips[k];
-                part->end = looping ? forever : toPosition (partEnd);
-                part->writeFrame = part->readFrame = startPosition;
-                tracks.push_back (std::move (part));
+                auto part = std::make_shared<TrackStream> (track.id, channel.id, ringSize, startPosition, looping ? forever : toPosition (partEnd));
+                part->instrument = instrument;
+                part->notes = std::move (player);
+                part->notes->startSeek (startSong);
+                addReader (std::move (part), strips[k]);
             }
 
         if (clips.empty() && (notes == nullptr || (trackEnd <= startSong && ! looping)))
             continue;
 
-        auto track = std::make_unique<TrackStream> (juce::jmax (chunkSize * 4, (int) (rate * 2.0)));
-        track->strip = strips[i];
+        const auto trackID = song.tracks[i].id;
+        auto track = std::make_shared<TrackStream> (trackID, trackID, ringSize, startPosition, looping ? forever : toPosition (trackEnd));
         track->clips = std::move (clips);
-        track->end = looping ? forever : toPosition (trackEnd);
-        track->writeFrame = track->readFrame = startPosition;
         track->instrument = std::move (instrument);
         track->notes = std::move (notes);
-        tracks.push_back (std::move (track));
-    }
 
-    if (sourceSize > 0)
-        source.setSize (2, sourceSize);
-
-    end = looping ? forever : toPosition (end);
-
-    for (auto& track : tracks)
         if (track->notes != nullptr)
             track->notes->startSeek (startSong);
+
+        addReader (std::move (track), strips[i]);
+    }
+
+    for (const auto& [track, last] : trackEnds)
+        end = juce::jmax (end, last);
+
+    end = looping ? forever : toPosition (end);
+}
+
+SongStream::~SongStream()
+{
+    for (auto& reader : tracks)
+        std::erase (reader.track->readers, this);
+}
+
+void SongStream::addReader (std::shared_ptr<TrackStream> track, std::shared_ptr<ChannelStrip> strip)
+{
+    track->readers.push_back (this);
+    tracks.push_back ({ std::move (track), std::move (strip) });
+}
+
+bool SongStream::runsLike (const SongStream& other) const
+{
+    return juce::exactlyEqual (rate, other.rate) && looping == other.looping && (! looping || (loopStart == other.loopStart && loopEnd == other.loopEnd))
+            && startPosition >= other.startPosition && other.toSongFrame (startPosition) == startSong && beats == other.beats
+            && (continues || (! other.continues && startPosition == other.startPosition)); // a jump begins with notes that would come too early
+}
+
+bool SongStream::shareTrack (size_t index, const SongStream& other)
+{
+    const auto& track = wholeSong->tracks[index];
+    const auto* before = other.wholeSong->findTrack (track.id);
+
+    if (before == nullptr || ! track.isPlayedLike (*before) || other.incomplete.count (track.id) > 0)
+        return false;
+
+    // Which pads go through a channel of their own
+    const auto getPadChannels = [&track] (const Song& s)
+    {
+        std::vector<std::pair<juce::int64, int>> channels;
+
+        for (const auto& t : s.tracks)
+            if (t.role == Track::Role::pads && t.output == track.id)
+                channels.emplace_back (t.id, t.pads);
+
+        return channels;
+    };
+
+    if (track.playsPlugin() || getPadChannels (*wholeSong) != getPadChannels (*other.wholeSong))
+        return false;
+
+    std::vector<const Reader*> parts;
+
+    for (const auto& reader : other.tracks)
+        if (reader.track->owner == track.id)
+        {
+            if (! reader.track->stillHas (startPosition))
+                return false;
+
+            parts.push_back (&reader);
+        }
+
+    for (const auto* part : parts)
+        for (size_t i = 0; i < wholeSong->tracks.size(); ++i)
+            if (wholeSong->tracks[i].id == part->track->channel)
+                addReader (part->track, strips[i]);
+
+    trackEnds[track.id] = other.trackEnds.at (track.id);
+    return true;
 }
 
 std::vector<NoteEvent> SongStream::keepEarlyNotes (std::vector<NoteEvent> events) const
@@ -516,28 +606,31 @@ juce::int64 SongStream::getFramesToLoopEnd (juce::int64 framePosition) const noe
     return looping ? loopEnd - toSongFrame (framePosition) : std::numeric_limits<juce::int64>::max() / 4;
 }
 
-SongStream::~SongStream() = default;
-
 //==============================================================================
-void SongStream::decode (const ClipSource& clip, juce::int64 fileFrame, float* const* output, int numFrames)
+void SongStream::decode (const ClipSource& clip, juce::int64 fileFrame, float* const* output, int numFrames, Scratch& use) const
 {
     if (clip.reversedLength == 0)
     {
-        decodeForwards (clip, fileFrame, output, numFrames);
+        decodeForwards (clip, fileFrame, output, numFrames, use);
         return;
     }
 
-    decodeForwards (clip, clip.reversedLength - fileFrame - numFrames, output, numFrames);
+    decodeForwards (clip, clip.reversedLength - fileFrame - numFrames, output, numFrames, use);
 
     for (int channel = 0; channel < 2; ++channel)
         std::reverse (output[channel], output[channel] + numFrames);
 }
 
-void SongStream::decodeForwards (const ClipSource& clip, juce::int64 fileFrame, float* const* output, int numFrames)
+void SongStream::decodeForwards (const ClipSource& clip, juce::int64 fileFrame, float* const* output, int numFrames, Scratch& use) const
 {
     // JUCE clears whatever lies before the start or after the end of the file, and copies
     // a mono file to both channels.
     const auto& resampler = *clip.resampler;
+    const auto read = [&clip] (juce::AudioBuffer<float>& target, int count, juce::int64 frame)
+    {
+        const std::lock_guard lock (clip.source->lock);
+        clip.source->reader->read (&target, 0, count, frame, true, true);
+    };
 
     for (int done = 0; done < numFrames;)
     {
@@ -549,16 +642,16 @@ void SongStream::decodeForwards (const ClipSource& clip, juce::int64 fileFrame, 
         if (resampler.isPassThrough())
         {
             juce::AudioBuffer<float> target (out, 2, count);
-            clip.reader->read (&target, 0, count, frame, true, true);
+            read (target, count, frame);
             continue;
         }
 
         const int half = resampler.getHalfWidth();
         const auto sourceStart = (juce::int64) std::floor (resampler.toSourcePosition (frame)) - half;
         const auto sourceEnd   = (juce::int64) std::floor (resampler.toSourcePosition (frame + count - 1)) + half + 1;
-        jassert (sourceEnd - sourceStart <= source.getNumSamples());
-
-        clip.reader->read (&source, 0, (int) (sourceEnd - sourceStart), sourceStart, true, true);
+        auto& source = use.source;
+        source.setSize (2, juce::jmax (source.getNumSamples(), (int) (sourceEnd - sourceStart)), false, false, true);
+        read (source, (int) (sourceEnd - sourceStart), sourceStart);
 
         for (int i = 0; i < count; ++i)
             std::tie (out[0][i], out[1][i]) = resampler.interpolate (source.getReadPointer (0), source.getReadPointer (1), sourceStart,
@@ -566,8 +659,9 @@ void SongStream::decodeForwards (const ClipSource& clip, juce::int64 fileFrame, 
     }
 }
 
-void SongStream::render (TrackStream& track, juce::int64 from, int numFrames)
+void SongStream::render (TrackStream& track, juce::int64 from, int numFrames, Scratch& use) const
 {
+    auto& chunk = use.chunk;
     chunk.clear (0, numFrames);
 
     for (int done = 0; done < numFrames;)
@@ -575,10 +669,10 @@ void SongStream::render (TrackStream& track, juce::int64 from, int numFrames)
         const auto songFrame = toSongFrame (from + done);
         const int count = (int) juce::jmin ((juce::int64) (numFrames - done), getFramesToLoopEnd (from + done));
 
-        if (track.notes != nullptr && looping && songFrame == loopStart && from + done != startPosition)
+        if (track.notes != nullptr && looping && songFrame == loopStart && from + done != track.start)
             track.notes->loopTo (loopStart);
 
-        renderClips (track, songFrame, done, count);
+        renderClips (track, songFrame, done, count, use);
 
         if (track.notes != nullptr)
             track.notes->render (songFrame, chunk.getWritePointer (0, done), chunk.getWritePointer (1, done), count);
@@ -587,10 +681,11 @@ void SongStream::render (TrackStream& track, juce::int64 from, int numFrames)
     }
 }
 
-void SongStream::renderWarped (const ClipSource& clip, juce::int64 frame, float* const* output, int numFrames)
+void SongStream::renderWarped (const ClipSource& clip, juce::int64 frame, float* const* output, int numFrames, Scratch& use) const
 {
+    auto& blendChunk = use.blend;
     using Untouched = ClipSource::Untouched;
-    const Stretcher::Read read = [&] (float* const* out, juce::int64 from, int count) { decode (clip, from, out, count); };
+    const Stretcher::Read read = [&] (float* const* out, juce::int64 from, int count) { decode (clip, from, out, count, use); };
 
     for (int done = 0; done < numFrames;)
     {
@@ -602,7 +697,7 @@ void SongStream::renderWarped (const ClipSource& clip, juce::int64 frame, float*
         if (right != nullptr && right->start <= at)
         {
             const int count = (int) juce::jmin ((juce::int64) (numFrames - done), right->end - at);
-            decode (clip, at + right->shift, out, count);
+            decode (clip, at + right->shift, out, count, use);
             done += count;
             continue;
         }
@@ -622,7 +717,7 @@ void SongStream::renderWarped (const ClipSource& clip, juce::int64 frame, float*
             if (frames <= 0)
                 return;
 
-            decode (clip, first + part.shift, blendChunk.getArrayOfWritePointers(), frames);
+            decode (clip, first + part.shift, blendChunk.getArrayOfWritePointers(), frames, use);
 
             for (int i = 0; i < frames; ++i)
             {
@@ -647,8 +742,10 @@ void SongStream::renderWarped (const ClipSource& clip, juce::int64 frame, float*
     }
 }
 
-void SongStream::renderClips (TrackStream& track, juce::int64 from, int offset, int numFrames)
+void SongStream::renderClips (TrackStream& track, juce::int64 from, int offset, int numFrames, Scratch& use) const
 {
+    auto &chunk = use.chunk, &clipChunk = use.clip;
+
     for (const auto& clip : track.clips)
     {
         const auto first = juce::jmax (from, clip.start);
@@ -658,9 +755,9 @@ void SongStream::renderClips (TrackStream& track, juce::int64 from, int offset, 
             continue;
 
         if (clip.stretcher != nullptr)
-            renderWarped (clip, first - clip.fileStart, clipChunk.getArrayOfWritePointers(), count);
+            renderWarped (clip, first - clip.fileStart, clipChunk.getArrayOfWritePointers(), count, use);
         else
-            decode (clip, first - clip.fileStart, clipChunk.getArrayOfWritePointers(), count);
+            decode (clip, first - clip.fileStart, clipChunk.getArrayOfWritePointers(), count, use);
 
         const bool fading = first < clip.start + clip.fadeIn || first + count > clip.end - clip.fadeOut;
 
@@ -707,54 +804,48 @@ void SongStream::renderClips (TrackStream& track, juce::int64 from, int offset, 
     }
 }
 
-bool SongStream::fillNextChunk()
+bool SongStream::fillNextChunk (ParallelLoop& loop)
 {
-    bool busy = false;
+    std::vector<TrackStream*> due;
 
-    for (auto& track : tracks)
+    for (auto& reader : tracks)
+        if (auto& track = *reader.track; ! track.isComplete() && track.hasRoom (chunkSize))
+            due.push_back (&track);
+
+    scratch.resize (juce::jmax (scratch.size(), (size_t) loop.getNumWorkers()));
+
+    loop.run ((int) due.size(), [&] (int index, int worker)
     {
-        if (track->complete.load (std::memory_order_relaxed))
-            continue;
+        auto& track = *due[(size_t) index];
 
-        const int numFrames = (int) juce::jmin ((juce::int64) chunkSize, track->end - track->writeFrame);
+        if (track.notes != nullptr && ! track.notes->continueSeek())
+            return;
 
-        if (track->fifo.getFreeSpace() < numFrames)
-            continue;
+        const auto from = track.writeFrame.load (std::memory_order_relaxed);
+        const int numFrames = (int) juce::jmin ((juce::int64) chunkSize, track.end - from);
+        auto& use = scratch[(size_t) worker];
+        render (track, from, numFrames, use);
 
-        if (track->notes != nullptr && ! track->notes->continueSeek())
+        track.forEachPiece (from, numFrames, [&] (int inRing, int inChunk, int count)
         {
-            busy = true;
-            continue;
-        }
-
-        render (*track, track->writeFrame, numFrames);
-
-        {
-            const auto scope = track->fifo.write (numFrames);
-
             for (int channel = 0; channel < 2; ++channel)
-            {
-                track->ring.copyFrom (channel, scope.startIndex1, chunk, channel, 0, scope.blockSize1);
+                track.ring.copyFrom (channel, inRing, use.chunk, channel, inChunk, count);
+        });
 
-                if (scope.blockSize2 > 0)
-                    track->ring.copyFrom (channel, scope.startIndex2, chunk, channel, scope.blockSize1, scope.blockSize2);
-            }
-        }
+        track.writeFrame.store (from + numFrames, std::memory_order_release);
+    });
 
-        track->writeFrame += numFrames;
-        track->complete = track->writeFrame >= track->end;
-        busy = true;
-    }
-
-    return busy;
+    return ! due.empty();
 }
 
 bool SongStream::isPrimed() const noexcept     { return hasReserve (0.25); }
 
 bool SongStream::hasReserve (double seconds) const noexcept
 {
-    for (const auto& track : tracks)
-        if (! track->complete.load() && track->fifo.getNumReady() < juce::jmin (track->fifo.getTotalSize() / 2, (int) (rate * seconds)))
+    const auto now = position.load (std::memory_order_acquire);
+
+    for (const auto& [track, strip, open] : tracks)
+        if (! track->isComplete() && track->getReserve (now) < juce::jmin (track->getSize() / 2, (int) (rate * seconds)))
             return false;
 
     return true;
@@ -763,16 +854,13 @@ bool SongStream::hasReserve (double seconds) const noexcept
 //==============================================================================
 void SongStream::skipTo (juce::int64 frame) noexcept
 {
-    position = juce::jmax (position, frame);
-
-    for (auto& track : tracks)
-        track->catchUp (position);
+    position.store (juce::jmax (getPosition(), frame), std::memory_order_release);
 }
 
 bool SongStream::canDeliver (int numFrames) const noexcept
 {
-    for (const auto& track : tracks)
-        if (! track->canDeliver (position, numFrames))
+    for (const auto& reader : tracks)
+        if (! reader.track->canDeliver (getPosition(), numFrames))
             return false;
 
     return true;
@@ -782,51 +870,51 @@ bool SongStream::addTo (int offset, int numFrames, float startGain, float endGai
 {
     jassert (offset + numFrames <= ChannelStrip::blockSize);
     const float fadeStep = numFrames > 0 ? (endGain - startGain) / (float) numFrames : 0.0f;
+    const auto now = getPosition();
     bool complete = true;
 
-    for (auto& trackPointer : tracks)
+    for (auto& reader : tracks)
     {
-        auto& track = *trackPointer;
-        track.catchUp (position);
+        const auto& track = *reader.track;
 
-        if (position >= track.end)
+        if (now >= track.end)
             continue;
 
-        complete = track.canDeliver (position, numFrames) && complete;
+        complete = track.canDeliver (now, numFrames) && complete;
+        const int ready = (int) juce::jmin ((juce::int64) numFrames, track.getReserve (now));
 
-        if (track.readFrame != position)
+        if (ready <= 0)
             continue;
 
         // Solo on a pad channel closes the rest of the drum track, softly.
-        const float opened = track.strip->direct.load (std::memory_order_relaxed) ? 1.0f : 0.0f, before = track.open < 0.0f ? opened : std::exchange (track.open, opened);
-        track.open = opened;
+        const float opened = reader.strip->direct.load (std::memory_order_relaxed) ? 1.0f : 0.0f, before = reader.open < 0.0f ? opened : reader.open;
+        reader.open = opened;
         const float openStep = (opened - before) / (float) juce::jmax (1, numFrames);
 
-        const auto scope = track.fifo.read (juce::jmin (numFrames, track.fifo.getNumReady()));
-        track.readFrame += scope.blockSize1 + scope.blockSize2;
-
-        if (! track.strip->connected.load (std::memory_order_relaxed))
+        if (! reader.strip->connected.load (std::memory_order_relaxed))
             continue;
 
-        for (size_t channel = 0; channel < 2; ++channel)
+        track.forEachPiece (now, ready, [&] (int inRing, int inBlock, int count)
         {
-            const float* in = track.ring.getReadPointer ((int) channel);
-            float* out = track.strip->input[channel].data() + offset;
-            int i = 0;
-
-            scope.forEach ([&] (int index)
+            for (size_t channel = 0; channel < 2; ++channel)
             {
-                out[i] += in[index] * (startGain + fadeStep * (float) i) * (before + openStep * (float) i);
-                ++i;
-            });
-        }
+                const float* in = track.ring.getReadPointer ((int) channel, inRing);
+                float* out = reader.strip->input[channel].data() + offset + inBlock;
+
+                for (int i = 0; i < count; ++i)
+                {
+                    const auto along = (float) (inBlock + i);
+                    out[i] += in[i] * (startGain + fadeStep * along) * (before + openStep * along);
+                }
+            }
+        });
     }
 
     if (withMidi)
         for (const auto& track : midiTracks)
             addMidi (track, offset, numFrames);
 
-    position += numFrames;
+    position.store (now + numFrames, std::memory_order_release);
     return complete;
 }
 
@@ -839,7 +927,7 @@ void SongStream::addMidi (const MidiStream& track, int offset, int numFrames) no
 
     for (int done = 0; done < numFrames;)
     {
-        const auto now = position + done;
+        const auto now = getPosition() + done;
         const auto songFrame = toSongFrame (now), untilLoop = getFramesToLoopEnd (now);
         const int count = (int) juce::jmin ((juce::int64) (numFrames - done), untilLoop);
 
@@ -858,5 +946,5 @@ void SongStream::addMidi (const MidiStream& track, int offset, int numFrames) no
         done += count;
     }
 
-    strip.endNotes (offset, numFrames, position);
+    strip.endNotes (offset, numFrames, getPosition());
 }

@@ -24,6 +24,9 @@ BackupKeeper::BackupKeeper (Session& s, const juce::File& folder)
 
 BackupKeeper::~BackupKeeper()
 {
+    if (writing.valid())
+        writing.wait();
+
     if (! leftOver && file != juce::File())
         file.deleteFile();
 }
@@ -39,9 +42,23 @@ void BackupKeeper::update()
     if (leftOver || file == juce::File() || session.isRecording())
         return;
 
+    if (writing.valid())
+    {
+        if (writing.wait_for (std::chrono::seconds (0)) != std::future_status::ready)
+            return;
+
+        if (writing.get())
+        {
+            lastCount = countBeingWritten;
+            written = true;
+        }
+    }
+
     if (! session.hasUnsavedChanges())
     {
-        if (std::exchange (lastCount, session.getChangeCount()) != session.getChangeCount())
+        lastCount = session.getChangeCount();
+
+        if (std::exchange (written, false))
             file.deleteFile();
 
         return;
@@ -54,6 +71,6 @@ void BackupKeeper::update()
 
     lastTime = now;
 
-    if (session.writeBackup (file))
-        lastCount = session.getChangeCount();
+    countBeingWritten = session.getChangeCount();
+    writing = std::async (std::launch::async, [song = session.getSongWithPlugins(), project = session.getFile(), target = file] { return Session::writeBackup (song, project, target); });
 }

@@ -4136,6 +4136,131 @@ static void checkPlugins (const juce::File& folder)
     check (session.getSong().findTrack (first)->output == 0 && session.getSong().findTrack (second)->sends.empty(), "Geloeschte Gruppe und Effektspur hinterlassen keine losen Enden");
 }
 
+/** Edits while the song plays: what was not touched goes on as if nothing had happened. */
+static void checkSharedTracks (const juce::File& folder)
+{
+    const double rate = 48000.0;
+    Song song;
+    song.addTrack ("Rauschen").clips.push_back (makeClip (song, writeWav (folder, "geteilt1.wav", makeNoise (2, 44100 * 6, 301), 44100.0), 6.0));
+    auto stretched = makeClip (song, writeWav (folder, "geteilt2.wav", makeSine (330.0, rate, 48000 * 6), rate), 6.0);
+    stretched.stretch = 1.1;
+    stretched.fileLength *= 1.1;
+    song.addTrack ("Gedehnt").clips.push_back (stretched);
+    Buffer silence (2, 48000 * 6);
+    silence.clear();
+    song.addTrack ("Andere").clips.push_back (makeClip (song, writeWav (folder, "geteilt3.wav", silence, rate), 6.0));
+    song.tracks.back().clips.back().start = 0.5;
+    const auto drums = song.addTrack ("Drums").id;
+    song.tracks.back().instrument = Instrument::makeDrums (0);
+    const auto synth = song.addTrack ("Synth").id;
+    song.tracks.back().instrument.type = Instrument::Type::synth;
+    song.findTrack (synth)->pocket = -12.0f;
+    song.addPadChannel (drums, 1 << 2, "Snare");
+
+    for (const auto id : { drums, synth })
+    {
+        NoteClip clip;
+        clip.id = song.nextID++;
+        clip.end = 16.0;
+
+        for (int i = 0; i < 8; ++i)
+            clip.notes.push_back ({ song.nextID++, i * 0.5, id == drums ? 0.25 : 1.5, 36 + (id == drums ? i % 3 : i * 2), 0.8f });
+
+        song.findTrack (id)->noteClips.push_back (clip);
+    }
+
+    for (const bool loops : { false, true })
+    {
+        song.loop = loops;
+        song.punchIn = 0.7;
+        song.punchOut = 1.9;
+        std::array<Buffer, 2> heard;
+
+        for (const bool edits : { false, true })
+        {
+            PlaybackEngine engine;
+            engine.prepare (rate);
+            auto playing = song;
+            engine.setSong (playing);
+            waitUntilReady (engine);
+            engine.play();
+            const int block = 480, blocks = 300;
+            auto& out = heard[edits ? 1 : 0];
+            out.setSize (2, block * blocks);
+            int late = 0;
+
+            for (int i = 0; i < blocks; ++i)
+            {
+                if (edits && i % 7 == 3)
+                {
+                    late += engine.isReady() ? 0 : 1;
+                    playing.tracks[2].clips[0].start = 0.5 + 0.001 * i;
+                    engine.setSong (playing);
+                }
+
+                processBlock (engine, out.getWritePointer (0, i * block), out.getWritePointer (1, i * block), block);
+                juce::Thread::sleep (4);
+            }
+
+            check (late <= 15 && engine.getUnderrunCount() == 0, (juce::String (loops ? "Schleife" : "Ohne Schleife") + (edits ? ": 42 Aenderungen beim Abspielen kommen sofort an" : ": Wiedergabe ohne Aenderung")).toRawUTF8());
+        }
+
+        const float difference = maxDifference (heard[0], 0, heard[1], 0, heard[0].getNumSamples());
+        check (heard[0].getMagnitude (0, heard[0].getNumSamples()) > 0.3f && difference < 1.0e-5f, (juce::String (loops ? "Schleife" : "Ohne Schleife") + ": was gleich bleibt, klingt durch (Abweichung " + juce::String (difference, 7) + ")").toRawUTF8());
+    }
+}
+
+/** Every state of the history has to come back exactly, although they share what is the same. */
+static void checkHistoryStates (const juce::File& folder)
+{
+    PlaybackEngine engine;
+    Session session (engine, folder.getChildFile ("Verlaufsstaende"));
+    const auto file = writeWav (folder, "stand.wav", makeNoise (1, 44100 * 4, 77), 44100.0);
+
+    for (int i = 0; i < 4; ++i)
+        session.importAudio (file, 0, i * 0.5);
+
+    std::vector<Song> states { session.getSong() };
+    const auto first = session.getHistoryPosition();
+    juce::Random random (5);
+
+    for (int i = 0; i < 60; ++i)
+    {
+        session.edit ([&] (Song& s)
+        {
+            const auto id = s.tracks[(size_t) random.nextInt ((int) s.tracks.size())].id;
+
+            switch (i % 8)
+            {
+                case 0: s.findTrack (id)->volume -= 1.0f; break;
+                case 1: s.addTrack ("Neu " + juce::String (i)).instrument.type = Instrument::Type::synth; break;
+                case 2: s.moveTrack (id, s.tracks.front().id, 0); break;
+                case 3: s.duplicateTrack (id); break;
+                case 4: for (auto& t : s.tracks) for (auto& c : t.clips) c.gain += 0.5f; break;
+                case 5: s.removeTrack (id); break;
+                case 6: s.master.volume -= 0.5f; s.bpm += 1.0; break;
+                default: s.findTrack (id)->clips.clear(); s.lyrics.push_back ({ (double) i, "x" }); break;
+            }
+        });
+        states.push_back (session.getSong());
+    }
+
+    const auto isSame = [] (const Song& a, const Song& b)
+    {
+        return a.tracks == b.tracks && a.master == b.master && a.lyrics == b.lyrics && static_cast<const BeatMap&> (a) == b && a.nextID == b.nextID;
+    };
+    bool same = true;
+
+    for (int i = 0; i < 200; ++i)
+    {
+        const auto at = (size_t) random.nextInt ((int) states.size());
+        session.goToHistory (first + at);
+        same = isSame (session.getSong(), states[at]) && same;
+    }
+
+    check (states.size() == 61 && same, "Verlauf: 200 Spruenge zwischen 61 Staenden, jeder kommt genau so zurueck");
+}
+
 /** Sends before the fader, and several mixes of one song. */
 static void checkMixes (const juce::File& folder)
 {
@@ -5206,6 +5331,8 @@ int main (int argc, char** argv)
     if (mine()) checkLivePlaying (folder);
     if (mine()) checkPlugins (folder);
     if (mine()) checkMixes (folder);
+    if (mine()) checkSharedTracks (folder);
+    if (mine()) checkHistoryStates (folder);
     if (mine()) checkAutomation (folder);
     if (mine()) checkPluginInstrument (folder);
     if (mine()) checkFreeze (folder);

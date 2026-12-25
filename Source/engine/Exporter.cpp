@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <chrono>
 #include <set>
+#include <thread>
 
 namespace
 {
@@ -55,6 +57,52 @@ struct FileWriter
 };
 }
 
+namespace
+{
+/** Decodes ahead on threads of its own while the mixer is at work. */
+class Decoder
+{
+public:
+    explicit Decoder (SongStream& s)  : stream (s), thread ([this] { run(); }) {}
+
+    ~Decoder()
+    {
+        leaving = true;
+        thread.join();
+    }
+
+    void waitFor (int numFrames) const
+    {
+        for (int tries = 0; ! stream.canDeliver (numFrames); ++tries)
+            rest (tries);
+    }
+
+private:
+    void run()
+    {
+        ParallelLoop loop (juce::jlimit (0, 7, juce::SystemStats::getNumCpus() - 1));
+
+        for (int tries = 0; ! leaving; ++tries)
+            if (stream.fillNextChunk (loop))
+                tries = 0;
+            else
+                rest (tries);
+    }
+
+    static void rest (int tries)
+    {
+        if (tries < 50)
+            std::this_thread::yield();
+        else
+            std::this_thread::sleep_for (std::chrono::microseconds (300));
+    }
+
+    SongStream& stream;
+    std::atomic<bool> leaving { false };
+    std::thread thread;     // the last one, it uses the others
+};
+}
+
 /** The whole mix, or what one track plays before its fader. Without a target it is only measured. */
 static ExportReport renderToFile (const Song& original, juce::int64 onlyTrack, const juce::File& target, const ExportSettings& settings,
                                   PluginHost& plugins, const std::function<bool (double)>& progress, Loudness* loudness = nullptr)
@@ -80,7 +128,7 @@ static ExportReport renderToFile (const Song& original, juce::int64 onlyTrack, c
     const auto toFrame = [&] (double seconds) { return (juce::int64) std::llround (seconds * settings.sampleRate); };
     const bool ranged = settings.to > settings.from;
     const auto from = ranged ? toFrame (juce::jmax (0.0, settings.from)) : 0, start = juce::jmax ((juce::int64) 0, from - toFrame (8.0));
-    SongStream stream (song, mixer.getStrips (song), sources, settings.sampleRate, start, 0, 1, false);
+    SongStream stream (std::make_shared<const Song> (song), mixer.getStrips (song), sources, settings.sampleRate, start, 0, 1, false);
 
     if (stream.getEnd() <= 0 && ! ranged)
     {
@@ -113,6 +161,7 @@ static ExportReport renderToFile (const Song& original, juce::int64 onlyTrack, c
         const int blockSize = ChannelStrip::blockSize, quietEnough = (int) (0.3 * settings.sampleRate);
         juce::AudioBuffer<float> whole (2, blockSize);
         int quietFrames = 0;
+        Decoder decoder (stream);
         plugins.playHead.beats = &song;
         plugins.playHead.info.setIsPlaying (true);
 
@@ -120,8 +169,7 @@ static ExportReport renderToFile (const Song& original, juce::int64 onlyTrack, c
         {
             const int count = (int) juce::jmin ((juce::int64) blockSize, (done < end ? end : last) - done);
 
-            while (! stream.canDeliver (count))
-                stream.fillNextChunk();
+            decoder.waitFor (count);
 
             stream.addTo (0, count, 1.0f, 1.0f, true);
             mixer.process (whole.getWritePointer (0), whole.getWritePointer (1), count, plugins.playHead, [=] (int older) { return start + done - older; });

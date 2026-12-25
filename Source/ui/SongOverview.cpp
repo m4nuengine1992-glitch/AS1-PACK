@@ -127,14 +127,26 @@ int SongOverview::getIdealHeight() const        { return headHeight + gap + juce
 
 double SongOverview::getSongLength() const
 {
+    // Asked for every note while painting, so it is only worked out after a change.
+    if (const auto count = session.getChangeCount(); knownLength <= 0.0 || knownCount != count)
+    {
+        knownLength = findSongLength();
+        knownCount = count;
+    }
+
+    // A recording goes on beyond the end.
+    return session.isRecording() ? juce::jmax (knownLength, engine.getPositionSeconds() * 1.1) : knownLength;
+}
+
+double SongOverview::findSongLength() const
+{
     const auto& song = session.getSong();
     double length = juce::jmax (song.getLength(), song.toSeconds (song.getBarStart (8)));
 
     if (! song.sections.empty())
         length = juce::jmax (length, song.toSeconds (song.sections.back().end));
 
-    // A recording goes on beyond the end.
-    return session.isRecording() ? juce::jmax (length, engine.getPositionSeconds() * 1.1) : length;
+    return length;
 }
 
 int SongOverview::toX (double seconds) const

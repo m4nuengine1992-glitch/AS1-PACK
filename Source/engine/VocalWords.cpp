@@ -30,7 +30,9 @@ int VocalWords::countSyllables (const juce::String& word)
     int count = 0;
     bool inside = false;
 
-    for (auto p = word.toLowerCase().getCharPointer(); ! p.isEmpty(); ++p)
+    const auto lower = word.toLowerCase();
+
+    for (auto p = lower.getCharPointer(); ! p.isEmpty(); ++p)
     {
         const bool vowel = vowels.containsChar (*p);
         count += vowel && ! inside ? 1 : 0;

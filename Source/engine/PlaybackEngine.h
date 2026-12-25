@@ -136,7 +136,7 @@ private:
 
     struct Request
     {
-        Song song;
+        std::shared_ptr<const Song> song;
         SongStream::Strips strips;
         double rate = 0.0, seconds = 0.0;
         juce::int64 id = 0;
@@ -220,6 +220,7 @@ private:
 
     // Disk thread
     SourceCache sources;
+    ParallelLoop decoders { juce::jlimit (0, 3, juce::SystemStats::getNumCpus() - 2) };
     std::vector<std::unique_ptr<SongStream>> streams;
 
     // Disk thread <-> audio thread. A stream in "pending" is primed. Whoever takes a pointer

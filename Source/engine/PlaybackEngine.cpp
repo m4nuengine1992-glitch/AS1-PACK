@@ -420,7 +420,7 @@ void PlaybackEngine::postRequest (double seconds, bool isJump, bool blockOlderSt
     {
         const std::lock_guard lock (requestLock);
         const auto id = requestedID.load() + 1;
-        request = { song, std::move (strips), sampleRate.load(), seconds, id, isJump };
+        request = { std::make_shared<const Song> (song), std::move (strips), sampleRate.load(), seconds, id, isJump };
         lastRequestWasJump = isJump;
 
         if (isJump)
@@ -564,10 +564,6 @@ void PlaybackEngine::run()
 
             lastID = next.id;
 
-            // A newer request replaces one that is still being primed.
-            if (priming != nullptr)
-                drop (std::exchange (priming, nullptr));
-
             // An edit carries on from where the song is right now. It starts slightly in the
             // past by the time it is ready, and the audio thread skips to the exact frame.
             juce::int64 position = 0, songFrame = 0;
@@ -593,7 +589,12 @@ void PlaybackEngine::run()
                         songFrame = stream->toSongFrame (position);
             }
 
-            streams.push_back (std::make_unique<SongStream> (next.song, next.strips, sources, next.rate, songFrame, position, next.id, ! next.isJump));
+            streams.push_back (std::make_unique<SongStream> (next.song, next.strips, sources, next.rate, songFrame, position, next.id, ! next.isJump, streams));
+
+            // It replaces one that is still being primed, but may have taken over some of its tracks.
+            if (priming != nullptr)
+                drop (priming);
+
             priming = streams.back().get();
             busy = true;
         }
@@ -603,13 +604,13 @@ void PlaybackEngine::run()
 
         for (auto& stream : streams)
             if (playing.load() && stream->getID() == adoptedID.load() && ! stream->hasReserve (0.7))
-                urgent = stream->fillNextChunk() || urgent;
+                urgent = stream->fillNextChunk (decoders) || urgent;
 
         if (urgent)
             continue;
 
         for (auto& stream : streams)
-            busy = stream->fillNextChunk() || busy;
+            busy = stream->fillNextChunk (decoders) || busy;
 
         if (priming != nullptr && priming->isPrimed())
         {

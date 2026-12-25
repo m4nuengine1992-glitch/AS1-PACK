@@ -250,6 +250,9 @@ struct Track
     bool soundsLike (const Track&) const noexcept;
     void thaw()                         { frozen = juce::File(); frozenLength = 0.0; }
 
+    /** True if its clips, notes and sounds are the same, without plugins and mixer. */
+    bool isPlayedLike (const Track&) const noexcept;
+
     bool isBus() const noexcept             { return role != Role::track; }
     bool playsPlugin() const noexcept       { return instrument.type == Instrument::Type::plugin; }
     Insert* findInsert (juce::int64 insertID) noexcept;
@@ -278,6 +281,8 @@ struct Track
 
     /** Puts one of several passes through a loop into place, and keeps all of them. What played there before is kept too. */
     void addRecording (const std::vector<Clip>& passes, size_t passToPlay, juce::int64& nextID);
+
+    bool operator== (const Track&) const = default;
 };
 
 /** One of several mixes of the same song. Automation, tracks and the order of plugins are the same in all of them. */

@@ -958,6 +958,12 @@ bool Track::soundsLike (const Track& other) const noexcept
                        [] (const auto& a, const auto& b) { return a.id == b.id && a.plugin == b.plugin && a.bypass == b.bypass && a.sidechain == b.sidechain && a.automation == b.automation; });
 }
 
+bool Track::isPlayedLike (const Track& other) const noexcept
+{
+    return pads == other.pads && frozen == other.frozen && juce::exactlyEqual (frozenLength, other.frozenLength) && clips == other.clips && instrument == other.instrument && noteClips == other.noteClips
+        && juce::exactlyEqual (pocket, other.pocket) && drumPocket == other.drumPocket;
+}
+
 bool Song::hasSameRouting (const Song& other) const noexcept
 {
     const auto same = [] (const Track& a, const Track& b)
@@ -982,8 +988,7 @@ bool Song::hasSameClips (const Song& other) const noexcept
         return false;
 
     return std::equal (tracks.begin(), tracks.end(), other.tracks.begin(), other.tracks.end(),
-                       [] (const auto& a, const auto& b) { return a.id == b.id && a.pads == b.pads && a.frozen == b.frozen && a.clips == b.clips && a.instrument == b.instrument && a.noteClips == b.noteClips
-                                                             && juce::exactlyEqual (a.pocket, b.pocket) && a.drumPocket == b.drumPocket; });
+                       [] (const auto& a, const auto& b) { return a.id == b.id && a.isPlayedLike (b); });
 }
 
 //==============================================================================

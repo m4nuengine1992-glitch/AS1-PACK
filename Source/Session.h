@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/KeptSong.h"
 #include "engine/PlaybackEngine.h"
 
 #include <juce_events/juce_events.h>
@@ -148,6 +149,9 @@ public:
     /** Writes everything into one file without touching the project or its audio. */
     bool writeBackup (const juce::File&) const;
 
+    /** The same for a copy from getSongWithPlugins(), on any thread. project is the file it belongs to. */
+    static bool writeBackup (const Song&, const juce::File& project, const juce::File& backup);
+
     /** Brings a backup back, as unsaved changes of the project it came from. */
     juce::Result openBackup (const juce::File&);
 
@@ -224,7 +228,7 @@ private:
     /** The other side of a change: what was there before for the past, what came of it for the future (the next one last). */
     struct Stored
     {
-        Song song;
+        KeptSong song;
         HistoryStep step;       // the text of the newest one in the past is still open, since more may be merged into it
     };
 

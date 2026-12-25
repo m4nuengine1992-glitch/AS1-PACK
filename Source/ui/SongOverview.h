@@ -84,6 +84,9 @@ private:
     void paintSong (juce::Graphics&);
     std::vector<const Track*> getRows() const;
     double getSongLength() const;               // seconds
+    double findSongLength() const;
+    mutable double knownLength = 0.0;
+    mutable juce::uint32 knownCount = 0;
     int toX (double seconds) const;
     double toTime (int x) const;
     juce::Rectangle<int> getRow (int index, int count) const;

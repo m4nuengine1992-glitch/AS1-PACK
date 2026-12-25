@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Mixer.h"
+#include "ParallelLoop.h"
 #include "Stretcher.h"
 #include "Resampler.h"
 #include "Sounds.h"
@@ -10,6 +11,8 @@
 #include <atomic>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <set>
 
 /** Opens each audio file once. Belongs to a single thread. */
 class SourceCache
@@ -17,12 +20,18 @@ class SourceCache
 public:
     SourceCache()   { formats.registerBasicFormats(); }
 
+    struct Source
+    {
+        std::unique_ptr<juce::AudioFormatReader> reader;
+        std::mutex lock;    // tracks that share a file take turns
+    };
+
     /** Null if the file is missing or unreadable. */
-    std::shared_ptr<juce::AudioFormatReader> get (const juce::File&);
+    std::shared_ptr<Source> get (const juce::File&);
 
 private:
     juce::AudioFormatManager formats;
-    std::map<juce::String, std::weak_ptr<juce::AudioFormatReader>> readers;
+    std::map<juce::String, std::weak_ptr<Source>> open;
 };
 
 /** A note of the song at its exact place, with repeats and swing worked out. */
@@ -92,7 +101,8 @@ private:
 
     The disk thread decodes, resamples and fades every track ahead into its own ring buffer,
     the audio thread hands them to the mixer. Notes for plugin instruments go along as MIDI. A seek or an edit never changes a
-    stream: it builds a new one.
+    stream: it builds a new one. After an edit, that one shares every track that has stayed the same with the stream before,
+    so only what was changed has to be decoded again.
 
     getPosition() counts output frames and only ever goes up. toSongFrame() turns that into a
     place in the song, which jumps back when a loop is on, and is negative during a count-in.
@@ -102,15 +112,17 @@ class SongStream
 public:
     using Strips = Mixer::Strips;
 
-    SongStream (const Song&, const Strips&, SourceCache&, double outputRate,
-                juce::int64 startSongFrame, juce::int64 startPosition, juce::int64 streamID, bool continuesPrevious);
+    /** older: streams that are still there, the newest one last. */
+    SongStream (std::shared_ptr<const Song>, const Strips&, SourceCache&, double outputRate,
+                juce::int64 startSongFrame, juce::int64 startPosition, juce::int64 streamID, bool continuesPrevious,
+                const std::vector<std::unique_ptr<SongStream>>& older = {});
     ~SongStream();
 
     //==============================================================================
-    // Disk thread
+    // Disk thread, which also has to make and delete all streams
 
     /** Decodes up to one chunk per track. Returns false when there is nothing to do right now. */
-    bool fillNextChunk();
+    bool fillNextChunk (ParallelLoop&);
     bool isPrimed() const noexcept;
 
     /** True if every track has audio for the next while. */
@@ -127,7 +139,7 @@ public:
         Always moves on by numFrames. Returns false if the disk had not delivered in time. */
     bool addTo (int offset, int numFrames, float startGain, float endGain, bool withMidi) noexcept;
 
-    juce::int64 getPosition() const noexcept        { return position; }
+    juce::int64 getPosition() const noexcept        { return position.load (std::memory_order_relaxed); }
 
     //==============================================================================
     // Any thread
@@ -150,7 +162,7 @@ private:
 
     struct ClipSource
     {
-        std::shared_ptr<juce::AudioFormatReader> reader;
+        std::shared_ptr<SourceCache::Source> source;
         std::shared_ptr<const Resampler> resampler;
         std::shared_ptr<Stretcher> stretcher;   // null if the file plays as it is. Clips cut from the same one share it
         juce::int64 fileStart = 0, start = 0, end = 0, fadeIn = 0, fadeOut = 0;
@@ -169,6 +181,20 @@ private:
 
     struct TrackStream;
 
+    /** A track as this stream hears it. */
+    struct Reader
+    {
+        std::shared_ptr<TrackStream> track;
+        std::shared_ptr<ChannelStrip> strip;
+        float open = -1.0f;     // audio thread: how far it is heard, see ChannelStrip::direct. -1: not known yet
+    };
+
+    /** What a thread needs to decode. */
+    struct Scratch
+    {
+        juce::AudioBuffer<float> chunk { 2, chunkSize }, clip { 2, chunkSize }, blend { 2, chunkSize }, source;
+    };
+
     /** Notes for a plugin instrument. */
     struct MidiStream
     {
@@ -181,17 +207,25 @@ private:
 
     void addMidi (const MidiStream&, int offset, int numFrames) noexcept;
 
-    void render (TrackStream&, juce::int64 position, int numFrames);
-    void renderClips (TrackStream&, juce::int64 songFrame, int offset, int numFrames);
+    /** True if this stream is at the same place in the song as the other one at a position, now and later. */
+    bool runsLike (const SongStream&) const;
+
+    /** Takes over what the other stream has of a track, if that is still right. */
+    bool shareTrack (size_t index, const SongStream&);
+    void addReader (std::shared_ptr<TrackStream>, std::shared_ptr<ChannelStrip>);
+
+    void render (TrackStream&, juce::int64 position, int numFrames, Scratch&) const;
+    void renderClips (TrackStream&, juce::int64 songFrame, int offset, int numFrames, Scratch&) const;
 
     /** Any number of frames from the file, at our rate but not stretched. */
-    void decodeForwards (const ClipSource&, juce::int64 fileFrame, float* const* output, int numFrames);
-    void decode (const ClipSource&, juce::int64 fileFrame, float* const* output, int numFrames);
+    void decodeForwards (const ClipSource&, juce::int64 fileFrame, float* const* output, int numFrames, Scratch&) const;
+    void decode (const ClipSource&, juce::int64 fileFrame, float* const* output, int numFrames, Scratch&) const;
 
     /** Stretched where it has to be, and the file itself elsewhere. */
-    void renderWarped (const ClipSource&, juce::int64 frame, float* const* output, int numFrames);
+    void renderWarped (const ClipSource&, juce::int64 frame, float* const* output, int numFrames, Scratch&) const;
 
-    const BeatMap beats;
+    const std::shared_ptr<const Song> wholeSong;
+    const BeatMap& beats;
     const double rate;
     const juce::int64 id;
     const bool continues;
@@ -200,10 +234,12 @@ private:
     bool looping = false;
     juce::int64 loopStart = 0, loopEnd = 0;
     juce::int64 end = 0;
-    juce::int64 position;   // audio thread once the stream has been handed over
-    std::vector<std::unique_ptr<TrackStream>> tracks;
+    std::atomic<juce::int64> position;                  // written by the audio thread once the stream has been handed over
+    std::vector<Reader> tracks;
+    std::map<juce::int64, juce::int64> trackEnds;       // song frame where the last sound of each track ends
+    std::set<juce::int64> incomplete;                   // tracks with files that could not be read
     std::vector<MidiStream> midiTracks;
-    juce::AudioBuffer<float> chunk, clipChunk, blendChunk, source;
+    std::vector<Scratch> scratch;                       // one for each thread that decodes
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SongStream)
 };

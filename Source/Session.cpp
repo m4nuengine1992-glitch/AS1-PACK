@@ -83,9 +83,9 @@ void Session::edit (const std::function<void (Song&)>& change, const juce::Strin
     if (mergeKey.isEmpty() || mergeKey != lastMergeKey)
     {
         if (! past.empty() && past.back().step.text.isEmpty())
-            past.back().step.text = describeChange (past.back().song, before);
+            past.back().step.text = describeChange (past.back().song.get(), before);
 
-        past.push_back ({ std::move (before), { {}, juce::Time::getCurrentTime() } });
+        past.push_back ({ KeptSong (std::move (before), past.empty() ? nullptr : &past.back().song), { {}, juce::Time::getCurrentTime() } });
 
         if (past.size() > maxUndoSteps)
             past.erase (past.begin());
@@ -242,10 +242,12 @@ void Session::stepBack()
     auto last = std::move (past.back());
     past.pop_back();
 
-    if (last.step.text.isEmpty())
-        last.step.text = describeChange (last.song, song);
+    auto before = last.song.get();
 
-    std::swap (last.song, song);
+    if (last.step.text.isEmpty())
+        last.step.text = describeChange (before, song);
+
+    last.song = KeptSong (std::exchange (song, std::move (before)), &last.song);
     future.push_back (std::move (last));
 }
 
@@ -253,7 +255,8 @@ void Session::stepForward()
 {
     auto next = std::move (future.back());
     future.pop_back();
-    std::swap (next.song, song);
+    auto after = next.song.get();
+    next.song = KeptSong (std::exchange (song, std::move (after)), &next.song);
     past.push_back (std::move (next));
 }
 
@@ -284,7 +287,7 @@ std::vector<Session::HistoryStep> Session::getHistory() const
         steps.push_back (entry.step);
 
     if (! steps.empty() && steps.back().text.isEmpty())
-        steps.back().text = describeChange (past.back().song, song);
+        steps.back().text = describeChange (past.back().song.get(), song);
 
     for (auto entry = future.rbegin(); entry != future.rend(); ++entry)
         steps.push_back (entry->step);
@@ -1153,8 +1156,13 @@ juce::Result Session::save (const juce::File& projectFile)
 
 bool Session::writeBackup (const juce::File& backup) const
 {
-    const auto xml = getSongWithPlugins().toXml ({}); // full paths, so it can lie anywhere
-    xml->setAttribute ("backupOf", file.getFullPathName());
+    return writeBackup (getSongWithPlugins(), file, backup);
+}
+
+bool Session::writeBackup (const Song& song, const juce::File& project, const juce::File& backup)
+{
+    const auto xml = song.toXml ({}); // full paths, so it can lie anywhere
+    xml->setAttribute ("backupOf", project.getFullPathName());
     return backup.getParentDirectory().createDirectory().wasOk() && xml->writeTo (backup);
 }
 
