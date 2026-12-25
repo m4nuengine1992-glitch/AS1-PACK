@@ -138,8 +138,7 @@ void MainComponent::openVersion (const Session::Version& version, bool asNewProj
     tell (asNewProject ? "\"" + version.name + utf8 ("\" als neues Projekt geöffnet.")
                        : utf8 ("Zurück zu \"") + version.name + utf8 ("\". Was eben offen war, liegt auch unter Projektstände."));
 
-    if (const auto missing = session.getMissingFiles(); ! missing.isEmpty())
-        showProblem ("Diese Dateien fehlen und bleiben still:\n\n" + missing.joinIntoString ("\n"));
+    showMissingFiles();
 }
 
 juce::PopupMenu MainComponent::makeVersionMenu()

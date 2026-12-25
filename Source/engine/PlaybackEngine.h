@@ -78,6 +78,7 @@ public:
 
     /** True while the audio thread is waiting for an audio recording to end. */
     bool isRecording() const noexcept               { return recording.load() != nullptr; }
+    bool isDiskFull() const noexcept                { return currentRecording != nullptr && currentRecording->isDiskFull(); }
 
     bool isPlaying() const noexcept                 { return playing.load(); }
     double getPositionSeconds() const noexcept;

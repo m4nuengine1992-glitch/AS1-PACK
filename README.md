@@ -51,6 +51,8 @@ Time-Stretch: Rechtsklick auf einen Audio-Clip. `Diesen Loop ans Tempo anpassen`
 
 Spuren ordnen: Rechtsklick auf den Spurkopf dupliziert die Spur mit allem (Clips, Takes, Plugins mit ihren Einstellungen), gibt ihr einen Farbstreifen oder steckt sie in eine Gruppe. Eine Gruppe ist Ordner und Mischbus in einem: Das Dreieck klappt sie ein, darunter siehst du weiter, wo etwas liegt. Spurköpfe lassen sich mit der Maus an eine andere Stelle ziehen, auch in eine Gruppe hinein und wieder heraus.
 
+Fehlende Dateien: Findet ein Projekt eine Aufnahme oder ein Sample nicht mehr, fragt die DAW beim Öffnen nach einem Ordner und sucht darin und in allen Unterordnern nach dem Namen. Später geht das unter `Datei`. Läuft die Platte beim Aufnehmen voll, stoppt die Aufnahme sofort, und was da ist, bleibt.
+
 Exportieren: Strg+E. Unter "Wofür" stehen fertige Einstellungen für Streaming, Video, Demo, Mastering und Stems. Mit dem Pegel "Für Streaming" wird der Song nur gedreht, nicht verbogen: Leises bis −14 LUFS, so weit die Spitzen es zulassen, Lautes bleibt laut und bekommt 2 dB Luft über den Spitzen (True Peak), wie Spotify es empfiehlt. Danach stehen Lautheit und Spitzen da; "Nur messen" sagt sie auch ohne Datei. Fertiger Mix, Stems wie im Mix oder rohe Stems, der ganze Song, der markierte Bereich oder ein Songteil, als WAV, FLAC oder MP3. MP3 schreibt der Encoder, der in Windows steckt; fehlt er, steht MP3 nicht zur Wahl.
 
 Sidechain: Der Kompressor an Bord (und jedes Plugin mit zweitem Eingang) kann auf eine andere Spur hören. Im Mixer Rechtsklick auf das Plugin, "Sidechain: hört auf", dann die Spur wählen. So macht die 808 Platz für die Kick. Liegt die Kick mit anderen Drums auf einer Spur, hilft "Hört nur unter" auf etwa 100 Hz. Gehört wird vor dem Regler: Auch eine stumme Spur kann drücken.
@@ -95,7 +97,7 @@ Maus: Clip ziehen verschiebt ihn (auch auf andere Spuren), am Rand ziehen kürzt
 ### Mix
 
 1. `Mixer` unten zeigt alle Spuren nebeneinander, der Master steht immer rechts.
-2. `+ Plugin`: Hall, Delay, Dämon und rund 40 freie Plugins sind eingebaut. Installierte VST3 zeigt die DAW nur, wenn `Datei`, `Installierte VST3 mit anzeigen` an ist. Die 64-Bit-DAW lädt nur 64-Bit-Plugins, die 32-Bit-DAW nur 32-Bit-Plugins.
+2. `+ Plugin`: EQ (Punkte mit der Maus ziehen, Mausrad macht schmal oder breit, Doppelklick setzt zurück, dahinter läuft das Spektrum), Kompressor, Limiter (lauter ohne Übersteuern, gehört ganz ans Ende vom Master), Hall, Delay, Dämon und rund 40 freie Plugins sind eingebaut. Installierte VST3 zeigt die DAW nur, wenn `Datei`, `Installierte VST3 mit anzeigen` an ist. Die 64-Bit-DAW lädt nur 64-Bit-Plugins, die 32-Bit-DAW nur 32-Bit-Plugins.
 3. Punkt vor dem Plugin: an und aus. Name: Fenster. Rechte Maustaste: verschieben, entfernen.
 4. `+ Send` schickt einen Teil der Spur auf eine Effektspur. Der Balken stellt ein, wie viel.
 5. `→ Master` leitet die Spur in eine Gruppe um.

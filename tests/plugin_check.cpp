@@ -1,6 +1,7 @@
 // Runs the effects on board without a window: sound, settings, latency and load.
 
 #include "BuiltInPlugins.h"
+#include "engine/TruePeak.h"
 #include "ui/Shortcuts.h"
 
 #include <cmath>
@@ -169,6 +170,110 @@ int main()
             check (std::abs (settle (loud, 0.0f)) < 0.05f && std::abs (settle (0.01f, loud) + 9.0f) < 0.1f, "Kompressor: nur die Sidechain drueckt");
         else
             check (std::abs (settle (loud, 0.0f) + 9.0f) < 0.1f && std::abs (settle (0.01f, 0.0f)) < 0.05f, "Kompressor: 12 dB drueber, 4 zu 1, 9 dB weg");
+    }
+
+    // The limiter: never above the ceiling, not between the samples either, and what fits stays as it was.
+    for (const double rate : { 44100.0, 48000.0, 96000.0 })
+    {
+        const auto plugin = createBuiltInPlugin ("limiter");
+        plugin->setRateAndBufferSizeDetails (rate, blockSize);
+        const auto play = [&] (float louder, float ceiling, float level)
+        {
+            auto* const* parameters = plugin->getParameters().begin();
+            const auto set = [&] (int i, float v) { auto* p = dynamic_cast<juce::RangedAudioParameter*> (parameters[i]); p->setValueNotifyingHost (p->convertTo0to1 (v)); };
+            set (0, louder);
+            set (1, ceiling);
+            plugin->prepareToPlay (rate, blockSize);
+            juce::Random random (3);
+            juce::AudioBuffer<float> block (2, blockSize);
+            juce::MidiBuffer midi;
+            std::array<TruePeak, 2> peaks;
+            std::vector<float> in, out;
+            float highest = 0.0f;
+
+            for (int position = 0; position < (int) (3.0 * rate); position += blockSize)
+            {
+                fill (block, position, rate, random);
+
+                for (int i = 0; i < blockSize; ++i) // and something nasty close to the top of what can be heard
+                    for (int c = 0; c < 2; ++c)
+                        block.setSample (c, i, level * (block.getSample (c, i) + (position / 20000 % 2 == 1 ? 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * 0.24 * (position + i)) : 0.0f)));
+
+                in.insert (in.end(), block.getReadPointer (0), block.getReadPointer (0) + blockSize);
+                plugin->processBlock (block, midi);
+                out.insert (out.end(), block.getReadPointer (0), block.getReadPointer (0) + blockSize);
+
+                for (int c = 0; c < 2; ++c)
+                    for (int i = 0; i < blockSize; ++i)
+                        highest = juce::jmax (highest, peaks[(size_t) c].process (block.getSample (c, i)));
+            }
+
+            float difference = 0.0f;
+            const auto late = (size_t) plugin->getLatencySamples();
+
+            for (size_t i = late; i < out.size(); ++i)
+                difference = juce::jmax (difference, std::abs (out[i] - in[i - late]));
+
+            return std::pair { juce::Decibels::gainToDecibels (highest), difference };
+        };
+        const auto text = " bei " + juce::String (rate / 1000.0, 1) + " kHz";
+        const float hard = play (18.0f, -1.0f, 0.8f).first;
+        check (hard <= -0.95f && hard > -1.6f, "Limiter: 18 dB lauter, Spitze bleibt unter -1 dB" + text + " (" + juce::String (hard, 2) + ")");
+        check (play (0.0f, -1.0f, 0.3f).second < 1.0e-6f, "Limiter: was passt, bleibt unveraendert, die Latenz stimmt" + text);
+    }
+
+    // The equaliser: untouched it changes nothing, and what is heard is what the curve says.
+    {
+        const auto plugin = createBuiltInPlugin ("eq");
+        plugin->setRateAndBufferSizeDetails (48000.0, blockSize);
+        const auto set = [&] (const juce::String& id, float v)
+        {
+            for (auto* parameter : plugin->getParameters())
+                if (auto* p = dynamic_cast<juce::AudioParameterFloat*> (parameter); p != nullptr && p->paramID == id)
+                    p->setValueNotifyingHost (p->convertTo0to1 (v));
+        };
+        const auto measure = [&] (double hz)
+        {
+            plugin->prepareToPlay (48000.0, blockSize);
+            juce::AudioBuffer<float> block (2, blockSize);
+            juce::MidiBuffer midi;
+            double in = 0.0, out = 0.0;
+
+            for (int position = 0; position < 96000; position += blockSize)
+            {
+                for (int i = 0; i < blockSize; ++i)
+                    for (int c = 0; c < 2; ++c)
+                        block.setSample (c, i, 0.1f * (float) std::sin (juce::MathConstants<double>::twoPi * hz * (position + i) / 48000.0));
+
+                const double before = std::pow (block.getRMSLevel (0, 0, blockSize), 2.0);
+                plugin->processBlock (block, midi);
+
+                if (position >= 48000)
+                {
+                    in += before;
+                    out += std::pow (block.getRMSLevel (0, 0, blockSize), 2.0);
+                }
+            }
+
+            return 10.0 * std::log10 (juce::jmax (1.0e-20, out / in));
+        };
+        check (juce::exactlyEqual (measure (1000.0), 0.0) && juce::exactlyEqual (measure (60.0), 0.0), "EQ: unberuehrt aendert er nichts");
+        set ("f3", 1000.0f); set ("g3", 9.0f); set ("q3", 2.0f);
+        check (std::abs (measure (1000.0) - 9.0) < 0.05 && std::abs (measure (100.0)) < 0.1, "EQ: Glocke hebt genau dort an");
+        set ("g3", 0.0f); set ("f1", 200.0f); set ("g1", -6.0f);
+        check (std::abs (measure (30.0) + 6.0) < 0.2 && std::abs (measure (200.0) + 3.0) < 0.1 && std::abs (measure (5000.0)) < 0.05, "EQ: Baesse absenken");
+        set ("g1", 0.0f); set ("f5", 4000.0f); set ("g5", 4.0f);
+        check (std::abs (measure (16000.0) - 4.0) < 0.2 && std::abs (measure (4000.0) - 2.0) < 0.1 && std::abs (measure (200.0)) < 0.05, "EQ: Hoehen anheben");
+        set ("g5", 0.0f); set ("f0", 100.0f);
+        check (std::abs (measure (100.0) + 3.0) < 0.1 && std::abs (measure (50.0) + 24.1) < 0.3 && std::abs (measure (1000.0)) < 0.02, "EQ: Tiefen weg mit 24 dB je Oktave");
+        set ("f0", 20.0f); set ("f6", 8000.0f);
+        check (std::abs (measure (8000.0) + 3.0) < 0.1 && measure (16000.0) < -24.0 && std::abs (measure (500.0)) < 0.02, "EQ: Hoehen weg");
+
+        const std::unique_ptr<juce::AudioProcessorEditor> editor (plugin->createEditorAndMakeActive());
+        juce::Image picture (juce::Image::ARGB, editor->getWidth(), editor->getHeight(), true);
+        juce::Graphics g (picture);
+        editor->paintEntireComponent (g, true);
+        check (editor->getWidth() > 0, "EQ: Fenster geht auf");
     }
 
     // The voice changer has to hit the pitch, and undo its delay for the original.

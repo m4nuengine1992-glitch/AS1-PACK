@@ -167,6 +167,9 @@ public:
 
     juce::StringArray getMissingFiles() const;
 
+    /** Looks for them by name in a folder and everything below. Only takes what is long enough. Returns how many it has found, one undo step. */
+    int findMissingFiles (const juce::File& folder);
+
     /** Goes up with every change. */
     juce::uint32 getChangeCount() const noexcept    { return changeCount; }
 

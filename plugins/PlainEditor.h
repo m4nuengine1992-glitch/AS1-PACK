@@ -83,3 +83,46 @@ private:
     std::vector<std::unique_ptr<Row>> rows;
     int columns = 1;
 };
+
+/** The sliders, and below them how much is taken away. */
+class MeteredEditor final : public juce::AudioProcessorEditor, private juce::Timer
+{
+public:
+    MeteredEditor (juce::AudioProcessor& p, const juce::String& description, const juce::String& maker, float most, std::function<float()> readReduction)
+        : AudioProcessorEditor (p), read (std::move (readReduction)), sliders (p, description, maker), range (most)
+    {
+        addAndMakeVisible (sliders);
+        setSize (sliders.getWidth(), sliders.getHeight() + 34);
+        startTimerHz (30);
+    }
+
+    void resized() override             { sliders.setTopLeftPosition (0, 0); }
+
+    void paint (juce::Graphics& g) override
+    {
+        auto& look = getLookAndFeel();
+        g.fillAll (look.findColour (juce::ResizableWindow::backgroundColourId));
+        auto area = getLocalBounds().removeFromBottom (34).reduced (12, 0).withTrimmedBottom (12);
+        g.setColour (look.findColour (juce::Label::textColourId));
+        g.setFont (juce::FontOptions (15.0f));
+        g.drawText (juce::String::fromUTF8 ("Drückt weg"), area.removeFromLeft (124).withTrimmedLeft (5), juce::Justification::centredLeft);
+        g.drawText (juce::String (level, 1).replaceCharacter ('.', ',') + " dB", area.removeFromRight (82), juce::Justification::centredRight);
+        const auto bar = area.withSizeKeepingCentre (area.getWidth() - 12, 6).toFloat();
+        g.setColour (look.findColour (juce::Slider::backgroundColourId));
+        g.fillRect (bar);
+        g.setColour (look.findColour (juce::Slider::thumbColourId));
+        g.fillRect (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, level / range)));
+    }
+
+private:
+    void timerCallback() override
+    {
+        level = juce::jmax (read(), level * 0.85f);
+        repaint (getLocalBounds().removeFromBottom (34));
+    }
+
+    const std::function<float()> read;
+    PlainEditor sliders;
+    const float range;
+    float level = 0.0f;
+};

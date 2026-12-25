@@ -146,48 +146,7 @@ private:
     std::atomic<float> shown { 0.0f };
 };
 
-/** The sliders, and below them how much is taken away. */
-class CompressorEditor final : public juce::AudioProcessorEditor, private juce::Timer
-{
-public:
-    explicit CompressorEditor (Compressor& p)  : AudioProcessorEditor (p), compressor (p), sliders (p, "Kompressor", "auch mit Sidechain")
-    {
-        addAndMakeVisible (sliders);
-        setSize (sliders.getWidth(), sliders.getHeight() + 34);
-        startTimerHz (30);
-    }
-
-    void resized() override             { sliders.setTopLeftPosition (0, 0); }
-
-    void paint (juce::Graphics& g) override
-    {
-        auto& look = getLookAndFeel();
-        g.fillAll (look.findColour (juce::ResizableWindow::backgroundColourId));
-        auto area = getLocalBounds().removeFromBottom (34).reduced (12, 0).withTrimmedBottom (12);
-        g.setColour (look.findColour (juce::Label::textColourId));
-        g.setFont (juce::FontOptions (15.0f));
-        g.drawText (utf8 ("Drückt weg"), area.removeFromLeft (124).withTrimmedLeft (5), juce::Justification::centredLeft);
-        g.drawText (juce::String (level, 1).replaceCharacter ('.', ',') + " dB", area.removeFromRight (82), juce::Justification::centredRight);
-        const auto bar = area.withSizeKeepingCentre (area.getWidth() - 12, 6).toFloat();
-        g.setColour (look.findColour (juce::Slider::backgroundColourId));
-        g.fillRect (bar);
-        g.setColour (look.findColour (juce::Slider::thumbColourId));
-        g.fillRect (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, level / 24.0f)));
-    }
-
-private:
-    void timerCallback() override
-    {
-        level = juce::jmax (compressor.readReduction(), level * 0.85f);
-        repaint (getLocalBounds().removeFromBottom (34));
-    }
-
-    Compressor& compressor;
-    PlainEditor sliders;
-    float level = 0.0f;
-};
-
-juce::AudioProcessorEditor* Compressor::createEditor()      { return new CompressorEditor (*this); }
+juce::AudioProcessorEditor* Compressor::createEditor()      { return new MeteredEditor (*this, "Kompressor", "auch mit Sidechain", 24.0f, [this] { return readReduction(); }); }
 }
 
 std::unique_ptr<juce::AudioProcessor> createCompressor()    { return std::make_unique<Compressor>(); }

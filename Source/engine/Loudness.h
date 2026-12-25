@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TruePeak.h"
+
 #include <juce_audio_basics/juce_audio_basics.h>
 
 #include <array>
@@ -40,14 +42,10 @@ private:
         }
     };
 
-    static constexpr int taps = 24, phases = 4;
-
     Filter shelf, highPass;
     int stepLength, inStep = 0;                     // 100 ms
     double energy = 0.0;
     std::vector<double> steps;                      // the energy of each
-    std::array<std::array<float, taps>, phases> interpolation;
-    std::array<std::array<float, taps * 2>, 2> history {};
-    int position = 0;
+    std::array<TruePeak, 2> peaks;
     float truePeak = 0.0f;
 };

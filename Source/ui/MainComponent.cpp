@@ -147,7 +147,7 @@ juce::String describeLoudness (const ExportReport& report, const ExportSettings&
         text << utf8 ("\n\nSpotify spielt den Song ") << withComma (over, 1) << utf8 (" dB leiser ab, damit er so laut ist wie die anderen. Kaputt geht dabei nichts.");
     else if (over < -0.5)
         text << "\n\nZu den " << withComma (Loudness::streaming, 0) << " LUFS, mit denen Spotify abspielt, fehlen " << withComma (-over, 1)
-             << utf8 (settings.levelled && ! onlyMeasured ? " dB, weil einzelne Spitzen im Weg sind. Ein Clipper auf dem Master holt sie runter, zum Beispiel ADClip8."
+             << utf8 (settings.levelled && ! onlyMeasured ? " dB, weil einzelne Spitzen im Weg sind. Ein Limiter ganz am Ende auf dem Master holt sie runter."
                                                           : " dB.");
 
     if (! settings.levelled && settings.bits != 32 && report.peak <= 1.0f && report.truePeak > -1.0)
@@ -671,6 +671,9 @@ void MainComponent::showFileMenu()
         menu.addSubMenu ("Zuletzt benutzt", projects);
     }
 
+    if (! session.getMissingFiles().isEmpty())
+        menu.addItem ("Fehlende Dateien suchen...", [this] { chooseMissingFiles(); });
+
     menu.addItem ("Startfenster und Mikro-Check...", [this] { showStart(); });
     menu.addSeparator();
     menu.addItem (keys.label ("Speichern", Action::save), [this] { save (false); });
@@ -744,8 +747,53 @@ void MainComponent::openProject (const juce::File& file)
     rememberProject (file);
     arrange.zoomToFit();
 
-    if (const auto missing = session.getMissingFiles(); ! missing.isEmpty())
-        showProblem ("Diese Dateien fehlen und bleiben still:\n\n" + missing.joinIntoString ("\n"));
+    showMissingFiles();
+}
+
+void MainComponent::showMissingFiles()
+{
+    auto missing = session.getMissingFiles();
+
+    if (missing.isEmpty())
+        return;
+
+    const int count = missing.size();
+    missing.removeRange (8, count);
+    ask (juce::MessageBoxOptions()
+        .withIconType (juce::MessageBoxIconType::NoIcon)
+        .withTitle (count == 1 ? "Eine Datei fehlt" : juce::String (count) + " Dateien fehlen")
+        .withMessage (utf8 ("Verschoben oder umbenannt? Zeig mir einen Ordner, ich suche darin und in allem darunter. Bis dahin bleiben sie still.\n\n")
+                          + missing.joinIntoString ("\n") + (count > 8 ? "\n..." : ""))
+        .withButton ("Suchen...", 1)
+        .withButton (utf8 ("Später"), 0)
+        .withAssociatedComponent (this),
+        [safe = juce::Component::SafePointer<MainComponent> (this)] (int button)
+        {
+            if (safe != nullptr && button == 1)
+                safe->chooseMissingFiles();
+        });
+}
+
+void MainComponent::chooseMissingFiles()
+{
+    chooser = std::make_unique<juce::FileChooser> (utf8 ("In welchem Ordner soll ich suchen?"), getFolder ("projectFolder"));
+    launchChooser (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this] (const juce::FileChooser& c)
+    {
+        if (c.getResult() == juce::File())
+            return;
+
+        const int before = session.getMissingFiles().size();
+        juce::MouseCursor::showWaitCursor();
+        const int found = session.findMissingFiles (c.getResult());
+        juce::MouseCursor::hideWaitCursor();
+
+        if (found == before)
+            tell (utf8 ("Alles wieder da. Beim Speichern wandern die Dateien mit ins Projekt."));
+        else if (found > 0)
+            tell (juce::String (found) + " von " + juce::String (before) + " gefunden. Der Rest liegt woanders: Datei, Fehlende Dateien suchen.");
+        else
+            tell ("Dort liegt keine davon. Nochmal: Datei, Fehlende Dateien suchen.");
+    });
 }
 
 void MainComponent::chooseProject()
@@ -1469,7 +1517,7 @@ void MainComponent::timerCallback()
         auto* device = devices.getCurrentAudioDevice();
 
         // Punched out (with some time for the last sound to arrive), or the device went away.
-        if (position > session.getRecordEnd() + 0.5)
+        if (position > session.getRecordEnd() + 0.5 || engine.isDiskFull())
             stopRecording();
         else if (device == nullptr || ! device->isPlaying() || ! juce::exactlyEqual (engine.getSampleRate(), recordingRate))
         {

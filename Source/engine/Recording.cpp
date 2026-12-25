@@ -146,7 +146,12 @@ bool Recording::drain()
     bool busy = false;
 
     for (auto& take : takes)
+    {
         busy = take->drain() || busy;
+
+        if (take->writeFailed)
+            diskFull = true;
+    }
 
     return busy;
 }

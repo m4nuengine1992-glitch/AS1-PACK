@@ -242,9 +242,11 @@ const std::vector<BuiltInPlugin>& getBuiltInPlugins()
     static const auto list = []
     {
         std::vector<BuiltInPlugin> made {
+            { "eq", "EQ", utf8 ("sechs Bänder, mit der Maus an der Kurve"), {}, false, createEqualiser },
+            { "compressor", "Kompressor", utf8 ("macht Lautes leiser, auch per Sidechain"), {}, false, createCompressor },
+            { "limiter", "Limiter", utf8 ("lauter ohne Übersteuern, für den Master"), {}, false, createLimiter },
             { "hall", "Hall", utf8 ("für Effektspuren"), {}, false, [] { return std::make_unique<Hall>(); } },
             { "delay", "Delay", utf8 ("für Effektspuren, im Takt"), {}, false, [] { return std::make_unique<Echo>(); } } };
-        made.push_back ({ "compressor", "Kompressor", utf8 ("macht Lautes leiser, auch per Sidechain"), {}, false, createCompressor });
         made.push_back ({ "demon", utf8 ("Dämon"), utf8 ("Stimme tiefer oder höher"), {}, false, createDemon });
         addAirwindows (made);
         addMda (made);

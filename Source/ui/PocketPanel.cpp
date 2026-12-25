@@ -25,11 +25,11 @@ PocketPanel::Row::Row (PocketPanel& panel, juce::int64 track, int group, const j
     slider.setScrollWheelEnabled (false); // the wheel scrolls the list
     slider.setWantsKeyboardFocus (false);
     slider.updateText();
-    auto& session = panel.session;
-    slider.onDragStart = slider.onDragEnd = [&session] { session.finishGesture(); };
-    slider.onValueChange = [this, &session]
+    auto& project = panel.session;
+    slider.onDragStart = slider.onDragEnd = [&project] { project.finishGesture(); };
+    slider.onValueChange = [this, &project]
     {
-        session.edit ([this] (Song& s)
+        project.edit ([this] (Song& s)
         {
             if (auto* t = s.findTrack (trackID))
                 getValue (*t, drumGroup) = (float) slider.getValue();

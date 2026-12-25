@@ -86,6 +86,8 @@ private:
     void showPocket();
     void showLyrics (int bar = -1);                          // -1: opens or closes the window
     void showStart();
+    void showMissingFiles();
+    void chooseMissingFiles();
     void startWith (int way);
     void rememberProject (const juce::File&);
     juce::Array<juce::File> getRecentProjects() const;

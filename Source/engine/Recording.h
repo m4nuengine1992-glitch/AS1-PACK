@@ -33,6 +33,9 @@ public:
 
     bool failed() const noexcept                    { return ! openedAll; }
 
+    /** The disk takes no more, so going on would be in vain. Any thread. */
+    bool isDiskFull() const noexcept                { return diskFull.load(); }
+
     /** Only streams from this one on belong to the recording. */
     juce::int64 getFirstStreamID() const noexcept   { return firstStreamID; }
 
@@ -53,7 +56,7 @@ private:
     const juce::int64 firstStreamID;
     bool openedAll = true;
     std::vector<std::unique_ptr<Take>> takes;
-    std::atomic<bool> started { false };
+    std::atomic<bool> started { false }, diskFull { false };
     juce::int64 startFrame = 0, captured = 0;  // audio thread
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Recording)

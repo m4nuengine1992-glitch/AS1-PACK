@@ -24,23 +24,6 @@ Loudness::Loudness (double sampleRate)  : stepLength (juce::jmax (1, juce::round
         highPass.a1 = 2.0 * (k * k - 1.0) / a0;
         highPass.a2 = (1.0 - k / q + k * k) / a0;
     }
-
-    for (int phase = 0; phase < phases; ++phase)
-    {
-        double sum = 0.0;
-        std::array<double, taps> values;
-
-        for (int tap = 0; tap < taps; ++tap)
-        {
-            const double x = tap - (taps / 2 - 1) - (double) phase / phases, angle = juce::MathConstants<double>::pi * x;
-            const double window = std::pow (std::cos (angle / (taps + 1)), 2.0);
-            values[(size_t) tap] = (std::abs (x) < 1.0e-9 ? 1.0 : std::sin (angle) / angle) * window;
-            sum += values[(size_t) tap];
-        }
-
-        for (int tap = 0; tap < taps; ++tap)
-            interpolation[(size_t) phase][(size_t) tap] = (float) (values[(size_t) tap] / sum);
-    }
 }
 
 void Loudness::add (const juce::AudioBuffer<float>& audio, int numFrames)
@@ -53,25 +36,8 @@ void Loudness::add (const juce::AudioBuffer<float>& audio, int numFrames)
             const double heard = highPass.process ((size_t) channel, shelf.process ((size_t) channel, sample));
             energy += heard * heard;
 
-            // Kept twice, so that the last ones always lie in one piece
-            auto& past = history[(size_t) channel];
-            past[(size_t) position] = past[(size_t) (position + taps)] = sample;
-            const float* const start = past.data() + position + 1;
-
-            for (const auto& row : interpolation)
-            {
-                float value = 0.0f;
-
-                for (int tap = 0; tap < taps; ++tap)
-                    value += start[tap] * row[(size_t) tap];
-
-                truePeak = juce::jmax (truePeak, std::abs (value));
-            }
-
-            truePeak = juce::jmax (truePeak, std::abs (sample));
+            truePeak = juce::jmax (truePeak, std::abs (sample), peaks[(size_t) channel].process (sample));
         }
-
-        position = (position + 1) % taps;
 
         if (++inStep == stepLength)
         {

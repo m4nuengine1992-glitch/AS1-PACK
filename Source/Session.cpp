@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 
 namespace
 {
@@ -693,6 +694,10 @@ juce::Result Session::recordAudio (double playFrom, double countInEnd)
     if (inputs.empty())
         return juce::Result::fail (utf8 ("Keine Spur ist scharf. Klick bei der Spur, auf die du aufnehmen willst, auf R."));
 
+    // Better now than in the middle of a take. -1 would mean that the system does not tell.
+    if (const auto space = getAudioFolder().getBytesFreeOnVolume(); space > 0 && space < 100 * 1024 * 1024)
+        return juce::Result::fail (utf8 ("Die Festplatte ist fast voll, da passt keine Aufnahme mehr drauf. Mach erst Platz: ") + getAudioFolder().getFullPathName());
+
     playing.loop = recordsLoop;
     const auto result = engine.startRecording (playing, inputs, playFrom, countInEnd);
     sendChangeMessage();
@@ -1035,6 +1040,82 @@ juce::Result Session::openBackup (const juce::File& backup)
     engine.seek (0.0);
     markAsChanged();
     return juce::Result::ok();
+}
+
+int Session::findMissingFiles (const juce::File& folder)
+{
+    // How long each of them has to be at least
+    std::map<juce::String, double> wanted;
+
+    for (const auto& path : getMissingFiles())
+        wanted[path] = 0.0;
+
+    if (wanted.empty() || isRecording())
+        return 0;
+
+    const auto need = [&] (const std::vector<Clip>& clips)
+    {
+        for (const auto& clip : clips)
+            if (const auto entry = wanted.find (clip.file.getFullPathName()); entry != wanted.end())
+                entry->second = juce::jmax (entry->second, clip.fileLength);
+    };
+
+    for (const auto& track : song.tracks)
+    {
+        need (track.clips);
+
+        for (const auto& take : track.takes)
+            need (take.clips);
+    }
+
+    std::map<juce::String, std::vector<juce::File>> found; // by name
+
+    for (const auto& [path, length] : wanted)
+        found[juce::File (path).getFileName().toLowerCase()];
+
+    for (const auto& entry : juce::RangedDirectoryIterator (folder, true, "*", juce::File::findFiles | juce::File::ignoreHiddenFiles))
+        if (const auto name = found.find (entry.getFile().getFileName().toLowerCase()); name != found.end())
+            name->second.push_back (entry.getFile());
+
+    std::map<juce::String, juce::File> replacements;
+
+    for (const auto& [path, length] : wanted)
+    {
+        const juce::File lost (path);
+        int best = -1;
+
+        for (const auto& candidate : found[lost.getFileName().toLowerCase()])
+        {
+            const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (candidate));
+
+            if (reader == nullptr || (double) reader->lengthInSamples / reader->sampleRate < length - 0.01)
+                continue;
+
+            // Of several the one whose folders have the same names
+            int same = 0;
+
+            for (auto a = lost.getParentDirectory(), b = candidate.getParentDirectory(); a.getFileName().equalsIgnoreCase (b.getFileName()) && a != a.getParentDirectory(); a = a.getParentDirectory(), b = b.getParentDirectory())
+                ++same;
+
+            if (same > best)
+            {
+                best = same;
+                replacements[path] = candidate;
+            }
+        }
+    }
+
+    if (! replacements.empty())
+        edit ([&] (Song& s)
+        {
+            s.forEachFile ([&] (juce::File& used)
+            {
+                if (const auto entry = replacements.find (used.getFullPathName()); entry != replacements.end())
+                    used = entry->second;
+            });
+        });
+
+    return (int) replacements.size();
 }
 
 juce::StringArray Session::getMissingFiles() const

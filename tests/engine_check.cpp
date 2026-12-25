@@ -607,6 +607,50 @@ static void checkPocket (const juce::File& folder)
     check (juce::exactlyEqual (loaded.tracks[1].pocket, -20.0f) && juce::exactlyEqual (loaded.tracks[2].drumPocket[1], 7.0f) && juce::exactlyEqual (loaded.tracks[2].pocket, -10.0f), "Pocket steht im Projekt");
 }
 
+static void checkLostFiles (const juce::File& folder)
+{
+    const auto old = folder.getChildFile ("alt/Aufnahmen"), moved = folder.getChildFile ("neu/irgendwo/Aufnahmen"), other = folder.getChildFile ("neu/Beats");
+
+    for (const auto& f : { old, moved, other })
+        f.createDirectory();
+
+    const auto noise = makeNoise (2, 44100, 5);
+    const auto file = writeWav (old, "Take.wav", noise, 44100.0), gone = writeWav (old, "Weg.wav", noise, 44100.0);
+    writeWav (other, "take.wav", makeNoise (2, 44100, 6), 44100.0);       // the same name, but in another folder
+    writeWav (other, "weg.wav", makeNoise (2, 4410, 7), 44100.0);         // far too short
+    PlaybackEngine engine;
+    Session session (engine, folder.getChildFile ("ablage"));
+    const auto track = session.getSong().tracks[0].id;
+    session.importAudio (file, track, 0.0);
+    session.importAudio (gone, track, 2.0);
+    check (session.findMissingFiles (folder.getChildFile ("neu")) == 0, "Nichts fehlt, nichts passiert");
+    const bool made = file.moveFileTo (moved.getChildFile ("Take.wav")) && gone.deleteFile();
+    check (made && session.getMissingFiles().size() == 2, "Zwei Dateien fehlen");
+    check (session.findMissingFiles (folder.getChildFile ("neu")) == 1, "Eine wiedergefunden, die zu kurze nicht genommen");
+    const auto& clips = session.getSong().tracks[0].clips;
+    check (clips.size() == 2 && clips[0].file == moved.getChildFile ("Take.wav") && clips[1].file == gone, "Von zweien die aus dem gleichnamigen Ordner");
+    session.undo();
+    check (session.getSong().tracks[0].clips[0].file == file, "Das laesst sich zuruecknehmen");
+
+   #if JUCE_LINUX
+    {
+        // A disk that is always full
+        Recording recording ({ { 1, 0, -1, juce::File ("/dev/full") } }, 44100.0, 0, 0);
+        std::vector<float> sound (44100, 0.3f);
+        const float* inputs[] { sound.data() };
+        check (! recording.failed() && ! recording.isDiskFull(), "Aufnahme beginnt");
+
+        for (int i = 0; i < 8; ++i)
+        {
+            recording.capture (inputs, 1, 0, 44100, i * 44100);
+            while (recording.drain()) {}
+        }
+
+        check (recording.isDiskFull(), "Volle Platte faellt sofort auf");
+    }
+   #endif
+}
+
 static void checkQuickStart (const juce::File& folder)
 {
     // The microphone
@@ -4567,6 +4611,7 @@ int main (int argc, char** argv)
     if (mine()) checkResampling (folder);
     if (mine()) checkRecording (folder);
     if (mine()) checkPunchAgain (folder);
+    if (mine()) checkLostFiles (folder);
     if (mine()) checkQuickStart (folder);
     if (mine()) checkLinks (folder);
     if (mine()) checkLyrics (folder);

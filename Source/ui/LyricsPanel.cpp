@@ -49,21 +49,21 @@ struct LyricsPanel::Row final : juce::Component
 
     void mouseDown (const juce::MouseEvent& e) override
     {
-        auto& session = panel.session;
+        auto& project = panel.session;
 
         if (! e.mods.isPopupMenu())
         {
-            if (! session.isRecording())
-                panel.engine.seek (session.getSong().toSeconds (session.getSong().getBarStart (bar)));
+            if (! project.isRecording())
+                panel.engine.seek (project.getSong().toSeconds (project.getSong().getBarStart (bar)));
 
             return;
         }
 
-        const auto move = [&session, number = bar] (bool later) { session.finishGesture(); session.edit ([=] (Song& s) { s.moveLyrics (number, later); }); };
-        const bool idle = ! session.isRecording();
+        const auto move = [&project, number = bar] (bool later) { project.finishGesture(); project.edit ([=] (Song& s) { s.moveLyrics (number, later); }); };
+        const bool idle = ! project.isRecording();
         juce::PopupMenu menu;
         menu.addItem (utf8 ("Alles ab hier einen Takt nach hinten"), idle, false, [move] { move (true); });
-        menu.addItem (utf8 ("Leeren Takt hier entfernen, der Rest rückt auf"), idle && session.getSong().getLyric (bar).isEmpty(), false, [move] { move (false); });
+        menu.addItem (utf8 ("Leeren Takt hier entfernen, der Rest rückt auf"), idle && project.getSong().getLyric (bar).isEmpty(), false, [move] { move (false); });
         menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
     }
 

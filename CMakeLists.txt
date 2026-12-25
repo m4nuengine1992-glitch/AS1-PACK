@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.33.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.34.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -42,6 +42,7 @@ set(M4NU_ENGINE_SOURCES
     Source/engine/Exporter.cpp
     Source/engine/Loudness.cpp
     Source/engine/Loudness.h
+    Source/engine/TruePeak.h
     Source/engine/Mp3Writer.h
     Source/engine/Mp3Writer.cpp
     Source/engine/Exporter.h
@@ -90,7 +91,10 @@ if(M4NU_BUILD_APP)
         plugins/Airwindows.cpp
         plugins/Demon.cpp
         plugins/Compressor.cpp
+        plugins/BuiltInBase.h
         plugins/BuiltInPlugins.h
+        plugins/Equaliser.cpp
+        plugins/Limiter.cpp
         plugins/Mda.cpp
         plugins/PlainEditor.h
         plugins/SpaceEffects.cpp)
