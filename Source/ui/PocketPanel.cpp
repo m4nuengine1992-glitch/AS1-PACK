@@ -3,7 +3,7 @@
 namespace
 {
 constexpr int rowHeight = 30;
-const char* const groupNames[] { "Kick, 808", "Snare, Clap", "Hi-Hat", "Toms, Rest" };
+const char* const groupNames[] { "Kick, 808", "Snare, Clap", "Hi-Hat", "Toms, Percussion" };
 }
 
 PocketPanel::Row::Row (PocketPanel& panel, juce::int64 track, int group, const juce::String& name) : trackID (track), drumGroup (group)
@@ -19,7 +19,7 @@ PocketPanel::Row::Row (PocketPanel& panel, juce::int64 track, int group, const j
     slider.textFromValueFunction = [] (double v)
     {
         const int ms = juce::roundToInt (v);
-        return ms == 0 ? juce::String ("genau") : juce::String (std::abs (ms)) + (ms < 0 ? utf8 (" ms früher") : utf8 (" ms später"));
+        return ms == 0 ? juce::String ("0 ms") : juce::String (std::abs (ms)) + (ms < 0 ? utf8 (" ms früher") : utf8 (" ms später"));
     };
     slider.valueFromTextFunction = [] (const juce::String& t) { return std::abs (t.getDoubleValue()) * (t.containsIgnoreCase ("fr") || t.startsWithChar ('-') ? -1.0 : 1.0); };
     slider.setScrollWheelEnabled (false); // the wheel scrolls the list
@@ -47,14 +47,14 @@ void PocketPanel::Row::resized()
 
 PocketPanel::PocketPanel (Session& s) : session (s)
 {
-    hint.setText (utf8 ("Links zieht nach vorn, rechts lehnt sich zurück. Die Noten und Clips bleiben, wo sie sind. Doppelklick: genau auf den Takt."), juce::dontSendNotification);
+    hint.setText (utf8 ("Zeitversatz je Spur in Millisekunden. Noten und Clips bleiben im Raster. Doppelklick setzt den Wert zurück."), juce::dontSendNotification);
     hint.setColour (juce::Label::textColourId, Colours::dim);
     hint.setJustificationType (juce::Justification::topLeft);
     addAndMakeVisible (hint);
     viewport.setViewedComponent (&list, false);
     viewport.setScrollBarsShown (true, false);
     addAndMakeVisible (viewport);
-    straight.setButtonText (utf8 ("Alles gerade"));
+    straight.setButtonText (utf8 ("Zurücksetzen"));
     straight.setWantsKeyboardFocus (false);
     straight.onClick = [this]
     {

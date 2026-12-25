@@ -123,7 +123,7 @@ void PluginRack::addToMenu (juce::PopupMenu& menu, bool instruments, std::functi
 
     addSearchToMenu (external);
     menu.addSeparator();
-    menu.addSubMenu ("VST3 von diesem Rechner", external);
+    menu.addSubMenu ("Installierte VST3-Plugins", external);
 }
 
 void PluginRack::addSearchToMenu (juce::PopupMenu& menu)
@@ -137,7 +137,7 @@ void PluginRack::addSearchToMenu (juce::PopupMenu& menu)
         menu.addItem (juce::String (failed.size()) + " nicht ladbar...", [this, failed]
         {
             if (onProblem)
-                onProblem (utf8 ("Diese Dateien stürzen ab, hängen oder passen nicht zu dieser Version (") + (sizeof (void*) == 8 ? "64" : "32")
+                onProblem (utf8 ("Folgende Dateien konnten nicht geladen werden oder sind nicht mit dieser Version kompatibel (") + (sizeof (void*) == 8 ? "64" : "32")
                            + " Bit):\n\n" + failed.joinIntoString ("\n"));
         });
 }
@@ -160,7 +160,7 @@ void PluginRack::whenShown (const PluginLibrary::Entry& entry, std::function<voi
     }
 
     // Big ones take ten seconds and more, and nothing moves meanwhile. Say so first, then load.
-    onBusy (entry.name + utf8 (" wird geladen. Große Plugins brauchen beim ersten Mal bis zu 15 Sekunden."));
+    onBusy (entry.name + utf8 (" wird geladen. Der erste Start kann bis zu 15 Sekunden dauern."));
     juce::Timer::callAfterDelay (80, [load, alive = std::weak_ptr<int> (lifetime), this]
     {
         if (alive.expired())
@@ -240,7 +240,7 @@ bool PluginRack::takeBackIfBroken (juce::int64 insertID, const juce::String& nam
     session.undo();
 
     if (onProblem)
-        onProblem (name + utf8 (" lässt sich nicht laden und wurde wieder von der Spur genommen.\n\n") + error);
+        onProblem (name + utf8 (" konnte nicht geladen werden und wurde von der Spur entfernt.\n\n") + error);
 
     return true;
 }
@@ -274,7 +274,7 @@ void PluginRack::open (juce::int64 insertID)
     {
         for (const auto& track : session.getSong().tracks)
             if (track.isFrozen() && std::any_of (track.inserts.begin(), track.inserts.end(), [=] (const auto& insert) { return insert.id == insertID; }) && onProblem)
-                onProblem (utf8 ("Diese Spur ist eingefroren, ihre Plugins sind entladen.\n\nKlick am Spurkopf auf \"Gefroren\", dann taut sie auf."));
+                onProblem (utf8 ("Die Spur ist eingefroren, ihre Plugins sind entladen.\n\nZum Reaktivieren im Spurkopf auf \"Eingefroren\" klicken."));
 
         return;
     }

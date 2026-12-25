@@ -38,8 +38,8 @@ TrackHeader::TrackHeader (Session& s, PlaybackEngine& e, juce::int64 id)  : sess
     arm.setColour (juce::TextButton::buttonOnColourId, Colours::red);
     arm.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
     mute.setTooltip ("Stumm");
-    solo.setTooltip ("Nur diese Spur");
-    arm.setTooltip (utf8 ("Auf diese Spur aufnehmen (Strg: mehrere)"));
+    solo.setTooltip ("Solo");
+    arm.setTooltip (utf8 ("Aufnahmebereit (Strg: mehrere Spuren)"));
     mute.onClick  = [this] { editTrack ([] (Track& t) { t.mute = ! t.mute; }, "mute"); session.finishGesture(); };
     solo.onClick  = [this] { editTrack ([] (Track& t) { t.solo = ! t.solo; }, "solo"); session.finishGesture(); };
     arm.onClick   = [this]
@@ -58,7 +58,7 @@ TrackHeader::TrackHeader (Session& s, PlaybackEngine& e, juce::int64 id)  : sess
             onSelect();
     };
     input.onClick = [this] { showInputMenu(); };
-    fold.setTooltip ("Zeigen oder einklappen, was darin liegt");
+    fold.setTooltip ("Gruppe ein- oder ausklappen");
     fold.onClick = [this]
     {
         const bool idle = ! session.isRecording(); // no other order while recording
@@ -71,11 +71,11 @@ TrackHeader::TrackHeader (Session& s, PlaybackEngine& e, juce::int64 id)  : sess
                 song.gatherGroups();
         });
     };
-    automation.setTooltip ("Automation zeigen und zeichnen");
+    automation.setTooltip ("Automation anzeigen und bearbeiten");
     automation.setColour (juce::TextButton::buttonOnColourId, Colours::clipSelected);
     automation.onClick = [this] { if (onAutomation) onAutomation (automation); };
-    input.setTooltip ("Eingang dieser Spur");
-    takes.setTooltip ("Takes zeigen: alle Aufnahmen dieser Spur, zum Aussuchen und Zusammensetzen");
+    input.setTooltip ("Eingang");
+    takes.setTooltip ("Takes anzeigen und Comp erstellen");
     takes.setColour (juce::TextButton::buttonOnColourId, Colours::clipSelected);
     takes.onClick = [this] { if (onTakes) onTakes(); };
     takeName.setColour (juce::Label::textColourId, Colours::text);
@@ -190,8 +190,8 @@ void TrackHeader::refresh (bool isSelected)
     solo.setVisible (track->role != Track::Role::master);
     arm.setEnabled (! session.isRecording());
     input.setEnabled (! session.isRecording() && (track->isFrozen() || (! track->isInstrument() && ! track->isBus())));
-    input.setTooltip (utf8 (track->isFrozen() ? "Diese Spur ist eingefroren: Sie spielt eine fertige Datei, ihre Plugins sind entladen. Klick taut sie auf" : "Eingang dieser Spur"));
-    input.setButtonText (track->isFrozen() ? juce::String ("Gefroren")
+    input.setTooltip (utf8 (track->isFrozen() ? "Spur eingefroren, Plugins sind entladen. Klicken zum Reaktivieren" : "Eingang"));
+    input.setButtonText (track->isFrozen() ? juce::String ("Eingefroren")
                        : track->role == Track::Role::group ? juce::String ("Gruppe")
                        : track->role == Track::Role::pads ? juce::String ("Pads")
                        : track->role == Track::Role::effect ? juce::String ("Effekt")
@@ -243,7 +243,7 @@ void TrackHeader::showInputMenu()
     juce::PopupMenu menu;
 
     if (names.isEmpty())
-        menu.addItem (utf8 ("Kein Eingang aktiv. Wähl unter Audiogerät dein Mikrofon."), false, false, nullptr);
+        menu.addItem (utf8 ("Kein Eingang aktiv. Bitte unter Audiogerät ein Mikrofon auswählen."), false, false, nullptr);
 
     for (int i = 0; i < names.size(); ++i)
         menu.addItem (juce::String (i + 1) + ": " + names[i] + " (Mono)",
@@ -285,7 +285,7 @@ void TrackHeader::showTakeMenu (int index, juce::int64 pieceID)
 
     juce::PopupMenu menu;
     menu.addSectionHeader (track->takes[(size_t) index].name);
-    menu.addItem ("Ganz benutzen (Doppelklick)", [this, index] { useTake (index); });
+    menu.addItem (utf8 ("Vollständig verwenden (Doppelklick)"), [this, index] { useTake (index); });
     menu.addItem ("Umbenennen", [this, index]
     {
         const auto* t = session.getSong().findTrack (trackID);
@@ -355,10 +355,10 @@ juce::PopupMenu getPadChannelMenu (Session& session, juce::int64 drumID)
         return menu;
 
     const bool exist = std::any_of (song.tracks.begin(), song.tracks.end(), [=] (const auto& t) { return t.output == drumID; });
-    menu.addItem (utf8 ("Kick, Snare, Hi-Hat und Rest: vier Kanäle"), ! exist && ! track->instrument.isChopped(), false, edit ([] (Song& s, const Track& drums)
+    menu.addItem (utf8 ("Nach Gruppen: Kick, Snare, Hi-Hat, Percussion"), ! exist && ! track->instrument.isChopped(), false, edit ([] (Song& s, const Track& drums)
     {
         const auto order = drums.instrument.getPadOrder();
-        const char* const names[] { "Kick, 808", "Snare, Clap", "Hi-Hat", "Toms, Rest" };
+        const char* const names[] { "Kick, 808", "Snare, Clap", "Hi-Hat", "Toms, Percussion" };
 
         for (int group = 0; group < 4; ++group)
         {
@@ -381,7 +381,7 @@ juce::PopupMenu getPadChannelMenu (Session& session, juce::int64 drumID)
 
         return pads;
     };
-    menu.addItem ("Jedes Pad, das im Song spielt, einzeln", ! exist && ! used (*track).empty(), false, edit ([used] (Song& s, const Track& drums)
+    menu.addItem ("Je verwendetem Pad ein Kanal", ! exist && ! used (*track).empty(), false, edit ([used] (Song& s, const Track& drums)
     {
         for (const int pad : used (drums))
             s.addPadChannel (drums.id, 1 << pad, drums.instrument.pads[(size_t) pad].name);
@@ -465,7 +465,7 @@ void TrackHeader::showTrackMenu()
         menu.addSubMenu ("In Gruppe", groups);
 
         if (track->instrument.type == Instrument::Type::drums)
-            menu.addSubMenu (utf8 ("Eigene Mixerkanäle für Pads"), getPadChannelMenu (session, trackID), idle);
+            menu.addSubMenu (utf8 ("Einzelausgänge für Pads"), getPadChannelMenu (session, trackID), idle);
     }
 
     if (addPresetsTo)
@@ -486,12 +486,12 @@ void TrackHeader::showTrackMenu()
         menu.addItem (isGroup ? "Alle Spuren einfrieren" : "Einfrieren", idle && ! warm.empty(), false, [this, warm] { if (onFreeze) onFreeze (warm); });
 
     if (! frozen.empty())
-        menu.addItem (isGroup ? "Alle Spuren auftauen" : "Auftauen", idle, false, [this, frozen] { session.thaw (frozen); });
+        menu.addItem (utf8 (isGroup ? "Einfrieren für alle Spuren aufheben" : "Einfrieren aufheben"), idle, false, [this, frozen] { session.thaw (frozen); });
 
     menu.addItem ("Nach oben", idle, false, [this] { session.edit ([id = trackID] (Song& s) { s.stepTrack (id, -1); }); });
     menu.addItem ("Nach unten", idle, false, [this] { session.edit ([id = trackID] (Song& s) { s.stepTrack (id, 1); }); });
     menu.addSeparator();
-    menu.addItem (utf8 (isGroup ? "Gruppe auflösen, Spuren bleiben" : isPads ? "Kanal auflösen, Pads bleiben" : "Spur löschen"), idle, false, [this]
+    menu.addItem (utf8 (isGroup ? "Gruppe auflösen (Spuren bleiben erhalten)" : isPads ? "Kanal auflösen (Pads bleiben erhalten)" : "Spur löschen"), idle, false, [this]
     {
         const auto id = trackID; // the edit may delete this header
         session.edit ([id] (Song& s) { s.removeTrack (id); });

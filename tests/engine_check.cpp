@@ -487,6 +487,7 @@ static void checkRecording (const juce::File& folder)
     const auto voice = makeNoise (1, rate * 3, 52);
     const auto before = session.getSong().tracks[1].clips[0];
     session.edit ([] (Song& s) { s.punch = true; s.punchIn = 0.5; s.punchOut = 1.0; s.tracks[0].mute = true; });
+    device.run (2048); // a real interface goes on after a stop, so what played before has faded out by now
     check (session.startRecording (0.0, true).wasOk(), "Punch-Aufnahme startet");
 
     while (! engine.isReady())

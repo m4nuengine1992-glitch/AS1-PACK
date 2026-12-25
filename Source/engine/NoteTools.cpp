@@ -70,7 +70,7 @@ namespace NoteTools
 const std::vector<Scale>& getScales()
 {
     static const std::vector<Scale> scales {
-        { "", "Alle Noten", { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 } },
+        { "", "Chromatisch", { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 } },
         { "minor", "Moll", { 0, 2, 3, 5, 7, 8, 10 } },
         { "harmonicMinor", "Harmonisch Moll", { 0, 2, 3, 5, 7, 8, 11 } },
         { "phrygian", "Phrygisch", { 0, 1, 3, 5, 7, 8, 10 } },
@@ -321,16 +321,16 @@ juce::Result write (const juce::File& target, const juce::MidiFile& file)
         juce::FileOutputStream stream (temporary.getFile());
 
         if (! stream.openedOk() || ! file.writeTo (stream, 1))
-            return juce::Result::fail ("Konnte die MIDI-Datei nicht schreiben: " + target.getFullPathName());
+            return juce::Result::fail ("MIDI-Datei konnte nicht geschrieben werden: " + target.getFullPathName());
 
         stream.flush();
 
         if (stream.getStatus().failed())
-            return juce::Result::fail ("Konnte die MIDI-Datei nicht schreiben: " + stream.getStatus().getErrorMessage());
+            return juce::Result::fail ("MIDI-Datei konnte nicht geschrieben werden: " + stream.getStatus().getErrorMessage());
     }
 
     return temporary.overwriteTargetFileWithTemporary() ? juce::Result::ok()
-                                                        : juce::Result::fail ("Konnte die MIDI-Datei nicht schreiben: " + target.getFullPathName());
+                                                        : juce::Result::fail ("MIDI-Datei konnte nicht geschrieben werden: " + target.getFullPathName());
 }
 
 juce::MidiFile makeFile (const Song& song)
@@ -370,7 +370,7 @@ juce::Result writePattern (const juce::File& target, const Song& song, const Tra
     addPlayedBeats (once, played);
 
     if (played.empty())
-        return juce::Result::fail ("In diesem Pattern sind keine Noten.");
+        return juce::Result::fail (juce::String::fromUTF8 ("Das Pattern enthält keine Noten."));
 
     juce::MidiMessageSequence sequence;
     sequence.addEvent (juce::MidiMessage::textMetaEvent (3, track.name));
@@ -401,12 +401,12 @@ juce::Result writeSong (const juce::File& target, const Song& song)
         file.addTrack (sequence);
     }
 
-    return index == 0 && file.getNumTracks() < 2 ? juce::Result::fail ("In diesem Song sind noch keine Noten.") : write (target, file);
+    return index == 0 && file.getNumTracks() < 2 ? juce::Result::fail (juce::String::fromUTF8 ("Das Projekt enthält keine Noten.")) : write (target, file);
 }
 
 juce::Result read (const juce::File& source, Content& content)
 {
-    const auto unreadable = juce::Result::fail ("Diese MIDI-Datei kann ich nicht lesen: " + source.getFileName());
+    const auto unreadable = juce::Result::fail ("MIDI-Datei konnte nicht gelesen werden: " + source.getFileName());
     juce::FileInputStream stream (source);
     juce::MidiFile file;
 
@@ -483,7 +483,7 @@ juce::Result read (const juce::File& source, Content& content)
         }
     }
 
-    return content.parts.empty() ? juce::Result::fail ("In dieser MIDI-Datei sind keine Noten: " + source.getFileName()) : juce::Result::ok();
+    return content.parts.empty() ? juce::Result::fail (juce::String::fromUTF8 ("MIDI-Datei enthält keine Noten: ") + source.getFileName()) : juce::Result::ok();
 }
 
 juce::int64 insert (Song& song, const Content& content, double atBeat, juce::int64 trackID)

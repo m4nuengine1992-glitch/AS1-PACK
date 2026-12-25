@@ -121,7 +121,7 @@ void ArrangeView::dropSection (Drag action, const juce::MouseEvent& e)
             menu.addItem (name, [this, made, name] { nameSection (made, name); });
 
         menu.addSeparator();
-        menu.addItem ("Eigener Name...", [this, made] { renameSection (made); });
+        menu.addItem ("Benutzerdefinierter Name...", [this, made] { renameSection (made); });
         menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
     }
     else if (action == Drag::sectionMove)
@@ -177,7 +177,7 @@ void ArrangeView::showSectionMenu (juce::int64 sectionID)
         names.addItem (name, true, section.name == name, [this, sectionID, name] { nameSection (sectionID, name); });
 
     names.addSeparator();
-    names.addItem ("Eigener Name...", [this, sectionID] { renameSection (sectionID); });
+    names.addItem ("Benutzerdefinierter Name...", [this, sectionID] { renameSection (sectionID); });
 
     const double bars = (section.end - section.start) / song.getBar (section.start).length;
     menu.addSectionHeader (section.name + ", " + juce::String (bars).replaceCharacter ('.', ',') + (juce::approximatelyEqual (bars, 1.0) ? " Takt" : " Takte"));
@@ -211,7 +211,7 @@ void ArrangeView::showSectionMenu (juce::int64 sectionID)
     menu.addSeparator();
     menu.addItem (utf8 ("Kopie dahinter einfügen"), [this, section] { editSections ([&] (Song& s) { s.copySection (section.id, section.end); }); });
     menu.addItem ("Kopie ans Ende", [copyToEnd] { copyToEnd (false); });
-    menu.addItem (utf8 ("Leeren Platz dahinter einfügen"), [this, section] { editSections ([&] (Song& s) { s.insertTime (section.end, section.end - section.start); }); });
+    menu.addItem (utf8 ("Leere Takte dahinter einfügen"), [this, section] { editSections ([&] (Song& s) { s.insertTime (section.end, section.end - section.start); }); });
     menu.addItem ("Als Loop", [this, section]
     {
         editSections ([&] (Song& s)
@@ -224,8 +224,8 @@ void ArrangeView::showSectionMenu (juce::int64 sectionID)
     });
     menu.addSubMenu ("Name", names);
     menu.addSeparator();
-    menu.addItem (utf8 ("Nur die Markierung löschen"), [this, sectionID] { editSections ([=] (Song& s) { s.removeSection (sectionID, false); }); });
-    menu.addItem (utf8 ("Teil mit Inhalt löschen, Rest rückt auf"), [this, sectionID] { editSections ([=] (Song& s) { s.removeSection (sectionID, true); }); });
+    menu.addItem (utf8 ("Nur Marker löschen"), [this, sectionID] { editSections ([=] (Song& s) { s.removeSection (sectionID, false); }); });
+    menu.addItem (utf8 ("Songteil mit Inhalt löschen (nachfolgende Teile rücken auf)"), [this, sectionID] { editSections ([=] (Song& s) { s.removeSection (sectionID, true); }); });
     menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
 }
 
@@ -277,13 +277,13 @@ void ArrangeView::paintSections (juce::Graphics& g)
         g.setColour (Colours::text);
         g.fillRect (x - 1, 0, 3, sectionHeight);
         g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
-        g.drawText (copiesSection ? linksSection ? utf8 ("Verknüpfte Kopie hierhin") : "Kopie hierhin" : "Hierhin", x + 6, 0, 150, sectionHeight, juce::Justification::centredLeft);
+        g.drawText (utf8 (copiesSection ? linksSection ? "Verknüpfte Kopie hier einfügen" : "Kopie hier einfügen" : "Hierher verschieben"), x + 6, 0, 150, sectionHeight, juce::Justification::centredLeft);
     }
 
     if (song.sections.empty() && ! moving)
     {
         g.setColour (Colours::outline);
         g.setFont (juce::FontOptions (12.0f));
-        g.drawText (utf8 ("Songteile: hier ziehen für Intro, Part, Hook"), strip.withTrimmedLeft (8), juce::Justification::centredLeft);
+        g.drawText (utf8 ("Songteile: durch Ziehen anlegen"), strip.withTrimmedLeft (8), juce::Justification::centredLeft);
     }
 }

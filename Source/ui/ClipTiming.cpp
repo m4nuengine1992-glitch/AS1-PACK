@@ -216,7 +216,7 @@ void ArrangeView::addTimingItems (juce::PopupMenu& menu, const Song::Clips& chos
 {
     menu.addSeparator();
     menu.addItem (Shortcuts::get().label ("Spektrogramm und Reparatur", Action::spectrum), selection.size() == 1, false, [this] { if (onSpectrum) onSpectrum(); });
-    menu.addItem (Shortcuts::get().label ("Timing zeigen", Action::timing), true, timing, [this] { showTiming (! timing); });
+    menu.addItem (Shortcuts::get().label ("Timing anzeigen", Action::timing), true, timing, [this] { showTiming (! timing); });
 
     juce::PopupMenu grids;
 
@@ -225,12 +225,12 @@ void ArrangeView::addTimingItems (juce::PopupMenu& menu, const Song::Clips& chos
         juce::PopupMenu amounts;
 
         for (const int percent : { 100, 75, 50, 25 })
-            amounts.addItem (percent == 100 ? juce::String ("Genau drauf") : juce::String (percent) + " % des Weges", [this, percent, grid = length] { quantiseSelection (grid, percent * 0.01); });
+            amounts.addItem (percent == 100 ? juce::String ("100 %") : juce::String (percent) + " %", [this, percent, grid = length] { quantiseSelection (grid, percent * 0.01); });
 
         grids.addSubMenu (name, amounts);
     }
 
-    menu.addSubMenu ("Timing aufs Raster", grids);
+    menu.addSubMenu ("Audio quantisieren", grids);
 
     // The tracks that play something at the same time
     juce::PopupMenu leads, partners;
@@ -256,7 +256,7 @@ void ArrangeView::addTimingItems (juce::PopupMenu& menu, const Song::Clips& chos
     const auto any = [&] (auto test) { return std::any_of (chosen.rows.begin(), chosen.rows.end(), [&] (const auto& row) { return std::any_of (row.clips.begin(), row.clips.end(), test); }); };
     menu.addItem (utf8 ("Timing zurücksetzen"), any ([] (const Clip& clip) { return ! clip.warp.empty(); }), false, [this] { editSelectedAudio ([] (Clip& c) { c.warp.clear(); }); });
     menu.addSubMenu (utf8 ("Phase prüfen gegen"), partners, partners.getNumItems() > 0 && selection.size() == 1);
-    menu.addItem (utf8 ("Polarität drehen"), true, any ([] (const Clip& clip) { return clip.inverted; }), [this] { editSelectedAudio ([] (Clip& c) { c.inverted = ! c.inverted; }); });
+    menu.addItem (utf8 ("Polarität umkehren"), true, any ([] (const Clip& clip) { return clip.inverted; }), [this] { editSelectedAudio ([] (Clip& c) { c.inverted = ! c.inverted; }); });
 }
 
 void ArrangeView::quantiseSelection (double grid, double amount)
@@ -288,7 +288,7 @@ void ArrangeView::alignSelection (juce::int64 leadID)
     if (warps.empty())
     {
         if (onProblem)
-            onProblem (utf8 ("Ich finde auf der anderen Spur nichts, was dazu passt. Beide müssen ungefähr dasselbe sagen und höchstens eine Drittelsekunde auseinander liegen."));
+            onProblem (utf8 ("Keine Übereinstimmung auf der Referenzspur gefunden. Beide Aufnahmen müssen denselben Inhalt haben und dürfen höchstens 0,3 Sekunden voneinander abweichen."));
 
         return;
     }
@@ -323,9 +323,9 @@ void ArrangeView::checkPhase (juce::int64 otherID)
     auto options = juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::NoIcon).withTitle ("Phase gegen " + other->name).withAssociatedComponent (this);
 
     if (phase.match < 0.25f)
-        options = options.withMessage (utf8 ("Das sind zwei verschiedene Aufnahmen (Übereinstimmung ") + percent + utf8 ("). Da löscht sich nichts aus, hier ist nichts zu richten.")).withButton ("OK", 0);
+        options = options.withMessage (utf8 ("Unterschiedliche Aufnahmen (Übereinstimmung ") + percent + utf8 ("). Keine Phasenauslöschung, keine Korrektur erforderlich.")).withButton ("OK", 0);
     else if (samples < 0.75 && ! phase.inverted)
-        options = options.withMessage (utf8 ("Sitzt. Beide liegen aufs Sample übereinander (Übereinstimmung ") + percent + ").").withButton ("OK", 0);
+        options = options.withMessage (utf8 ("Phase korrekt, samplegenau ausgerichtet (Übereinstimmung ") + percent + ").").withButton ("OK", 0);
     else
     {
         juce::String text;
@@ -334,9 +334,9 @@ void ArrangeView::checkPhase (juce::int64 otherID)
             text << "Der Clip liegt " << juce::String (std::abs (phase.delay) * 1000.0, 2).replaceCharacter ('.', ',') << " ms " << (phase.delay > 0.0 ? "hinter " : "vor ") << other->name << ". ";
 
         if (phase.inverted)
-            text << utf8 ("Seine Polarität ist gedreht, zusammen löschen sich beide aus. ");
+            text << utf8 ("Die Polarität ist invertiert, es kommt zu Auslöschungen. ");
 
-        options = options.withMessage (text + utf8 ("Übereinstimmung ") + percent + ".").withButton ("Ausrichten", 1).withButton ("Lassen", 0);
+        options = options.withMessage (text + utf8 ("Übereinstimmung ") + percent + ".").withButton ("Ausrichten", 1).withButton ("Beibehalten", 0);
     }
 
     if (onQuestion)

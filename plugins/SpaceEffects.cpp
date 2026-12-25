@@ -183,11 +183,11 @@ class Hall final : public SpaceEffect
 {
 public:
     Hall()  : SpaceEffect ({ makeParameter ("decay", "Länge", 0.2f, 10.0f, 2.0f, 1.8f, "s", 1),
-                             makeParameter ("predelay", "Vorlauf", 0.0f, 120.0f, 40.0f, 20.0f, "ms"),
-                             makeParameter ("damp", "Dumpf", 0.0f, 100.0f, 50.0f, 40.0f, "%"),
+                             makeParameter ("predelay", "Pre-Delay", 0.0f, 120.0f, 40.0f, 20.0f, "ms"),
+                             makeParameter ("damp", "Dämpfung", 0.0f, 100.0f, 50.0f, 40.0f, "%"),
                              makeParameter ("width", "Breite", 0.0f, 100.0f, 50.0f, 100.0f, "%"),
-                             makeParameter ("lowCut", "Bässe weg", 20.0f, 1000.0f, 200.0f, 180.0f, "Hz"),
-                             makeParameter ("dry", "Original", 0.0f, 100.0f, 50.0f, 0.0f, "%") }) {}
+                             makeParameter ("lowCut", "Hochpass", 20.0f, 1000.0f, 200.0f, 180.0f, "Hz"),
+                             makeParameter ("dry", "Dry", 0.0f, 100.0f, 50.0f, 0.0f, "%") }) {}
 
     const juce::String getName() const override             { return "Hall"; }
     double getTailLengthSeconds() const override            { return (double) value ("decay") * 1.3; }
@@ -207,11 +207,11 @@ class Echo final : public SpaceEffect
 {
 public:
     Echo()  : SpaceEffect ({ std::make_unique<juce::AudioParameterChoice> (juce::ParameterID ("time", 1), "Zeit", getTimes(), 3),
-                             makeParameter ("feedback", "Wiederholung", 0.0f, 90.0f, 45.0f, 35.0f, "%"),
+                             makeParameter ("feedback", "Feedback", 0.0f, 90.0f, 45.0f, 35.0f, "%"),
                              makeParameter ("tone", "Höhen", 500.0f, 12000.0f, 3000.0f, 4500.0f, "Hz"),
-                             makeParameter ("duck", "Ausweichen", 0.0f, 100.0f, 50.0f, 0.0f, "%"),
-                             makeParameter ("lowCut", "Bässe weg", 20.0f, 1000.0f, 200.0f, 180.0f, "Hz"),
-                             makeParameter ("dry", "Original", 0.0f, 100.0f, 50.0f, 0.0f, "%") }) {}
+                             makeParameter ("duck", "Ducking", 0.0f, 100.0f, 50.0f, 0.0f, "%"),
+                             makeParameter ("lowCut", "Hochpass", 20.0f, 1000.0f, 200.0f, 180.0f, "Hz"),
+                             makeParameter ("dry", "Dry", 0.0f, 100.0f, 50.0f, 0.0f, "%") }) {}
 
     const juce::String getName() const override             { return "Delay"; }
     double getTailLengthSeconds() const override            { return 8.0; }
@@ -242,12 +242,12 @@ const std::vector<BuiltInPlugin>& getBuiltInPlugins()
     static const auto list = []
     {
         std::vector<BuiltInPlugin> made {
-            { "eq", "EQ", utf8 ("sechs Bänder, mit der Maus an der Kurve"), {}, false, createEqualiser },
-            { "compressor", "Kompressor", utf8 ("macht Lautes leiser, auch per Sidechain"), {}, false, createCompressor },
-            { "limiter", "Limiter", utf8 ("lauter ohne Übersteuern, für den Master"), {}, false, createLimiter },
-            { "hall", "Hall", utf8 ("für Effektspuren"), {}, false, [] { return std::make_unique<Hall>(); } },
-            { "delay", "Delay", utf8 ("für Effektspuren, im Takt"), {}, false, [] { return std::make_unique<Echo>(); } } };
-        made.push_back ({ "demon", utf8 ("Dämon"), utf8 ("Stimme tiefer oder höher"), {}, false, createDemon });
+            { "eq", "EQ", utf8 ("parametrisch, 6 Bänder, mit Analyzer"), {}, false, createEqualiser },
+            { "compressor", "Kompressor", utf8 ("mit Sidechain-Eingang"), {}, false, createCompressor },
+            { "limiter", "Limiter", utf8 ("True Peak, für den Master"), {}, false, createLimiter },
+            { "hall", "Hall", utf8 ("algorithmisch"), {}, false, [] { return std::make_unique<Hall>(); } },
+            { "delay", "Delay", utf8 ("temposynchron"), {}, false, [] { return std::make_unique<Echo>(); } } };
+        made.push_back ({ "demon", utf8 ("Pitch & Formant"), utf8 ("Tonhöhe und Formanten unabhängig regelbar"), {}, false, createDemon });
         addAirwindows (made);
         addMda (made);
         return made;

@@ -9,7 +9,7 @@ juce::String format (double value, int decimals, const char* unit)
     return juce::String (value, decimals).replaceCharacter ('.', ',') + " " + unit;
 }
 
-const char* const glideTip = "Überlappen sich zwei Noten, rutscht der Ton von der einen zur anderen, ohne neuen Anschlag. Macht den Sound einstimmig";
+const char* const glideTip = "Gleitender Tonhöhenübergang bei überlappenden Noten (Legato). Aktiviert den Mono-Modus";
 
 juce::String toDecibels (double v)     { return v <= -59.9 ? juce::String ("aus") : format (v, 1, "dB"); }
 juce::String toSemitones (double v)    { return format (v, 1, "HT"); }
@@ -53,9 +53,9 @@ InstrumentPanel::InstrumentPanel (Session& s, PlaybackEngine& e, juce::File init
     soundButton.onClick = [this] { showSoundMenu(); };
     padButton.onClick = [this] { showPadMenu(); };
     loadButton.onClick = [this] { chooseSample(); };
-    loadButton.setTooltip (utf8 ("Eigene Datei laden. Reinziehen geht auch"));
-    oneShot.setTooltip (utf8 ("An: Der Sample läuft durch, egal wie kurz die Note ist"));
-    mono.setTooltip (utf8 ("Jede neue Note schneidet die alte ab"));
+    loadButton.setTooltip (utf8 ("Sample laden, auch per Drag-and-drop"));
+    oneShot.setTooltip (utf8 ("One-Shot: Sample unabhängig von der Notenlänge vollständig abspielen"));
+    mono.setTooltip (utf8 ("Mono: eine neue Note beendet die vorherige"));
     oneShot.onClick = [this] { edit ([this] (Instrument& i) { i.sampler.oneShot = oneShot.getToggleState(); }); };
     mono.onClick = [this] { edit ([this] (Instrument& i) { i.sampler.mono = mono.getToggleState(); }); };
 
@@ -159,12 +159,12 @@ void InstrumentPanel::buildRows()
         {
             const juce::String key (SynthPatch::getParameters()[i].key);
             rows[i]->slider.setTooltip (utf8 (key == "glide"     ? glideTip
-                                            : key == "unison"    ? "Mehr Stimmen übereinander. Macht fett und breit, im Bass lieber aus lassen"
-                                            : key == "detune"    ? "Wie weit die Unison-Stimmen auseinander liegen"
-                                            : key == "lfoSync"   ? "LFO im Songtempo. Bei frei zählt LFO-Tempo"
+                                            : key == "unison"    ? "Anzahl der Unison-Stimmen. Für Bass-Sounds wird eine Stimme empfohlen"
+                                            : key == "detune"    ? "Verstimmung der Unison-Stimmen"
+                                            : key == "lfoSync"   ? "LFO zum Songtempo synchronisieren. Bei \"frei\" gilt LFO-Rate"
                                             : key == "lfoPitch"  ? "Vibrato"
                                             : key == "lfoFilter" ? "Wobble"
-                                            : key == "lfoVolume" ? "Zittern" : ""));
+                                            : key == "lfoVolume" ? "Tremolo" : ""));
         }
     }
 
@@ -212,7 +212,7 @@ void InstrumentPanel::refresh()
         const int kit = instrument->getKit();
         title.setText (pad < (int) instrument->pads.size() ? instrument->pads[(size_t) pad].name : juce::String(), juce::dontSendNotification);
         title.setColour (juce::Label::textColourId, Colours::text);
-        soundButton.setButtonText ("Kit: " + juce::String (kit >= 0 ? Instrument::getKitName (kit) : "Eigenes"));
+        soundButton.setButtonText ("Kit: " + juce::String (kit >= 0 ? Instrument::getKitName (kit) : "Benutzerdefiniert"));
 
         if (onPadSelected)
             onPadSelected (pad);
@@ -233,7 +233,7 @@ void InstrumentPanel::refresh()
     }
     else
     {
-        juce::String name = "Eigener Sound";
+        juce::String name = "Benutzerdefiniert";
 
         for (const auto& [presetName, patch] : SynthPatch::getPresets())
             if (patch == instrument->synth)
@@ -312,14 +312,14 @@ void InstrumentPanel::showPadMenu()
     const auto* current = song.findPadChannel (trackID, pad);
     juce::PopupMenu channels;
     const auto route = [this, chosen = pad, drums = trackID] (juce::int64 channel) { session.edit ([=] (Song& s) { s.routePad (drums, chosen, channel); }); };
-    channels.addItem ("Mit der Spur", true, current == nullptr, [route] { route (0); });
+    channels.addItem ("Spurausgang", true, current == nullptr, [route] { route (0); });
 
     for (const auto& track : song.tracks)
         if (track.role == Track::Role::pads && track.output == trackID)
             channels.addItem (track.name, true, current == &track, [route, id = track.id] { route (id); });
 
     channels.addSeparator();
-    channels.addItem (utf8 ("Neuer Kanal nur für dieses Pad"), [this, chosen = pad, drums = trackID, name = getInstrument()->pads[(size_t) pad].name]
+    channels.addItem (utf8 ("Neuer Einzelkanal"), [this, chosen = pad, drums = trackID, name = getInstrument()->pads[(size_t) pad].name]
     {
         session.edit ([&] (Song& s) { s.addPadChannel (drums, 1 << chosen, name); });
     });
@@ -350,7 +350,7 @@ void InstrumentPanel::loadSample (const juce::File& file, int targetPad)
     if (reader == nullptr || reader->lengthInSamples <= 0 || reader->sampleRate <= 0.0)
     {
         if (onProblem)
-            onProblem ("Diese Datei kann ich nicht lesen: " + file.getFileName());
+            onProblem ("Datei konnte nicht gelesen werden: " + file.getFileName());
 
         return;
     }
@@ -358,7 +358,7 @@ void InstrumentPanel::loadSample (const juce::File& file, int targetPad)
     if ((double) reader->lengthInSamples / reader->sampleRate > SampleStore::maxSeconds)
     {
         if (onProblem)
-            onProblem (utf8 ("Das sind mehr als 5 Minuten, zu lang für ein Sample. Zieh die Datei auf eine Audiospur und schneid dir das Stück raus."));
+            onProblem (utf8 ("Sample überschreitet die maximale Länge von 5 Minuten. Datei auf einer Audiospur importieren und zuschneiden."));
 
         return;
     }
@@ -579,7 +579,7 @@ void InstrumentPanel::paint (juce::Graphics& g)
         {
             g.setColour (Colours::dim);
             g.setFont (juce::FontOptions (13.0f));
-            g.drawText ("Sample hier reinziehen", waveArea, juce::Justification::centred);
+            g.drawText ("Sample hier ablegen", waveArea, juce::Justification::centred);
             return;
         }
 

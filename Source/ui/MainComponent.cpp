@@ -36,7 +36,7 @@ struct DeviceSettings final : public juce::Component
     DeviceSettings (juce::AudioDeviceManager& devices, double extraMs, std::function<void (double)> onChange)
         : selector (devices, 0, 32, 1, 2, false, false, false, false)
     {
-        label.setText (utf8 ("Aufnahmen verschieben. Kommen deine Takes zu spät, erhöh den Wert."), juce::dontSendNotification);
+        label.setText (utf8 ("Latenzkorrektur für Aufnahmen. Bei verspäteten Takes den Wert erhöhen."), juce::dontSendNotification);
         offset.setRange (-200.0, 500.0, 0.1);
         offset.setTextValueSuffix (" ms");
         offset.setValue (extraMs, juce::dontSendNotification);
@@ -100,7 +100,7 @@ struct ExportJob final : public juce::ThreadWithProgressWindow
                 if (const auto slot = plugins->find (insert.id); ! insert.bypass && (slot == nullptr || slot->getProcessor() == nullptr))
                     missingPlugins.addIfNotAlreadyThere (insert.name);
         });
-        setStatusMessage (onlyMeasure ? utf8 ("Der Song wird abgehört") : file.getFileName());
+        setStatusMessage (onlyMeasure ? utf8 ("Lautheit wird gemessen") : file.getFileName());
     }
 
     void run() override
@@ -134,24 +134,24 @@ struct ExportJob final : public juce::ThreadWithProgressWindow
 juce::String describeLoudness (const ExportReport& report, const ExportSettings& settings, bool onlyMeasured)
 {
     if (report.loudness <= Loudness::nothing)
-        return utf8 ("Zu kurz oder zu still, um die Lautheit zu messen.");
+        return utf8 ("Lautheit nicht messbar: Signal zu kurz oder zu leise.");
 
     juce::String text;
     text << "Lautheit: " << withComma (report.loudness, 1) << " LUFS\nSpitzen: " << withComma (report.truePeak, 1) << " dBTP";
 
     if (settings.levelled && ! onlyMeasured)
-        text << (std::abs (report.gain) < 0.05 ? juce::String ("\n\nDer Pegel hat schon gepasst.")
-                                                : utf8 ("\n\nDafür um ") + withComma (std::abs (report.gain), 1) + (report.gain > 0.0 ? " dB lauter gemacht." : " dB leiser gemacht."));
+        text << (std::abs (report.gain) < 0.05 ? juce::String ("\n\nKeine Pegelanpassung erforderlich.")
+                                                : utf8 ("\n\nPegel um ") + withComma (std::abs (report.gain), 1) + (report.gain > 0.0 ? " dB angehoben." : " dB abgesenkt."));
 
     if (const double over = report.loudness - Loudness::streaming; over > 0.5)
-        text << utf8 ("\n\nSpotify spielt den Song ") << withComma (over, 1) << utf8 (" dB leiser ab, damit er so laut ist wie die anderen. Kaputt geht dabei nichts.");
+        text << utf8 ("\n\nSpotify reduziert die Wiedergabelautstärke um ") << withComma (over, 1) << utf8 (" dB (Lautheitsnormalisierung). Die Klangqualität bleibt erhalten.");
     else if (over < -0.5)
-        text << "\n\nZu den " << withComma (Loudness::streaming, 0) << " LUFS, mit denen Spotify abspielt, fehlen " << withComma (-over, 1)
-             << utf8 (settings.levelled && ! onlyMeasured ? " dB, weil einzelne Spitzen im Weg sind. Ein Limiter ganz am Ende auf dem Master holt sie runter."
+        text << "\n\nAbstand zum Spotify-Zielwert von " << withComma (Loudness::streaming, 0) << " LUFS: " << withComma (-over, 1)
+             << utf8 (settings.levelled && ! onlyMeasured ? " dB, begrenzt durch Pegelspitzen. Empfehlung: Limiter als letztes Plugin auf dem Master."
                                                           : " dB.");
 
     if (! settings.levelled && settings.bits != 32 && report.peak <= 1.0f && report.truePeak > -1.0)
-        text << utf8 ("\n\nFürs Streaming sind die Spitzen zu hoch, beim Umwandeln kann es zerren. Nimm dafür den Pegel \"Für Streaming\".");
+        text << utf8 ("\n\nTrue Peak für Streaming zu hoch, bei der Kodierung können Verzerrungen entstehen. Empfehlung: Pegel \"Streaming\".");
 
     return text;
 }
@@ -202,7 +202,7 @@ struct FreezeJob final : public juce::ThreadWithProgressWindow
             result = report.result;
 
             if (result.wasOk() && ! report.missingFiles.isEmpty())
-                result = juce::Result::fail (utf8 ("Diese Dateien fehlen, eingefroren wären sie still:\n") + report.missingFiles.joinIntoString ("\n"));
+                result = juce::Result::fail (utf8 ("Folgende Dateien fehlen und können nicht eingefroren werden:\n") + report.missingFiles.joinIntoString ("\n"));
 
             if (result.failed())
                 return;
@@ -286,13 +286,13 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     setUp (startButton, "|<", "", [this] { seekToStart(); });
     setUp (playButton, "Play", "", [this] { togglePlay(); });
     setUp (recordButton, "Aufnahme", "", [this] { toggleRecord(); });
-    setUp (pocketButton, "Pocket", "", [this] { showPocket(); });
-    setUp (lyricsButton, "Text", "", [this] { showLyrics(); });
+    setUp (pocketButton, "Groove", "", [this] { showPocket(); });
+    setUp (lyricsButton, "Lyrics", "", [this] { showLyrics(); });
     arrange.onLyrics = [this] (int bar) { showLyrics (bar); };
-    setUp (againButton, "Nochmal", "", [this] { punchAgain(); });
+    setUp (againButton, "Retake", "", [this] { punchAgain(); });
     againButton.onMenu = [this] { showRunUpMenu(); };
-    setUp (undoButton, "Zurück", "", [this] { session.undo(); });
-    setUp (redoButton, "Vor", "", [this] { session.redo(); });
+    setUp (undoButton, "Undo", "", [this] { session.undo(); });
+    setUp (redoButton, "Redo", "", [this] { session.redo(); });
     setUp (addTrackButton, "+ Spur", "Neue Spur: Audio, Drums, Synth, Sampler, Plugin, Gruppe oder Effekt", [this] { showTrackMenu(); });
     setUp (deviceButton, "Audiogerät", "Mikrofon, Lautsprecher, Latenz", [this] { showDeviceSettings(); });
 
@@ -308,13 +308,13 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         apply (button.getToggleState());
     };
 
-    setUpToggle (metronomeButton, "Metronom", "Klick bei Wiedergabe und Aufnahme", "metronome", false, [this] (bool on) { engine.setMetronome (on); });
-    setUpToggle (countInButton, "Vorzähler", "Ein Takt Klick vor der Aufnahme", "countIn", true, [] (bool) {});
-    setUpToggle (snapButton, "Raster", "Clips rasten am Raster ein (Alt: kurz aus)", "snap", true, [this] (bool on) { arrange.setSnapping (on); });
+    setUpToggle (metronomeButton, "Metronom", "Metronom bei Wiedergabe und Aufnahme", "metronome", false, [this] (bool on) { engine.setMetronome (on); });
+    setUpToggle (countInButton, "Vorzähler", "Einen Takt vorzählen", "countIn", true, [] (bool) {});
+    setUpToggle (snapButton, "Raster", "Am Raster ausrichten (Alt: vorübergehend deaktivieren)", "snap", true, [this] (bool on) { arrange.setSnapping (on); });
 
-    setUpToggle (typingButton, "Tasten spielen", "Synth und Sampler: A bis L sind die weißen Tasten, W E T Z U O P die schwarzen, Komma und Punkt wechseln die Oktave. Drums: 1234, QWER, ASDF und YXCV liegen genau wie die Pads",
+    setUpToggle (typingButton, "Tastatur als MIDI", "Noten mit der Computertastatur spielen. Synth und Sampler: A bis L weiße Tasten, W E T Z U O P schwarze Tasten, Komma und Punkt wechseln die Oktave. Drums: 1234, QWER, ASDF und YXCV entsprechen den Pads",
                  "typing", true, [this] (bool) { releaseTypedNotes(); });
-    setUpToggle (dockButton, "Editor", "Step-Sequencer, Piano Roll und Sounds zeigen", "dock", true, [this] (bool on)
+    setUpToggle (dockButton, "Editor", "Step-Sequencer, Piano Roll und Klangeditor", "dock", true, [this] (bool on)
     {
         if (on)
         {
@@ -324,7 +324,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
 
         updateDock();
     });
-    setUp (mixerButton, "Mixer", "Plugins, Sends, Gruppen und Pegel aller Spuren", [this]
+    setUp (mixerButton, "Mixer", "Mixer anzeigen", [this]
     {
         dockButton.setToggleState (! mixerButton.getToggleState(), juce::dontSendNotification);
         settings.setValue ("dock", dockButton.getToggleState());
@@ -333,21 +333,21 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     });
     mixerButton.setClickingTogglesState (true);
     mixerButton.setToggleState (settings.getBoolValue ("mixer") && ! dockButton.getToggleState(), juce::dontSendNotification);
-    setUpToggle (browserButton, "Browser", "Samples, Kits und Sounds suchen, vorhören und in den Song ziehen", "browserOpen", false, [this] (bool on)
+    setUpToggle (browserButton, "Browser", "Samples, Kits und Sounds durchsuchen", "browserOpen", false, [this] (bool on)
     {
         browser.setVisible (on);
         resized();
     });
-    setUp (loopButton, "Loop", "Bereich endlos wiederholen. Bereich: im Lineal mit rechter Maustaste ziehen, sonst zählt der gewählte Clip", [this] { toggleLoop(); });
+    setUp (loopButton, "Loop", "Bereich wiederholen. Bereich mit rechter Maustaste im Lineal festlegen, sonst gilt der ausgewählte Clip", [this] { toggleLoop(); });
 
     // Never remembered: through loudspeakers it would howl right at startup.
-    setUp (monitorButton, "Mithören", "Eingang scharfer Spuren mithören. Nur mit Kopfhörern!", [this] { engine.setMonitoring (monitorButton.getToggleState()); });
+    setUp (monitorButton, "Monitoring", "Eingangssignal aufnahmebereiter Spuren ausgeben. Zur Vermeidung von Rückkopplungen Kopfhörer verwenden", [this] { engine.setMonitoring (monitorButton.getToggleState()); });
     monitorButton.setClickingTogglesState (true);
 
-    setUp (punchButton, "Punch", "Nur im markierten Bereich aufnehmen. Bereich: im Lineal mit rechter Maustaste ziehen", [this]
+    setUp (punchButton, "Punch", "Nur im markierten Bereich aufnehmen. Bereich mit rechter Maustaste im Lineal festlegen", [this]
     {
         if (session.getSong().punchOut <= session.getSong().punchIn)
-            showProblem (utf8 ("Markier zuerst den Bereich: Zieh oben im Lineal mit der rechten Maustaste."));
+            showProblem (utf8 ("Kein Bereich festgelegt. Bereich mit rechter Maustaste im Lineal aufziehen."));
         else
             session.edit ([] (Song& song) { song.punch = ! song.punch; song.loop = false; });
     });
@@ -355,10 +355,10 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     // With the key they have at the moment
     for (const auto& [button, action, text] : std::initializer_list<std::tuple<juce::TextButton*, Action, const char*>> {
              { &startButton, Action::toStart, "Zum Anfang" },    { &playButton, Action::play, "Play / Stopp" },
-             { &recordButton, Action::record, "Auf alle Spuren mit R aufnehmen" },
-             { &pocketButton, Action::pocket, "Kick, Snare, Hi-Hat, Vocals und jede andere Spur ein paar Millisekunden vor oder hinter den Takt legen" },
-             { &lyricsButton, Action::lyrics, "Deine Lyrics, eine Zeile je Takt. Beim Aufnehmen läuft der Text groß mit" },
-             { &againButton, Action::again, "Verhaspelt? Geht zum Takt davor zurück, spielt ihn an und nimmt ab der Pause neu auf. Im Vorlauf nochmal: ein Takt weiter zurück. Der alte Take bleibt. Rechtsklick: Vorlauf" },
+             { &recordButton, Action::record, "Aufnahme auf allen aufnahmebereiten Spuren" },
+             { &pocketButton, Action::pocket, "Zeitversatz je Spur und Drum-Gruppe" },
+             { &lyricsButton, Action::lyrics, "Lyrics taktweise bearbeiten und bei Wiedergabe und Aufnahme anzeigen" },
+             { &againButton, Action::again, "Letzte Stelle mit Pre-Roll neu aufnehmen. Erneutes Auslösen im Pre-Roll springt einen Takt weiter zurück. Vorherige Takes bleiben erhalten. Rechtsklick: Pre-Roll-Länge" },
              { &undoButton, Action::undo, "Rückgängig" },        { &redoButton, Action::redo, "Wiederholen" } })
         Shortcuts::get().setTip (*button, utf8 (text), action);
 
@@ -463,11 +463,11 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     arrange.onFreeze = [this] (const auto& ids) { freezeTracks (ids); };
     session.onThawed = [this] (const juce::String& names)
     {
-        tell (names + utf8 (" geändert und dabei aufgetaut."));
+        tell (names + utf8 (" geändert, Einfrieren aufgehoben."));
     };
     session.onUnlinked = [this] (const juce::String& names)
     {
-        tell (names + utf8 (": andere Länge, steht jetzt für sich allein."));
+        tell (names + utf8 (": abweichende Länge, Verknüpfung aufgehoben."));
     };
     arrange.onSpectrum = spectrum.onClose = [this] { showSpectrum (! showsSpectrum); };
     arrange.onFlow = flow.onClose = [this] { showFlow (! flow.isVisible()); };
@@ -668,13 +668,13 @@ void MainComponent::showFileMenu()
         for (const auto& file : recent)
             projects.addItem (file.getFileNameWithoutExtension(), [this, file] { openFile (file); });
 
-        menu.addSubMenu ("Zuletzt benutzt", projects);
+        menu.addSubMenu ("Zuletzt verwendet", projects);
     }
 
     if (! session.getMissingFiles().isEmpty())
         menu.addItem ("Fehlende Dateien suchen...", [this] { chooseMissingFiles(); });
 
-    menu.addItem ("Startfenster und Mikro-Check...", [this] { showStart(); });
+    menu.addItem ("Startfenster und Pegeltest...", [this] { showStart(); });
     menu.addSeparator();
     menu.addItem (keys.label ("Speichern", Action::save), [this] { save (false); });
     menu.addItem (keys.label ("Speichern unter...", Action::saveAs), [this] { save (true); });
@@ -685,7 +685,7 @@ void MainComponent::showFileMenu()
     menu.addItem ("Noten als MIDI speichern...", [this] { chooseMidiTarget (0); });
     menu.addSeparator();
     const bool shows = settings.getBoolValue ("showInstalledPlugins");
-    menu.addItem ("Installierte VST3 mit anzeigen", true, shows, [this, shows]
+    menu.addItem ("Installierte VST3-Plugins anzeigen", true, shows, [this, shows]
     {
         settings.setValue ("showInstalledPlugins", ! shows);
         rack.setShowsInstalled (! shows);
@@ -707,8 +707,8 @@ void MainComponent::whenSafeToLeave (std::function<void()> action)
 
     ask (juce::MessageBoxOptions()
         .withIconType (juce::MessageBoxIconType::NoIcon)
-        .withTitle ("Ungespeichert")
-        .withMessage (utf8 ("Das Projekt hat ungespeicherte Änderungen."))
+        .withTitle ("Nicht gespeichert")
+        .withMessage (utf8 ("Das Projekt enthält nicht gespeicherte Änderungen."))
         .withButton ("Speichern", 1)
         .withButton ("Verwerfen", 2)
         .withButton ("Abbrechen", 0)
@@ -762,7 +762,7 @@ void MainComponent::showMissingFiles()
     ask (juce::MessageBoxOptions()
         .withIconType (juce::MessageBoxIconType::NoIcon)
         .withTitle (count == 1 ? "Eine Datei fehlt" : juce::String (count) + " Dateien fehlen")
-        .withMessage (utf8 ("Verschoben oder umbenannt? Zeig mir einen Ordner, ich suche darin und in allem darunter. Bis dahin bleiben sie still.\n\n")
+        .withMessage (utf8 ("Die Dateien wurden verschoben, umbenannt oder gelöscht. Ein Suchordner kann angegeben werden, Unterordner werden einbezogen.\n\n")
                           + missing.joinIntoString ("\n") + (count > 8 ? "\n..." : ""))
         .withButton ("Suchen...", 1)
         .withButton (utf8 ("Später"), 0)
@@ -776,7 +776,7 @@ void MainComponent::showMissingFiles()
 
 void MainComponent::chooseMissingFiles()
 {
-    chooser = std::make_unique<juce::FileChooser> (utf8 ("In welchem Ordner soll ich suchen?"), getFolder ("projectFolder"));
+    chooser = std::make_unique<juce::FileChooser> (utf8 ("Suchordner auswählen"), getFolder ("projectFolder"));
     launchChooser (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this] (const juce::FileChooser& c)
     {
         if (c.getResult() == juce::File())
@@ -788,11 +788,11 @@ void MainComponent::chooseMissingFiles()
         juce::MouseCursor::hideWaitCursor();
 
         if (found == before)
-            tell (utf8 ("Alles wieder da. Beim Speichern wandern die Dateien mit ins Projekt."));
+            tell (utf8 ("Alle Dateien gefunden. Beim Speichern werden sie in das Projekt übernommen."));
         else if (found > 0)
-            tell (juce::String (found) + " von " + juce::String (before) + " gefunden. Der Rest liegt woanders: Datei, Fehlende Dateien suchen.");
+            tell (juce::String (found) + " von " + juce::String (before) + utf8 (" gefunden. Weitere Ordner über Datei, Fehlende Dateien suchen."));
         else
-            tell ("Dort liegt keine davon. Nochmal: Datei, Fehlende Dateien suchen.");
+            tell (utf8 ("Keine Dateien gefunden. Weitere Ordner über Datei, Fehlende Dateien suchen."));
     });
 }
 
@@ -811,7 +811,7 @@ void MainComponent::chooseImport (bool onlyMidi)
 {
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
-    chooser = std::make_unique<juce::FileChooser> (onlyMidi ? "MIDI-Datei laden" : "Audio oder MIDI importieren", getFolder (onlyMidi ? "midiFolder" : "audioFolder"),
+    chooser = std::make_unique<juce::FileChooser> (onlyMidi ? "MIDI-Datei importieren" : "Audio oder MIDI importieren", getFolder (onlyMidi ? "midiFolder" : "audioFolder"),
                                                    onlyMidi ? juce::String ("*.mid;*.midi") : formats.getWildcardForAllFormats() + ";*.mid;*.midi");
     launchChooser (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
                           [this] (const juce::FileChooser& c)
@@ -951,7 +951,7 @@ void MainComponent::importFiles (const juce::StringArray& files, juce::int64 tra
     juce::MouseCursor::hideWaitCursor();
 
     if (found > 0.0)
-        tell ("Tempo erkannt: " + withComma (found, std::abs (found - std::round (found)) < 0.001 ? 0 : 2) + utf8 (" BPM, der Beat liegt auf dem Raster. Stimmt nicht? Zurück nimmt es weg."));
+        tell ("Tempo erkannt: " + withComma (found, std::abs (found - std::round (found)) < 0.001 ? 0 : 2) + utf8 (" BPM. Beat am Raster ausgerichtet. Mit Rückgängig verwerfen."));
 
     if (wasEmpty)
         arrange.zoomToFit();
@@ -1023,7 +1023,7 @@ void MainComponent::showPocket()
     auto panel = std::make_unique<PocketPanel> (session);
     panel->onKey = [this] (const juce::KeyPress& key) { return keyPressed (key); };
     juce::DialogWindow::LaunchOptions options;
-    options.dialogTitle = "Pocket";
+    options.dialogTitle = "Groove";
     options.dialogBackgroundColour = Colours::background;
     options.content.setOwned (panel.release());
     options.componentToCentreAround = this;
@@ -1048,7 +1048,7 @@ void MainComponent::showLyrics (int bar)
         auto panel = std::make_unique<LyricsPanel> (session, engine);
         panel->onKey = [this] (const juce::KeyPress& key) { return keyPressed (key); };
         juce::DialogWindow::LaunchOptions options;
-        options.dialogTitle = "Text";
+        options.dialogTitle = "Lyrics";
         options.dialogBackgroundColour = Colours::background;
         options.content.setOwned (panel.release());
         options.componentToCentreAround = this;
@@ -1105,7 +1105,7 @@ void MainComponent::startWith (int way)
                 session.newProject();
                 juce::AudioFormatManager formats;
                 formats.registerBasicFormats();
-                chooser = std::make_unique<juce::FileChooser> ("Beat aussuchen", getFolder ("audioFolder"), formats.getWildcardForAllFormats());
+                chooser = std::make_unique<juce::FileChooser> ("Beat importieren", getFolder ("audioFolder"), formats.getWildcardForAllFormats());
                 launchChooser (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& c)
                 {
                     if (c.getResult() == juce::File())
@@ -1201,14 +1201,14 @@ void MainComponent::chooseExport (const ExportPanel::Choice& choice)
 
     if (stems)
     {
-        chooser = std::make_unique<juce::FileChooser> (utf8 ("Wohin mit den Stems? Dort entsteht ein eigener Ordner"), getFolder ("exportFolder"));
+        chooser = std::make_unique<juce::FileChooser> (utf8 ("Zielordner für Stems auswählen"), getFolder ("exportFolder"));
         launchChooser (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this, choice, name] (const juce::FileChooser& c)
         {
             if (c.getResult() == juce::File())
                 return;
 
             settings.setValue ("exportFolder", c.getResult().getFullPathName());
-            startExport (choice, c.getResult().getChildFile (name + (choice.what == ExportPanel::What::stems ? " Stems" : " Stems roh")).getNonexistentSibling());
+            startExport (choice, c.getResult().getChildFile (name + (choice.what == ExportPanel::What::stems ? " Stems" : " Stems ohne Effekte")).getNonexistentSibling());
         });
         return;
     }
@@ -1232,7 +1232,7 @@ void MainComponent::chooseExport (const ExportPanel::Choice& choice)
 
         if (used)
         {
-            showProblem ("Diese Datei wird im Projekt benutzt. Nimm einen anderen Namen.");
+            showProblem (utf8 ("Diese Datei wird im Projekt verwendet. Bitte einen anderen Namen wählen."));
             return;
         }
 
@@ -1258,7 +1258,7 @@ void MainComponent::startExport (const ExportPanel::Choice& choice, const juce::
         juce::String message;
 
         if (! onlyMeasure)
-            message << "Fertig: " << file.getFullPathName() << "\n\n";
+            message << "Export abgeschlossen: " << file.getFullPathName() << "\n\n";
 
         if (stems)
             message << "Spitzenpegel: " << withComma (peak, 1) << " dBFS";
@@ -1266,15 +1266,15 @@ void MainComponent::startExport (const ExportPanel::Choice& choice, const juce::
             message << describeLoudness (report, exportSettings, onlyMeasure);
 
         if (peak > 0.0f && exportSettings.bits != 32 && stems)
-            message << utf8 ("\n\nMindestens ein Stem übersteuert. Nimm WAV mit 32 Bit Float, dann geht nichts verloren.");
+            message << utf8 ("\n\nMindestens ein Stem übersteuert. Empfehlung: WAV mit 32 Bit Float.");
         else if (peak > 0.0f && exportSettings.bits != 32)
-            message << utf8 ("\n\nÜbersteuert! Zieh den Master um mindestens ") << withComma (std::ceil (peak * 10.0f) / 10.0f, 1) << (onlyMeasure ? " dB runter." : " dB runter und exportier neu.");
+            message << utf8 ("\n\nÜbersteuerung. Master-Pegel um mindestens ") << withComma (std::ceil (peak * 10.0f) / 10.0f, 1) << (onlyMeasure ? " dB reduzieren." : " dB reduzieren und erneut exportieren.");
 
         if (! report.missingFiles.isEmpty())
-            message << utf8 ("\n\nDiese Dateien fehlten und sind still:\n") << report.missingFiles.joinIntoString ("\n");
+            message << utf8 ("\n\nFolgende Dateien fehlen und wurden nicht exportiert:\n") << report.missingFiles.joinIntoString ("\n");
 
         if (const auto& missing = static_cast<const ExportJob&> (*exporter).missingPlugins; ! missing.isEmpty())
-            message << utf8 ("\n\nDiese Plugins waren nicht geladen und fehlen im Mix:\n") << missing.joinIntoString ("\n");
+            message << utf8 ("\n\nFolgende Plugins waren nicht geladen und fehlen im Mix:\n") << missing.joinIntoString ("\n");
 
         showProblem (message);
     });
@@ -1319,7 +1319,7 @@ void MainComponent::freezeTracks (const std::set<juce::int64>& trackIDs)
 
     if (! job->missing.isEmpty())
     {
-        showProblem (utf8 ("Diese Plugins sind nicht geladen und würden im eingefrorenen Ton fehlen:\n") + job->missing.joinIntoString ("\n"));
+        showProblem (utf8 ("Folgende Plugins sind nicht geladen und können nicht eingefroren werden:\n") + job->missing.joinIntoString ("\n"));
         return;
     }
 
@@ -1373,7 +1373,7 @@ bool MainComponent::hasMicrophone()
     if (std::none_of (tracks.begin(), tracks.end(), [] (const auto& t) { return t.armed && ! t.isInstrument(); }) || ! getInputNames().isEmpty())
         return true;
 
-    tell (utf8 ("Kein Mikrofon aktiv. Wähl eins aus, dann geht es los."));
+    tell (utf8 ("Kein Eingang aktiv. Bitte ein Mikrofon auswählen."));
     showStart();
     return false;
 }
@@ -1397,7 +1397,7 @@ void MainComponent::punchAgain()
 void MainComponent::showRunUpMenu()
 {
     juce::PopupMenu menu;
-    menu.addSectionHeader ("Vorlauf bei Nochmal");
+    menu.addSectionHeader (utf8 ("Pre-Roll für Retake"));
 
     for (const int bars : { 1, 2, 4 })
         menu.addItem (juce::String (bars) + (bars == 1 ? " Takt" : " Takte"), true, settings.getIntValue ("runUpBars", 2) == bars, [this, bars] { settings.setValue ("runUpBars", bars); });
@@ -1410,7 +1410,7 @@ void MainComponent::stopRecording()
     if (const auto result = session.stopRecording(); result.failed())
         showProblem (result.getErrorMessage());
     else if (recordPeak > 0.99f)
-        tell (utf8 ("Der Take hat übersteuert. Dreh das Mikrofon runter und nimm ihn nochmal auf."));
+        tell (utf8 ("Take übersteuert. Eingangsverstärkung reduzieren und Aufnahme wiederholen."));
 
     recordPeak = 0.0f;
 }
@@ -1467,7 +1467,7 @@ juce::String MainComponent::describeDevice() const
         const auto setup = devices.getAudioDeviceSetup();
         const auto rate = device->getCurrentSampleRate();
         const auto latency = 1000.0 * (device->getInputLatencyInSamples() + device->getOutputLatencyInSamples()) / rate;
-        return "Raus: " + device->getName() + "  |  Rein: " + (! getInputNames().isEmpty() ? setup.inputDeviceName : "kein Mikrofon" + (missingDevice.isEmpty() ? juce::String() : ", " + missingDevice + " fehlt"))
+        return "Ausgang: " + device->getName() + "  |  Eingang: " + (! getInputNames().isEmpty() ? setup.inputDeviceName : "kein Mikrofon" + (missingDevice.isEmpty() ? juce::String() : ", " + missingDevice + " fehlt"))
              + "  |  " + withComma (rate / 1000.0, 1) + " kHz  |  Latenz " + withComma (latency, 1) + " ms"
              + (engine.getPluginLatency() > 0.0 ? " + Plugins " + withComma (1000.0 * engine.getPluginLatency(), 1) + " ms" : juce::String())
              + "  |  Aussetzer: " + juce::String (engine.getUnderrunCount() + deviceXRuns);
@@ -1476,7 +1476,7 @@ juce::String MainComponent::describeDevice() const
     if (! deviceWasOpened)
         return utf8 ("Audiogerät wird geöffnet...");
 
-    return utf8 ("Kein Audiogerät offen. Klick auf Audiogerät und wähl eins aus.");
+    return utf8 ("Kein Audiogerät aktiv. Bitte unter Audiogerät auswählen.");
 }
 
 void MainComponent::timerCallback()
@@ -1512,7 +1512,7 @@ void MainComponent::timerCallback()
         recordPeak = juce::jmax (recordPeak, inputPeak);
 
         if (recordCheck.getState (true) == InputCheck::State::dead)
-            tell (utf8 ("Vom Mikrofon kommt nichts an, nicht mal Rauschen. Ist es stumm?"));
+            tell (utf8 ("Kein Eingangssignal. Mikrofon und Stummschaltung prüfen."));
 
         auto* device = devices.getCurrentAudioDevice();
 
@@ -1522,7 +1522,7 @@ void MainComponent::timerCallback()
         else if (device == nullptr || ! device->isPlaying() || ! juce::exactlyEqual (engine.getSampleRate(), recordingRate))
         {
             stopRecording();
-            showProblem (utf8 ("Das Audiogerät ist mitten in der Aufnahme ausgefallen. Was bis dahin kam, liegt auf der Spur."));
+            showProblem (utf8 ("Verbindung zum Audiogerät während der Aufnahme unterbrochen. Das bis dahin aufgenommene Material wurde gespeichert."));
         }
     }
 
@@ -1538,7 +1538,7 @@ void MainComponent::timerCallback()
     showTempo();
     timeLabel.setText (formatTime (position) + "  " + formatBars (position, session.getSong()), juce::dontSendNotification);
     clipLabel.setText (arrange.describeSelection(), juce::dontSendNotification);
-    statusLabel.setText (juce::Time::getMillisecondCounterHiRes() < noticeEnd ? notice : library.isSearching() ? "Suche Plugins, " + library.getSearchStatus() : describeDevice(), juce::dontSendNotification);
+    statusLabel.setText (juce::Time::getMillisecondCounterHiRes() < noticeEnd ? notice : library.isSearching() ? "Plugin-Suche: " + library.getSearchStatus() : describeDevice(), juce::dontSendNotification);
     engine.collectTrackPeaks();
     arrange.update();
 
@@ -1601,8 +1601,8 @@ void MainComponent::resized()
     place (loopButton, 52);
     place (punchButton, 58);
     place (snapButton, 60, 12);
-    place (undoButton, 62);
-    place (redoButton, 44);
+    place (undoButton, 53);
+    place (redoButton, 53);
 
     area.removeFromTop (8);
     auto info = area.removeFromBottom (22);
@@ -1613,7 +1613,7 @@ void MainComponent::resized()
     auto bottom = area.removeFromBottom (28);
     addTrackButton.setBounds (bottom.removeFromLeft (70));
     bottom.removeFromLeft (8);
-    typingButton.setBounds (bottom.removeFromLeft (110));
+    typingButton.setBounds (bottom.removeFromLeft (132));
     bottom.removeFromLeft (5);
     dockButton.setBounds (bottom.removeFromLeft (60));
     bottom.removeFromLeft (5);
@@ -1699,7 +1699,7 @@ void MainComponent::showTrackMenu()
         });
 
     juce::PopupMenu menu;
-    menu.addItem ("Audio (Aufnahme, Beats, Loops)", [this]
+    menu.addItem ("Audio", [this]
     {
         juce::int64 made = 0;
         session.edit ([&] (Song& song) { made = song.addTrack ("Spur " + juce::String ((int) song.tracks.size() + 1)).id; });
@@ -1708,7 +1708,7 @@ void MainComponent::showTrackMenu()
     menu.addSeparator();
     menu.addSubMenu ("Drums", drums);
     menu.addSubMenu ("Synth", synths);
-    menu.addItem ("Sampler (eigener Sound auf Tasten)", [this]
+    menu.addItem ("Sampler", [this]
     {
         Instrument instrument;
         instrument.type = Instrument::Type::sampler;
@@ -1720,10 +1720,10 @@ void MainComponent::showTrackMenu()
     {
         rack.addInstrumentTrack (entry, [this] (juce::int64 made) { arrange.select (made, 0); });
     });
-    menu.addSubMenu ("Mehr Instrumente", plugins);
+    menu.addSubMenu ("Weitere Instrumente", plugins);
     addPresetsTo (menu, 0);
     menu.addSeparator();
-    menu.addItem ("Gruppe (mehrere Spuren zusammen regeln)", [this]
+    menu.addItem ("Gruppe", [this]
     {
         juce::int64 made = 0;
         session.edit ([&] (Song& song) { made = song.addTrack ("Gruppe", Track::Role::group).id; });
@@ -1732,7 +1732,7 @@ void MainComponent::showTrackMenu()
     effects.addItem ("Mit Hall", [this] { showBusTrack (rack.addEffectTrack ("m4nu:hall", "Hall")); });
     effects.addItem ("Mit Delay", [this] { showBusTrack (rack.addEffectTrack ("m4nu:delay", "Delay")); });
     effects.addItem ("Leer", [this] { showBusTrack (rack.addEffectTrack ({}, "Effekt")); });
-    menu.addSubMenu (utf8 ("Effektspur (für Sends)"), effects);
+    menu.addSubMenu (utf8 ("Effektspur"), effects);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (addTrackButton).withDeletionCheck (*this));
 }
 
@@ -1802,9 +1802,9 @@ bool MainComponent::offerBackup()
     ask (juce::MessageBoxOptions()
         .withIconType (juce::MessageBoxIconType::NoIcon)
         .withTitle ("Sicherung gefunden")
-        .withMessage (utf8 ("Die DAW wurde beim letzten Mal nicht sauber beendet. Es gibt eine Sicherung von ")
+        .withMessage (utf8 ("AS1 wurde nicht ordnungsgemäß beendet. Verfügbare Sicherung: ")
                           + file.getLastModificationTime().formatted ("%d.%m.%Y, %H:%M") + " Uhr.\n\n"
-                          + utf8 ("Stürzt die DAW dabei wieder ab, nimm \"Ohne VST3\". Die Plugins kannst du danach einzeln per Klick laden."))
+                          + utf8 ("Bei erneuten Problemen \"Ohne VST3\" wählen. Plugins können anschließend einzeln geladen werden."))
         .withButton ("Wiederherstellen", 1)
         .withButton ("Ohne VST3", 2)
         .withButton ("Verwerfen", 3)

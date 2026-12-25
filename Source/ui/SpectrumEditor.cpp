@@ -16,40 +16,40 @@ SpectrumEditor::SpectrumEditor (Session& s, PlaybackEngine& e) : session (s), en
         addAndMakeVisible (button);
     };
 
-    setUp (clicks, utf8 ("Digitale Knackser entfernen, im markierten Stück oder im ganzen Clip"), [this]
+    setUp (clicks, utf8 ("Digitale Klickgeräusche entfernen (Auswahl oder ganzer Clip)"), [this]
     {
         repair ([range = getRange()] (auto& audio, double rate)
         {
             const int count = AudioRepair::removeClicks (audio, rate, range);
-            return count == 0 ? juce::String() : juce::String (count) + " Knackser weg";
-        }, "Keine Knackser gefunden");
+            return count == 0 ? juce::String() : juce::String (count) + utf8 (" Klickgeräusche entfernt");
+        }, utf8 ("Keine Klickgeräusche gefunden"));
     });
-    setUp (smacks, utf8 ("Schmatzen in den Pausen entfernen, im markierten Stück oder im ganzen Clip"), [this]
+    setUp (smacks, utf8 ("Mundgeräusche in Pausen entfernen (Auswahl oder ganzer Clip)"), [this]
     {
         repair ([range = getRange()] (auto& audio, double rate)
         {
             const int count = AudioRepair::removeSmacks (audio, rate, range);
-            return count == 0 ? juce::String() : juce::String (count) + " Schmatzer weg";
-        }, "Keine Schmatzer gefunden");
+            return count == 0 ? juce::String() : juce::String (count) + utf8 (" Mundgeräusche entfernt");
+        }, utf8 ("Keine Mundgeräusche gefunden"));
     });
-    setUp (hum, utf8 ("Netzbrummen mit seinen Obertönen aus der ganzen Aufnahme entfernen"), [this]
+    setUp (hum, utf8 ("Netzbrummen einschließlich Obertönen aus der gesamten Aufnahme entfernen"), [this]
     {
         repair ([] (auto& audio, double rate)
         {
             const auto removed = AudioRepair::removeHum (audio, rate);
-            return removed.empty() ? juce::String() : "Brummen bei " + juce::String (juce::roundToInt (removed.front())) + " Hz weg, " + juce::String ((int) removed.size()) + utf8 (" Töne");
+            return removed.empty() ? juce::String() : "Netzbrummen bei " + juce::String (juce::roundToInt (removed.front())) + " Hz entfernt, " + juce::String ((int) removed.size()) + utf8 (" Frequenzen");
         }, "Kein Netzbrummen gefunden");
     });
-    setUp (healing, utf8 ("Das markierte Rechteck an das angleichen, was davor und danach klingt. Für Huster, Rempler, Quietschen"), [this]
+    setUp (healing, utf8 ("Auswahl anhand der umgebenden Audiodaten rekonstruieren, z. B. bei Husten oder Störgeräuschen"), [this]
     {
-        repair ([r = region] (auto& audio, double rate) { AudioRepair::heal (audio, rate, r); return juce::String ("Geheilt"); }, {});
+        repair ([r = region] (auto& audio, double rate) { AudioRepair::heal (audio, rate, r); return juce::String ("Auswahl repariert"); }, {});
     });
-    setUp (softer, "Das markierte Rechteck 6 dB leiser machen", [this]
+    setUp (softer, "Auswahl um 6 dB absenken", [this]
     {
-        repair ([r = region] (auto& audio, double rate) { AudioRepair::change (audio, rate, r, -6.0f); return juce::String ("6 dB leiser"); }, {});
+        repair ([r = region] (auto& audio, double rate) { AudioRepair::change (audio, rate, r, -6.0f); return juce::String ("Um 6 dB abgesenkt"); }, {});
     });
     setUp (erase, {}, [this] { eraseSelection(); });
-    Shortcuts::get().setTip (erase, "Das markierte Rechteck ganz rausnehmen", Action::remove);
+    Shortcuts::get().setTip (erase, utf8 ("Auswahl vollständig entfernen"), Action::remove);
     setUp (close, {}, [this] { if (onClose) onClose(); });
     Shortcuts::get().setTip (close, utf8 ("Schließen"), Action::spectrum);
 
@@ -139,7 +139,7 @@ bool SpectrumEditor::eraseSelection()
     if (! hasRegion)
         return false;
 
-    repair ([r = region] (auto& audio, double rate) { AudioRepair::change (audio, rate, r, -200.0f); return juce::String ("Rausgenommen"); }, {});
+    repair ([r = region] (auto& audio, double rate) { AudioRepair::change (audio, rate, r, -200.0f); return juce::String ("Auswahl entfernt"); }, {});
     return true;
 }
 

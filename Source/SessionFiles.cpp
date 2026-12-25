@@ -44,7 +44,7 @@ juce::Result Session::collectAudio (Song& target, const juce::File& folder)
             if (! copy.existsAsFile() && ! used.copyFileTo (copy))
             {
                 copy.deleteFile();
-                result = juce::Result::fail ("Kann nicht kopieren (Platte voll?): " + used.getFullPathName());
+                result = juce::Result::fail (utf8 ("Kopieren fehlgeschlagen, möglicherweise fehlt Speicherplatz: ") + used.getFullPathName());
                 return;
             }
         }
@@ -106,10 +106,10 @@ juce::Result Session::keepVersion (const juce::String& name)
 juce::Result Session::writeVersion (const juce::String& name, juce::File& kept)
 {
     if (file == juce::File())
-        return juce::Result::fail ("Speicher das Projekt zuerst.");
+        return juce::Result::fail ("Bitte zuerst das Projekt speichern.");
 
     if (isRecording())
-        return juce::Result::fail ("Nicht bei laufender Aufnahme.");
+        return juce::Result::fail (utf8 ("Während der Aufnahme nicht verfügbar."));
 
     auto copy = getSongWithPlugins();
 
@@ -125,7 +125,7 @@ juce::Result Session::writeVersion (const juce::String& name, juce::File& kept)
 
     // The paths count from the project, so both can be moved together.
     if (! copy.toXml (project)->writeTo (kept))
-        return juce::Result::fail ("Kann nicht speichern: " + kept.getFullPathName());
+        return juce::Result::fail ("Speichern fehlgeschlagen: " + kept.getFullPathName());
 
     return juce::Result::ok();
 }
@@ -133,12 +133,12 @@ juce::Result Session::writeVersion (const juce::String& name, juce::File& kept)
 juce::Result Session::openVersion (const juce::File& version, bool asNewProject)
 {
     if (isRecording())
-        return juce::Result::fail ("Nicht bei laufender Aufnahme.");
+        return juce::Result::fail (utf8 ("Während der Aufnahme nicht verfügbar."));
 
     Song loaded;
 
     if (const auto xml = juce::parseXML (version); xml == nullptr)
-        return juce::Result::fail ("Dieser Stand ist nicht lesbar: " + version.getFileName());
+        return juce::Result::fail ("Projektstand konnte nicht gelesen werden: " + version.getFileName());
     else if (const auto result = Song::fromXml (*xml, version.getParentDirectory().getParentDirectory(), loaded); result.failed())
         return result;
 
@@ -151,7 +151,7 @@ juce::Result Session::openVersion (const juce::File& version, bool asNewProject)
         // What is open now must not get lost, unless it has been kept already.
         juce::File kept;
 
-        if (const auto result = writeVersion (utf8 ("Vor der Rückkehr"), kept); result.failed())
+        if (const auto result = writeVersion (utf8 ("Vor Wiederherstellung"), kept); result.failed())
             return result;
 
         for (const auto& other : getVersions())
@@ -178,7 +178,7 @@ juce::Result Session::writeWithAudio (Song content, const juce::File& target)
         return result;
 
     return content.toXml (target.getParentDirectory())->writeTo (target) ? juce::Result::ok()
-                                                                         : juce::Result::fail ("Kann nicht speichern: " + target.getFullPathName());
+                                                                         : juce::Result::fail ("Speichern fehlgeschlagen: " + target.getFullPathName());
 }
 
 juce::Result Session::saveTemplate (const juce::File& target, bool withContent) const
@@ -196,7 +196,7 @@ juce::Result Session::newFromTemplate (const juce::File& source)
     const auto xml = juce::parseXML (source);
 
     if (xml == nullptr)
-        return juce::Result::fail ("Diese Vorlage ist nicht lesbar: " + source.getFileNameWithoutExtension());
+        return juce::Result::fail ("Vorlage konnte nicht gelesen werden: " + source.getFileNameWithoutExtension());
 
     Song loaded;
 
@@ -212,7 +212,7 @@ juce::Result Session::newFromTemplate (const juce::File& source)
 juce::Result Session::savePreset (const juce::File& target, juce::int64 trackID) const
 {
     auto preset = getSongWithPlugins().makePreset (trackID);
-    return preset.tracks.empty() ? juce::Result::fail ("Diese Spur gibt es nicht mehr.") : writeWithAudio (std::move (preset), target);
+    return preset.tracks.empty() ? juce::Result::fail ("Die Spur ist nicht mehr vorhanden.") : writeWithAudio (std::move (preset), target);
 }
 
 juce::Result Session::loadPreset (const juce::File& source, juce::int64& trackID)
@@ -221,10 +221,10 @@ juce::Result Session::loadPreset (const juce::File& source, juce::int64& trackID
     Song preset;
 
     if (xml == nullptr || Song::fromXml (*xml, source.getParentDirectory(), preset).failed() || preset.tracks.empty())
-        return juce::Result::fail ("Dieses Preset ist nicht lesbar: " + source.getFileNameWithoutExtension());
+        return juce::Result::fail ("Preset konnte nicht gelesen werden: " + source.getFileNameWithoutExtension());
 
     if (trackID != 0 && (song.findTrack (trackID) == nullptr || ! song.canTakePreset (trackID, preset)))
-        return juce::Result::fail ("Dieses Preset ist ein Instrument, auf der Spur liegt aber Audio.");
+        return juce::Result::fail (utf8 ("Instrument-Presets können nicht auf Audiospuren geladen werden."));
 
     finishGesture();
     edit ([&] (Song& s)

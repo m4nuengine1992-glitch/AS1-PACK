@@ -35,7 +35,7 @@ const std::vector<SynthPatch::Parameter>& SynthPatch::getParameters()
         { "resonance",   "Resonanz",       &P::resonance,   0, 0.95f, 0.45f, 0 },
         { "filterEnv",   "Filter-Hüllk.",  &P::filterEnv,   0, 7, 3.5f, 0 },
         { "filterDecay", "Filter-Decay",   &P::filterDecay, 0.02f, 5, 0.5f, 0 },
-        { "drive",       "Zerre",          &P::drive,       0, 1, 0.4f, 0 },
+        { "drive",       "Drive",          &P::drive,       0, 1, 0.4f, 0 },
 
         // How it moves: the right half
         { "attack",      "Attack",         &P::attack,      0.001f, 3, 0.2f, 0 },
@@ -46,7 +46,7 @@ const std::vector<SynthPatch::Parameter>& SynthPatch::getParameters()
         { "pitchDecay",  "Pitch-Decay",    &P::pitchDecay,  0.01f, 1, 0.1f, 0 },
         { "mono",        "Einstimmig",     &P::mono,        0, 1, 0.5f, 1 },
         { "glide",       "Glide",          &P::glide,       0, 1, 0.15f, 0 },
-        { "lfoRate",     "LFO-Tempo",      &P::lfoRate,     0.05f, 20, 3, 0 },
+        { "lfoRate",     "LFO-Rate",      &P::lfoRate,     0.05f, 20, 3, 0 },
         { "lfoSync",     "LFO im Takt",    &P::lfoSync,     0, (float) lfoBeats.size() - 1, 4, 1 },
         { "lfoPitch",    "LFO Tonhöhe",    &P::lfoPitch,    0, 12, 1, 0 },
         { "lfoFilter",   "LFO Filter",     &P::lfoFilter,   0, 5, 2, 0 },

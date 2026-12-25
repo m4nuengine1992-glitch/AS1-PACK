@@ -3,9 +3,9 @@
 StartPanel::StartPanel (juce::AudioDeviceManager& d, const juce::Array<juce::File>& recent, bool showsAtStart)  : devices (d)
 {
     const std::pair<const char*, const char*> texts[] {
-        { "Auf einen Beat rappen...", "Beat aussuchen, das Tempo wird erkannt, die Vocal-Spur ist scharf" },
-        { "Erst die Stimme, dann der Beat", "Trocken und ohne Klick aufnehmen, der Beat legt sich darunter" },
-        { "Selbst einen Beat bauen", "Leeres Projekt mit einer Drum-Spur" },
+        { "Vocals auf Beat aufnehmen...", "Beat importieren, Tempo erkennen, Vocal-Spur aufnahmebereit" },
+        { "Vocals ohne Beat aufnehmen", "Aufnahme ohne Metronom, Tempo wird aus den Vocals ermittelt" },
+        { "Beat erstellen", "Neues Projekt mit Drum-Spur" },
         { "Projekt öffnen...", "" } };
 
     for (size_t i = 0; i < ways.size(); ++i)
@@ -85,7 +85,7 @@ void StartPanel::chooseInput()
     refresh();
 
     if (error.isNotEmpty())
-        problem.setText (utf8 ("Das Gerät geht nicht auf: ") + error, juce::dontSendNotification);
+        problem.setText (utf8 ("Audiogerät konnte nicht geöffnet werden: ") + error, juce::dontSendNotification);
 }
 
 juce::String StartPanel::describe (InputCheck::State state)
@@ -94,13 +94,13 @@ juce::String StartPanel::describe (InputCheck::State state)
 
     switch (state)
     {
-        case State::noInput:    return utf8 ("Kein Mikrofon aktiv. Wähl oben eins aus.");
-        case State::dead:       return utf8 ("Es kommt nichts an, nicht mal Rauschen. Ist es stumm? Sonst: Windows-Einstellungen, Datenschutz, Mikrofon, Zugriff für Desktop-Apps erlauben.");
-        case State::waiting:    return utf8 ("Rapp ein paar Zeilen, so laut wie später.");
-        case State::tooSoft:    return utf8 ("Zu leise. Dreh das Mikrofon auf oder geh näher ran.");
-        case State::good:       return utf8 ("Passt. Kann losgehen.");
-        case State::close:      return utf8 ("Laut. Dreh etwas runter, sonst zerrt die nächste harte Zeile.");
-        case State::clipping:   return utf8 ("Übersteuert. Runterdrehen, das bekommt man später nicht mehr raus.");
+        case State::noInput:    return utf8 ("Kein Eingang aktiv. Bitte ein Mikrofon auswählen.");
+        case State::dead:       return utf8 ("Kein Eingangssignal. Stummschaltung prüfen und unter Windows-Einstellungen, Datenschutz, Mikrofon den Zugriff für Desktop-Apps erlauben.");
+        case State::waiting:    return utf8 ("Pegeltest: einige Zeilen in Aufnahmelautstärke einsprechen.");
+        case State::tooSoft:    return utf8 ("Pegel zu niedrig. Eingangsverstärkung erhöhen oder Mikrofonabstand verringern.");
+        case State::good:       return utf8 ("Pegel in Ordnung.");
+        case State::close:      return utf8 ("Pegel hoch. Eingangsverstärkung leicht reduzieren.");
+        case State::clipping:   return utf8 ("Eingang übersteuert. Eingangsverstärkung reduzieren.");
         default:                return {};
     }
 }
@@ -152,7 +152,7 @@ void StartPanel::paint (juce::Graphics& g)
     g.fillAll (Colours::background);
     g.setColour (Colours::text);
     g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
-    g.drawText (utf8 ("Womit fängst du an?"), left.withHeight (24), juce::Justification::centredLeft);
+    g.drawText (utf8 ("Neues Projekt"), left.withHeight (24), juce::Justification::centredLeft);
     g.drawText ("Mikrofon", right.withHeight (24), juce::Justification::centredLeft);
     g.setColour (Colours::line);
     g.fillRect (right.getX() - 12, right.getY(), 1, right.getHeight());

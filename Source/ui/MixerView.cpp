@@ -122,18 +122,18 @@ public:
         mute.setTooltip ("Stumm");
         mute.setColour (juce::TextButton::buttonOnColourId, Colours::accent);
         mute.setColour (juce::TextButton::textColourOnId, Colours::onAccent);
-        solo.setTooltip ("Nur diesen Kanal");
+        solo.setTooltip ("Solo");
         solo.setColour (juce::TextButton::buttonOnColourId, Colours::wave);
         solo.setColour (juce::TextButton::textColourOnId, Colours::onAccent);
         mute.onClick = [this] { edit ([] (Track& t) { t.mute = ! t.mute; }, "mute"); session.finishGesture(); };
         solo.onClick = [this] { edit ([] (Track& t) { t.solo = ! t.solo; }, "solo"); session.finishGesture(); };
-        automation.setTooltip ("Automation zeigen und zeichnen");
+        automation.setTooltip ("Automation anzeigen und bearbeiten");
         automation.onClick = [this] { if (view.onAutomation) view.onAutomation (trackID, automation); };
-        output.setTooltip ("Wohin dieser Kanal geht");
+        output.setTooltip ("Ausgang des Kanals");
         output.onClick = [this] { showOutputMenu(); };
         addPlugin.onClick = [this] { showPluginMenu(); };
         addSend.onClick = [this] { showSendMenu(); };
-        addSend.setTooltip (utf8 ("Einen Teil des Signals auf eine Effektspur schicken, zum Beispiel für Hall"));
+        addSend.setTooltip (utf8 ("Signalanteil an eine Effektspur senden"));
 
         list.setInterceptsMouseClicks (false, true);
         scroller.setViewedComponent (&list, false);
@@ -210,7 +210,7 @@ public:
             inserts[i]->name = (source != nullptr ? source->name + utf8 (" → ") : juce::String()) + insert.name;
             inserts[i]->bypass = insert.bypass || track->isFrozen(); // unloaded
             inserts[i]->failed = slot != nullptr && slot->getProcessor() == nullptr;
-            inserts[i]->setTooltip (insert.name + utf8 (". Punkt: an und aus, Name: Fenster, rechte Maustaste: mehr"));
+            inserts[i]->setTooltip (insert.name + utf8 (". Punkt: Bypass, Name: Plugin-Fenster, Rechtsklick: Menü"));
             inserts[i]->repaint();
         }
 
@@ -247,7 +247,7 @@ public:
             sends[i]->setEnabled (send.automation.isEmpty());
             sends[i]->setValue (send.level, juce::dontSendNotification);
             sends[i]->updateText();
-            sends[i]->setTooltip (send.automation.isEmpty() ? utf8 ("Ziehen: wie viel. Rechte Maustaste: entfernen") : juce::String ("Folgt der Automation"));
+            sends[i]->setTooltip (send.automation.isEmpty() ? utf8 ("Ziehen: Send-Pegel, Rechtsklick: entfernen") : juce::String ("Automatisiert"));
         }
 
         resized();
@@ -392,7 +392,7 @@ private:
         const auto swap = [this] (int a, int b) { edit ([=] (Track& t) { std::swap (t.inserts[(size_t) a], t.inserts[(size_t) b]); }, {}); };
         juce::PopupMenu menu;
         menu.addItem (utf8 ("Fenster öffnen"), [this, id = row.id] { view.rack.open (id); });
-        menu.addItem (row.bypass ? "Einschalten" : "Ausschalten", idle, false, [&row] { row.onSwitch(); });
+        menu.addItem (row.bypass ? "Aktivieren" : "Bypass", idle, false, [&row] { row.onSwitch(); });
 
         if (const auto slot = view.engine.getPlugins().find (row.id); it->sidechain != 0 || (slot != nullptr && slot->acceptsSidechain()))
         {
@@ -405,7 +405,7 @@ private:
                 if (other.id != trackID && (other.id == it->sidechain || song.canListen (trackID, other.id)))
                     sources.addItem (other.name, idle, other.id == it->sidechain, [=, id = other.id] { listenTo (id); });
 
-            menu.addSubMenu (utf8 ("Sidechain: hört auf"), sources);
+            menu.addSubMenu (utf8 ("Sidechain-Quelle"), sources);
         }
 
         menu.addSeparator();
@@ -440,7 +440,7 @@ private:
         if (role == Track::Role::pads)
         {
             juce::PopupMenu menu;
-            menu.addItem (utf8 ("Kanal auflösen, Pads bleiben"), [this] { session.edit ([id = trackID] (Song& s) { s.removeTrack (id); }); });
+            menu.addItem (utf8 ("Kanal auflösen (Pads bleiben erhalten)"), [this] { session.edit ([id = trackID] (Song& s) { s.removeTrack (id); }); });
             menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (output).withDeletionCheck (*this));
             return;
         }
@@ -480,7 +480,7 @@ private:
         if (session.getSong().findTrack (trackID)->instrument.type == Instrument::Type::drums)
         {
             menu.addSeparator();
-            menu.addSubMenu (utf8 ("Eigene Mixerkanäle für Pads"), getPadChannelMenu (session, trackID));
+            menu.addSubMenu (utf8 ("Einzelausgänge für Pads"), getPadChannelMenu (session, trackID));
         }
 
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (output).withDeletionCheck (*this));

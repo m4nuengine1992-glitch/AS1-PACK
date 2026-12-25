@@ -49,7 +49,7 @@ public:
             if (sample != nullptr)
                 target->engine.playPreview (sample, (float) target->volume.getValue());
             else if (target->onProblem)
-                target->onProblem ("Diese Datei kann ich nicht lesen: " + name);
+                target->onProblem ("Datei konnte nicht gelesen werden: " + name);
         });
         return jobHasFinished;
     }
@@ -104,14 +104,14 @@ Browser::Browser (Session& s, PlaybackEngine& e, juce::PropertiesFile& p, juce::
     (settings.getBoolValue ("browserSounds", true) ? soundsButton : filesButton).setToggleState (true, juce::dontSendNotification);
 
     starButton.setButtonText ("Favoriten");
-    starButton.setTooltip ("Nur zeigen, was einen Stern hat");
+    starButton.setTooltip ("Nur Favoriten anzeigen");
     starButton.setClickingTogglesState (true);
     starButton.onClick = [this] { refresh(); };
-    folderButton.setTooltip (utf8 ("Ordner mit Samples aufnehmen. Die Dateien bleiben, wo sie sind"));
+    folderButton.setTooltip (utf8 ("Sample-Ordner hinzufügen. Dateien werden nicht verschoben"));
     folderButton.onClick = [this] { addFolder(); };
-    saveButton.setTooltip (utf8 ("Kit oder Sound der gewählten Spur für andere Projekte aufheben"));
+    saveButton.setTooltip (utf8 ("Kit oder Sound der ausgewählten Spur in der Bibliothek speichern"));
     saveButton.onClick = [this] { saveSound(); };
-    listenButton.setTooltip (utf8 ("Beim Anklicken gleich abspielen"));
+    listenButton.setTooltip (utf8 ("Automatisch vorhören"));
     listenButton.setClickingTogglesState (true);
     listenButton.setToggleState (settings.getBoolValue ("browserListen", true), juce::dontSendNotification);
     listenButton.onClick = [this]
@@ -491,25 +491,25 @@ void Browser::showMenu (int row)
         return;
 
     if (item.kind != Item::Kind::folder)
-        menu.addItem ("In den Song", [this, row] { open (row); });
+        menu.addItem (utf8 ("In Song einfügen"), [this, row] { open (row); });
 
-    menu.addItem (favourites.contains (item.key) ? "Stern weg" : "Stern geben", [this, row, key = item.key]
+    menu.addItem (utf8 (favourites.contains (item.key) ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen"), [this, row, key = item.key]
     {
         if (juce::isPositiveAndBelow (row, (int) items.size()) && items[(size_t) row].key == key)
             toggleFavourite (row);
     });
 
     if (item.kind == Item::Kind::folder && std::find (folders.begin(), folders.end(), item.file) != folders.end())
-        menu.addItem ("Aus der Liste nehmen (Dateien bleiben)", [this, file = item.file] { removeFolder (file); });
+        menu.addItem ("Aus Bibliothek entfernen (Dateien bleiben erhalten)", [this, file = item.file] { removeFolder (file); });
 
     if (item.file != juce::File())
-        menu.addItem ("Im Explorer zeigen", [file = item.file] { file.revealToUser(); });
+        menu.addItem ("Im Explorer anzeigen", [file = item.file] { file.revealToUser(); });
 
     if (item.kind == Item::Kind::sound && item.file != juce::File())
-        menu.addItem ("In den Papierkorb", [this, file = item.file]
+        menu.addItem ("In den Papierkorb verschieben", [this, file = item.file]
         {
             if (! file.moveToTrash() && onProblem)
-                onProblem (utf8 ("Das ging nicht: ") + file.getFullPathName());
+                onProblem (utf8 ("Vorgang fehlgeschlagen: ") + file.getFullPathName());
 
             refresh();
         });
@@ -520,7 +520,7 @@ void Browser::showMenu (int row)
 //==============================================================================
 void Browser::addFolder()
 {
-    chooser = std::make_unique<juce::FileChooser> ("Ordner mit Samples", current != juce::File() ? current : juce::File::getSpecialLocation (juce::File::userMusicDirectory));
+    chooser = std::make_unique<juce::FileChooser> ("Sample-Ordner", current != juce::File() ? current : juce::File::getSpecialLocation (juce::File::userMusicDirectory));
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this] (const juce::FileChooser& c)
     {
         const auto folder = c.getResult();
@@ -561,14 +561,14 @@ void Browser::saveSound()
     if (sound == nullptr)
     {
         if (onProblem)
-            onProblem (utf8 ("Wähl zuerst eine Spur mit Drums, Synth oder Sampler."));
+            onProblem (utf8 ("Bitte zuerst eine Drum-, Synth- oder Sampler-Spur auswählen."));
 
         return;
     }
 
-    auto* window = new juce::AlertWindow ("Sound sichern", utf8 ("Wie soll er heißen?"), juce::MessageBoxIconType::NoIcon, this);
+    auto* window = new juce::AlertWindow ("Sound speichern", utf8 ("Name:"), juce::MessageBoxIconType::NoIcon, this);
     window->addTextEditor ("name", "Mein Sound");
-    window->addButton ("Sichern", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    window->addButton ("Speichern", 1, juce::KeyPress (juce::KeyPress::returnKey));
     window->addButton ("Abbrechen", 0, juce::KeyPress (juce::KeyPress::escapeKey));
     window->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::WeakReference<Browser> (this), window, instrument = *sound] (int result)
     {
@@ -624,10 +624,10 @@ void Browser::paint (juce::Graphics& g)
         return;
 
     const bool sounds = soundsButton.getToggleState();
-    const char* text = starButton.getToggleState() ? "Noch nichts mit Stern. Klick rechts neben einem Namen auf den Stern."
-                     : ! sounds && folders.empty() ? "Hol dir mit + Ordner deine Samples rein. Die Dateien bleiben, wo sie sind."
-                     : index.isScanning()          ? "Ich lese die Ordner ein ..."
-                                                   : "Nichts gefunden.";
+    const char* text = starButton.getToggleState() ? "Keine Favoriten vorhanden. Einträge über das Sternsymbol hinzufügen."
+                     : ! sounds && folders.empty() ? "Keine Samples vorhanden. Über + Ordner einen Sample-Ordner hinzufügen."
+                     : index.isScanning()          ? "Ordner werden eingelesen ..."
+                                                   : "Keine Treffer.";
     g.setColour (Colours::dim);
     g.setFont (juce::FontOptions (13.0f));
     g.drawFittedText (utf8 (text), list->getBounds().reduced (16).withHeight (60), juce::Justification::centredTop, 3);

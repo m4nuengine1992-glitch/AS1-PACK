@@ -21,7 +21,7 @@ constexpr float lowest = 20.0f, highest = 20000.0f;
 struct BandInfo { Shape shape; const char* name; float frequency; };
 
 constexpr std::array<BandInfo, numBands> infos { {
-    { Shape::lowCut, "Tiefen weg", lowest },
+    { Shape::lowCut, "Hochpass", lowest },
     { Shape::lowShelf, "Bässe", 110.0f },
     { Shape::bell, "Tiefe Mitten", 350.0f },
     { Shape::bell, "Mitten", 1500.0f },
@@ -86,10 +86,10 @@ public:
                 continue;
 
             bands[i].gain = add ("g" + number, label + " dB", -24.0f, 24.0f, 0.0f, 0.0f, dB);
-            bands[i].q = add ("q" + number, label + utf8 (" Schärfe"), 0.2f, 8.0f, 1.0f, infos[i].shape == Shape::bell ? 1.0f : 0.71f, [] (float v) { return juce::String (v, 2); });
+            bands[i].q = add ("q" + number, label + utf8 (" Güte (Q)"), 0.2f, 8.0f, 1.0f, infos[i].shape == Shape::bell ? 1.0f : 0.71f, [] (float v) { return juce::String (v, 2); });
         }
 
-        highCut = add ("f6", utf8 ("Höhen weg"), lowest, highest, 0.0f, highest, [hertz] (float v) { return v > highest * 0.98f ? juce::String ("aus") : hertz (v); });
+        highCut = add ("f6", utf8 ("Tiefpass"), lowest, highest, 0.0f, highest, [hertz] (float v) { return v > highest * 0.98f ? juce::String ("aus") : hertz (v); });
         output = add ("out", "Ausgang", -24.0f, 24.0f, 0.0f, 0.0f, dB);
     }
 
@@ -514,7 +514,7 @@ private:
 
         selected = i;
         const auto band = getBand (i);
-        name.setText (juce::String (i + 1) + "  " + utf8 (i < numBands ? infos[(size_t) i].name : "Höhen weg"), juce::dontSendNotification);
+        name.setText (juce::String (i + 1) + "  " + utf8 (i < numBands ? infos[(size_t) i].name : "Tiefpass"), juce::dontSendNotification);
         frequencyAttachment.reset(); // all of the old ones first, or the band before takes over the values of this one
         gainAttachment.reset();
         widthAttachment.reset();

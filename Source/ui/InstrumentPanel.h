@@ -68,8 +68,8 @@ private:
     int pad = 0, soundingPad = -1, waveDrag = 0;
 
     juce::Label title;
-    juce::TextButton soundButton, padButton { "Sound tauschen" }, loadButton { "Sample laden" };
-    juce::ToggleButton oneShot { utf8 ("Immer ganz abspielen") }, mono { "Einstimmig" };
+    juce::TextButton soundButton, padButton { "Sound wechseln" }, loadButton { "Sample laden" };
+    juce::ToggleButton oneShot { utf8 ("One-Shot") }, mono { "Einstimmig" };
     std::vector<std::unique_ptr<Row>> rows;
     juce::Rectangle<int> padArea, padBox, waveArea;
 

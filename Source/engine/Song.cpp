@@ -1485,10 +1485,10 @@ std::unique_ptr<juce::XmlElement> Song::toXml (const juce::File& projectFolder) 
 juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& projectFolder, Song& result)
 {
     if (! xml.hasTagName ("M4NUDAW"))
-        return juce::Result::fail ("Das ist kein AS1-Projekt.");
+        return juce::Result::fail ("Die Datei ist kein AS1-Projekt.");
 
     if (xml.getIntAttribute ("version") > 3)
-        return juce::Result::fail ("Dieses Projekt stammt aus einer neueren Version der DAW.");
+        return juce::Result::fail ("Das Projekt wurde mit einer neueren Version von AS1 erstellt.");
 
     Song song;
     song.bpm = number (xml, "bpm", 120.0, 20.0, 400.0);

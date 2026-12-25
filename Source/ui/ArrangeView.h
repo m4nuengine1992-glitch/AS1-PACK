@@ -280,7 +280,7 @@ private:
     double dragBeat = 0.0, typedTempo = 0.0;
     juce::Range<double> dragBeats, dragTempoRange;
     juce::Label tempoInput;                                  // like sectionName
-    juce::TextButton tempoButton { "Tempospur" }, flowButton { "Beat folgt Stimme" };
+    juce::TextButton tempoButton { "Tempospur" }, flowButton { "Tempo aus Vocals" };
     bool pointIsNew = false, gainLines = false, timing = false;
     double draggedMoment = 0.0, draggedFrom = 0.0;           // of the file, and where it was on the timeline
     std::map<juce::String, std::vector<AudioAnalysis::Onset>> onsets;    // by file

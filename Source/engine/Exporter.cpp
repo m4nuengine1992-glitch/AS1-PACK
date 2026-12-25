@@ -84,13 +84,13 @@ static ExportReport renderToFile (const Song& original, juce::int64 onlyTrack, c
 
     if (stream.getEnd() <= 0 && ! ranged)
     {
-        report.result = juce::Result::fail (juce::String::fromUTF8 ("Es gibt nichts zu exportieren, das Projekt ist leer."));
+        report.result = juce::Result::fail (juce::String::fromUTF8 ("Export nicht möglich: Das Projekt ist leer."));
         return report;
     }
 
     // Written next to the target first, so a failed export never destroys an older one.
     juce::TemporaryFile temporary (target != juce::File() ? target : juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("AS1.wav"));
-    const auto writeError = juce::Result::fail ("Kann nicht schreiben: " + target.getFullPathName());
+    const auto writeError = juce::Result::fail ("Schreiben fehlgeschlagen: " + target.getFullPathName());
 
     {
         std::unique_ptr<FileWriter> writer;
@@ -200,7 +200,7 @@ ExportReport exportSong (const Song& song, const juce::File& target, const Expor
     report.gain = Loudness::getStreamingGain (report.loudness, report.truePeak);
     const float gain = juce::Decibels::decibelsToGain ((float) report.gain);
     const juce::TemporaryFile temporary (target);
-    const auto writeError = juce::Result::fail ("Kann nicht schreiben: " + target.getFullPathName());
+    const auto writeError = juce::Result::fail ("Schreiben fehlgeschlagen: " + target.getFullPathName());
     {
         const std::unique_ptr<juce::AudioFormatReader> reader (juce::WavAudioFormat().createReaderFor (waiting.getFile().createInputStream().release(), true));
         FileWriter writer (temporary.getFile(), settings);
@@ -275,7 +275,7 @@ ExportReport exportTrack (const Song& original, juce::int64 trackID, const juce:
     std::erase_if (part.tracks, [&] (const auto& t) { return t.id != trackID && sources.count (t.id) == 0; });
 
     if (part.findTrack (trackID) == nullptr)
-        return { juce::Result::fail ("Diese Spur gibt es nicht mehr."), 0.0f, {} };
+        return { juce::Result::fail ("Die Spur ist nicht mehr vorhanden."), 0.0f, {} };
 
     part.master = Song().master;
     part.findTrack (trackID)->thaw();
@@ -335,7 +335,7 @@ ExportReport exportStems (const Song& song, const juce::File& folder, const Expo
     const auto stems = getStemTracks (song);
 
     if (stems.empty())
-        all.result = juce::Result::fail (juce::String::fromUTF8 ("Es gibt nichts zu exportieren, das Projekt ist leer."));
+        all.result = juce::Result::fail (juce::String::fromUTF8 ("Export nicht möglich: Das Projekt ist leer."));
     else
         all.result = folder.createDirectory();
 

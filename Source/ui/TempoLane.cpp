@@ -43,7 +43,7 @@ void ArrangeView::paintLyrics (juce::Graphics& g)
     g.fillRect (lane.withX (0).withRight (lane.getX()));
     g.setColour (Colours::dim);
     g.setFont (juce::FontOptions (12.0f));
-    g.drawText (utf8 ("Text (Doppelklick: schreiben)"), lane.withX (12).withRight (lane.getX() - 6), juce::Justification::centredLeft);
+    g.drawText (utf8 ("Lyrics (Doppelklick: bearbeiten)"), lane.withX (12).withRight (lane.getX() - 6), juce::Justification::centredLeft);
     g.reduceClipRegion (lane);
     g.setColour (Colours::lane);
     g.fillRect (lane);

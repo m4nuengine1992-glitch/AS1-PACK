@@ -29,12 +29,12 @@ public:
             addParameter (parameter);
             return parameter;
         };
-        threshold = add ("threshold", "Schwelle", -60.0f, 0.0f, -24.0f, -24.0f, [] (float v) { return juce::String (v, 1) + " dB"; });
-        ratio     = add ("ratio", "Verhältnis", 1.0f, 20.0f, 4.0f, 4.0f, [] (float v) { return juce::String (v, 1) + " : 1"; });
+        threshold = add ("threshold", "Threshold", -60.0f, 0.0f, -24.0f, -24.0f, [] (float v) { return juce::String (v, 1) + " dB"; });
+        ratio     = add ("ratio", "Ratio", 1.0f, 20.0f, 4.0f, 4.0f, [] (float v) { return juce::String (v, 1) + " : 1"; });
         attack    = add ("attack", "Attack", 0.1f, 100.0f, 8.0f, 3.0f, [] (float v) { return juce::String (v, 1) + " ms"; });
         release   = add ("release", "Release", 10.0f, 1000.0f, 150.0f, 120.0f, [] (float v) { return juce::String (v, 0) + " ms"; });
-        listen    = add ("listen", "Hört nur unter", 60.0f, 20000.0f, 1000.0f, 20000.0f, [] (float v) { return v > 19900.0f ? juce::String ("alles") : juce::String (v, 0) + " Hz"; });
-        makeup    = add ("makeup", "Aufholen", 0.0f, 24.0f, 8.0f, 0.0f, [] (float v) { return juce::String (v, 1) + " dB"; });
+        listen    = add ("listen", "SC-Tiefpass", 60.0f, 20000.0f, 1000.0f, 20000.0f, [] (float v) { return v > 19900.0f ? juce::String ("alles") : juce::String (v, 0) + " Hz"; });
+        makeup    = add ("makeup", "Make-up", 0.0f, 24.0f, 8.0f, 0.0f, [] (float v) { return juce::String (v, 1) + " dB"; });
     }
 
     /** dB it takes away right now, the most since the last call. */
@@ -146,7 +146,7 @@ private:
     std::atomic<float> shown { 0.0f };
 };
 
-juce::AudioProcessorEditor* Compressor::createEditor()      { return new MeteredEditor (*this, "Kompressor", "auch mit Sidechain", 24.0f, [this] { return readReduction(); }); }
+juce::AudioProcessorEditor* Compressor::createEditor()      { return new MeteredEditor (*this, "Kompressor", utf8 ("Sidechain-Eingang verfügbar"), 24.0f, [this] { return readReduction(); }); }
 }
 
 std::unique_ptr<juce::AudioProcessor> createCompressor()    { return std::make_unique<Compressor>(); }

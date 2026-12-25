@@ -62,8 +62,8 @@ struct LyricsPanel::Row final : juce::Component
         const auto move = [&project, number = bar] (bool later) { project.finishGesture(); project.edit ([=] (Song& s) { s.moveLyrics (number, later); }); };
         const bool idle = ! project.isRecording();
         juce::PopupMenu menu;
-        menu.addItem (utf8 ("Alles ab hier einen Takt nach hinten"), idle, false, [move] { move (true); });
-        menu.addItem (utf8 ("Leeren Takt hier entfernen, der Rest rückt auf"), idle && project.getSong().getLyric (bar).isEmpty(), false, [move] { move (false); });
+        menu.addItem (utf8 ("Ab hier um einen Takt nach hinten verschieben"), idle, false, [move] { move (true); });
+        menu.addItem (utf8 ("Leeren Takt entfernen"), idle && project.getSong().getLyric (bar).isEmpty(), false, [move] { move (false); });
         menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
     }
 
@@ -226,7 +226,7 @@ void LyricsPanel::paint (juce::Graphics& g)
     {
         g.setColour (Colours::dim);
         g.setFont (juce::FontOptions (15.0f));
-        g.drawFittedText (utf8 ("Eine Zeile je Takt. Enter: nächster Takt. Ein ganzer Part aus der Zwischenablage verteilt sich von selbst.\nWenn der Song läuft, steht hier groß, was dran ist."), area, juce::Justification::centredLeft, 3);
+        g.drawFittedText (utf8 ("Eine Zeile je Takt, Enter wechselt zum nächsten Takt. Mehrzeiliger Text wird beim Einfügen auf die Takte verteilt.\nWährend der Wiedergabe wird hier die aktuelle Zeile angezeigt."), area, juce::Justification::centredLeft, 3);
         return;
     }
 

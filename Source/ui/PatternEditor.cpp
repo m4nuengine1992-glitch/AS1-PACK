@@ -50,7 +50,7 @@ void paintDetails (juce::Graphics& g, const Note& note, juce::Rectangle<int> bou
 const std::initializer_list<int> rollCounts { 1, 2, 3, 4, 6, 8 }, chances { 100, 75, 50, 25, 10 };
 
 juce::String getRollName (int count)        { return count == 1 ? juce::String ("Kein Roll") : "Roll " + juce::String (count) + "x"; }
-juce::String getChanceName (int percent)    { return percent == 100 ? juce::String ("Spielt immer") : "Spielt zu " + juce::String (percent) + " %"; }
+juce::String getChanceName (int percent)    { return percent == 100 ? juce::String ("100 % Wahrscheinlichkeit") : "Wahrscheinlichkeit " + juce::String (percent) + " %"; }
 
 int toStep (const Note& note)   { return juce::roundToInt (note.start * 4.0); }
 }
@@ -1019,7 +1019,7 @@ PatternEditor::PatternEditor (Session& s, PlaybackEngine& e)  : session (s), eng
     for (int i = 0; i < 4; ++i)
         length.addItem (juce::String (1 << i) + (i == 0 ? " Takt" : " Takte"), 1 << i);
 
-    length.setTooltip (utf8 ("Länge des Patterns. Beim Verlängern wird der Inhalt mitkopiert."));
+    length.setTooltip (utf8 ("Pattern-Länge. Beim Verlängern wird der Inhalt wiederholt."));
     length.onChange = [this]
     {
         if (length.getSelectedId() > 0)
@@ -1029,7 +1029,7 @@ PatternEditor::PatternEditor (Session& s, PlaybackEngine& e)  : session (s), eng
     for (const auto& [name, id] : std::initializer_list<std::pair<const char*, int>> { { "1/4", 1 }, { "1/8", 2 }, { "1/8 Triole", 3 }, { "1/16", 4 }, { "1/16 Triole", 6 }, { "1/32", 8 } })
         grid.addItem (name, id);
 
-    grid.setTooltip (utf8 ("Raster für Piano Roll, Quantisieren und eingespielte Noten"));
+    grid.setTooltip (utf8 ("Raster für Piano Roll und Quantisierung"));
     grid.setSelectedId (4, juce::dontSendNotification);
     grid.onChange = recordGridButton.onClick = [this]
     {
@@ -1037,7 +1037,7 @@ PatternEditor::PatternEditor (Session& s, PlaybackEngine& e)  : session (s), eng
         session.setRecordGrid (recordGridButton.getToggleState() ? getGrid() : 0.0);
     };
 
-    quantiseButton.setTooltip ("Zieht die markierten Noten aufs Raster, ohne Auswahl alle");
+    quantiseButton.setTooltip (utf8 ("Ausgewählte Noten quantisieren, ohne Auswahl alle Noten"));
     quantiseButton.onClick = [this]
     {
         session.edit ([this] (Song& song)
@@ -1047,8 +1047,8 @@ PatternEditor::PatternEditor (Session& s, PlaybackEngine& e)  : session (s), eng
         });
     };
 
-    recordGridButton.setButtonText ("Tight aufnehmen");
-    recordGridButton.setTooltip (utf8 ("Eingespielte Noten landen direkt auf dem Raster. Aus: so wie gespielt"));
+    recordGridButton.setButtonText ("Eingabequantisierung");
+    recordGridButton.setTooltip (utf8 ("Eingespielte Noten bei der Aufnahme quantisieren"));
     recordGridButton.setClickingTogglesState (true);
     recordGridButton.setToggleState (true, juce::dontSendNotification);
 
@@ -1058,7 +1058,7 @@ PatternEditor::PatternEditor (Session& s, PlaybackEngine& e)  : session (s), eng
     swing.setTextBoxStyle (juce::Slider::TextBoxRight, false, 48, 20);
     swing.setDoubleClickReturnValue (true, 0.0);
     swing.setScrollWheelEnabled (false);
-    swing.setTooltip (utf8 ("Jede zweite 16tel kommt später"));
+    swing.setTooltip (utf8 ("Verzögert jede zweite Sechzehntel"));
     swing.onDragStart = swing.onDragEnd = [this] { session.finishGesture(); };
     swing.onValueChange = [this]
     {
@@ -1086,7 +1086,7 @@ PatternEditor::PatternEditor (Session& s, PlaybackEngine& e)  : session (s), eng
         chance.addItem (getChanceName (percent), percent);
 
     scaleRoot.setTooltip ("Grundton");
-    scale.setTooltip (utf8 ("Tonleiter: Neue und verschobene Noten landen nur auf passenden Tönen. Gilt für den ganzen Song"));
+    scale.setTooltip (utf8 ("Skala: beschränkt neue und verschobene Noten auf die gewählte Tonleiter (projektweit)"));
     scaleRoot.onChange = scale.onChange = [this]
     {
         session.edit ([this] (Song& song)
@@ -1096,36 +1096,36 @@ PatternEditor::PatternEditor (Session& s, PlaybackEngine& e)  : session (s), eng
         }, "scale");
     };
 
-    fitButton.setTooltip (utf8 ("Zieht die markierten Noten in die Tonleiter, ohne Auswahl alle"));
+    fitButton.setTooltip (utf8 ("Ausgewählte Noten an die Skala anpassen, ohne Auswahl alle Noten"));
     fitButton.onClick = [this]
     {
         editClip ([this] (Song& song, NoteClip& clip) { NoteTools::pullIntoScale (clip, roll.getSelection(), song.scaleRoot, song.scale); });
     };
 
     chord.setSelectedId (1, juce::dontSendNotification);
-    chord.setTooltip ("Was ein Klick in die Piano Roll setzt");
+    chord.setTooltip (utf8 ("Akkordtyp beim Einfügen von Noten"));
     chord.onChange = [this] { roll.setChord (juce::jmax (0, chord.getSelectedId() - 1)); };
 
     rolls.setTextWhenNothingSelected ("Roll");
-    rolls.setTooltip (utf8 ("So oft schlägt die markierte Note in ihrer Länge an"));
+    rolls.setTooltip (utf8 ("Anzahl der Wiederholungen innerhalb der Notenlänge"));
     rolls.onChange = [this] { editSelected ([count = juce::jmax (1, rolls.getSelectedId())] (Note& note) { note.rolls = count; }); };
 
-    chance.setTextWhenNothingSelected ("Zufall");
-    chance.setTooltip (utf8 ("Wie oft die markierte Note bei den Wiederholungen kommt. Jedes Abspielen klingt gleich, auch der Export"));
+    chance.setTextWhenNothingSelected ("Wahrscheinlichkeit");
+    chance.setTooltip (utf8 ("Wahrscheinlichkeit, mit der die Note je Durchlauf gespielt wird. Wiedergabe und Export sind identisch"));
     chance.onChange = [this]
     {
         if (chance.getSelectedId() > 0)
             editSelected ([percent = chance.getSelectedId()] (Note& note) { note.chance = (float) percent / 100.0f; });
     };
 
-    arpeggioButton.setTooltip (utf8 ("Macht aus markierten Akkorden einen Lauf im eingestellten Raster, ohne Auswahl aus allen"));
+    arpeggioButton.setTooltip (utf8 ("Akkorde im eingestellten Raster arpeggieren (Auswahl oder alle Noten)"));
     arpeggioButton.onClick = [this] { showArpeggioMenu(); };
-    humaniseButton.setTooltip (utf8 ("Spielt die markierten Noten etwas ungenau, wie von Hand, ohne Auswahl alle"));
+    humaniseButton.setTooltip (utf8 ("Timing und Velocity leicht variieren (Auswahl oder alle Noten)"));
     humaniseButton.onClick = [this] { showHumaniseMenu(); };
-    midiButton.setTooltip ("MIDI-Dateien laden und speichern");
+    midiButton.setTooltip ("MIDI-Dateien importieren und exportieren");
     midiButton.onClick = [this] { showMidiMenu(); };
 
-    stepHint.setText (utf8 ("Rechtsklick auf einen Step: Lautstärke, Rolls und Zufall"), juce::dontSendNotification);
+    stepHint.setText (utf8 ("Rechtsklick auf einen Step: Velocity, Roll und Wahrscheinlichkeit"), juce::dontSendNotification);
     stepHint.setColour (juce::Label::textColourId, Colours::dim);
 
     for (auto* component : std::initializer_list<juce::Component*> { &scaleRoot, &scale, &fitButton, &chord, &rolls, &chance, &arpeggioButton, &humaniseButton, &midiButton, &stepHint })
@@ -1169,9 +1169,9 @@ void PatternEditor::showArpeggioMenu()
 {
     juce::PopupMenu menu;
 
-    for (const auto& [name, pattern] : std::initializer_list<std::pair<const char*, NoteTools::Arpeggio>> { { "Hoch", NoteTools::Arpeggio::up }, { "Runter", NoteTools::Arpeggio::down },
-                                                                                                          { "Hoch und runter", NoteTools::Arpeggio::upAndDown }, { "Durcheinander", NoteTools::Arpeggio::random } })
-        menu.addItem (name, [this, p = pattern]
+    for (const auto& [name, pattern] : std::initializer_list<std::pair<const char*, NoteTools::Arpeggio>> { { "Aufwärts", NoteTools::Arpeggio::up }, { "Abwärts", NoteTools::Arpeggio::down },
+                                                                                                          { "Auf- und abwärts", NoteTools::Arpeggio::upAndDown }, { "Zufällig", NoteTools::Arpeggio::random } })
+        menu.addItem (utf8 (name), [this, p = pattern]
         {
             NoteTools::IDs made;
             editClip ([&] (Song& song, NoteClip& clip) { made = NoteTools::arpeggiate (clip, roll.getSelection(), p, getGrid(), song.nextID, juce::Random::getSystemRandom()); });
@@ -1185,7 +1185,7 @@ void PatternEditor::showHumaniseMenu()
 {
     juce::PopupMenu menu;
 
-    for (const auto& [name, amount] : std::initializer_list<std::pair<const char*, float>> { { "Leicht", 0.25f }, { "Mittel", 0.5f }, { "Betrunken", 1.0f } })
+    for (const auto& [name, amount] : std::initializer_list<std::pair<const char*, float>> { { "Leicht", 0.25f }, { "Mittel", 0.5f }, { "Stark", 1.0f } })
         menu.addItem (name, [this, a = amount]
         {
             editClip ([&] (Song&, NoteClip& clip)
@@ -1200,10 +1200,10 @@ void PatternEditor::showHumaniseMenu()
 void PatternEditor::showMidiMenu()
 {
     juce::PopupMenu menu;
-    menu.addItem ("MIDI-Datei laden...", [this] { if (onLoadMidi) onLoadMidi(); });
+    menu.addItem ("MIDI-Datei importieren...", [this] { if (onLoadMidi) onLoadMidi(); });
     menu.addSeparator();
-    menu.addItem ("Dieses Pattern speichern...", clipID != 0, false, [this] { if (onSaveMidi) onSaveMidi (false); });
-    menu.addItem ("Alle Spuren speichern...", [this] { if (onSaveMidi) onSaveMidi (true); });
+    menu.addItem ("Pattern exportieren...", clipID != 0, false, [this] { if (onSaveMidi) onSaveMidi (false); });
+    menu.addItem ("Alle Spuren exportieren...", [this] { if (onSaveMidi) onSaveMidi (true); });
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (midiButton).withDeletionCheck (*this));
 }
 
@@ -1349,7 +1349,7 @@ void PatternEditor::refresh()
     resized();
     swing.setEnabled (clip != nullptr);
     swing.setValue (clip != nullptr ? clip->swing * 200.0f : 0.0f, juce::dontSendNotification);
-    title.setText (clip != nullptr ? juce::String() : juce::String ("Leer: klick rein"), juce::dontSendNotification);
+    title.setText (clip != nullptr ? juce::String() : juce::String ("Leeres Pattern"), juce::dontSendNotification);
 
     const double bars = (clip != nullptr ? clip->patternLength : session.getSong().beatsPerBar) / session.getSong().beatsPerBar;
     length.setTextWhenNothingSelected (juce::String (bars, 2).replaceCharacter ('.', ',') + " Takte");

@@ -20,13 +20,13 @@ Shortcuts::Shortcuts()
     entries = {
         { Action::play, "play", transport, "Play / Stopp", { k (Key::spaceKey) }, true },
         { Action::record, "record", transport, "Aufnahme", { k ('R'), k ('R', ctrl) }, true },
-        { Action::again, "again", transport, "Nochmal (nachpunchen)", { k ('P'), k ('P', ctrl) }, true },
+        { Action::again, "again", transport, "Retake", { k ('P'), k ('P', ctrl) }, true },
         { Action::toStart, "toStart", transport, "Zum Anfang", { k (Key::homeKey) } },
         { Action::loop, "loop", transport, "Loop", { k ('L', ctrl) } },
         { Action::punch, "punch", transport, "Punch", {} },
         { Action::metronome, "metronome", transport, "Metronom", {}, true },
         { Action::countIn, "countIn", transport, "Vorzähler", {} },
-        { Action::monitor, "monitor", transport, "Mithören", {}, true },
+        { Action::monitor, "monitor", transport, "Monitoring", {}, true },
 
         { Action::undo, "undo", editing, "Rückgängig", { k ('Z', ctrl) } },
         { Action::redo, "redo", editing, "Wiederholen", { k ('Y', ctrl) } },
@@ -38,9 +38,9 @@ Shortcuts::Shortcuts()
         { Action::remove, "remove", editing, "Löschen", { k (Key::deleteKey) } },
         { Action::split, "split", editing, "Am Abspielkopf teilen", { k ('S') } },
         { Action::mute, "mute", editing, "Clip stumm", { k ('M', ctrl) } },
-        { Action::glue, "glue", editing, "Zusammenkleben", { k ('J', ctrl) } },
+        { Action::glue, "glue", editing, "Konsolidieren", { k ('J', ctrl) } },
         { Action::normalise, "normalise", editing, "Normalisieren auf -1 dB", {} },
-        { Action::reverse, "reverse", editing, "Rückwärts", {} },
+        { Action::reverse, "reverse", editing, "Umkehren", {} },
         { Action::earlier, "earlier", editing, "1 ms früher", { k (Key::leftKey, alt) } },
         { Action::later, "later", editing, "1 ms später", { k (Key::rightKey, alt) } },
         { Action::muchEarlier, "muchEarlier", editing, "10 ms früher", { k (Key::leftKey, alt | shift) } },
@@ -57,27 +57,27 @@ Shortcuts::Shortcuts()
         { Action::duplicateTrack, "duplicateTrack", tracks, "Spur duplizieren", {} },
         { Action::freezeTrack, "freezeTrack", tracks, "Spur einfrieren / auftauen", {} },
 
-        { Action::zoomIn, "zoomIn", view, "Näher ran", { k ('+'), k (Key::numberPadAdd) } },
-        { Action::zoomOut, "zoomOut", view, "Weiter weg", { k ('-'), k (Key::numberPadSubtract) } },
-        { Action::zoomToFit, "zoomToFit", view, "Ganzen Song zeigen", { k ('F') } },
+        { Action::zoomIn, "zoomIn", view, "Vergrößern", { k ('+'), k (Key::numberPadAdd) } },
+        { Action::zoomOut, "zoomOut", view, "Verkleinern", { k ('-'), k (Key::numberPadSubtract) } },
+        { Action::zoomToFit, "zoomToFit", view, "Gesamten Song anzeigen", { k ('F') } },
         { Action::snap, "snap", view, "Raster", {} },
-        { Action::gainLines, "gainLines", view, "Lautstärkelinien", { k ('V') } },
+        { Action::gainLines, "gainLines", view, "Clip-Automation", { k ('V') } },
         { Action::timing, "timing", view, "Timing", { k ('B') } },
         { Action::spectrum, "spectrum", view, "Spektrogramm und Reparatur", { k ('N') } },
         { Action::tempo, "tempo", view, "Tempospur", { k ('T') } },
-        { Action::flow, "flow", view, "Beat folgt Stimme", { k ('G') } },
-        { Action::pocket, "pocket", view, "Pocket", { k ('K') } },
-        { Action::lyrics, "lyrics", view, "Text", { k (Key::F7Key) }, true },
+        { Action::flow, "flow", view, "Tempo aus Vocals", { k ('G') } },
+        { Action::pocket, "pocket", view, "Groove", { k ('K') } },
+        { Action::lyrics, "lyrics", view, "Lyrics", { k (Key::F7Key) }, true },
         { Action::editor, "editor", view, "Editor", {}, true },
         { Action::mixer, "mixer", view, "Mixer", { k (Key::F9Key) }, true },
         { Action::browser, "browser", view, "Browser", { k (Key::F8Key) }, true },
-        { Action::typing, "typing", view, "Tasten spielen", {} },
+        { Action::typing, "typing", view, "Tastatur als MIDI", {} },
 
         { Action::newProject, "newProject", project, "Neues Projekt", {} },
         { Action::open, "open", project, "Öffnen...", { k ('O', ctrl) } },
         { Action::save, "save", project, "Speichern", { k ('S', ctrl) } },
         { Action::saveAs, "saveAs", project, "Speichern unter...", {} },
-        { Action::keepVersion, "keepVersion", project, "Stand festhalten...", { k ('S', ctrl | shift) } },
+        { Action::keepVersion, "keepVersion", project, "Projektstand speichern...", { k ('S', ctrl | shift) } },
         { Action::import, "import", project, "Audio oder MIDI importieren...", { k ('I', ctrl) } },
         { Action::exportAudio, "export", project, "Exportieren...", { k ('E', ctrl) } },
         { Action::shortcuts, "shortcuts", project, "Tastenkürzel...", { k (Key::F1Key) }, true } };
@@ -319,9 +319,9 @@ struct ShortcutPanel::Row final : public juce::Component
             button.onClick = std::move (click);
             addAndMakeVisible (button);
         };
-        setUp (key, "", "Klicken, dann die neue Taste drücken", [this] { panel.waitFor (action); });
-        setUp (clear, "x", "Ohne Taste", [this] { panel.message.clear(); Shortcuts::get().clear (action); panel.waitFor ({}); });
-        setUp (standard, "Standard", "Wieder wie am Anfang", [this] { panel.message.clear(); Shortcuts::get().reset (action); panel.waitFor ({}); });
+        setUp (key, "", "Klicken und neue Taste drücken", [this] { panel.waitFor (action); });
+        setUp (clear, "x", "Belegung entfernen", [this] { panel.message.clear(); Shortcuts::get().clear (action); panel.waitFor ({}); });
+        setUp (standard, "Standard", "Auf Standard zurücksetzen", [this] { panel.message.clear(); Shortcuts::get().reset (action); panel.waitFor ({}); });
         update();
     }
 
@@ -369,7 +369,7 @@ ShortcutPanel::ShortcutPanel()
     resetButton.onClick = [this]
     {
         Shortcuts::get().resetAll();
-        message = "Alle Tasten sind wieder wie am Anfang.";
+        message = utf8 ("Alle Tastenkürzel wurden auf Standard zurückgesetzt.");
         waitFor ({});
     };
     addAndMakeVisible (resetButton);
@@ -402,9 +402,9 @@ void ShortcutPanel::waitFor (std::optional<Action> action)
     if (waiting && isShowing())
         grabKeyboardFocus();
 
-    hint.setText (waiting ? utf8 ("Drück jetzt die Taste für \"") + utf8 (Shortcuts::get().getEntry (*waiting).name) + utf8 ("\". Sie kommt zu der alten dazu. Esc bricht ab.")
+    hint.setText (waiting ? utf8 ("Neue Taste für \"") + utf8 (Shortcuts::get().getEntry (*waiting).name) + utf8 ("\" drücken. Bestehende Belegungen bleiben erhalten. Esc bricht ab.")
                   : message.isNotEmpty() ? message
-                  : utf8 ("Klick auf eine Taste, um eine weitere zu vergeben, x nimmt sie weg. Auf Instrument-Spuren spielen die Buchstaben Töne, solange \"Tasten spielen\" an ist; Kürzel mit Strg gehen dort immer."),
+                  : utf8 ("Klicken weist eine weitere Taste zu, x entfernt die Belegung. Auf Instrumentspuren lösen Buchstaben Noten aus, solange \"Tastatur als MIDI\" aktiv ist. Kürzel mit Strg bleiben verfügbar."),
                   juce::dontSendNotification);
 
     for (auto& row : rows)
@@ -424,8 +424,8 @@ bool ShortcutPanel::keyPressed (const juce::KeyPress& key)
         auto& shortcuts = Shortcuts::get();
 
         if (const auto before = shortcuts.add (action, key))
-            message = Shortcuts::describe (key) + utf8 (" gehörte bisher zu \"") + utf8 (shortcuts.getEntry (*before).name) + "\""
-                    + (shortcuts.getEntry (*before).keys.empty() ? juce::String (", das hat jetzt keine Taste mehr.") : juce::String ("."));
+            message = Shortcuts::describe (key) + utf8 (" war zugewiesen zu \"") + utf8 (shortcuts.getEntry (*before).name) + "\""
+                    + (shortcuts.getEntry (*before).keys.empty() ? juce::String (". Diese Funktion ist nun nicht belegt.") : juce::String ("."));
     }
 
     waitFor ({});

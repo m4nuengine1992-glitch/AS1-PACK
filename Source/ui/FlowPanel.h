@@ -55,8 +55,8 @@ private:
     int heldKey = 0;
     double lastTap = 0.0;                                   // to let the light go out
 
-    juce::TextButton suggestButton { "Takt vorschlagen" }, tapButton { "Mittippen" }, halfButton { utf8 ("½ Tempo") }, twiceButton { utf8 ("2x Tempo") },
-                     earlierButton { utf8 ("Eins früher") }, laterButton { utf8 ("Eins später") }, close { "X" };
+    juce::TextButton suggestButton { "Tempo erkennen" }, tapButton { "Tap-Tempo" }, halfButton { utf8 ("½ Tempo") }, twiceButton { utf8 ("2x Tempo") },
+                     earlierButton { utf8 ("Takt −1") }, laterButton { utf8 ("Takt +1") }, close { "X" };
     juce::Slider follow { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
     juce::Label title, straightLabel, followLabel, info;
 

@@ -105,7 +105,7 @@ public:
         auto area = getLocalBounds().removeFromBottom (34).reduced (12, 0).withTrimmedBottom (12);
         g.setColour (look.findColour (juce::Label::textColourId));
         g.setFont (juce::FontOptions (15.0f));
-        g.drawText (juce::String::fromUTF8 ("Drückt weg"), area.removeFromLeft (124).withTrimmedLeft (5), juce::Justification::centredLeft);
+        g.drawText (juce::String::fromUTF8 ("Gain Reduction"), area.removeFromLeft (124).withTrimmedLeft (5), juce::Justification::centredLeft);
         g.drawText (juce::String (level, 1).replaceCharacter ('.', ',') + " dB", area.removeFromRight (82), juce::Justification::centredRight);
         const auto bar = area.withSizeKeepingCentre (area.getWidth() - 12, 6).toFloat();
         g.setColour (look.findColour (juce::Slider::backgroundColourId));

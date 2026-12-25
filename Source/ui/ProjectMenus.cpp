@@ -36,7 +36,7 @@ void MainComponent::askForName (const juce::String& title, const juce::String& t
     if (! choices.isEmpty())
         window->addComboBox ("choice", choices);
 
-    window->addButton ("Sichern", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    window->addButton ("Speichern", 1, juce::KeyPress (juce::KeyPress::returnKey));
     window->addButton ("Abbrechen", 0, juce::KeyPress (juce::KeyPress::escapeKey));
     window->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<MainComponent> (this), window, answered] (int result)
     {
@@ -53,7 +53,7 @@ void MainComponent::askForName (const juce::String& title, const juce::String& t
         if (const auto name = Session::toFileName (window->getTextEditorContents ("name")); name.isNotEmpty())
             answered (name, choice != nullptr ? choice->getSelectedItemIndex() : 0);
         else
-            safe->showProblem ("Da fehlt ein Name.");
+            safe->showProblem ("Bitte einen Namen eingeben.");
     }), true);
 
     if (auto* editor = window->getTextEditor ("name"))
@@ -74,8 +74,8 @@ void MainComponent::whenFree (const juce::File& target, std::function<void()> wr
 
     ask (juce::MessageBoxOptions()
         .withIconType (juce::MessageBoxIconType::NoIcon)
-        .withTitle ("Gibt es schon")
-        .withMessage (utf8 ("\"") + target.getFileNameWithoutExtension() + "\" gibt es schon. Ersetzen?")
+        .withTitle ("Bereits vorhanden")
+        .withMessage (utf8 ("\"") + target.getFileNameWithoutExtension() + "\" ist bereits vorhanden. Ersetzen?")
         .withButton ("Ersetzen", 1)
         .withButton ("Abbrechen", 0)
         .withAssociatedComponent (this),
@@ -91,14 +91,14 @@ void MainComponent::askToDelete (const juce::File& stored, const juce::String& n
     ask (juce::MessageBoxOptions()
         .withIconType (juce::MessageBoxIconType::NoIcon)
         .withTitle (utf8 ("Löschen"))
-        .withMessage ("\"" + name + "\" in den Papierkorb legen?")
+        .withMessage ("\"" + name + "\" in den Papierkorb verschieben?")
         .withButton (utf8 ("Löschen"), 1)
         .withButton ("Abbrechen", 0)
         .withAssociatedComponent (this),
         [this, stored] (int result)
         {
             if (result == 1 && ! session.removeStored (stored))
-                showProblem (utf8 ("Lässt sich nicht löschen: ") + stored.getFullPathName());
+                showProblem (utf8 ("Löschen fehlgeschlagen: ") + stored.getFullPathName());
         });
 }
 
@@ -114,13 +114,13 @@ void MainComponent::keepVersion()
         return;
     }
 
-    askForName ("Stand festhalten", utf8 ("Wie soll er heißen? Das Projekt läuft normal weiter."), "Stand " + juce::String (session.getVersions().size() + 1), {},
+    askForName ("Projektstand speichern", utf8 ("Name des Projektstands. Das aktuelle Projekt bleibt geöffnet."), "Stand " + juce::String (session.getVersions().size() + 1), {},
                 [this] (const juce::String& name, int)
     {
         if (const auto result = session.keepVersion (name); result.failed())
             showProblem (result.getErrorMessage());
         else
-            tell ("Stand \"" + name + "\" festgehalten.");
+            tell ("Projektstand \"" + name + "\" gespeichert.");
     });
 }
 
@@ -136,7 +136,7 @@ void MainComponent::openVersion (const Session::Version& version, bool asNewProj
 
     arrange.zoomToFit();
     tell (asNewProject ? "\"" + version.name + utf8 ("\" als neues Projekt geöffnet.")
-                       : utf8 ("Zurück zu \"") + version.name + utf8 ("\". Was eben offen war, liegt auch unter Projektstände."));
+                       : utf8 ("Wiederhergestellt: \"") + version.name + utf8 ("\". Der vorherige Stand wurde unter Projektstände gespeichert."));
 
     showMissingFiles();
 }
@@ -144,7 +144,7 @@ void MainComponent::openVersion (const Session::Version& version, bool asNewProj
 juce::PopupMenu MainComponent::makeVersionMenu()
 {
     juce::PopupMenu menu;
-    menu.addItem (Shortcuts::get().label ("Stand festhalten...", Action::keepVersion), [this] { keepVersion(); });
+    menu.addItem (Shortcuts::get().label ("Projektstand speichern...", Action::keepVersion), [this] { keepVersion(); });
     const auto versions = session.getVersions();
 
     if (! versions.empty())
@@ -153,7 +153,7 @@ juce::PopupMenu MainComponent::makeVersionMenu()
     for (const auto& version : versions)
     {
         juce::PopupMenu one;
-        one.addItem (utf8 ("Zurück zu diesem Stand"), [this, version] { openVersion (version, false); });
+        one.addItem (utf8 ("Diesen Stand wiederherstellen"), [this, version] { openVersion (version, false); });
         one.addItem (utf8 ("Als neues Projekt öffnen"), [this, version] { whenSafeToLeave ([this, version] { openVersion (version, true); }); });
         one.addSeparator();
         one.addItem (utf8 ("Löschen..."), [this, version] { askToDelete (version.file, version.name); });
@@ -196,9 +196,9 @@ void MainComponent::startNewProject()
 juce::PopupMenu MainComponent::makeTemplateMenu()
 {
     juce::PopupMenu menu;
-    menu.addItem ("Dieses Projekt als Vorlage sichern...", [this]
+    menu.addItem ("Projekt als Vorlage speichern...", [this]
     {
-        askForName ("Vorlage sichern", utf8 ("Wie soll sie heißen?"), "Meine Vorlage", { "Nur Spuren, Sounds, Plugins und Mixer", "Alles, auch Clips, Noten und Automation" },
+        askForName ("Vorlage speichern", utf8 ("Name der Vorlage:"), "Meine Vorlage", { "Spuren, Sounds, Plugins und Mixer", "Gesamtes Projekt mit Clips, Noten und Automation" },
                     [this] (const juce::String& name, int choice)
         {
             const auto target = getTemplateFolder().getChildFile (name + Session::getTemplateExtension());
@@ -207,12 +207,12 @@ juce::PopupMenu MainComponent::makeTemplateMenu()
                 if (const auto result = session.saveTemplate (target, choice == 1); result.failed())
                     showProblem (result.getErrorMessage());
                 else
-                    tell ("Vorlage \"" + name + "\" gesichert. Sie liegt unter Datei, Vorlagen.");
+                    tell ("Vorlage \"" + name + "\" gespeichert.");
             });
         });
     });
     menu.addSeparator();
-    menu.addItem ("Vocals zuerst", [this] { whenSafeToLeave ([this] { startWithVocals(); }); });
+    menu.addItem ("Vocals ohne Beat", [this] { whenSafeToLeave ([this] { startWithVocals(); }); });
 
     const auto standard = settings.getValue ("newProjectTemplate");
 
@@ -220,8 +220,8 @@ juce::PopupMenu MainComponent::makeTemplateMenu()
     {
         const auto name = file.getFileNameWithoutExtension();
         juce::PopupMenu one;
-        one.addItem ("Neues Projekt daraus", [this, file] { whenSafeToLeave ([this, file] { startFrom (file); }); });
-        one.addItem ("Bei \"Neues Projekt\" immer nehmen", true, name == standard, [this, name, standard] { settings.setValue ("newProjectTemplate", name == standard ? juce::String() : name); });
+        one.addItem ("Neues Projekt aus dieser Vorlage", [this, file] { whenSafeToLeave ([this, file] { startFrom (file); }); });
+        one.addItem ("Als Standardvorlage verwenden", true, name == standard, [this, name, standard] { settings.setValue ("newProjectTemplate", name == standard ? juce::String() : name); });
         one.addSeparator();
         one.addItem (utf8 ("Löschen..."), [this, file, name] { askToDelete (file, name); });
         menu.addSubMenu (name, one);
@@ -238,7 +238,7 @@ void MainComponent::savePreset (juce::int64 trackID)
     if (track == nullptr)
         return;
 
-    askForName ("Spur-Preset sichern", "Instrument, Plugins und ihre Einstellungen. " + utf8 ("Wie soll es heißen?"),
+    askForName ("Spur-Preset speichern", "Speichert Instrument, Plugins und Einstellungen. " + utf8 ("Name:"),
                 trackID == Song::masterID ? juce::String ("Master") : track->name, {}, [this, trackID] (const juce::String& name, int)
     {
         const auto target = getPresetFolder().getChildFile (name + Session::getPresetExtension());
@@ -247,7 +247,7 @@ void MainComponent::savePreset (juce::int64 trackID)
             if (const auto result = session.savePreset (target, trackID); result.failed())
                 showProblem (result.getErrorMessage());
             else
-                tell ("Spur-Preset \"" + name + "\" gesichert.");
+                tell ("Spur-Preset \"" + name + "\" gespeichert.");
         });
     });
 }
@@ -267,7 +267,7 @@ void MainComponent::addPresetsTo (juce::PopupMenu& menu, juce::int64 trackID)
 
     if (trackID != 0)
     {
-        presets.addItem ("Als Preset sichern...", [this, trackID] { savePreset (trackID); });
+        presets.addItem ("Als Preset speichern...", [this, trackID] { savePreset (trackID); });
         presets.addSeparator();
     }
 
@@ -284,5 +284,5 @@ void MainComponent::addPresetsTo (juce::PopupMenu& menu, juce::int64 trackID)
         presets.addSubMenu (utf8 ("Preset löschen"), old);
     }
 
-    menu.addSubMenu (trackID != 0 ? "Eigene Presets (Instrument und Plugins)" : "Aus eigenem Preset", presets, trackID != 0 || ! files.isEmpty());
+    menu.addSubMenu (trackID != 0 ? "Benutzer-Presets" : "Aus Benutzer-Preset", presets, trackID != 0 || ! files.isEmpty());
 }

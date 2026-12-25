@@ -53,7 +53,7 @@ juce::Result SoundLibrary::save (const juce::String& name, const Instrument& ins
     const auto fileName = juce::File::createLegalFileName (name.trim());
 
     if (fileName.isEmpty())
-        return juce::Result::fail (juce::String::fromUTF8 ("Der Sound braucht einen Namen."));
+        return juce::Result::fail (juce::String::fromUTF8 ("Bitte einen Namen eingeben."));
 
     if (const auto made = folder.createDirectory(); made.failed())
         return made;
@@ -67,7 +67,7 @@ juce::Result SoundLibrary::save (const juce::String& name, const Instrument& ins
     xml.setAttribute ("version", 1);
     xml.setAttribute ("name", saved.name);
     writeInstrument (xml, instrument, {});
-    return xml.writeTo (saved.file) ? juce::Result::ok() : juce::Result::fail ("Speichern ging nicht: " + saved.file.getFullPathName());
+    return xml.writeTo (saved.file) ? juce::Result::ok() : juce::Result::fail ("Speichern fehlgeschlagen: " + saved.file.getFullPathName());
 }
 
 juce::Result SoundLibrary::load (const juce::File& file, NamedSound& sound)
@@ -75,10 +75,10 @@ juce::Result SoundLibrary::load (const juce::File& file, NamedSound& sound)
     const auto xml = juce::parseXML (file);
 
     if (xml == nullptr || ! xml->hasTagName ("M4NUSOUND"))
-        return juce::Result::fail ("Kein Sound: " + file.getFileName());
+        return juce::Result::fail (juce::String::fromUTF8 ("Ungültige Sound-Datei: ") + file.getFileName());
 
     sound = { xml->getStringAttribute ("name", file.getFileNameWithoutExtension()), readInstrument (*xml, {}), file };
-    return *sound.getKind() != 0 ? juce::Result::ok() : juce::Result::fail ("Kein Sound: " + file.getFileName());
+    return *sound.getKind() != 0 ? juce::Result::ok() : juce::Result::fail (juce::String::fromUTF8 ("Ungültige Sound-Datei: ") + file.getFileName());
 }
 
 Sample SoundLibrary::makePreview (const Instrument& instrument, double rate)

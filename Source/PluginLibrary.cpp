@@ -21,20 +21,20 @@ juce::String getReason (const juce::String& path)
         library = library.getChildFile (sizeof (void*) == 8 ? "Contents/x86_64-win" : "Contents/x86-win").getChildFile (library.getFileName());
 
     if (! library.existsAsFile())
-        return utf8 ("Für ") + (sizeof (void*) == 8 ? "64" : "32") + " Bit ist nichts dabei: " + library.getFullPathName();
+        return utf8 ("Für ") + (sizeof (void*) == 8 ? "64" : "32") + utf8 (" Bit nicht verfügbar: ") + library.getFullPathName();
 
     if (auto* module = LoadLibraryExW (library.getFullPathName().toWideCharPointer(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH))
     {
         FreeLibrary (module);
-        return utf8 ("Das Plugin selbst bricht den Start ab. Meistens fehlt dann die Freischaltung, etwa iLok oder das Konto beim Hersteller.");
+        return utf8 ("Das Plugin konnte nicht initialisiert werden. Mögliche Ursache: fehlende Lizenzaktivierung, z. B. iLok oder Herstellerkonto.");
     }
 
     const auto code = GetLastError();
     wchar_t text[512] {};
     FormatMessageW (FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, code, 0, text, 511, nullptr);
-    return "Windows sagt: " + juce::String (text).trim() + " (" + juce::String ((int) code) + ")\n" + library.getFullPathName();
+    return "Windows-Meldung: " + juce::String (text).trim() + " (" + juce::String ((int) code) + ")\n" + library.getFullPathName();
    #else
-    return utf8 ("Das Plugin bricht den Start ab: ") + path;
+    return utf8 ("Initialisierung des Plugins fehlgeschlagen: ") + path;
    #endif
 }
 
@@ -245,7 +245,7 @@ std::unique_ptr<juce::AudioProcessor> PluginLibrary::create (const Insert& inser
         auto plugin = createBuiltInPlugin (insert.plugin.fromFirstOccurrenceOf (":", false, false));
 
         if (plugin == nullptr)
-            error = juce::String::fromUTF8 ("Das kennt diese Version der DAW nicht.");
+            error = juce::String::fromUTF8 ("Dieses Plugin wird von der installierten Version nicht unterstützt.");
 
         return plugin;
     }
@@ -260,7 +260,7 @@ std::unique_ptr<juce::AudioProcessor> PluginLibrary::create (const Insert& inser
 
     if (! externalAllowed)
     {
-        error = juce::String::fromUTF8 ("Noch nicht geladen, weil das Projekt ohne fremde Plugins geöffnet wurde.");
+        error = juce::String::fromUTF8 ("Nicht geladen, da das Projekt ohne VST3-Plugins geöffnet wurde.");
         return nullptr;
     }
 

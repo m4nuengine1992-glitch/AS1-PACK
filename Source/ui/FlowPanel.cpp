@@ -13,19 +13,19 @@ FlowPanel::FlowPanel (Session& s, PlaybackEngine& e) : session (s), engine (e)
         addAndMakeVisible (button);
     };
 
-    setUp (suggestButton, "Den Takt aus den betonten Silben suchen. Hast du vorher den Anfang mitgetippt, geht die Suche von deinem Tempo aus", [this] { suggest(); });
-    setUp (tapButton, "Spielt die Stimme ab, und du tippst den Takt mit: irgendeine Buchstabentaste oder Klick auf dieses Feld. Fang auf der Eins an", [this] { tapping ? finishTapping() : startTapping(); });
-    setUp (halfButton, "Halb so viele Schläge", [this] { change ([this] { beats = FlowGrid::half (beats, session.getSong().beatsPerBar); }); });
-    setUp (twiceButton, "Doppelt so viele Schläge", [this] { change ([this] { beats = FlowGrid::twice (beats, session.getSong().beatsPerBar); }); });
-    setUp (earlierButton, "Der Takt fängt einen Schlag früher an", [this] { change ([this] { beats.first = (beats.first + 1) % session.getSong().beatsPerBar; }); });
-    setUp (laterButton, "Der Takt fängt einen Schlag später an", [this] { change ([this] { const int size = session.getSong().beatsPerBar; beats.first = (beats.first + size - 1) % size; }); });
+    setUp (suggestButton, "Tempo und Taktraster aus den Betonungen der Vocals ermitteln. Ein zuvor getapptes Tempo dient als Ausgangswert", [this] { suggest(); });
+    setUp (tapButton, "Vocals abspielen und die Viertel mit einer Buchstabentaste oder per Klick auf dieses Feld vorgeben. Beginn auf Zählzeit 1", [this] { tapping ? finishTapping() : startTapping(); });
+    setUp (halfButton, "Tempo halbieren", [this] { change ([this] { beats = FlowGrid::half (beats, session.getSong().beatsPerBar); }); });
+    setUp (twiceButton, "Tempo verdoppeln", [this] { change ([this] { beats = FlowGrid::twice (beats, session.getSong().beatsPerBar); }); });
+    setUp (earlierButton, "Taktanfang um einen Schlag nach vorn verschieben", [this] { change ([this] { beats.first = (beats.first + 1) % session.getSong().beatsPerBar; }); });
+    setUp (laterButton, "Taktanfang um einen Schlag nach hinten verschieben", [this] { change ([this] { const int size = session.getSong().beatsPerBar; beats.first = (beats.first + size - 1) % size; }); });
     setUp (close, "", [this] { if (onClose) onClose(); });
     Shortcuts::get().setTip (close, utf8 ("Schließen"), Action::flow);
 
     follow.setRange (0.0, 1.0, 0.01);
     follow.setValue (0.8, juce::dontSendNotification);
     follow.setDoubleClickReturnValue (true, 0.8);
-    follow.setTooltip (utf8 ("Ganz rechts liegt jeder Schlag genau auf deiner Silbe, ganz links ist es ein festes Tempo. Deine Stimme ändert sich nie"));
+    follow.setTooltip (utf8 ("Legt fest, wie genau das Raster den Vocals folgt: links festes Tempo, rechts jeder Schlag exakt auf der Aufnahme. Die Aufnahme bleibt unverändert"));
     follow.setWantsKeyboardFocus (false);
     follow.setScrollWheelEnabled (false);
     follow.onDragStart = follow.onDragEnd = [this] { session.finishGesture(); };
@@ -36,11 +36,11 @@ FlowPanel::FlowPanel (Session& s, PlaybackEngine& e) : session (s), engine (e)
     };
     addAndMakeVisible (follow);
 
-    title.setText ("Beat folgt Stimme", juce::dontSendNotification);
+    title.setText ("Tempo aus Vocals", juce::dontSendNotification);
     title.setFont (juce::FontOptions (15.0f, juce::Font::bold));
-    straightLabel.setText ("Gerade", juce::dontSendNotification);
+    straightLabel.setText ("Fest", juce::dontSendNotification);
     straightLabel.setJustificationType (juce::Justification::centredRight);
-    followLabel.setText ("Folgt dir", juce::dontSendNotification);
+    followLabel.setText ("Variabel", juce::dontSendNotification);
     info.setColour (juce::Label::textColourId, Colours::text);
 
     for (auto* label : { &title, &straightLabel, &followLabel, &info })
@@ -61,9 +61,9 @@ void FlowPanel::setTrack (juce::int64 newTrackID)
         button->setEnabled (voice != nullptr);
 
     if (voice == nullptr)
-        showInfo (utf8 ("Nimm zuerst deine Stimme auf, ohne Klick und ohne aufs Tempo zu achten."));
-    else if (info.getText().isEmpty() || info.getText().startsWith ("Nimm"))
-        showInfo ("Spur " + voice->name + utf8 (": Lass den Takt vorschlagen oder tipp ihn mit. Deine Stimme bleibt, wie sie ist."));
+        showInfo (utf8 ("Keine Aufnahme vorhanden. Zuerst Vocals aufnehmen, ein Metronom ist nicht nötig."));
+    else if (info.getText().isEmpty() || info.getText().startsWith ("Keine"))
+        showInfo ("Spur " + voice->name + utf8 (": Tempo automatisch erkennen oder manuell vorgeben. Die Aufnahme bleibt unverändert."));
 }
 
 const Track* FlowPanel::getVoice() const
@@ -121,7 +121,7 @@ void FlowPanel::suggest()
 
     if (found.times.size() < 4)
     {
-        showInfo (utf8 ("Ich finde zu wenig Silben für einen Takt. Tipp ihn lieber mit."));
+        showInfo (utf8 ("Zu wenige Betonungen für eine automatische Erkennung. Bitte Tap-Tempo verwenden."));
         return;
     }
 
@@ -152,7 +152,7 @@ void FlowPanel::startTapping()
     onTapping (true);
     engine.seek (juce::jmax (0.0, start - 2.0));
     engine.play();
-    showInfo (utf8 ("Tipp den Takt mit: irgendeine Buchstabentaste oder Klick hierhin. Fang auf der Eins an. Leertaste beendet."));
+    showInfo (utf8 ("Tap-Tempo: Viertel mit einer Buchstabentaste oder per Klick vorgeben, Beginn auf Zählzeit 1. Leertaste beendet."));
     repaint();
 }
 
@@ -163,13 +163,13 @@ void FlowPanel::finishTapping()
 
     engine.stop();
     onTapping (false);
-    tapButton.setButtonText ("Mittippen");
+    tapButton.setButtonText ("Tap-Tempo");
     tapButton.setToggleState (false, juce::dontSendNotification);
     repaint();
 
     if (taps.size() < 4)
     {
-        showInfo (utf8 ("Das waren zu wenig Schläge. Nimm mindestens einen Takt."));
+        showInfo (utf8 ("Zu wenige Schläge. Mindestens ein vollständiger Takt ist erforderlich."));
         return;
     }
 
@@ -262,7 +262,7 @@ void FlowPanel::apply (const juce::String& mergeKey)
 {
     if (beats.times.size() < 2)
     {
-        showInfo (utf8 ("Das waren zu wenig Schläge. Läuft das Audiogerät?"));
+        showInfo (utf8 ("Zu wenige Schläge. Bitte das Audiogerät prüfen."));
         return;
     }
 
@@ -280,7 +280,7 @@ void FlowPanel::apply (const juce::String& mergeKey)
 
     const auto text = [] (double bpm) { return juce::String (juce::roundToInt (bpm)); };
     showInfo (juce::String (beats.times.size()) + utf8 (" Schläge, ") + (text (low) == text (high) ? text (low) : text (low) + " bis " + text (high))
-              + utf8 (" BPM. Mit Metronom anhören. Einzelne Taktlinien: Strg und ziehen im Lineal."));
+              + utf8 (" BPM. Kontrolle mit Metronom. Taktlinien einzeln anpassen: Strg+Ziehen im Lineal."));
 }
 
 void FlowPanel::showInfo (const juce::String& text)     { info.setText (text, juce::dontSendNotification); }

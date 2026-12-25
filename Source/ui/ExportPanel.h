@@ -35,7 +35,7 @@ private:
     std::array<juce::Label, 6> labels;
     juce::ComboBox target, what, range, format, rate, level;
     juce::Label hint;
-    juce::TextButton start { "Exportieren..." }, measure { "Nur messen" };
+    juce::TextButton start { "Exportieren..." }, measure { "Lautheit messen" };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ExportPanel)
 };

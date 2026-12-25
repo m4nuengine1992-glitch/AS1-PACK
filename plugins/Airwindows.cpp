@@ -63,21 +63,21 @@ juce::String utf8 (const char* text)    { return juce::String::fromUTF8 (text); 
 juce::String toGerman (const juce::String& name)
 {
     static const std::map<juce::String, const char*> words {
-        { "Dry/Wet", "Mischung" }, { "Wet", "Mischung" }, { "Inv/Wet", "Mischung (-/+)" }, { "Output", "Ausgang" }, { "Out Level", "Ausgang" },
-        { "Out Pad", "Ausgang" }, { "Input", "Eingang" }, { "In Trim", "Eingang" }, { "Trim", "Eingang" }, { "Gain", "Verzerrung" },
-        { "Drive", "Verzerrung" }, { "Density", "Dichte" }, { "Highpass", "Bässe weg" }, { "Highpas", "Bässe weg" }, { "Lowpass", "Höhen weg" },
-        { "Tone", "Klang" }, { "Regen", "Wiederholung" }, { "Feedbck", "Rückkopplung" }, { "Time", "Zeit" }, { "Delay", "Zeit" },
+        { "Dry/Wet", "Mix" }, { "Wet", "Mix" }, { "Inv/Wet", "Mischung (-/+)" }, { "Output", "Ausgang" }, { "Out Level", "Ausgang" },
+        { "Out Pad", "Ausgang" }, { "Input", "Eingang" }, { "In Trim", "Eingang" }, { "Trim", "Eingang" }, { "Gain", "Drive" },
+        { "Drive", "Drive" }, { "Density", "Dichte" }, { "Highpass", "Hochpass" }, { "Highpas", "Hochpass" }, { "Lowpass", "Tiefpass" },
+        { "Tone", "Klang" }, { "Regen", "Feedback" }, { "Feedbck", "Feedback" }, { "Time", "Zeit" }, { "Delay", "Zeit" },
         { "Freq", "Frequenz" }, { "Reso", "Resonanz" }, { "Pitch", "Tonhöhe" }, { "Note", "Halbtöne" }, { "Speed", "Tempo" }, { "Depth", "Tiefe" },
-        { "Flutter", "Eiern" }, { "FlutSpd", "Eiern Tempo" }, { "Rate", "Abtastrate" }, { "Rez", "Bits" }, { "DeRez", "Auflösung runter" },
-        { "Derez", "Auflösung runter" }, { "DeFreq", "Rate runter" }, { "Replace", "Nachschub" }, { "Brightns", "Helligkeit" },
-        { "Detune", "Verstimmung" }, { "Bigness", "Größe" }, { "Positin", "Entfernung" }, { "EarlyRF", "Erste Echos" }, { "Thick", "Dichte" },
+        { "Flutter", "Flutter" }, { "FlutSpd", "Flutter-Rate" }, { "Rate", "Abtastrate" }, { "Rez", "Bits" }, { "DeRez", "Bit-Reduktion" },
+        { "Derez", "Bit-Reduktion" }, { "DeFreq", "Rate-Reduktion" }, { "Replace", "Replace" }, { "Brightns", "Helligkeit" },
+        { "Detune", "Verstimmung" }, { "Bigness", "Größe" }, { "Positin", "Entfernung" }, { "EarlyRF", "Early Reflections" }, { "Thick", "Dichte" },
         { "Select", "Raum" }, { "Sustain", "Länge" }, { "Grain", "Körnung" }, { "Compres", "Kompression" }, { "Compress", "Kompression" },
-        { "Ratio", "Verhältnis" }, { "Threshold", "Schwelle" }, { "Thresh", "Schwelle" }, { "MakeupGn", "Aufholen" }, { "TrebSus", "Höhen halten" },
-        { "BassSus", "Bässe halten" }, { "AttackS", "Einsatz" }, { "Voicing", "Frequenz" }, { "BassOut", "Bass" }, { "SubOut", "Subbass" },
-        { "HeadBmp", "Bandbass" }, { "HeadFrq", "Bandbass Frequenz" }, { "Steep", "Steilheit" }, { "Shape", "Form" }, { "Tilt", "Neigung" },
-        { "Boost", "Anheben" }, { "Ceiling", "Obergrenze" }, { "Mode", "Art" }, { "High", "Höhen" }, { "Mid", "Mitten" }, { "Width", "Breite" },
-        { "Center", "Mitte" }, { "Intense", "Stärke" }, { "Sharp", "Schärfe" }, { "Sense", "Nur S hören" }, { "Wreck", "Kaputt" }, { "Dust", "Staub" },
-        { "Tighten", "Straffen" }, { "FMSpeed", "FM Tempo" }, { "FMDepth", "FM Tiefe" }, { "Fractre", "Brechen" }, { "Glitter", "Knirschen" } };
+        { "Ratio", "Ratio" }, { "Threshold", "Threshold" }, { "Thresh", "Threshold" }, { "MakeupGn", "Make-up" }, { "TrebSus", "Höhen-Sustain" },
+        { "BassSus", "Bass-Sustain" }, { "AttackS", "Attack" }, { "Voicing", "Frequenz" }, { "BassOut", "Bass" }, { "SubOut", "Subbass" },
+        { "HeadBmp", "Head Bump" }, { "HeadFrq", "Head-Bump-Frequenz" }, { "Steep", "Steilheit" }, { "Shape", "Form" }, { "Tilt", "Neigung" },
+        { "Boost", "Boost" }, { "Ceiling", "Ceiling" }, { "Mode", "Modus" }, { "High", "Höhen" }, { "Mid", "Mitten" }, { "Width", "Breite" },
+        { "Center", "Mitte" }, { "Intense", "Stärke" }, { "Sharp", "Schärfe" }, { "Sense", "Nur S-Laute" }, { "Wreck", "Wreck" }, { "Dust", "Dust" },
+        { "Tighten", "Tighten" }, { "FMSpeed", "FM-Rate" }, { "FMDepth", "FM-Tiefe" }, { "Fractre", "Fracture" }, { "Glitter", "Glitter" } };
 
     const auto found = words.find (name);
     return found != words.end() ? utf8 (found->second) : name;
@@ -209,39 +209,39 @@ void addAirwindows (std::vector<BuiltInPlugin>& list)
         } });
     };
 
-    add.operator()<airwinconsolidated::Galactic3::Galactic3> ("Hall und Echo", "Galactic3", "riesige düstere Fläche", 6);
-    add.operator()<airwinconsolidated::kCathedral5::kCathedral5> ("Hall und Echo", "kCathedral5", "Kathedrale", 6);
-    add.operator()<airwinconsolidated::CrunchCoat::CrunchCoat> ("Hall und Echo", "CrunchCoat", "kaputter Digitalhall", 4);
-    add.operator()<airwinconsolidated::ClearCoat::ClearCoat> ("Hall und Echo", "ClearCoat", "heller Raum", 2);
-    add.operator()<airwinconsolidated::Chamber2::Chamber2> ("Hall und Echo", "Chamber2", "Kammer mit Störungen", 4);
-    add.operator()<airwinconsolidated::TapeDelay2::TapeDelay2> ("Hall und Echo", "TapeDelay2", "Bandecho", 6);
-    add.operator()<airwinconsolidated::PitchDelay::PitchDelay> ("Hall und Echo", "PitchDelay", "Echo, das die Tonhöhe zieht", 6);
-    add.operator()<airwinconsolidated::StarChild2::StarChild2> ("Hall und Echo", "StarChild2", "schräger alter Digitalhall", 3);
-    add.operator()<airwinconsolidated::Drive::Drive> ("Verzerrer", "Drive", "wütend", 4);
-    add.operator()<airwinconsolidated::Edge::Edge> ("Verzerrer", "Edge", "sieben Stufen, brutal", 5);
-    add.operator()<airwinconsolidated::GrindAmp::GrindAmp> ("Verzerrer", "GrindAmp", "harter Gitarrenamp", 4);
-    add.operator()<airwinconsolidated::Fracture2::Fracture2> ("Verzerrer", "Fracture2", "zerlegt den Klang", 5);
-    add.operator()<airwinconsolidated::Mackity::Mackity> ("Verzerrer", "Mackity", "altes Mischpult übersteuert", 2);
-    add.operator()<airwinconsolidated::Density3::Density3> ("Verzerrer", "Density3", "macht dicht und fett", 4);
-    add.operator()<airwinconsolidated::Creature::Creature> ("Verzerrer", "Creature", "weiche Sättigung", 3);
-    add.operator()<airwinconsolidated::Pockey2::Pockey2> ("Lo-Fi", "Pockey2", "alter Sampler", 3);
-    add.operator()<airwinconsolidated::DeRez3::DeRez3> ("Lo-Fi", "DeRez3", "Bits und Rate runter", 3);
-    add.operator()<airwinconsolidated::BitGlitter::BitGlitter> ("Lo-Fi", "BitGlitter", "knirschender Sampler", 4);
-    add.operator()<airwinconsolidated::Deckwrecka::Deckwrecka> ("Lo-Fi", "Deckwrecka", "macht Beats dick und dreckig", 1);
-    add.operator()<airwinconsolidated::TapeDust::TapeDust> ("Lo-Fi", "TapeDust", "Bandrauschen am Klang", 2);
-    add.operator()<airwinconsolidated::Flutter2::Flutter2> ("Lo-Fi", "Flutter2", "eiernde Kassette", 3);
-    add.operator()<airwinconsolidated::Vibrato::Vibrato> ("Lo-Fi", "Vibrato", "Leiern bis Alarm", 5);
-    add.operator()<airwinconsolidated::Pressure6::Pressure6> ("Dynamik", "Pressure6", "Kompressor, packt zu", 2);
-    add.operator()<airwinconsolidated::ButterComp2::ButterComp2> ("Dynamik", "ButterComp2", "weicher Kompressor", 3);
-    add.operator()<airwinconsolidated::Logical4::Logical4> ("Dynamik", "Logical4", "Kompressor für Summen", 5);
-    add.operator()<airwinconsolidated::Gatelope::Gatelope> ("Dynamik", "Gatelope", "Gate für Bässe und Höhen getrennt", 5);
-    add.operator()<airwinconsolidated::DeBess::DeBess> ("Dynamik", "DeBess", "zähmt S-Laute", 5);
-    add.operator()<airwinconsolidated::BassKit::BassKit> ("Bass", "BassKit", "Subbass dazu", 4);
-    add.operator()<airwinconsolidated::DubSub2::DubSub2> ("Bass", "DubSub2", "Bandbass, breit", 3);
-    add.operator()<airwinconsolidated::SubTight::SubTight> ("Bass", "SubTight", "strafft den Tiefbass", 2);
-    add.operator()<airwinconsolidated::SmoothEQ3::SmoothEQ3> ("Klang und Summe", "SmoothEQ3", "EQ mit drei Reglern", 3);
-    add.operator()<airwinconsolidated::ToTape9::ToTape9> ("Klang und Summe", "ToTape9", "Bandmaschine", 9);
-    add.operator()<airwinconsolidated::Wider::Wider> ("Klang und Summe", "Wider", "Breite und Mitte", 3);
-    add.operator()<airwinconsolidated::ClipOnly2::ClipOnly2> ("Klang und Summe", "ClipOnly2", "Schutz vor Übersteuern, ohne Regler", 0);
-    add.operator()<airwinconsolidated::ADClip8::ADClip8> ("Klang und Summe", "ADClip8", "laut machen", 3);
+    add.operator()<airwinconsolidated::Galactic3::Galactic3> ("Hall und Delay", "Galactic3", "weiträumiger Ambient-Hall", 6);
+    add.operator()<airwinconsolidated::kCathedral5::kCathedral5> ("Hall und Delay", "kCathedral5", "Kathedralenhall", 6);
+    add.operator()<airwinconsolidated::CrunchCoat::CrunchCoat> ("Hall und Delay", "CrunchCoat", "Lo-Fi-Digitalhall", 4);
+    add.operator()<airwinconsolidated::ClearCoat::ClearCoat> ("Hall und Delay", "ClearCoat", "Raumhall", 2);
+    add.operator()<airwinconsolidated::Chamber2::Chamber2> ("Hall und Delay", "Chamber2", "Kammerhall", 4);
+    add.operator()<airwinconsolidated::TapeDelay2::TapeDelay2> ("Hall und Delay", "TapeDelay2", "Tape-Delay", 6);
+    add.operator()<airwinconsolidated::PitchDelay::PitchDelay> ("Hall und Delay", "PitchDelay", "Delay mit Pitch-Modulation", 6);
+    add.operator()<airwinconsolidated::StarChild2::StarChild2> ("Hall und Delay", "StarChild2", "Vintage-Digitalhall", 3);
+    add.operator()<airwinconsolidated::Drive::Drive> ("Distortion", "Drive", "Overdrive", 4);
+    add.operator()<airwinconsolidated::Edge::Edge> ("Distortion", "Edge", "mehrstufige High-Gain-Distortion", 5);
+    add.operator()<airwinconsolidated::GrindAmp::GrindAmp> ("Distortion", "GrindAmp", "High-Gain-Amp-Simulation", 4);
+    add.operator()<airwinconsolidated::Fracture2::Fracture2> ("Distortion", "Fracture2", "Wavefolder", 5);
+    add.operator()<airwinconsolidated::Mackity::Mackity> ("Distortion", "Mackity", "Konsolensättigung", 2);
+    add.operator()<airwinconsolidated::Density3::Density3> ("Distortion", "Density3", "Sättigung", 4);
+    add.operator()<airwinconsolidated::Creature::Creature> ("Distortion", "Creature", "Soft-Saturation", 3);
+    add.operator()<airwinconsolidated::Pockey2::Pockey2> ("Lo-Fi", "Pockey2", "12-Bit-Sampler-Simulation", 3);
+    add.operator()<airwinconsolidated::DeRez3::DeRez3> ("Lo-Fi", "DeRez3", "Bitcrusher", 3);
+    add.operator()<airwinconsolidated::BitGlitter::BitGlitter> ("Lo-Fi", "BitGlitter", "Digital-Sampler-Simulation", 4);
+    add.operator()<airwinconsolidated::Deckwrecka::Deckwrecka> ("Lo-Fi", "Deckwrecka", "Beat-Sättigung", 1);
+    add.operator()<airwinconsolidated::TapeDust::TapeDust> ("Lo-Fi", "TapeDust", "Bandrauschen", 2);
+    add.operator()<airwinconsolidated::Flutter2::Flutter2> ("Lo-Fi", "Flutter2", "Wow und Flutter", 3);
+    add.operator()<airwinconsolidated::Vibrato::Vibrato> ("Lo-Fi", "Vibrato", "Vibrato mit FM", 5);
+    add.operator()<airwinconsolidated::Pressure6::Pressure6> ("Dynamik", "Pressure6", "Kompressor", 2);
+    add.operator()<airwinconsolidated::ButterComp2::ButterComp2> ("Dynamik", "ButterComp2", "Bus-Kompressor", 3);
+    add.operator()<airwinconsolidated::Logical4::Logical4> ("Dynamik", "Logical4", "Summenkompressor", 5);
+    add.operator()<airwinconsolidated::Gatelope::Gatelope> ("Dynamik", "Gatelope", "frequenzabhängiges Gate", 5);
+    add.operator()<airwinconsolidated::DeBess::DeBess> ("Dynamik", "DeBess", "De-Esser", 5);
+    add.operator()<airwinconsolidated::BassKit::BassKit> ("Bass", "BassKit", "Subbass-Generator", 4);
+    add.operator()<airwinconsolidated::DubSub2::DubSub2> ("Bass", "DubSub2", "Bassanhebung mit Tape-Charakter", 3);
+    add.operator()<airwinconsolidated::SubTight::SubTight> ("Bass", "SubTight", "Subbass-Kontrolle", 2);
+    add.operator()<airwinconsolidated::SmoothEQ3::SmoothEQ3> ("Klang und Mastering", "SmoothEQ3", "3-Band-EQ", 3);
+    add.operator()<airwinconsolidated::ToTape9::ToTape9> ("Klang und Mastering", "ToTape9", "Tape-Simulation", 9);
+    add.operator()<airwinconsolidated::Wider::Wider> ("Klang und Mastering", "Wider", "Stereobreite", 3);
+    add.operator()<airwinconsolidated::ClipOnly2::ClipOnly2> ("Klang und Mastering", "ClipOnly2", "Clipper ohne Parameter", 0);
+    add.operator()<airwinconsolidated::ADClip8::ADClip8> ("Klang und Mastering", "ADClip8", "Clipper und Loudness-Maximizer", 3);
 }

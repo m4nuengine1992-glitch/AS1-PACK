@@ -32,8 +32,8 @@ public:
     Demon()  : AudioProcessor (BusesProperties().withInput ("In", juce::AudioChannelSet::stereo()).withOutput ("Out", juce::AudioChannelSet::stereo()))
     {
         addParameter (pitch = make ("pitch", "Tonhöhe", -24.0f, 24.0f, -5.0f, " Halbtöne", 1));
-        addParameter (colour = make ("colour", "Stimmfarbe", -12.0f, 12.0f, -3.0f, " Halbtöne", 1));
-        addParameter (mix = make ("mix", "Mischung", 0.0f, 100.0f, 100.0f, " %", 0));
+        addParameter (colour = make ("colour", "Formant", -12.0f, 12.0f, -3.0f, " Halbtöne", 1));
+        addParameter (mix = make ("mix", "Mix", 0.0f, 100.0f, 100.0f, " %", 0));
         setLatencySamples (getDelay (44100.0));
     }
 
@@ -84,10 +84,10 @@ public:
         return layout.getMainInputChannelSet() == juce::AudioChannelSet::stereo() && layout.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
     }
 
-    const juce::String getName() const override                     { return utf8 ("Dämon"); }
+    const juce::String getName() const override                     { return utf8 ("Pitch & Formant"); }
     double getTailLengthSeconds() const override                    { return 0.3; }
     void releaseResources() override                                {}
-    juce::AudioProcessorEditor* createEditor() override             { return new PlainEditor (*this, utf8 ("Stimme tiefer oder höher"), "Signalsmith Stretch"); }
+    juce::AudioProcessorEditor* createEditor() override             { return new PlainEditor (*this, utf8 ("Tonhöhe und Formanten unabhängig regelbar"), "Signalsmith Stretch"); }
     bool hasEditor() const override                                 { return true; }
     bool acceptsMidi() const override                               { return false; }
     bool producesMidi() const override                              { return false; }

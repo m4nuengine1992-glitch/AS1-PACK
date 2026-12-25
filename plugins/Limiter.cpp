@@ -18,8 +18,8 @@ public:
     Limiter()  : BuiltInBase ("Limiter")
     {
         const auto dB = [] (float v) { return juce::String (v, 1) + " dB"; };
-        louder  = add ("louder", "Lauter", 0.0f, 24.0f, 8.0f, 0.0f, dB);
-        ceiling = add ("ceiling", "Decke", -12.0f, 0.0f, -4.0f, -1.0f, dB);
+        louder  = add ("louder", "Gain", 0.0f, 24.0f, 8.0f, 0.0f, dB);
+        ceiling = add ("ceiling", "Ceiling", -12.0f, 0.0f, -4.0f, -1.0f, dB);
         release = add ("release", "Release", 10.0f, 1000.0f, 150.0f, 120.0f, [] (float v) { return juce::String (v, 0) + " ms"; });
     }
 
@@ -104,7 +104,7 @@ public:
             shown.store (most, std::memory_order_relaxed);
     }
 
-    juce::AudioProcessorEditor* createEditor() override     { return new MeteredEditor (*this, "Limiter", utf8 ("für den Master, ganz am Ende"), 12.0f, [this] { return readReduction(); }); }
+    juce::AudioProcessorEditor* createEditor() override     { return new MeteredEditor (*this, "Limiter", utf8 ("True-Peak-Limiter"), 12.0f, [this] { return readReduction(); }); }
 
 private:
     struct Slot { juce::int64 time = 0; float gain = 1.0f; };

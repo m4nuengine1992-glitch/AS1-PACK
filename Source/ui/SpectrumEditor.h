@@ -61,7 +61,7 @@ private:
     bool hasRegion = false, dragging = false;
     juce::Point<float> dragStart;
     int playhead = -1;
-    juce::TextButton clicks { "Knackser" }, smacks { "Schmatzer" }, hum { "Brummen" }, healing { "Heilen" }, softer { "-6 dB" }, erase, close { "X" };
+    juce::TextButton clicks { "De-Click" }, smacks { "Mouth De-Click" }, hum { "De-Hum" }, healing { "Reparieren" }, softer { "-6 dB" }, erase, close { "X" };
     juce::Label info;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SpectrumEditor)

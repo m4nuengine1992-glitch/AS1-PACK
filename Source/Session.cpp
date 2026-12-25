@@ -228,10 +228,10 @@ juce::Result Session::importAudio (const juce::File& source, juce::int64 trackID
     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (source));
 
     if (reader == nullptr)
-        return juce::Result::fail ("Diese Datei kann ich nicht lesen: " + source.getFileName());
+        return juce::Result::fail ("Datei konnte nicht gelesen werden: " + source.getFileName());
 
     if (reader->lengthInSamples <= 0 || reader->sampleRate <= 0.0 || reader->numChannels == 0)
-        return juce::Result::fail ("In dieser Datei ist kein Ton: " + source.getFileName());
+        return juce::Result::fail (utf8 ("Datei enthält keine Audiodaten: ") + source.getFileName());
 
     auto audio = source;
 
@@ -260,13 +260,13 @@ juce::Result Session::importAudio (const juce::File& source, juce::int64 trackID
         if (! written)
         {
             audio.deleteFile();
-            return juce::Result::fail ("Umwandeln in WAV hat nicht geklappt: " + source.getFileName());
+            return juce::Result::fail ("Konvertierung in WAV fehlgeschlagen: " + source.getFileName());
         }
 
         reader.reset (formats.createReaderFor (audio));
 
         if (reader == nullptr)
-            return juce::Result::fail ("Umwandeln in WAV hat nicht geklappt: " + source.getFileName());
+            return juce::Result::fail ("Konvertierung in WAV fehlgeschlagen: " + source.getFileName());
     }
 
     const double length = (double) reader->lengthInSamples / reader->sampleRate;
@@ -381,7 +381,7 @@ juce::Result Session::glue (std::set<juce::int64>& clipIDs)
         if (const auto created = target.createDirectory(); created.failed())
             return created;
 
-        whole.clip.file = target.getNonexistentChildFile (juce::File::createLegalFileName (track.name) + " verklebt", ".wav", true);
+        whole.clip.file = target.getNonexistentChildFile (juce::File::createLegalFileName (track.name) + " konsolidiert", ".wav", true);
         PluginHost none;
         none.prepare (rate, true);
 
@@ -395,7 +395,7 @@ juce::Result Session::glue (std::set<juce::int64>& clipIDs)
     }
 
     if (made.empty() && noteTracks.empty())
-        return juce::Result::fail ("Zum Zusammenkleben braucht es mindestens zwei Clips auf einer Spur.");
+        return juce::Result::fail ("Zum Konsolidieren sind mindestens zwei Clips auf einer Spur erforderlich.");
 
     finishGesture();
     edit ([&] (Song& s)
@@ -429,7 +429,7 @@ juce::Result Session::repair (const juce::File& original, const std::function<bo
         return juce::Result::fail ("Datei fehlt: " + original.getFileName());
 
     if (reader->lengthInSamples > (juce::int64) (reader->sampleRate * 60.0 * 30.0))
-        return juce::Result::fail (juce::String::fromUTF8 ("Die Aufnahme ist länger als eine halbe Stunde. Kleb erst das Stück, um das es geht, zu einer eigenen Datei zusammen."));
+        return juce::Result::fail (juce::String::fromUTF8 ("Aufnahme überschreitet 30 Minuten. Bitte zuerst den gewünschten Abschnitt konsolidieren."));
 
     const double rate = reader->sampleRate;
     juce::AudioBuffer<float> audio (juce::jlimit (1, 2, (int) reader->numChannels), (int) reader->lengthInSamples);
@@ -451,12 +451,12 @@ juce::Result Session::repair (const juce::File& original, const std::function<bo
         std::unique_ptr<juce::OutputStream> stream = target.createOutputStream();
 
         if (stream == nullptr)
-            return juce::Result::fail ("Kann nicht schreiben: " + target.getFullPathName());
+            return juce::Result::fail ("Schreiben fehlgeschlagen: " + target.getFullPathName());
 
         const auto writer = juce::WavAudioFormat().createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (audio.getNumChannels()).withBitsPerSample (32));
 
         if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples()) || ! writer->flush())
-            return juce::Result::fail ("Kann nicht schreiben: " + target.getFullPathName());
+            return juce::Result::fail ("Schreiben fehlgeschlagen: " + target.getFullPathName());
     }
 
     finishGesture();
@@ -560,7 +560,7 @@ juce::Result Session::startRecording (double startSeconds, bool countIn, juce::i
 juce::Result Session::punchAgain (int runUpBars)
 {
     if (noteTrack != 0 || std::none_of (song.tracks.begin(), song.tracks.end(), [] (const auto& t) { return t.armed && ! t.isInstrument(); }))
-        return juce::Result::fail (utf8 ("Nochmal geht nur mit Aufnahmen vom Mikrofon. Klick bei der Spur, auf die du aufnehmen willst, auf R."));
+        return juce::Result::fail (utf8 ("Retake erfordert eine aufnahmebereite Audiospur. Spur über R aktivieren."));
 
     const double position = juce::jmax (0.0, engine.getPositionSeconds());
     const auto getBarStart = [this] (double time) { return song.toSeconds (song.getBar (song.toBeats (juce::jmax (0.0, time))).start); };
@@ -692,11 +692,11 @@ juce::Result Session::recordAudio (double playFrom, double countInEnd)
     }
 
     if (inputs.empty())
-        return juce::Result::fail (utf8 ("Keine Spur ist scharf. Klick bei der Spur, auf die du aufnehmen willst, auf R."));
+        return juce::Result::fail (utf8 ("Keine Spur aufnahmebereit. Spur über R aktivieren."));
 
     // Better now than in the middle of a take. -1 would mean that the system does not tell.
     if (const auto space = getAudioFolder().getBytesFreeOnVolume(); space > 0 && space < 100 * 1024 * 1024)
-        return juce::Result::fail (utf8 ("Die Festplatte ist fast voll, da passt keine Aufnahme mehr drauf. Mach erst Platz: ") + getAudioFolder().getFullPathName());
+        return juce::Result::fail (utf8 ("Nicht genügend freier Speicherplatz für eine Aufnahme: ") + getAudioFolder().getFullPathName());
 
     playing.loop = recordsLoop;
     const auto result = engine.startRecording (playing, inputs, playFrom, countInEnd);
@@ -827,9 +827,9 @@ juce::Result Session::stopRecording()
         clip.followsTempo = song.allClipsFollowTempo();
 
         if (take.writeFailed)
-            warnings << utf8 ("Die Festplatte hat die Aufnahme nicht ganz angenommen (voll?): ") << take.file.getFullPathName() << "\n";
+            warnings << utf8 ("Aufnahme unvollständig gespeichert, möglicherweise fehlt Speicherplatz: ") << take.file.getFullPathName() << "\n";
         else if (take.lostFrames > 0)
-            warnings << utf8 ("Die Festplatte war zu langsam, in der Aufnahme fehlen ")
+            warnings << utf8 ("Datenträger zu langsam, fehlende Daten in der Aufnahme: ")
                      << juce::roundToInt (1000.0 * (double) take.lostFrames / engine.getSampleRate()) << " ms: " << take.file.getFileName() << "\n";
 
         std::vector<Clip> passes;
@@ -909,7 +909,7 @@ juce::Result Session::makeFreezeFile (const Track& track, juce::File& target) co
 juce::Result Session::freeze (const std::map<juce::int64, juce::File>& files)
 {
     if (isRecording())
-        return juce::Result::fail ("Nicht bei laufender Aufnahme.");
+        return juce::Result::fail (utf8 ("Während der Aufnahme nicht verfügbar."));
 
     std::map<juce::int64, double> lengths;
 
@@ -984,7 +984,7 @@ juce::Result Session::open (const juce::File& projectFile)
     const auto xml = juce::parseXML (projectFile);
 
     if (xml == nullptr)
-        return juce::Result::fail ("Dieses Projekt kann ich nicht lesen: " + projectFile.getFileName());
+        return juce::Result::fail ("Projekt konnte nicht gelesen werden: " + projectFile.getFileName());
 
     Song loaded;
 
@@ -1005,7 +1005,7 @@ juce::Result Session::save (const juce::File& projectFile)
         return result;
 
     if (! next.toXml (projectFile.getParentDirectory())->writeTo (projectFile)) // replaces the old file in one step
-        return juce::Result::fail ("Kann nicht speichern: " + projectFile.getFullPathName());
+        return juce::Result::fail ("Speichern fehlgeschlagen: " + projectFile.getFullPathName());
 
     file = projectFile;
     song = std::move (next);
@@ -1027,7 +1027,7 @@ juce::Result Session::openBackup (const juce::File& backup)
     const auto xml = juce::parseXML (backup);
 
     if (xml == nullptr)
-        return juce::Result::fail (utf8 ("Die Sicherung ist nicht lesbar: ") + backup.getFullPathName());
+        return juce::Result::fail (utf8 ("Sicherung konnte nicht gelesen werden: ") + backup.getFullPathName());
 
     Song loaded;
 

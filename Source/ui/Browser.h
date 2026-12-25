@@ -80,7 +80,7 @@ private:
     std::vector<Item> items;
     bool scanned = false, wasScanning = false, muted = false;
 
-    juce::TextButton filesButton { "Samples" }, soundsButton { "Sounds" }, starButton, folderButton { "+ Ordner" }, saveButton { "Sound sichern" }, listenButton { utf8 ("Vorhören") };
+    juce::TextButton filesButton { "Samples" }, soundsButton { "Sounds" }, starButton, folderButton { "+ Ordner" }, saveButton { "Sound speichern" }, listenButton { utf8 ("Vorhören") };
     juce::TextEditor search;
     std::unique_ptr<juce::ListBox> list;
     juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
