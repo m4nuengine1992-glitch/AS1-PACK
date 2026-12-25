@@ -2,7 +2,7 @@
 
 namespace
 {
-constexpr int wideChannel = 172, tallChannel = 124, tallFrom = 350, rowHeight = 21;
+constexpr int wideChannel = 172, tallChannel = 124, tallFrom = 350, rowHeight = 21, narrowChannel = 58, slotsWidth = 216;
 
 juce::String toDecibels (double v)
 {
@@ -191,7 +191,10 @@ void showInsertMenu (juce::Component& parent, Session& session, PlaybackEngine& 
 class MixerView::Channel final : public juce::Component
 {
 public:
-    Channel (MixerView& v, juce::int64 id)  : view (v), session (v.session), trackID (id)
+    /** Everything, only the fader with pan and switches, or only plugins, sends and output. */
+    enum class Look { full, narrow, slots };
+
+    Channel (MixerView& v, juce::int64 id, Look l = Look::full)  : view (v), session (v.session), trackID (id), look (l)
     {
         name.setColour (juce::Label::textColourId, Colours::text);
         name.setInterceptsMouseClicks (false, false);
@@ -255,6 +258,13 @@ public:
     }
 
     juce::int64 getTrackID() const noexcept     { return trackID; }
+    void setTrackID (juce::int64 id) noexcept   { trackID = id; }
+
+    void setLook (Look newLook)
+    {
+        if (std::exchange (look, newLook) != newLook)
+            resized();
+    }
 
     void refresh (bool isSelected)
     {
@@ -282,8 +292,9 @@ public:
         level.setText (automatedVolume ? juce::String ("Auto") : toDecibels (track->volume), juce::dontSendNotification);
         mute.setToggleState (track->mute, juce::dontSendNotification);
         solo.setToggleState (track->solo, juce::dontSendNotification);
-        solo.setVisible (role != Track::Role::master);
-        output.setVisible (role == Track::Role::track || role == Track::Role::pads);
+        solo.setVisible (role != Track::Role::master && look != Look::slots);
+        output.setVisible ((role == Track::Role::track || role == Track::Role::pads) && look != Look::narrow);
+        name.setTooltip (track->name);
         const auto* group = song.findTrack (track->output);
         output.setButtonText (utf8 ("→ ") + (track->output != 0 && group != nullptr ? group->name : juce::String ("Master")));
         addSend.setVisible (role == Track::Role::track || role == Track::Role::group || role == Track::Role::pads);
@@ -368,6 +379,9 @@ public:
 
     void update()
     {
+        if (look == Look::slots)
+            return;
+
         meter.update (view.engine.getTrackPeak (trackID, 0), view.engine.getTrackPeak (trackID, 1));
         repaint (meterArea);
 
@@ -410,6 +424,18 @@ public:
             g.fillRect (name.getBounds().withX (0).withWidth (area.getWidth()));
         }
 
+        if (look == Look::slots)
+        {
+            g.setColour (Colours::dim);
+            g.setFont (juce::FontOptions (11.5f));
+            g.drawText ("Plugins und Sends", name.getBounds().translated (0, 20).withHeight (16), juce::Justification::centredLeft, false);
+
+            if (output.isVisible())
+                g.drawText ("Ausgang", output.getBounds().withX (name.getX()).withWidth (60), juce::Justification::centredLeft, false);
+
+            return;
+        }
+
         // Two upright bars
         auto bars = meterArea;
 
@@ -425,7 +451,7 @@ public:
         }
     }
 
-    bool isTall() const     { return getHeight() >= tallFrom; }
+    bool isTall() const     { return look == Look::full && getHeight() >= tallFrom; }
 
     void placeRows (juce::Rectangle<int> area)
     {
@@ -449,6 +475,44 @@ public:
             place (addSend);
 
         list.setSize (width, y);
+    }
+
+    /** Name, pan, fader with its meter, level, switches. */
+    void placeNarrow()
+    {
+        auto area = getLocalBounds().withTrimmedRight (4).reduced (4, 5);
+        name.setBounds (area.removeFromTop (20));
+        area.removeFromTop (3);
+        pan.setBounds (area.removeFromTop (18));
+        area.removeFromTop (3);
+        auto buttons = area.removeFromBottom (20);
+        const int width = solo.isVisible() ? (buttons.getWidth() - 2) / 2 : buttons.getWidth();
+        mute.setBounds (buttons.removeFromLeft (width));
+        buttons.removeFromLeft (2);
+        solo.setBounds (buttons);
+        area.removeFromBottom (3);
+        level.setBounds (area.removeFromBottom (15));
+        meterArea = area.removeFromRight (10).reduced (0, 6);
+        area.removeFromRight (3);
+        volume.setBounds (area);
+    }
+
+    /** Name, plugins and sends, output and automation. */
+    void placeSlots()
+    {
+        auto area = getLocalBounds().withTrimmedRight (4).reduced (8, 6);
+        name.setBounds (area.removeFromTop (20));
+        area.removeFromTop (20);
+        automation.setBounds (area.removeFromBottom (22));
+
+        if (output.isVisible())
+        {
+            area.removeFromBottom (4);
+            output.setBounds (area.removeFromBottom (22).withTrimmedLeft (60));
+        }
+
+        area.removeFromBottom (6);
+        placeRows (area);
     }
 
     /** From the top down: plugins and sends, output, pan, switches, fader, name. */
@@ -488,8 +552,24 @@ public:
 
     void resized() override
     {
-        name.setJustificationType (isTall() ? juce::Justification::centred : juce::Justification::centredLeft);
+        name.setJustificationType (isTall() || look == Look::narrow ? juce::Justification::centred : juce::Justification::centredLeft);
         name.setColour (juce::Label::textColourId, isTall() && selected ? Colours::onAccent : Colours::text);
+        name.setFont (juce::FontOptions (look == Look::narrow ? 12.0f : 13.5f, juce::Font::bold));
+        name.setMinimumHorizontalScale (look == Look::narrow ? 0.75f : 1.0f);
+        name.setBorderSize (look == Look::full ? juce::BorderSize<int> (1, 5, 1, 5) : juce::BorderSize<int> (0));
+        automation.setButtonText (look == Look::slots ? "Automation" : "A");
+
+        for (auto* component : std::initializer_list<juce::Component*> { &volume, &pan, &level, &mute })
+            component->setVisible (look != Look::slots);
+
+        for (auto* component : std::initializer_list<juce::Component*> { &scroller, &automation })
+            component->setVisible (look != Look::narrow);
+
+        if (look != Look::full)
+        {
+            look == Look::narrow ? placeNarrow() : placeSlots();
+            return;
+        }
 
         if (isTall())
         {
@@ -526,8 +606,8 @@ public:
 
     void mouseDown (const juce::MouseEvent&) override
     {
-        if (view.onSelect && role != Track::Role::master)
-            view.onSelect (trackID);
+        if (look != Look::slots)
+            view.select (trackID);
     }
 
 private:
@@ -616,7 +696,8 @@ private:
 
     MixerView& view;
     Session& session;
-    const juce::int64 trackID;
+    juce::int64 trackID;
+    Look look;
     Track::Role role = Track::Role::track;
     int colour = 0;
     bool selected = false, automatedVolume = false, automatedPan = false;
@@ -645,6 +726,8 @@ MixerView::MixerView (Session& s, PlaybackEngine& e, PluginRack& r)  : session (
     addAndMakeVisible (viewport);
     master = std::make_unique<Channel> (*this, Song::masterID);
     addAndMakeVisible (*master);
+    slots = std::make_unique<Channel> (*this, Song::masterID, Channel::Look::slots);
+    addChildComponent (*slots);
     session.addChangeListener (this);
     refresh();
 }
@@ -658,9 +741,60 @@ void MixerView::changeListenerCallback (juce::ChangeBroadcaster*)      { refresh
 
 void MixerView::setSelectedTrack (juce::int64 trackID)
 {
-    if (std::exchange (selected, trackID) != trackID)
+    if (std::exchange (selected, trackID) == trackID)
+        return;
+
+    masterSelected = false;
+
+    for (auto& channel : channels)
+        channel->refresh (channel->getTrackID() == selected);
+
+    master->refresh (false);
+    refreshSlots();
+}
+
+void MixerView::select (juce::int64 trackID)
+{
+    // The master is not a track of the arrangement, so only the desk selects it.
+    if (const bool isMaster = trackID == Song::masterID; isMaster ? desk : masterSelected)
+    {
+        masterSelected = isMaster;
+
         for (auto& channel : channels)
-            channel->refresh (channel->getTrackID() == selected);
+            channel->refresh (! isMaster && channel->getTrackID() == trackID);
+
+        master->refresh (isMaster);
+        refreshSlots();
+    }
+
+    if (trackID != Song::masterID && onSelect)
+        onSelect (trackID);
+}
+
+void MixerView::refreshSlots()
+{
+    slots->setTrackID (! masterSelected && session.getSong().findTrack (selected) != nullptr ? selected : Song::masterID);
+    slots->refresh (false);
+}
+
+void MixerView::setDesk (bool isDesk, bool keepsMiddleFree)
+{
+    if (std::exchange (freeMiddle, keepsMiddleFree) == keepsMiddleFree && desk == isDesk)
+        return;
+
+    if (std::exchange (desk, isDesk) != isDesk)
+    {
+        masterSelected = masterSelected && desk;
+        slots->setVisible (desk);
+        master->setLook (desk ? Channel::Look::narrow : Channel::Look::full);
+
+        for (auto& channel : channels)
+            channel->setLook (desk ? Channel::Look::narrow : Channel::Look::full);
+
+        refresh();
+    }
+
+    resized();
 }
 
 void MixerView::refresh()
@@ -672,7 +806,7 @@ void MixerView::refresh()
         channels.clear();
 
         for (const auto& track : tracks)
-            strip.addAndMakeVisible (*channels.emplace_back (std::make_unique<Channel> (*this, track.id)));
+            strip.addAndMakeVisible (*channels.emplace_back (std::make_unique<Channel> (*this, track.id, desk ? Channel::Look::narrow : Channel::Look::full)));
 
         resized();
     }
@@ -681,7 +815,7 @@ void MixerView::refresh()
 
     for (size_t i = 0; i < channels.size(); ++i)
     {
-        channels[i]->refresh (channels[i]->getTrackID() == selected);
+        channels[i]->refresh (! masterSelected && channels[i]->getTrackID() == selected);
 
         // Pad channels are there for the mixer, so only a group hides them.
         const auto* drums = tracks[i].role == Track::Role::pads ? session.getSong().findTrack (tracks[i].output) : nullptr;
@@ -696,7 +830,8 @@ void MixerView::refresh()
     if (changed)
         resized();
 
-    master->refresh (false);
+    master->refresh (masterSelected);
+    refreshSlots();
 }
 
 void MixerView::update()
@@ -712,11 +847,32 @@ void MixerView::paint (juce::Graphics& g)       { g.fillAll (Colours::lane); }
 void MixerView::resized()
 {
     auto area = getLocalBounds();
-    const int channelWidth = area.getHeight() >= tallFrom + 10 ? tallChannel : wideChannel;
-    master->setBounds (area.removeFromRight (channelWidth));
-    area.removeFromRight (6);
-    viewport.setBounds (area);
+    const int channelWidth = desk ? narrowChannel : area.getHeight() >= tallFrom + 10 ? tallChannel : wideChannel;
     const int width = (int) std::count_if (channels.begin(), channels.end(), [] (const auto& c) { return c->isVisible(); }) * channelWidth;
+
+    if (desk)
+    {
+        slots->setBounds (area.removeFromRight (slotsWidth));
+        area.removeFromRight (4);
+        master->setBounds (area.removeFromLeft (channelWidth));
+        area.removeFromLeft (4);
+        middle = {};
+
+        if (freeMiddle)
+        {
+            // The channels take what they need, but never more than a good third
+            const int taken = juce::jmin (width, juce::jmax (2 * channelWidth, area.getWidth() * 36 / 100 / channelWidth * channelWidth));
+            middle = area.withTrimmedLeft (taken + 4);
+            area.setWidth (taken);
+        }
+    }
+    else
+    {
+        master->setBounds (area.removeFromRight (channelWidth));
+        area.removeFromRight (6);
+    }
+
+    viewport.setBounds (area);
     strip.setSize (width, area.getHeight() - (width > area.getWidth() ? 10 : 0));
 
     int x = 0;

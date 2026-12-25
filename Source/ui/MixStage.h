@@ -4,7 +4,7 @@
 #include "ReferencePanel.h"
 #include "SongOverview.h"
 
-/** Mixing: the four mixes above, the reference track below. In between is the room for the mixer. */
+/** Mixing: the four mixes and what to show between the channels above, the reference track below. In between is the room for the mixer. */
 class MixStage final : public juce::Component,
                        private juce::ChangeListener
 {
@@ -15,6 +15,7 @@ public:
     void update()                                           { reference.update(); }
     juce::Rectangle<int> getMiddle() const                  { return middle; }
     std::function<void()> onMiddle;                         // the room has changed
+    juce::TextButton rollButton { "Piano Roll" }, padsButton { "Drumpad" };
 
     void resized() override;
     void visibilityChanged() override                       { if (! isVisible()) reference.stopListening(); }

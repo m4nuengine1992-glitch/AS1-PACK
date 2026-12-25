@@ -28,6 +28,7 @@ public:
 
     std::function<juce::int64()> createClip;    // makes a pattern at the playhead
     std::function<void (int pitch)> onPitchTouched;
+    std::function<void (juce::int64 trackID)> onSound;  // right before one of its notes is played
 
     void setTarget (juce::int64 newTrack, juce::int64 newClip);
 
@@ -177,6 +178,7 @@ public:
 
     std::function<void (juce::int64 clipID)> onClipCreated;
     std::function<void (int pitch)> onPitchTouched;
+    std::function<void (juce::int64 trackID)> onSound;
     std::function<void()> onLoadMidi;
     std::function<void (bool wholeSong)> onSaveMidi;
     std::function<void (juce::Component& button)> onInstrument;     // a menu with the sounds for this track
@@ -186,6 +188,7 @@ public:
     /** clipID 0: nothing selected yet, the first click makes a pattern. */
     void setTarget (juce::int64 trackID, juce::int64 clipID);
     juce::int64 getClipID() const noexcept      { return clipID; }
+    juce::int64 getTrackID() const noexcept     { return trackID; }
     void selectPad (int pad)                    { steps.selectPad (pad); }
     void refresh();
     void update();

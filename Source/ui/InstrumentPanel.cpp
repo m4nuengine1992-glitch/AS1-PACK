@@ -302,7 +302,7 @@ void InstrumentPanel::showPadMenu()
                     fresh.solo = i.pads[(size_t) pad].solo;
                     i.pads[(size_t) pad] = fresh;
                 });
-                engine.handleMidi (juce::MidiMessage::noteOn (1, Instrument::firstPadNote + pad, 0.8f));
+                play (Instrument::firstPadNote + pad);
             });
         }
 
@@ -394,7 +394,7 @@ void InstrumentPanel::loadSample (const juce::File& file, int targetPad)
             i.sampler.start = i.sampler.end = 0.0;
         }
     });
-    engine.handleMidi (juce::MidiMessage::noteOn (1, shownType == Type::drums ? Instrument::firstPadNote + targetPad : getInstrument()->sampler.root, 0.8f));
+    play (shownType == Type::drums ? Instrument::firstPadNote + targetPad : getInstrument()->sampler.root);
     engine.handleMidi (juce::MidiMessage::noteOff (1, shownType == Type::drums ? Instrument::firstPadNote + targetPad : getInstrument()->sampler.root));
 }
 
@@ -501,6 +501,14 @@ int InstrumentPanel::getPadAt (juce::Point<int> point) const
     return -1;
 }
 
+void InstrumentPanel::play (int pitch)
+{
+    if (onSound)
+        onSound (trackID);
+
+    engine.handleMidi (juce::MidiMessage::noteOn (1, pitch, 0.8f));
+}
+
 void InstrumentPanel::mouseDown (const juce::MouseEvent& e)
 {
     session.finishGesture();
@@ -508,7 +516,7 @@ void InstrumentPanel::mouseDown (const juce::MouseEvent& e)
     if (const int hit = getPadAt (e.getPosition()); hit >= 0)
     {
         pad = soundingPad = hit;
-        engine.handleMidi (juce::MidiMessage::noteOn (1, Instrument::firstPadNote + hit, 0.8f));
+        play (Instrument::firstPadNote + hit);
         refresh();
 
         if (e.mods.isPopupMenu())

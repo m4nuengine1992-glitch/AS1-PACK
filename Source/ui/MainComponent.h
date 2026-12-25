@@ -68,6 +68,10 @@ private:
     void openFromSong (juce::int64 trackID, juce::int64 clipID);
     void setClassic (bool);         // everything in one window, as before 0.38
     void updateStage();
+    void updateMiddle();            // what is open between the channels of the mix step
+    void placeMix (juce::Rectangle<int>);
+    juce::int64 findPatternOf (juce::int64 trackID) const;     // the selected one or the one at the playhead
+    void playOn (juce::int64 trackID);          // the next notes sound on this track
     void placeStage (juce::Rectangle<int>);
     void showDrumMenu (juce::Component& target);
     void showInstrumentMenu (juce::Component& target);
@@ -177,18 +181,22 @@ private:
     /** Between two areas: dragging it changes their sizes. */
     struct Divider final : public juce::Component
     {
-        Divider();
+        explicit Divider (bool isUpright = false);
         std::function<void()> onStart, onReset;
         std::function<void (int distance)> onMove;
         void paint (juce::Graphics&) override;
         void mouseEnter (const juce::MouseEvent&) override          { repaint(); }
         void mouseExit (const juce::MouseEvent&) override           { repaint(); }
         void mouseDown (const juce::MouseEvent&) override           { onStart(); }
-        void mouseDrag (const juce::MouseEvent& e) override         { onMove (e.getScreenY() - e.getMouseDownScreenY()); }
+        void mouseDrag (const juce::MouseEvent& e) override         { onMove (upright ? e.getScreenX() - e.getMouseDownScreenX() : e.getScreenY() - e.getMouseDownScreenY()); }
         void mouseDoubleClick (const juce::MouseEvent&) override    { onReset(); }
+        const bool upright;
     };
 
     Divider dockDivider, overviewDivider, mixDivider;
+    Divider padsDivider { true };                   // between drum pads and piano roll in the mix step
+    double padsShare = 0.4;                         // of the free field
+    juce::int64 middleTrack = 0, padsTrack = 0;     // that are open there
     int mixHeight = 0;                              // of the channels below the tracks. 0: about half
     int overviewHeight = 0;                         // of the song strip below the steps. 0: as it fits
     int dockHeight = 0, heightBefore = 0;           // of the editor below the song. 0: as it fits

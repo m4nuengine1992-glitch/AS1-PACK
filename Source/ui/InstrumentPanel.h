@@ -15,8 +15,10 @@ public:
     std::function<void (int pad)> onPadSelected;
     std::function<void (juce::int64 insertID)> onOpenPlugin;
     std::function<void (const NamedSound&)> onSoundDropped;
+    std::function<void (juce::int64 trackID)> onSound;      // right before one of its notes is played
 
     void setTrack (juce::int64 trackID);
+    juce::int64 getTrackID() const noexcept     { return trackID; }
     void selectPad (int pitch);
 
     /** Onto the selected pad or into the sampler. */
@@ -48,6 +50,7 @@ private:
     using Type = Instrument::Type;
 
     const Instrument* getInstrument() const;
+    void play (int pitch);
     void edit (const std::function<void (Instrument&)>&, const juce::String& mergeKey = {});
     void buildRows();
     void addRow (const juce::String& name, double low, double high, double middle, double step, double normal,

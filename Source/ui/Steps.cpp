@@ -16,12 +16,15 @@ void MainComponent::StepButton::paintButton (juce::Graphics& g, bool isOver, boo
     }
 }
 
-MainComponent::Divider::Divider()   { setMouseCursor (juce::MouseCursor::UpDownResizeCursor); }
+MainComponent::Divider::Divider (bool isUpright)  : upright (isUpright)
+{
+    setMouseCursor (upright ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::UpDownResizeCursor);
+}
 
 void MainComponent::Divider::paint (juce::Graphics& g)
 {
     g.setColour (isMouseOverOrDragging() ? Colours::text : Colours::outline);
-    g.fillRoundedRectangle (getLocalBounds().withSizeKeepingCentre (60, 3).toFloat(), 1.5f);
+    g.fillRoundedRectangle (getLocalBounds().withSizeKeepingCentre (upright ? 3 : 60, upright ? 60 : 3).toFloat(), 1.5f);
 }
 
 juce::int64 MainComponent::findTrackFor (Step wanted) const
@@ -131,7 +134,7 @@ void MainComponent::updateStage()
                     { &beatStage, inBeat && ! details },    { &vocalStage, inVocals },      { &mixStage, inMix },
              { &arrange, classic || inSong || inMix },
              { &detailButton, inBeat },                     { &dockButton, classic },       { &mixerButton, classic },
-             { &addTrackButton, ! inVocals },               { &typingButton, classic || inBeat },   { &snapButton, classic || inSong || inMix },
+             { &addTrackButton, ! inVocals },               { &typingButton, ! inSong && ! inVocals },   { &snapButton, classic || inSong || inMix },
              { &pocketButton, ! inVocals && ! inMix },      { &lyricsButton, classic || inSong },   { &monitorButton, ! inBeat && ! inMix },
              { &againButton, ! inBeat && ! inMix },         { &punchButton, classic || inSong || inVocals },
              { &countInButton, ! inMix },                   { &browserButton, ! inVocals && ! inMix } })
@@ -161,12 +164,12 @@ void MainComponent::updateStage()
 
     spectrum.setVisible (showPicture);
     mixer.setVisible (inMix);
-
-    if (inMix)
-        mixer.toFront (false);
-
     instrumentPanel.setVisible (details);
     patternEditor.setVisible (details);
+    padsDivider.setVisible (false);
+
+    if (inMix)
+        updateMiddle();
 
     if (details)
     {
@@ -181,6 +184,88 @@ void MainComponent::updateStage()
         vocalStage.setSelected (selected);
 
     resized();
+}
+
+juce::int64 MainComponent::findPatternOf (juce::int64 trackID) const
+{
+    if (classic || trackID == arrange.getSelectedTrack())
+        return arrange.getCurrentPattern();
+
+    const auto& song = session.getSong();
+    const auto* track = song.findTrack (trackID);
+
+    if (track == nullptr)
+        return 0;
+
+    // What is open stays open while another track is selected. Only playing goes on to the next pattern.
+    const auto open = patternEditor.getClipID(), playing = Stage::findPattern (*track, 0, song.toBeats (juce::jmax (0.0, engine.getPositionSeconds())));
+    const bool exists = std::any_of (track->noteClips.begin(), track->noteClips.end(), [open] (const auto& clip) { return clip.id == open; });
+    return exists && (playing == 0 || ! engine.isPlaying()) ? open : playing;
+}
+
+void MainComponent::playOn (juce::int64 trackID)
+{
+    // Pads and piano roll can show two tracks at once.
+    if (! session.isRecording())
+        engine.setLiveTrack (trackID);
+}
+
+void MainComponent::updateMiddle()
+{
+    const auto& song = session.getSong();
+    const auto isDrums = [] (const Track& track) { return track.isInstrument() && track.instrument.type == Instrument::Type::drums; };
+    const auto isInstrument = [] (const Track& track) { return track.isInstrument(); };
+
+    // The selected track if it fits, otherwise what is open already, otherwise the first one that fits
+    const auto choose = [&] (juce::int64 open, const auto& fits) -> juce::int64
+    {
+        for (const auto id : { arrange.getSelectedTrack(), open, lastTracks[(size_t) Step::beat] })
+            if (const auto* track = song.findTrack (id); track != nullptr && fits (*track))
+                return id;
+
+        const auto first = std::find_if (song.tracks.begin(), song.tracks.end(), fits);
+        return first != song.tracks.end() ? first->id : 0;
+    };
+
+    middleTrack = choose (middleTrack, isInstrument);
+    padsTrack = choose (padsTrack, isDrums);
+
+    const bool roll = mixStage.rollButton.getToggleState() && middleTrack != 0, pads = mixStage.padsButton.getToggleState() && padsTrack != 0;
+    mixStage.rollButton.setEnabled (middleTrack != 0);
+    mixStage.padsButton.setEnabled (padsTrack != 0);
+    mixer.setDesk (true, roll || pads);
+
+    if (roll)
+        patternEditor.setTarget (middleTrack, findPatternOf (middleTrack));
+
+    if (pads)
+        instrumentPanel.setTrack (padsTrack);
+
+    patternEditor.setVisible (roll);
+    instrumentPanel.setVisible (pads);
+    padsDivider.setVisible (roll && pads);
+
+    mixer.toFront (false);
+
+    for (auto* component : std::initializer_list<juce::Component*> { &patternEditor, &instrumentPanel, &padsDivider })
+        component->toFront (false);
+}
+
+void MainComponent::placeMix (juce::Rectangle<int> area)
+{
+    mixer.setBounds (area);
+    auto field = mixer.getMiddle() + mixer.getPosition();
+
+    if (instrumentPanel.isVisible() && patternEditor.isVisible())
+    {
+        instrumentPanel.setBounds (field.removeFromLeft (juce::jlimit (juce::jmin (250, field.getWidth() / 2), juce::jmax (field.getWidth() / 2, field.getWidth() - 360), juce::roundToInt (field.getWidth() * padsShare))));
+        padsDivider.setBounds (field.removeFromLeft (10));
+        patternEditor.setBounds (field);
+    }
+    else if (instrumentPanel.isVisible())
+        instrumentPanel.setBounds (field);
+    else if (patternEditor.isVisible())
+        patternEditor.setBounds (field);
 }
 
 void MainComponent::placeStage (juce::Rectangle<int> area)
@@ -267,11 +352,11 @@ void MainComponent::placeStage (juce::Rectangle<int> area)
     if (step == Step::mix)
     {
         // The tracks above, their channels below
-        const int height = mixHeight > 0 ? mixHeight : area.getHeight() * 54 / 100;
-        auto below = area.removeFromBottom (juce::jlimit (250, juce::jmax (250, area.getHeight() - 180), height));
+        const int height = mixHeight > 0 ? mixHeight : area.getHeight() * 62 / 100;
+        auto below = area.removeFromBottom (juce::jlimit (250, juce::jmax (250, area.getHeight() - 130), height));
         mixDivider.setBounds (area.removeFromBottom (12));
         mixStage.setBounds (below);
-        mixer.setBounds (mixStage.getMiddle() + below.getPosition());
+        placeMix (mixStage.getMiddle() + below.getPosition());
     }
 
     if (step == Step::song || step == Step::mix)
@@ -291,7 +376,7 @@ void MainComponent::placeStage (juce::Rectangle<int> area)
         arrange.setBounds (area);
     }
 
-    if (instrumentPanel.isVisible())
+    if (step != Step::mix && instrumentPanel.isVisible())
     {
         instrumentPanel.setBounds (area.removeFromLeft (400));
         area.removeFromLeft (8);

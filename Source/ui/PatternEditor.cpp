@@ -115,6 +115,9 @@ void NoteGrid::playNotes (const std::vector<int>& pitches, float velocity)
     soundingPitches = pitches;
     soundingPitch = pitches.front();
 
+    if (onSound)
+        onSound (trackID);
+
     for (const int pitch : pitches)
         engine.handleMidi (juce::MidiMessage::noteOn (1, pitch, velocity));
 }
@@ -1277,6 +1280,7 @@ PatternEditor::PatternEditor (Session& s, PlaybackEngine& e)  : session (s), eng
     for (auto* target : std::initializer_list<NoteGrid*> { &steps, &roll })
     {
         target->createClip = [this] { return createClip(); };
+        target->onSound = [this] (juce::int64 id) { if (onSound) onSound (id); };
         target->onPitchTouched = [this] (int pitch)
         {
             if (onPitchTouched)
@@ -1696,14 +1700,21 @@ void PatternEditor::itemDropped (const SourceDetails& details)
 void PatternEditor::resized()
 {
     auto area = getLocalBounds();
-    auto top = area.removeFromTop (26);
-    area.removeFromTop (4);
+    juce::Rectangle<int> row;
 
-    const auto place = [&top] (juce::Component& component, int width, int gap = 5)
+    // In a narrow window the controls go on in the next line.
+    const auto place = [&] (juce::Component& component, int width, int gap = 5)
     {
-        component.setBounds (top.removeFromLeft (width));
-        top.removeFromLeft (gap);
+        if (row.getWidth() < width && row.getWidth() < getWidth())
+        {
+            row = area.removeFromTop (26);
+            area.removeFromTop (4);
+        }
+
+        component.setBounds (row.removeFromLeft (width));
+        row.removeFromLeft (gap);
     };
+    const bool narrow = getWidth() < 880;
 
     place (instrumentButton, juce::jlimit (110, 170, getWidth() / 7), 10);
 
@@ -1717,15 +1728,22 @@ void PatternEditor::resized()
     place (recordGridButton, 116, 8);
     place (swingLabel, 46, 0);
     place (swing, 130);
-    title.setBounds (top);
 
-    top = area.removeFromTop (26);
-    area.removeFromTop (4);
+    if (! narrow)
+    {
+        title.setBounds (row);
+        row = {};
+    }
+    else
+        title.setBounds ({});
 
     for (const auto& [component, width] : std::initializer_list<std::pair<juce::Component*, int>> { { &scaleRoot, 58 }, { &scale, 130 }, { &fitButton, 78 }, { &chord, 140 }, { &rolls, 88 },
-                                                                                                    { &chance, 116 }, { &arpeggioButton, 76 }, { &humaniseButton, 78 }, { &midiButton, 48 }, { &stepHint, 400 } })
+                                                                                                    { &chance, 116 }, { &arpeggioButton, 76 }, { &humaniseButton, 78 }, { &midiButton, 48 } })
         if (component->isVisible())
             place (*component, width, 4);
+
+    if (stepHint.isVisible())
+        stepHint.setBounds (row);
 
     steps.setBounds (area);
     roll.setBounds (area);

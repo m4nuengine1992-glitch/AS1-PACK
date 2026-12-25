@@ -516,7 +516,8 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     arrange.onQuestion = [this] (const auto& options, auto answered) { ask (options, std::move (answered)); };
     arrange.onProblem = [this] (const juce::String& message) { showProblem (message); };
     arrange.onSoundDropped = [this] (const NamedSound& sound, juce::int64 trackID) { useSound (sound, trackID); };
-    instrumentPanel.onSoundDropped = [this] (const NamedSound& sound) { useSound (sound, arrange.getSelectedTrack()); };
+    instrumentPanel.onSoundDropped = [this] (const NamedSound& sound) { useSound (sound, instrumentPanel.getTrackID()); };
+    instrumentPanel.onSound = patternEditor.onSound = [this] (juce::int64 trackID) { playOn (trackID); };
     browser.onUseFile = [this] (const juce::File& file) { useFile (file, arrange.getSelectedTrack(), engine.getPositionSeconds()); };
     browser.onUseSound = [this] (const NamedSound& sound) { useSound (sound, arrange.getSelectedTrack()); };
     browser.onProblem = [this] (const juce::String& message) { showProblem (message); };
@@ -525,12 +526,12 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         const auto* track = session.getSong().findTrack (arrange.getSelectedTrack());
         return track != nullptr && track->isInstrument() && ! track->playsPlugin() ? &track->instrument : nullptr;
     };
-    patternEditor.onClipCreated = [this] (juce::int64 clipID) { arrange.select (arrange.getSelectedTrack(), clipID); };
+    patternEditor.onClipCreated = [this] (juce::int64 clipID) { arrange.select (patternEditor.getTrackID(), clipID); };
     patternEditor.onLoadMidi = [this] { chooseImport (true); };
     patternEditor.onSaveMidi = [this] (bool wholeSong) { chooseMidiTarget (wholeSong ? 0 : patternEditor.getClipID()); };
-    patternEditor.onInstrument = [this] (juce::Component& button) { showSoundMenu (arrange.getSelectedTrack(), button); };
-    patternEditor.onFileDropped = [this] (const juce::File& file) { loadIntoRoll (arrange.getSelectedTrack(), file); };
-    patternEditor.onSoundDropped = [this] (const NamedSound& sound) { loadIntoRoll (arrange.getSelectedTrack(), sound); };
+    patternEditor.onInstrument = [this] (juce::Component& button) { showSoundMenu (patternEditor.getTrackID(), button); };
+    patternEditor.onFileDropped = [this] (const juce::File& file) { loadIntoRoll (patternEditor.getTrackID(), file); };
+    patternEditor.onSoundDropped = [this] (const NamedSound& sound) { loadIntoRoll (patternEditor.getTrackID(), sound); };
     patternEditor.onPitchTouched = [this] (int pitch) { instrumentPanel.selectPad (pitch); };
     instrumentPanel.onPadSelected = [this] (int pad) { patternEditor.selectPad (pad); beatStage.selectPad (pad); };
     instrumentPanel.onProblem = rack.onProblem = [this] (const juce::String& message) { showProblem (message); };
@@ -560,7 +561,22 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         if (vocalStage.isVisible())
             vocalStage.soundsFound();
     };
-    arrange.onOpenClip = [this] (juce::int64 trackID, juce::int64 clipID) { if (! classic) openFromSong (trackID, clipID); };
+    arrange.onOpenClip = [this] (juce::int64 trackID, juce::int64 clipID)
+    {
+        const auto* track = session.getSong().findTrack (trackID);
+
+        // In the mix step the notes open between the channels.
+        if (classic)
+            return;
+
+        if (step == Step::mix && track != nullptr && track->isInstrument())
+        {
+            arrange.select (trackID, clipID);
+            mixStage.rollButton.setToggleState (true, juce::sendNotification);
+        }
+        else
+            openFromSong (trackID, clipID);
+    };
     overview.onSeek = [this] (double seconds) { engine.seek (seconds); arrange.select (arrange.getSelectedTrack(), 0); };
     overview.onOpen = [this] (juce::int64 trackID, juce::int64 clipID, double seconds)
     {
@@ -588,7 +604,32 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     vocalStage.onAddTrack = [this] { addAudioTrack(); };
     vocalStage.onLyrics = [this] { showLyrics (0); };
     vocalStage.onRetake = [this] (juce::int64 trackID, double seconds) { retakeFrom (trackID, seconds); };
-    mixStage.onMiddle = [this] { mixer.setBounds (mixStage.getMiddle() + mixStage.getPosition()); };
+    mixStage.onMiddle = [this] { placeMix (mixStage.getMiddle() + mixStage.getPosition()); };
+    mixStage.rollButton.setToggleState (settings.getBoolValue ("mixRoll", true), juce::dontSendNotification);
+    mixStage.padsButton.setToggleState (settings.getBoolValue ("mixPads"), juce::dontSendNotification);
+    Shortcuts::get().setTip (mixStage.rollButton, utf8 ("Piano Roll oder Step-Sequencer zwischen den Kanälen und den Plugins"), Action::editor);
+    mixStage.padsButton.setTooltip (utf8 ("Drumpads zwischen den Kanälen und den Plugins, neben der Piano Roll"));
+    mixStage.rollButton.onClick = mixStage.padsButton.onClick = [this]
+    {
+        settings.setValue ("mixRoll", mixStage.rollButton.getToggleState());
+        settings.setValue ("mixPads", mixStage.padsButton.getToggleState());
+        updateStage();
+    };
+    padsShare = settings.getDoubleValue ("padsShare", 0.4);
+    padsDivider.onStart = [this] { heightBefore = instrumentPanel.getWidth(); };
+    padsDivider.onMove = [this] (int distance)
+    {
+        padsShare = juce::jlimit (0.15, 0.85, (heightBefore + distance) / (double) juce::jmax (1, mixer.getMiddle().getWidth()));
+        settings.setValue ("padsShare", padsShare);
+        resized();
+    };
+    padsDivider.onReset = [this]
+    {
+        padsShare = 0.4;
+        settings.setValue ("padsShare", padsShare);
+        resized();
+    };
+    addChildComponent (padsDivider);
     classic = settings.getBoolValue ("classicLayout");
     dockHeight = settings.getIntValue ("dockHeight");
     dockDivider.onStart = [this] { heightBefore = patternEditor.getHeight(); };
@@ -620,18 +661,18 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         resized();
     };
     addChildComponent (overviewDivider);
-    mixHeight = settings.getIntValue ("mixHeight");
+    mixHeight = settings.getIntValue ("deskHeight");
     mixDivider.onStart = [this] { heightBefore = mixStage.getHeight(); };
     mixDivider.onMove = [this] (int distance)
     {
         mixHeight = juce::jmax (250, heightBefore - distance);
-        settings.setValue ("mixHeight", mixHeight);
+        settings.setValue ("deskHeight", mixHeight);
         resized();
     };
     mixDivider.onReset = [this]
     {
         mixHeight = 0;
-        settings.setValue ("mixHeight", 0);
+        settings.setValue ("deskHeight", 0);
         resized();
     };
     addChildComponent (mixDivider);
@@ -1780,7 +1821,7 @@ void MainComponent::timerCallback()
     if (patternEditor.isVisible())
     {
         // Without a selection the pattern at the playhead is shown, so it changes while playing.
-        if (arrange.getCurrentPattern() != patternEditor.getClipID() && ! isMouseButtonDownAnywhere())
+        if (findPatternOf (patternEditor.getTrackID()) != patternEditor.getClipID() && ! isMouseButtonDownAnywhere())
             updateDock();
 
         patternEditor.update();
@@ -2381,6 +2422,9 @@ void MainComponent::updateDock()
         return;
     }
 
+    mixer.setDesk (false, false);
+    padsDivider.setVisible (false);
+
     if (show)
     {
         instrumentPanel.setTrack (track->id);
@@ -2447,8 +2491,11 @@ void MainComponent::updateTypedNotes()
 
         if (down && pitch < 0 && canTypeNotes() && ! juce::ModifierKeys::currentModifiers.isCommandDown())
         {
+            playOn (track->id);
             engine.handleMidi (juce::MidiMessage::noteOn (1, pitch = drums ? Instrument::firstPadNote + order[(size_t) i] : typingBase + i, 0.8f));
-            instrumentPanel.selectPad (pitch); // the pad last hit is the one to work on
+
+            if (drums || instrumentPanel.getTrackID() == track->id)
+                instrumentPanel.selectPad (pitch); // the pad last hit is the one to work on
         }
         else if (! down && pitch >= 0)
             engine.handleMidi (juce::MidiMessage::noteOff (1, std::exchange (pitch, -1)));
@@ -2609,7 +2656,9 @@ bool MainComponent::perform (Action action)
         case Action::history:           showHistory(); break;
         case Action::pocket:            showPocket(); break;
         case Action::editor:
-            if (! classic && step != Step::beat)
+            if (! classic && step == Step::mix)
+                click (mixStage.rollButton);
+            else if (! classic && step != Step::beat)
             {
                 goTo (Step::beat);
                 detailButton.setToggleState (true, juce::sendNotification);

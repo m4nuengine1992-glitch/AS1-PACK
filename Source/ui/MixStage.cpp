@@ -17,6 +17,13 @@ MixStage::MixStage (Session& s, PlaybackEngine& e)  : session (s), reference (s,
         addAndMakeVisible (button);
     }
 
+    for (auto* button : { &rollButton, &padsButton })
+    {
+        button->setClickingTogglesState (true);
+        button->setWantsKeyboardFocus (false);
+        addAndMakeVisible (button);
+    }
+
     session.addChangeListener (this);
     refresh();
 }
@@ -61,6 +68,10 @@ void MixStage::resized()
 
     for (auto& button : mixes)
         button.setBounds (row.removeFromLeft (36).withTrimmedRight (4));
+
+    row.removeFromLeft (12);
+    rollButton.setBounds (row.removeFromLeft (84).withTrimmedRight (4));
+    padsButton.setBounds (row.removeFromLeft (80).withTrimmedRight (4));
 
     // A loaded one gets a line of its own, the button to load one fits next to the mixes.
     if (session.getSong().reference == juce::File())
