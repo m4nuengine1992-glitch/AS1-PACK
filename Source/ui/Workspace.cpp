@@ -94,7 +94,8 @@ public:
                       : (edges.left && edges.top) || (edges.right && edges.bottom) ? juce::MouseCursor::TopLeftCornerResizeCursor
                       : (edges.right && edges.top) || (edges.left && edges.bottom) ? juce::MouseCursor::TopRightCornerResizeCursor
                       : edges.left || edges.right ? juce::MouseCursor::LeftRightResizeCursor
-                      : edges.top || edges.bottom ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor);
+                      : edges.top || edges.bottom ? juce::MouseCursor::UpDownResizeCursor
+                      : e.y < Layout::titleHeight ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
     }
 
     void mouseExit (const juce::MouseEvent&) override   { setHovered (-1); }
@@ -104,6 +105,7 @@ public:
         pressed = findButton (e.getPosition());
         dragged = findEdges (e.getPosition());
         before = getBounds();
+        grabbed = e.y < Layout::titleHeight;
         moved = false;
     }
 
@@ -122,7 +124,8 @@ public:
             return;
         }
 
-        if (e.getMouseDownY() >= Layout::titleHeight)
+        // Decided when the button went down: getMouseDownY() moves along with the window.
+        if (! grabbed)
             return;
 
         if (! moved && isFilled())
@@ -212,7 +215,7 @@ private:
     Layout::Edges dragged;
     juce::Rectangle<int> before;
     int hovered = -1, pressed = -1;
-    bool moved = false, isFront = false;
+    bool grabbed = false, moved = false, isFront = false;
 };
 
 //==============================================================================

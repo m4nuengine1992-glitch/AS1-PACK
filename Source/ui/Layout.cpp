@@ -66,12 +66,16 @@ int findStep (std::initializer_list<int> edges, const std::vector<int>& lines)
     return std::abs (best) <= Layout::snapDistance ? best : 0;
 }
 
-std::pair<std::vector<int>, std::vector<int>> getLines (const std::vector<juce::Rectangle<int>>& others)
+/** Only what is next to the area: an edge far away would pull the window off the mouse for no visible reason. */
+std::pair<std::vector<int>, std::vector<int>> getLines (juce::Rectangle<int> area, const std::vector<juce::Rectangle<int>>& others)
 {
     std::vector<int> upright, level;
 
     for (const auto& other : others)
     {
+        if (! other.expanded (Layout::snapDistance + 1).intersects (area))
+            continue;
+
         upright.insert (upright.end(), { other.getX(), other.getRight() });
         level.insert (level.end(), { other.getY(), other.getBottom() });
     }
@@ -246,13 +250,14 @@ Layout Layout::getUsual()
 
 juce::Rectangle<int> Layout::snapMoved (juce::Rectangle<int> area, const std::vector<juce::Rectangle<int>>& others)
 {
-    const auto [upright, level] = getLines (others);
+    const auto [upright, level] = getLines (area, others);
     return area.translated (findStep ({ area.getX(), area.getRight() }, upright), findStep ({ area.getY(), area.getBottom() }, level));
 }
 
 juce::Rectangle<int> Layout::snapResized (juce::Rectangle<int> before, Edges edges, juce::Point<int> distance, juce::Point<int> smallest, const std::vector<juce::Rectangle<int>>& others)
 {
-    const auto [upright, level] = getLines (others);
+    const auto [upright, level] = getLines (juce::Rectangle<int>::leftTopRightBottom (before.getX() + (edges.left ? juce::jmin (0, distance.x) : 0), before.getY() + (edges.top ? juce::jmin (0, distance.y) : 0),
+                                                                                      before.getRight() + (edges.right ? juce::jmax (0, distance.x) : 0), before.getBottom() + (edges.bottom ? juce::jmax (0, distance.y) : 0)), others);
     auto area = before;
 
     if (edges.left)

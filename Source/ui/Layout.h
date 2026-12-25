@@ -55,7 +55,7 @@ public:
     /** Unknown windows and those that come twice are left out. Also reads what 0.50 has written. */
     static Layout fromString (const juce::String&, const juce::StringArray& known);
 
-    static constexpr int titleHeight = 24, snapDistance = 8;
+    static constexpr int titleHeight = 28, snapDistance = 6;
 
 private:
     Window* find (const juce::String& id);

@@ -380,7 +380,8 @@ int main()
 
         using Area = juce::Rectangle<int>;
         const std::vector<Area> others { whole, { 600, 300, 400, 300 } };
-        check (Layout::snapMoved ({ 393, 294, 200, 200 }, others) == Area (400, 300, 200, 200) && Layout::snapMoved ({ 380, 280, 200, 100 }, others) == Area (380, 280, 200, 100), "Fenster: rastet beim Ziehen an Kanten ein");
+        check (Layout::snapMoved ({ 395, 295, 200, 200 }, others) == Area (400, 300, 200, 200) && Layout::snapMoved ({ 380, 280, 200, 100 }, others) == Area (380, 280, 200, 100), "Fenster: rastet beim Ziehen an Kanten ein");
+        check (Layout::snapMoved ({ 395, 50, 200, 100 }, others) == Area (395, 50, 200, 100), "Fenster: rastet nicht an weit entfernten ein");
         check (Layout::snapResized ({ 100, 100, 300, 200 }, { false, true, false, true }, { 195, 297 }, least, others) == Area (100, 100, 500, 500)
                 && Layout::snapResized ({ 100, 100, 300, 200 }, { true, false, true, false }, { 250, 250 }, least, others) == Area (200, 140, 200, 160), "Fenster: Groesse an jeder Kante, die andere bleibt");
 
