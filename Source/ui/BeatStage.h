@@ -125,6 +125,7 @@ private:
         juce::ComboBox length;
         std::vector<std::unique_ptr<juce::TextButton>> bars;
         juce::Rectangle<int> barArea;
+        std::array<Stage::MenuButton, Track::numVariants> variants;
     };
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override     { refresh(); }
@@ -134,6 +135,8 @@ private:
     void setUpPadValue (juce::Slider&, const juce::String& name, const char* unit, float Pad::*, double low, double high);
     void setUpSide (Side&, NoteGrid&);
     void showBar (Side&, int bar);
+    void useVariant (Side&, int number);
+    void showVariantMenu (Side&, int number);
     void layOutBars (Side&, juce::Rectangle<int>);
     bool belongs (const Track&, bool drums) const;
 

@@ -32,11 +32,23 @@ struct NoteClip
     float swing = 0.0f;         // 0..0.5: how much of a 16th every second 16th comes late
     std::vector<Note> notes;
     bool muted = false;
+    int variant = 0;            // the pattern of the track it plays, from 1. 0: one of its own
 
     double getLength() const noexcept   { return end - start; }
     void moveBy (double beats) noexcept { start += beats; end += beats; contentStart += beats; }
 
     bool operator== (const NoteClip&) const = default;
+};
+
+/** One of the patterns of a track that several clips can share. */
+struct Variant
+{
+    bool used = false;
+    double patternLength = 4.0;
+    float swing = 0.0f;
+    std::vector<Note> notes;
+
+    bool operator== (const Variant&) const = default;
 };
 
 //==============================================================================

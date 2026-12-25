@@ -18,6 +18,20 @@ juce::int64 findPattern (const Track&, juce::int64 chosenClip, double beat);
 /** An empty pattern around a beat. It is a bar long and repeats until the end of the part of the song. */
 juce::int64 addPattern (Session&, juce::int64 trackID, double beat);
 
+/** One with a menu on a right click. */
+struct MenuButton final : juce::TextButton
+{
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (! e.mods.isPopupMenu())
+            TextButton::mouseDown (e);
+        else if (onMenu)
+            onMenu();
+    }
+
+    std::function<void()> onMenu;
+};
+
 void setUp (juce::Button&, const juce::String& text, const juce::String& tooltip, std::function<void()> action);
 }
 

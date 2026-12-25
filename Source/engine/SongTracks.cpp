@@ -382,6 +382,7 @@ void forgetTimeline (Track& track)
     track.clips.clear();
     track.takes.clear();
     track.noteClips.clear();
+    track.variants = {};
     track.volumeCurve = track.panCurve = {};
     track.thaw();
 

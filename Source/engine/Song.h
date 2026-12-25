@@ -224,6 +224,9 @@ struct Track
     Instrument instrument;
     std::vector<NoteClip> noteClips;    // instrument tracks
 
+    static constexpr int numVariants = 4;
+    std::array<Variant, numVariants> variants; // A to D, see Song::useVariant()
+
     static constexpr double maxPocket = 50.0;
     float pocket = 0.0f;                // ms everything is heard late, or early if negative. Clips and notes stay where they are
     std::array<float, 4> drumPocket {}; // on top of that for kicks, snares, hats and the rest
@@ -382,6 +385,20 @@ struct Song : BeatMap // the tempo and its changes
 
     /** Makes one pattern out of several on a track, without repetitions. Returns its id, or 0 if there are less than two. */
     juce::int64 glueNoteClips (juce::int64 trackID, const std::set<juce::int64>& ids);
+
+    /** Lets clips play one of the patterns of their track, from 1. An unused one begins as a copy of what is there. */
+    void useVariant (const std::set<juce::int64>& clipIDs, int number);
+
+    /** Everything that plays the second one then sounds like the first. */
+    void copyVariant (juce::int64 trackID, int from, int to);
+
+    /** The clips keep their notes, but changes stay with them. */
+    void freeVariant (const std::set<juce::int64>& clipIDs);
+    void clearVariant (juce::int64 trackID, int number);
+    void removeVariant (juce::int64 trackID, int number);
+
+    /** After an edit: a change in one clip goes to all that play the same pattern. */
+    void followVariants (const Song& before);
 
     NoteClip* findNoteClip (juce::int64 clipID, Track** owner = nullptr) noexcept;
 

@@ -1081,6 +1081,43 @@ void writeInstrument (juce::XmlElement& parent, const Instrument& instrument, co
     }
 }
 
+void writeNotes (juce::XmlElement& parent, const std::vector<Note>& notes)
+{
+    for (const auto& note : notes)
+    {
+        auto* n = parent.createNewChildElement ("NOTE");
+        n->setAttribute ("start", exact (note.start));
+        n->setAttribute ("length", exact (note.length));
+        n->setAttribute ("pitch", note.pitch);
+        n->setAttribute ("velocity", exact (note.velocity));
+
+        if (note.rolls > 1)
+            n->setAttribute ("rolls", note.rolls);
+
+        if (note.chance < 1.0f)
+            n->setAttribute ("chance", exact (note.chance));
+    }
+}
+
+std::vector<Note> readNotes (const juce::XmlElement& parent, juce::int64& nextID)
+{
+    std::vector<Note> notes;
+
+    for (const auto* n : parent.getChildWithTagNameIterator ("NOTE"))
+    {
+        auto& note = notes.emplace_back();
+        note.id = nextID++;
+        note.start = number (*n, "start", 0.0, 0.0, 4096.0);
+        note.length = number (*n, "length", 0.25, 0.01, 4096.0);
+        note.pitch = juce::jlimit (0, 127, n->getIntAttribute ("pitch", 60));
+        note.velocity = (float) number (*n, "velocity", 0.8, 0.0, 1.0);
+        note.rolls = juce::jlimit (1, Note::maxRolls, n->getIntAttribute ("rolls", 1));
+        note.chance = (float) number (*n, "chance", 1.0, 0.0, 1.0);
+    }
+
+    return notes;
+}
+
 Instrument readInstrument (const juce::XmlElement& parent, const juce::File& folder)
 {
     Instrument instrument;
@@ -1470,20 +1507,24 @@ std::unique_ptr<juce::XmlElement> Song::toXml (const juce::File& projectFolder) 
 
             c->setAttribute ("swing", exact (clip.swing));
 
-            for (const auto& note : clip.notes)
-            {
-                auto* n = c->createNewChildElement ("NOTE");
-                n->setAttribute ("start", exact (note.start));
-                n->setAttribute ("length", exact (note.length));
-                n->setAttribute ("pitch", note.pitch);
-                n->setAttribute ("velocity", exact (note.velocity));
+            if (clip.variant != 0)
+                c->setAttribute ("variant", clip.variant);
 
-                if (note.rolls > 1)
-                    n->setAttribute ("rolls", note.rolls);
+            writeNotes (*c, clip.notes);
+        }
 
-                if (note.chance < 1.0f)
-                    n->setAttribute ("chance", exact (note.chance));
-            }
+        for (size_t i = 0; i < track.variants.size(); ++i)
+        {
+            const auto& variant = track.variants[i];
+
+            if (! variant.used)
+                continue;
+
+            auto* v = t->createNewChildElement ("VARIANT");
+            v->setAttribute ("number", (int) i + 1);
+            v->setAttribute ("patternLength", exact (variant.patternLength));
+            v->setAttribute ("swing", exact (variant.swing));
+            writeNotes (*v, variant.notes);
         }
     }
 
@@ -1593,22 +1634,20 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
             clip.muted = c->getBoolAttribute ("muted");
             clip.swing = (float) number (*c, "swing", 0.0, 0.0, 0.5);
 
-            for (const auto* n : c->getChildWithTagNameIterator ("NOTE"))
-            {
-                Note note;
-                note.id = song.nextID++;
-                note.start = number (*n, "start", 0.0, 0.0, 4096.0);
-                note.length = number (*n, "length", 0.25, 0.01, 4096.0);
-                note.pitch = juce::jlimit (0, 127, n->getIntAttribute ("pitch", 60));
-                note.velocity = (float) number (*n, "velocity", 0.8, 0.0, 1.0);
-                note.rolls = juce::jlimit (1, Note::maxRolls, n->getIntAttribute ("rolls", 1));
-                note.chance = (float) number (*n, "chance", 1.0, 0.0, 1.0);
-                clip.notes.push_back (note);
-            }
+            clip.variant = juce::jlimit (0, Track::numVariants, c->getIntAttribute ("variant"));
+            clip.notes = readNotes (*c, song.nextID);
 
             if (clip.getLength() > 0.0)
                 track.noteClips.push_back (std::move (clip));
         }
+
+        for (const auto* v : t->getChildWithTagNameIterator ("VARIANT"))
+            if (const int index = v->getIntAttribute ("number"); index >= 1 && index <= Track::numVariants)
+                track.variants[(size_t) index - 1] = { true, number (*v, "patternLength", 4.0, 0.25, 4096.0), (float) number (*v, "swing", 0.0, 0.0, 0.5), readNotes (*v, song.nextID) };
+
+        for (auto& clip : track.noteClips)
+            if (clip.variant != 0 && ! track.variants[(size_t) clip.variant - 1].used)
+                clip.variant = 0;
     }
 
     const auto readSidechains = [&] (const juce::XmlElement& t, Track& track)

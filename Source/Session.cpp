@@ -33,6 +33,8 @@ void Session::edit (const std::function<void (Song&)>& change, const juce::Strin
 
     if (! engine.isRecording())
     {
+        song.followVariants (before);
+
         if (song.hasLinks() && beforeLinks == nullptr)
             beforeLinks = std::make_unique<Song> (before);
 

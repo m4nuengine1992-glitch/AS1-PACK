@@ -1814,6 +1814,101 @@ static void addHit (Buffer& target, const PlayableInstrument& instrument, int fr
     }
 }
 
+static void checkVariants (const juce::File& folder)
+{
+    PlaybackEngine engine;
+    engine.prepare (48000);
+    Session session (engine, folder.getChildFile ("Varianten"));
+    juce::int64 trackID = 0;
+    std::array<juce::int64, 4> ids {};
+    session.edit ([&] (Song& song)
+    {
+        auto& track = song.addTrack ("Beat");
+        track.instrument = Instrument::makeDrums (0);
+        trackID = track.id;
+
+        for (size_t i = 0; i < ids.size(); ++i)
+        {
+            NoteClip clip;
+            clip.id = ids[i] = song.nextID++;
+            clip.start = clip.contentStart = (double) i * 4.0;
+            clip.end = clip.start + 4.0;
+            clip.notes.push_back (makeNote (song, i == 3 ? 1.0 : 0.0, 0.25, 36));
+            track.noteClips.push_back (clip);
+        }
+    });
+    const auto getClip = [&] (size_t i)
+    {
+        auto song = session.getSong();
+        const auto* clip = song.findNoteClip (ids[i]);
+        return clip != nullptr ? *clip : NoteClip();
+    };
+    const auto addTo = [&] (size_t i, double beat) { session.edit ([&] (Song& song) { song.findNoteClip (ids[i])->notes.push_back (makeNote (song, beat, 0.25, 38)); }); };
+    const auto use = [&] (std::set<juce::int64> clips, int number) { session.edit ([&] (Song& song) { song.useVariant (clips, number); }); };
+    const auto isUsed = [&] (size_t index) { return session.getSong().findTrack (trackID)->variants[index].used; };
+
+    use ({ ids[1] }, 2);
+    check (getClip (0).variant == 1 && getClip (1).variant == 2 && getClip (2).variant == 1 && getClip (3).variant == 0 && getClip (1).notes.size() == 1 && isUsed (0) && isUsed (1) && ! isUsed (2),
+           "Erste Variante: Was schon da ist wird A, die neue beginnt als Kopie");
+    addTo (1, 2.0);
+    addTo (0, 3.0);
+    addTo (0, 3.5);
+    check (getClip (0).notes.size() == 3 && getClip (2).notes.size() == 3 && getClip (1).notes.size() == 2 && getClip (3).notes.size() == 1, "Aenderung gilt fuer alle Clips derselben Variante");
+    check (getClip (0).notes[2].id != getClip (2).notes[2].id, "Jede Kopie hat eigene Noten");
+    session.undo();
+    check (getClip (0).notes.size() == 2 && getClip (2).notes.size() == 2 && getClip (1).notes.size() == 2, "Undo gilt auch fuer alle");
+    session.redo();
+
+    use ({ ids[0] }, 2);
+    check (getClip (0).notes.size() == 2 && getClip (0).variant == 2, "Clip wechselt die Variante");
+    use ({ ids[0], ids[1] }, 1);
+    check (getClip (0).notes.size() == 3 && getClip (1).notes.size() == 3, "Mehrere Clips wechseln zusammen, A ist noch da");
+    use ({ ids[1] }, 2);
+    use ({ ids[3] }, 1);
+    check (getClip (3).notes.size() == 3 && isUsed (2) && session.getSong().findTrack (trackID)->variants[2].notes.size() == 1, "Ein eigenes Pattern geht beim Wechsel nicht verloren");
+
+    session.edit ([&] (Song& song) { song.freeVariant ({ ids[3] }); });
+    addTo (3, 2.5);
+    check (getClip (3).notes.size() == 4 && getClip (0).notes.size() == 3, "Geloester Clip aendert nur sich selbst");
+
+    // An old copy of A comes back
+    session.edit ([&] (Song& song)
+    {
+        auto clip = *song.findNoteClip (ids[0]);
+        clip.id = ids[3] = song.nextID++;
+        clip.moveBy (16.0);
+        clip.notes.pop_back();
+        song.findTrack (trackID)->noteClips.push_back (clip);
+    });
+    check (getClip (3).variant == 0 && getClip (3).notes.size() == 2 && getClip (0).notes.size() == 3, "Eingefuegter aelterer Stand ueberschreibt nichts");
+
+    session.edit ([&] (Song& song) { song.splitNoteClip (ids[0], 2.0); });
+    session.edit ([&] (Song& song) { song.findNoteClip (ids[2])->swing = 0.25f; });
+    check (juce::exactlyEqual (getClip (0).swing, 0.25f) && juce::exactlyEqual (getClip (1).swing, 0.0f), "Swing gehoert zur Variante");
+
+    session.edit ([&] (Song& song) { song.copyVariant (trackID, 2, 1); });
+    check (getClip (0).notes.size() == 2 && getClip (2).notes.size() == 2, "Inhalt einer Variante kopieren");
+
+    const auto file = folder.getChildFile ("Varianten.m4nu");
+    const bool saved = session.save (file).wasOk();
+    session.newProject();
+    check (saved && session.open (file).wasOk(), "Projekt mit Varianten laedt");
+    {
+        const auto& track = session.getSong().tracks.back();
+        const auto count = [&] (int number) { return std::count_if (track.noteClips.begin(), track.noteClips.end(), [=] (const auto& c) { return c.variant == number; }); };
+        check (count (1) == 3 && count (2) == 1 && track.variants[0].notes.size() == 2 && track.variants[2].used && ! track.variants[3].used, "Varianten bleiben beim Speichern erhalten");
+    }
+
+    trackID = session.getSong().tracks.back().id;
+    session.edit ([&] (Song& song) { song.clearVariant (trackID, 1); });
+    session.edit ([&] (Song& song) { song.removeVariant (trackID, 1); });
+    {
+        const auto& track = session.getSong().tracks.back();
+        check (! track.variants[0].used && std::none_of (track.noteClips.begin(), track.noteClips.end(), [] (const auto& c) { return c.variant == 1; })
+                && std::count_if (track.noteClips.begin(), track.noteClips.end(), [] (const auto& c) { return c.notes.empty(); }) == 3, "Variante leeren und loeschen, die Clips bleiben");
+    }
+}
+
 static void checkBeats (const juce::File& folder)
 {
     // 93 BPM: no beat falls on a whole frame.
@@ -4691,6 +4786,7 @@ int main (int argc, char** argv)
     if (mine()) checkQuickStart (folder);
     if (mine()) checkLinks (folder);
     if (mine()) checkLyrics (folder);
+    if (mine()) checkVariants (folder);
     if (mine()) checkWords();
     if (mine()) checkPocket (folder);
     if (mine()) checkPadChannels (folder);

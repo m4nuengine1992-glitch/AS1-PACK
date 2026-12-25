@@ -748,6 +748,58 @@ void BeatStage::setUpSide (Side& side, NoteGrid& grid)
         setPatternLength (session, side.clipID, bars);
     };
     addAndMakeVisible (side.length);
+
+    for (int number = 1; number <= Track::numVariants; ++number)
+    {
+        auto& button = side.variants[(size_t) number - 1];
+        Stage::setUp (button, juce::String::charToString ((juce::juce_wchar) ('A' + number - 1)),
+                      utf8 ("Pattern-Variante für diesen Clip. Eine unbenutzte beginnt als Kopie. Rechtsklick: Kopieren, Leeren, Lösen"), [this, &side, number] { useVariant (side, number); });
+        button.onMenu = [this, &side, number] { showVariantMenu (side, number); };
+        addAndMakeVisible (button);
+    }
+}
+
+void BeatStage::useVariant (Side& side, int number)
+{
+    if (side.clipID != 0 && ! session.isRecording())
+        session.edit ([&] (Song& song) { song.useVariant ({ side.clipID }, number); });
+}
+
+void BeatStage::showVariantMenu (Side& side, int number)
+{
+    const auto* track = session.getSong().findTrack (side.trackID);
+
+    if (track == nullptr || side.clipID == 0 || session.isRecording())
+        return;
+
+    const auto getName = [] (int n) { return juce::String::charToString ((juce::juce_wchar) ('A' + n - 1)); };
+    const bool used = track->variants[(size_t) number - 1].used;
+    juce::PopupMenu menu, sources;
+
+    for (int other = 1; other <= Track::numVariants; ++other)
+        if (other != number)
+            sources.addItem (getName (other), track->variants[(size_t) other - 1].used, false, [this, id = side.trackID, other, number]
+            {
+                session.edit ([=] (Song& song) { song.copyVariant (id, other, number); });
+            });
+
+    menu.addSectionHeader ("Variante " + getName (number));
+    menu.addSubMenu ("Inhalt kopieren von", sources);
+    menu.addItem ("Leeren", used, false, [this, id = side.trackID, number]
+    {
+        session.edit ([=] (Song& song) { song.clearVariant (id, number); });
+    });
+    menu.addItem (utf8 ("Löschen, Clips behalten ihre Noten"), used, false, [this, id = side.trackID, number]
+    {
+        session.edit ([=] (Song& song) { song.removeVariant (id, number); });
+    });
+    menu.addSeparator();
+    const auto isFree = std::none_of (track->noteClips.begin(), track->noteClips.end(), [&] (const auto& c) { return c.id == side.clipID && c.variant != 0; });
+    menu.addItem (utf8 ("Diesen Clip von der Variante lösen"), ! isFree, false, [this, id = side.clipID]
+    {
+        session.edit ([=] (Song& song) { song.freeVariant ({ id }); });
+    });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (side.variants[(size_t) number - 1]));
 }
 
 void BeatStage::setSelected (juce::int64 trackID, juce::int64 clipID)
@@ -855,6 +907,17 @@ void BeatStage::refreshSide (Side& side, NoteGrid& grid, bool isDrums)
         layOutBars (side, side.barArea);
     }
 
+    for (size_t i = 0; i < side.variants.size(); ++i)
+    {
+        auto& button = side.variants[i];
+        button.setVisible (track != nullptr);
+        button.setEnabled (clip != nullptr && ! session.isRecording());
+        button.setToggleState (clip != nullptr && clip->variant == (int) i + 1, juce::dontSendNotification);
+        button.setColour (juce::TextButton::textColourOffId, track != nullptr && track->variants[i].used ? Colours::text : Colours::dim.withAlpha (0.6f));
+        button.setColour (juce::TextButton::buttonOnColourId, Colours::accent);
+        button.setColour (juce::TextButton::textColourOnId, Colours::onAccent);
+    }
+
     grid.setVisible (track != nullptr);
     side.length.setVisible (track != nullptr);
     grid.setTarget (side.trackID, side.clipID);
@@ -942,10 +1005,18 @@ void BeatStage::resized()
     auto drumSide = area.removeFromLeft (area.getWidth() / 2 - 12);
     area.removeFromLeft (24);
 
-    const auto placeVoices = [this] (juce::Rectangle<int> row, size_t from, size_t to, juce::TextButton& add, juce::TextButton& edit)
+    const auto placeVoices = [this] (juce::Rectangle<int> row, size_t from, size_t to, juce::TextButton& add, juce::TextButton& edit, Side& side)
     {
         edit.setBounds (row.removeFromRight (64));
-        row.removeFromRight (5);
+        row.removeFromRight (12);
+
+        for (auto button = side.variants.rbegin(); button != side.variants.rend(); ++button)
+        {
+            button->setBounds (row.removeFromRight (28));
+            row.removeFromRight (2);
+        }
+
+        row.removeFromRight (10);
         const int addWidth = &add == &addDrums ? 74 : 104, count = (int) (to - from);
         const int width = juce::jlimit (30, 120, count > 0 ? (row.getWidth() - addWidth) / count - 5 : 120);
 
@@ -958,8 +1029,8 @@ void BeatStage::resized()
         add.setBounds (row.removeFromLeft (juce::jmin (addWidth, row.getWidth())));
     };
 
-    placeVoices (drumSide.removeFromTop (30), 0, juce::jmin (numDrumTracks, voices.size()), addDrums, editDrums);
-    placeVoices (area.removeFromTop (30), juce::jmin (numDrumTracks, voices.size()), voices.size(), addMelody, editMelody);
+    placeVoices (drumSide.removeFromTop (30), 0, juce::jmin (numDrumTracks, voices.size()), addDrums, editDrums, drums);
+    placeVoices (area.removeFromTop (30), juce::jmin (numDrumTracks, voices.size()), voices.size(), addMelody, editMelody, melody);
     drumSide.removeFromTop (8);
     area.removeFromTop (8);
 

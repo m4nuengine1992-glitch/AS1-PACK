@@ -1117,6 +1117,22 @@ void ArrangeView::showClipMenu()
     menu.addItem (Shortcuts::get().label ("Stumm", Action::mute), true, muted, [this] { muteSelection(); });
     menu.addItem (Shortcuts::get().label ("Konsolidieren", Action::glue), hasSeveral, false, [this] { glueSelection(); });
 
+    if (std::any_of (chosen.rows.begin(), chosen.rows.end(), [] (const auto& row) { return ! row.noteClips.empty(); }))
+    {
+        juce::PopupMenu variants;
+        const auto plays = [&] (int number) { return std::all_of (chosen.rows.begin(), chosen.rows.end(), [=] (const auto& row) { return std::all_of (row.noteClips.begin(), row.noteClips.end(), [=] (const auto& c) { return c.variant == number; }); }); };
+
+        for (int number = 1; number <= Track::numVariants; ++number)
+            variants.addItem (juce::String::charToString ((juce::juce_wchar) ('A' + number - 1)), true, plays (number), [this, number]
+            {
+                session.edit ([this, number] (Song& s) { s.useVariant (selection, number); });
+            });
+
+        variants.addSeparator();
+        variants.addItem (utf8 ("Lösen"), ! plays (0), false, [this] { session.edit ([this] (Song& s) { s.freeVariant (selection); }); });
+        menu.addSubMenu ("Pattern-Variante", variants);
+    }
+
     if (hasAudio)
     {
         juce::PopupMenu gains;
@@ -2090,7 +2106,7 @@ void ArrangeView::paintPattern (juce::Graphics& g, const Track& track, const Not
     const int nameX = juce::jmax (bounds.getX(), getLanes().getX()) + 5;
     g.setColour (Colours::text);
     g.setFont (juce::FontOptions (12.0f));
-    g.drawText (track.name, nameX, bounds.getY() + 1, bounds.getRight() - nameX - 4, 14, juce::Justification::centredLeft);
+    g.drawText (clip.variant != 0 ? juce::String::charToString ((juce::juce_wchar) ('A' + clip.variant - 1)) + "  " + track.name : track.name, nameX, bounds.getY() + 1, bounds.getRight() - nameX - 4, 14, juce::Justification::centredLeft);
     g.setColour (selected ? Colours::text : Colours::line);
     g.drawRect (bounds);
 }

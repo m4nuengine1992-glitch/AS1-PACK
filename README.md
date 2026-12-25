@@ -38,7 +38,7 @@ Den Installer für 64 und 32 Bit macht NSIS aus `tools/installer.nsi` (Aufruf st
 Die Oberfläche ist in vier Arbeitsschritte geteilt, umschaltbar oben in der Mitte oder mit F2 bis F5. Außer im Schritt Song liegt der gesamte Song als Streifen am unteren Rand: Ein Klick auf einen Songteil setzt den Abspielkopf, ein Klick auf eine Spur öffnet sie im passenden Schritt.
 
 - **Song:** Arrangement mit allen Spuren und der Audiobearbeitung. Ein Doppelklick auf einen Clip öffnet ihn unter Beat oder Vocals.
-- **Beat:** Links das Step-Raster der Drums, eine Zeile je Sound. Klicken setzt oder löscht einen Step, horizontales Ziehen setzt mehrere, vertikales Ziehen auf einem Step ändert die Velocity, Rechtsklick öffnet Velocity, Roll und Wahrscheinlichkeit. Ein Klick auf den Namen wählt den Sound aus und spielt ihn ab, `M` und `S` daneben schalten ihn stumm oder solo. `Pegel` und `Tonhöhe` unter dem Raster gelten für den ausgewählten Sound. Rechts das Raster des ausgewählten Instruments mit den Tönen der Tonart. `Editor` öffnet Step-Sequencer, Piano Roll und Klangeditor.
+- **Beat:** Links das Step-Raster der Drums, eine Zeile je Sound. Klicken setzt oder löscht einen Step, horizontales Ziehen setzt mehrere, vertikales Ziehen auf einem Step ändert die Velocity, Rechtsklick öffnet Velocity, Roll und Wahrscheinlichkeit. Ein Klick auf den Namen wählt den Sound aus und spielt ihn ab, `M` und `S` daneben schalten ihn stumm oder solo. `Pegel` und `Tonhöhe` unter dem Raster gelten für den ausgewählten Sound. `A` bis `D` über dem Raster wählen die Pattern-Variante des Clips. Alle Clips einer Spur mit derselben Variante teilen ihren Inhalt, eine unbenutzte Variante beginnt als Kopie. Rechtsklick kopiert, leert oder löst eine Variante, unter Song steht die Auswahl im Kontextmenü der Clips. Rechts das Raster des ausgewählten Instruments mit den Tönen der Tonart. `Editor` öffnet Step-Sequencer, Piano Roll und Klangeditor.
 - **Vocals:** Eine Zeile je Takt mit Wellenform, Lyrics und Takes. Ein Klick auf ein Wort wählt es aus, `Timing` und `Pegel` gelten nur für dieses Wort. Ein Doppelklick bearbeitet die Zeile, die Nummern rechts wählen den Take. `Retake ab hier` nimmt ab der aktuellen Zeile neu auf. Die Zuordnung der Wörter beruht auf den erkannten Transienten und kann abweichen.
 - **Mix:** Horizontal liegt das Panorama, vertikal der Pegel, laut ist unten. Ziehen ändert beides, das Mausrad den Hall-Anteil, ein Doppelklick setzt zurück. Rechts der ausgewählte Kanal mit seinen Plugins. `Alle Kanäle` zeigt den Mixer.
 
@@ -125,6 +125,7 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
 - `Source/engine/`: der Kern. Kennt weder Fenster noch Audiogerät (Ausnahme: `DeviceIO`).
   - `Song`: das Projekt als reine Daten. Undo ist eine Kopie davon.
   - `Notes`: Noten, Pattern und Instrumente als Daten. `Sounds`: Werksounds, Samples und die Stimmen, die daraus Ton machen.
+  - `SongVariants`: Pattern-Varianten einer Spur.
   - `SongStream`: ein Durchlauf durch den Song ab einer Stelle, alle Spuren vorausberechnet.
   - `VocalWords`: ordnet die Wörter einer Zeile der Aufnahme zu.
   - `PluginHost`: besitzt die laufenden Plugins. `Mixer`: Plugins, Sends, Gruppen, Automation und Latenzausgleich.
