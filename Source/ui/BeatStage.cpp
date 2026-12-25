@@ -26,105 +26,59 @@ float getLoudness (const Note& note)        { return juce::jlimit (0.0f, 1.0f, n
 }
 
 //==============================================================================
-DrumCircle::DrumCircle (Session& s, PlaybackEngine& e)  : NoteGrid (s, e)     { setOpaque (true); }
+DrumRows::DrumRows (Session& s, PlaybackEngine& e)  : NoteGrid (s, e)     { setOpaque (true); }
 
-int DrumCircle::getPad (int group) const
+int DrumRows::getPad (int row) const
 {
     const auto* track = getTrack();
-    return track != nullptr ? track->instrument.getPadOrder()[(size_t) (group * 4 + front[(size_t) group])] : 0;
+    return track != nullptr ? track->instrument.getPadOrder()[(size_t) row] : row;
 }
 
-juce::String DrumCircle::getPadName (int pad) const
-{
-    const auto* track = getTrack();
-    return track != nullptr && juce::isPositiveAndBelow (pad, (int) track->instrument.pads.size()) ? track->instrument.pads[(size_t) pad].name : juce::String();
-}
-
-void DrumCircle::targetChanged()
-{
-    // In front comes what the pattern uses most.
-    front = {};
-
-    if (const auto* clip = getClip(); clip != nullptr && getTrack() != nullptr)
-    {
-        const auto order = getTrack()->instrument.getPadOrder();
-
-        for (int group = 0; group < 4; ++group)
-        {
-            int most = 0;
-
-            for (int i = 0; i < 4; ++i)
-                if (const auto count = (int) std::count_if (clip->notes.begin(), clip->notes.end(), [&] (const auto& n) { return n.pitch == Instrument::firstPadNote + order[(size_t) (group * 4 + i)]; }); count > most)
-                {
-                    most = count;
-                    front[(size_t) group] = i;
-                }
-        }
-    }
-}
-
-void DrumCircle::setBar (int newBar)
+void DrumRows::setBar (int newBar)
 {
     if (std::exchange (bar, newBar) != newBar)
         repaint();
 }
 
-void DrumCircle::selectPad (int pad)
+void DrumRows::selectPad (int newPad)
 {
-    if (const auto* track = getTrack())
-    {
-        const auto order = track->instrument.getPadOrder();
-        const int slot = (int) (std::find (order.begin(), order.end(), pad) - order.begin());
-
-        if (slot < Instrument::numPads && std::exchange (front[(size_t) (slot / 4)], slot % 4) != slot % 4)
-            repaint();
-    }
-}
-
-void DrumCircle::update()
-{
-    const double beat = getPatternBeat (session.getSong(), getClip(), engine.getPositionSeconds()) - bar * session.getSong().beatsPerBar;
-    const double now = beat >= 0.0 && beat < session.getSong().beatsPerBar ? beat * 4.0 : -1.0;
-
-    if (std::abs (std::exchange (hand, now) - now) > 1.0e-6)
+    if (std::exchange (pad, newPad) != newPad)
         repaint();
 }
 
-float DrumCircle::getRadius() const             { return juce::jmin ((float) getWidth(), (float) getHeight()) * 0.5f - getRingWidth() * 0.5f - 2.0f; }
-float DrumCircle::getRingWidth() const          { return juce::jmin ((float) getWidth(), (float) getHeight()) * 0.074f; }
-float DrumCircle::getRingRadius (int group) const   { return getRadius() - (float) (group == 0 ? 3 : group == 1 ? 2 : group == 2 ? 0 : 1) * getRingWidth() * 1.16f; }   // hats outside, kicks inside
-
-juce::Point<float> DrumCircle::getPoint (int group, double step) const
+void DrumRows::update()
 {
-    return getLocalBounds().toFloat().getCentre().getPointOnCircumference (getRingRadius (group), (float) (step / getNumSteps() * juce::MathConstants<double>::twoPi));
+    const double beat = getPatternBeat (session.getSong(), getClip(), engine.getPositionSeconds()) - bar * session.getSong().beatsPerBar;
+    const int step = beat >= 0.0 && beat < session.getSong().beatsPerBar ? (int) (beat * 4.0) : -1;
+
+    if (std::exchange (now, step) != step)
+        repaint();
 }
 
-DrumCircle::Place DrumCircle::getPlaceAt (juce::Point<float> point) const
+juce::Rectangle<int> DrumRows::getRowArea (int row) const
 {
-    const auto centre = getLocalBounds().toFloat().getCentre();
-    const float distance = centre.getDistanceFrom (point);
+    const int height = getHeight() - 3 * groupGap, offset = (row / 4) * groupGap;
+    return juce::Rectangle<int>::leftTopRightBottom (0, offset + row * height / numRows, getWidth(), offset + (row + 1) * height / numRows).withTrimmedBottom (3);
+}
 
-    for (int group = 0; group < 4; ++group)
-        if (std::abs (distance - getRingRadius (group)) <= getRingWidth() * 0.58f)
-        {
-            const double turn = centre.getAngleToPoint (point) / juce::MathConstants<double>::twoPi;
-            const int steps = getNumSteps(), step = juce::roundToInt ((turn < 0.0 ? turn + 1.0 : turn) * steps) % steps;
-            return { group, step };
-        }
+int DrumRows::toX (int step) const          { return nameWidth + step * (getWidth() - nameWidth) / getNumSteps(); }
+
+juce::Rectangle<int> DrumRows::getCell (Place place) const
+{
+    const auto row = getRowArea (place.row);
+    return { toX (place.step), row.getY(), toX (place.step + 1) - toX (place.step) - 3, row.getHeight() };
+}
+
+DrumRows::Place DrumRows::getPlaceAt (juce::Point<int> point) const
+{
+    for (int row = 0; row < numRows; ++row)
+        if (getRowArea (row).expanded (0, 2).contains (point))
+            return { row, point.x < nameWidth ? -1 : juce::jmin (getNumSteps() - 1, (point.x - nameWidth) * getNumSteps() / juce::jmax (1, getWidth() - nameWidth)) };
 
     return {};
 }
 
-juce::Rectangle<int> DrumCircle::getCorner (int group) const
-{
-    const auto area = getLocalBounds();
-    const int width = juce::jmin (140, juce::jmax (92, (int) ((float) area.getWidth() * 0.27f))), height = 46;
-    // hats and the rest on top, kicks and snares below
-    const bool left = group == 2 || group == 0, top = group >= 2;
-    return { left ? 0 : area.getWidth() - width, top ? 0 : area.getHeight() - height, width, height };
-}
-
-const Note* DrumCircle::findNote (int pitch, int step) const
+const Note* DrumRows::findNote (int pitch, int step) const
 {
     if (const auto* clip = getClip())
         for (const auto& note : clip->notes)
@@ -134,7 +88,7 @@ const Note* DrumCircle::findNote (int pitch, int step) const
     return nullptr;
 }
 
-void DrumCircle::paint (juce::Graphics& g)
+void DrumRows::paint (juce::Graphics& g)
 {
     g.fillAll (Colours::background);
     const auto* track = getTrack();
@@ -142,103 +96,81 @@ void DrumCircle::paint (juce::Graphics& g)
     if (track == nullptr)
         return;
 
-    const auto bounds = getLocalBounds().toFloat();
-    const auto centre = bounds.getCentre();
-    const int steps = getNumSteps(), firstStep = bar * steps, now = hand >= 0.0 ? (int) hand : -1;
-    const auto order = track->instrument.getPadOrder();
+    const int steps = getNumSteps(), firstStep = bar * steps;
     const auto* clip = getClip();
 
-    for (int group = 0; group < 4; ++group)
+    for (int row = 0; row < numRows; ++row)
     {
-        const float radius = getRingRadius (group), width = getRingWidth();
-        g.setColour (group % 2 == 0 ? Colours::panel : Colours::panel.brighter (0.04f));
-        g.drawEllipse (juce::Rectangle<float> (radius * 2.0f, radius * 2.0f).withCentre (centre), width);
-        const auto colour = getPadColour (group * 4);
-        const int pitch = Instrument::firstPadNote + getPad (group);
+        const int rowPad = getPad (row), pitch = Instrument::firstPadNote + rowPad;
+        const auto colour = getPadColour (row);
+        const auto area = getRowArea (row);
+        const bool used = clip != nullptr && std::any_of (clip->notes.begin(), clip->notes.end(), [pitch] (const auto& n) { return n.pitch == pitch; });
+        const auto name = area.withWidth (nameWidth - 6);
+        g.setColour (soundingPitch == pitch ? Colours::outline : rowPad == pad ? Colours::key : Colours::panel);
+        g.fillRoundedRectangle (name.toFloat(), 3.0f);
+        g.setColour (colour);
+        g.fillRect (name.withWidth (3));
+        g.setColour (used || rowPad == pad ? Colours::text : Colours::dim);
+        g.setFont (juce::FontOptions (15.0f, used ? juce::Font::bold : juce::Font::plain));
+        g.drawText (juce::isPositiveAndBelow (rowPad, (int) track->instrument.pads.size()) ? track->instrument.pads[(size_t) rowPad].name : juce::String(),
+                    name.withTrimmedLeft (11).withTrimmedRight (17), juce::Justification::centredLeft, true);
+        g.setColour (Colours::dim);
+        g.setFont (juce::FontOptions (12.0f));
+        g.drawText (padKeys.substring (row, row + 1).toUpperCase(), name.withTrimmedRight (6), juce::Justification::centredRight, false);
 
         for (int step = 0; step < steps; ++step)
         {
-            const auto point = getPoint (group, step);
-            const auto dot = [&] (float size) { return juce::Rectangle<float> (size, size).withCentre (point); };
-            const Note* note = findNote (pitch, firstStep + step);
-            const bool isHovered = hovered == Place { group, step };
+            const auto cell = getCell ({ row, step }).toFloat();
+            const auto* note = findNote (pitch, firstStep + step);
+            g.setColour ((step / 4) % 2 == 0 ? Colours::key : Colours::panel);
+            g.fillRoundedRectangle (cell, 3.0f);
 
-            // Others of the group lie underneath
-            for (int i = 0; note == nullptr && i < 4; ++i)
-                if (const int other = Instrument::firstPadNote + order[(size_t) (group * 4 + i)]; other != pitch && findNote (other, firstStep + step) != nullptr)
-                {
-                    g.setColour (colour.withAlpha (0.4f));
-                    g.fillEllipse (dot (width * 0.42f));
-                    break;
-                }
-
-            if (note == nullptr)
+            if (step == now)
             {
-                g.setColour (isHovered ? Colours::text : step % 4 == 0 ? Colours::dim : Colours::outline.withAlpha (0.8f));
-                g.drawEllipse (dot (width * (isHovered ? 0.62f : 0.46f)), step % 4 == 0 ? 1.5f : 1.0f);
-                continue;
+                g.setColour (juce::Colours::white.withAlpha (0.1f));
+                g.fillRoundedRectangle (cell, 3.0f);
             }
 
-            const float size = width * (0.5f + 0.42f * juce::jlimit (0.0f, 1.0f, note->velocity));
-            g.setColour (colour.withAlpha (0.35f + 0.6f * getLoudness (*note)));
-            g.fillEllipse (dot (size));
-            g.setColour (step == now ? juce::Colours::white : isHovered ? Colours::text : colour.brighter (0.25f));
-            g.drawEllipse (dot (size), step == now ? 2.5f : 1.3f);
+            if (note != nullptr)
+            {
+                // The louder, the higher
+                g.setColour (colour.withAlpha (0.3f));
+                g.fillRoundedRectangle (cell, 3.0f);
+                g.setColour (colour.withAlpha (0.45f + 0.5f * note->chance));
+                g.fillRoundedRectangle (cell.withTop (cell.getBottom() - cell.getHeight() * juce::jlimit (0.12f, 1.0f, note->velocity)), 3.0f);
 
-            if (note->rolls > 1)
+                if (note->rolls > 1)
+                {
+                    g.setColour (Colours::text);
+                    g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+                    g.drawText (juce::String (note->rolls), cell, juce::Justification::centred, false);
+                }
+            }
+
+            // Not on the grid: show to which side
+            if (const double off = note != nullptr ? note->start * 4.0 - (firstStep + step) : 0.0; std::abs (off) > 0.02)
             {
                 g.setColour (Colours::text);
-                g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
-                g.drawText (juce::String (note->rolls), dot (width), juce::Justification::centred, false);
+                g.fillRect (juce::Rectangle<float> (2.0f, cell.getHeight() / 3.0f).withCentre ({ cell.getCentreX() + (float) off * cell.getWidth(), cell.getBottom() - cell.getHeight() / 6.0f }));
+            }
+
+            if (note != nullptr && step == now)
+            {
+                g.setColour (juce::Colours::white);
+                g.drawRoundedRectangle (cell.reduced (0.75f), 3.0f, 1.5f);
+            }
+            else if (hovered == Place { row, step })
+            {
+                g.setColour (Colours::dim);
+                g.drawRoundedRectangle (cell.reduced (0.5f), 3.0f, 1.0f);
             }
         }
     }
-
-    if (hand >= 0.0)
-    {
-        const float angle = (float) (hand / steps * juce::MathConstants<double>::twoPi);
-        g.setColour (juce::Colours::white.withAlpha (0.85f));
-        g.drawLine ({ centre.getPointOnCircumference (getRingRadius (0) - getRingWidth() * 0.6f, angle), centre.getPointOnCircumference (getRadius() + getRingWidth() * 0.5f, angle) }, 1.8f);
-    }
-
-    // In the middle: where the hand is, or what is under the mouse
-    const float inner = getRingRadius (0) - getRingWidth() * 0.8f;
-    const auto middle = juce::Rectangle<float> (inner * 1.5f, inner * 1.1f).withCentre (centre);
-    const int shownStep = now >= 0 ? now : hovered.step >= 0 ? hovered.step : 0;
-    g.setColour (Colours::text);
-    g.setFont (juce::FontOptions (juce::jmin (32.0f, inner * 0.55f), juce::Font::bold));
-    g.drawText (juce::String (shownStep / 4 + 1) + "." + juce::String (shownStep % 4 + 1), middle.withTrimmedBottom (middle.getHeight() * 0.4f), juce::Justification::centred, false);
-    g.setColour (Colours::dim);
-    g.setFont (juce::FontOptions (juce::jmin (15.0f, inner * 0.28f)));
-    g.drawFittedText (hovered.group >= 0 ? getPadName (getPad (hovered.group)) : clip == nullptr ? juce::String ("Leeres Pattern") : juce::String(),
-                      middle.withTrimmedTop (middle.getHeight() * 0.58f).toNearestInt(), juce::Justification::centredTop, 2, 0.8f);
-
-    for (int group = 0; group < 4; ++group)
-    {
-        const auto corner = getCorner (group);
-        const bool left = corner.getX() == 0, sounding = soundingPitch == Instrument::firstPadNote + getPad (group);
-        auto area = corner;
-        g.setColour (getPadColour (group * 4).withAlpha (sounding ? 1.0f : 0.8f));
-        g.fillRect (left ? area.removeFromLeft (4) : area.removeFromRight (4));
-        area.reduce (8, 2);
-        g.setColour (hovered.group == group ? juce::Colours::white : Colours::text);
-        g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
-        g.drawText (getPadName (getPad (group)), area.removeFromTop (22), left ? juce::Justification::centredLeft : juce::Justification::centredRight, true);
-        int others = 0;
-
-        for (int i = 0; clip != nullptr && i < 4; ++i)
-            if (const int pad = order[(size_t) (group * 4 + i)]; pad != getPad (group))
-                others += std::any_of (clip->notes.begin(), clip->notes.end(), [pad] (const auto& n) { return n.pitch == Instrument::firstPadNote + pad; }) ? 1 : 0;
-
-        g.setColour (Colours::dim);
-        g.setFont (juce::FontOptions (13.0f));
-        g.drawText (others > 0 ? "+ " + juce::String (others) + (others == 1 ? " weiterer Sound" : " weitere Sounds") : juce::String ("Sound wechseln"), area, left ? juce::Justification::centredLeft : juce::Justification::centredRight, true);
-    }
 }
 
-void DrumCircle::add (Place place)
+void DrumRows::add (Place place)
 {
-    const int pitch = Instrument::firstPadNote + getPad (place.group), step = bar * getNumSteps() + place.step;
+    const int pitch = Instrument::firstPadNote + getPad (place.row), step = bar * getNumSteps() + place.step;
 
     if (findNote (pitch, step) != nullptr)
         return;
@@ -253,35 +185,10 @@ void DrumCircle::add (Place place)
     });
 }
 
-void DrumCircle::showPadMenu (int group)
-{
-    const auto* track = getTrack();
-    juce::PopupMenu menu;
-    const auto order = track->instrument.getPadOrder();
-    const auto* clip = getClip();
-
-    for (int i = 0; i < 4; ++i)
-    {
-        const int pad = order[(size_t) (group * 4 + i)];
-        const bool used = clip != nullptr && std::any_of (clip->notes.begin(), clip->notes.end(), [pad] (const auto& n) { return n.pitch == Instrument::firstPadNote + pad; });
-        menu.addItem (getPadName (pad) + (used ? " (im Pattern)" : ""), true, front[(size_t) group] == i, [this, group, i, pad]
-        {
-            front[(size_t) group] = i;
-
-            if (onPitchTouched)
-                onPitchTouched (Instrument::firstPadNote + pad);
-
-            repaint();
-        });
-    }
-
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (getCorner (group))).withDeletionCheck (*this));
-}
-
-void DrumCircle::mouseDown (const juce::MouseEvent& e)
+void DrumRows::mouseDown (const juce::MouseEvent& e)
 {
     session.finishGesture();
-    pressed = lastPainted = {};
+    pressed = {};
     adding = changing = false;
 
     if (getTrack() == nullptr || session.isRecording())
@@ -290,33 +197,34 @@ void DrumCircle::mouseDown (const juce::MouseEvent& e)
     if (onTouched)
         onTouched();
 
-    for (int group = 0; group < 4; ++group)
-        if (getCorner (group).contains (e.getPosition()) && getPlaceAt (e.position).group < 0)
-        {
-            playNote (Instrument::firstPadNote + getPad (group), 0.8f);
-            showPadMenu (group);
-            return;
-        }
+    const auto place = getPlaceAt (e.getPosition());
 
-    pressed = getPlaceAt (e.position);
-
-    if (pressed.group < 0)
+    if (place.row < 0)
         return;
 
-    const int pitch = Instrument::firstPadNote + getPad (pressed.group), step = bar * getNumSteps() + pressed.step;
-    const auto* note = findNote (pitch, step);
+    const int pitch = Instrument::firstPadNote + getPad (place.row), step = bar * getNumSteps() + place.step;
+    selectPad (getPad (place.row));
 
     if (onPitchTouched)
         onPitchTouched (pitch);
+
+    if (place.step < 0)
+    {
+        playNote (pitch, 0.8f);
+        return;
+    }
+
+    const auto* note = findNote (pitch, step);
 
     if (e.mods.isPopupMenu())
     {
         if (note != nullptr)
             showStepMenu (pitch, step);
 
-        pressed = {};
         return;
     }
+
+    pressed = place;
 
     if (note != nullptr)
     {
@@ -325,26 +233,26 @@ void DrumCircle::mouseDown (const juce::MouseEvent& e)
     }
 
     adding = true;
-    lastPainted = pressed;
-    add (pressed);
+    lastStep = place.step;
+    add (place);
 
     if (! engine.isPlaying())
         playNote (pitch, 0.8f);
 }
 
-void DrumCircle::mouseDrag (const juce::MouseEvent& e)
+void DrumRows::mouseDrag (const juce::MouseEvent& e)
 {
-    if (pressed.group < 0)
+    if (pressed.row < 0)
         return;
 
     if (adding)
     {
-        // Along the ring, whatever the distance from the middle
-        const double turn = getLocalBounds().toFloat().getCentre().getAngleToPoint (e.position) / juce::MathConstants<double>::twoPi;
-        const Place place { pressed.group, juce::roundToInt ((turn < 0.0 ? turn + 1.0 : turn) * getNumSteps()) % getNumSteps() };
+        // Along the row, wherever the mouse goes
+        const int step = juce::jlimit (0, getNumSteps() - 1, (e.x - nameWidth) * getNumSteps() / juce::jmax (1, getWidth() - nameWidth));
 
-        if (! (place == std::exchange (lastPainted, place)))
-            add (place);
+        // A quick hand leaves nothing out.
+        while (lastStep != step)
+            add ({ pressed.row, lastStep += step > lastStep ? 1 : -1 });
 
         return;
     }
@@ -356,17 +264,17 @@ void DrumCircle::mouseDrag (const juce::MouseEvent& e)
         editClip ([&] (Song&, NoteClip& clip)
         {
             for (auto& note : clip.notes)
-                if (note.pitch == Instrument::firstPadNote + getPad (pressed.group) && toStep (note) == bar * getNumSteps() + pressed.step)
+                if (note.pitch == Instrument::firstPadNote + getPad (pressed.row) && toStep (note) == bar * getNumSteps() + pressed.step)
                     note.velocity = juce::jlimit (0.05f, 1.0f, velocityBefore - (float) e.getDistanceFromDragStartY() / 120.0f);
         });
 }
 
-void DrumCircle::mouseUp (const juce::MouseEvent& e)
+void DrumRows::mouseUp (const juce::MouseEvent& e)
 {
-    if (pressed.group >= 0 && ! adding && ! changing && getPlaceAt (e.position) == pressed)
+    if (pressed.row >= 0 && ! adding && ! changing && getPlaceAt (e.getPosition()) == pressed)
         editClip ([&] (Song&, NoteClip& clip)
         {
-            std::erase_if (clip.notes, [&] (const auto& n) { return n.pitch == Instrument::firstPadNote + getPad (pressed.group) && toStep (n) == bar * getNumSteps() + pressed.step; });
+            std::erase_if (clip.notes, [&] (const auto& n) { return n.pitch == Instrument::firstPadNote + getPad (pressed.row) && toStep (n) == bar * getNumSteps() + pressed.step; });
         });
 
     pressed = {};
@@ -374,13 +282,13 @@ void DrumCircle::mouseUp (const juce::MouseEvent& e)
     repaint();
 }
 
-void DrumCircle::mouseMove (const juce::MouseEvent& e)
+void DrumRows::mouseMove (const juce::MouseEvent& e)
 {
-    if (const auto place = getPlaceAt (e.position); ! (place == std::exchange (hovered, place)))
+    if (const auto place = getPlaceAt (e.getPosition()); ! (place == std::exchange (hovered, place)))
         repaint();
 }
 
-void DrumCircle::mouseExit (const juce::MouseEvent&)
+void DrumRows::mouseExit (const juce::MouseEvent&)
 {
     hovered = {};
     repaint();
@@ -673,13 +581,13 @@ void ScaleGrid::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelD
 }
 
 //==============================================================================
-BeatStage::BeatStage (Session& s, PlaybackEngine& e)  : session (s), engine (e), circle (s, e), notes (s, e)
+BeatStage::BeatStage (Session& s, PlaybackEngine& e)  : session (s), engine (e), steps (s, e), notes (s, e)
 {
-    setUpSide (drums, circle);
+    setUpSide (drums, steps);
     setUpSide (melody, notes);
-    circle.onTouched = [this] { if (onSelect && drums.trackID != selectedTrack) onSelect (drums.trackID, drums.clipID); };
+    steps.onTouched = [this] { if (onSelect && drums.trackID != selectedTrack) onSelect (drums.trackID, drums.clipID); };
     notes.onTouched = [this] { if (onSelect && melody.trackID != selectedTrack) onSelect (melody.trackID, melody.clipID); };
-    circle.onPitchTouched = [this] (int pitch) { if (onPadTouched) onPadTouched (pitch); };
+    steps.onPitchTouched = [this] (int pitch) { if (onPadTouched) onPadTouched (pitch); };
 
     for (int i = 0; i < 12; ++i)
         scaleRoot.addItem (getNoteName (i).upToFirstOccurrenceOf ("-", false, false), i + 1);
@@ -706,7 +614,7 @@ BeatStage::BeatStage (Session& s, PlaybackEngine& e)  : session (s), engine (e),
     Stage::setUp (editDrums, "Editor", "Sounds, Step-Sequencer und Swing der Drum-Spur", [this, edit] { edit (drums); });
     Stage::setUp (editMelody, "Editor", "Klang, Piano Roll, Akkorde und Arpeggio der Spur", [this, edit] { edit (melody); });
 
-    for (auto* component : std::initializer_list<juce::Component*> { &circle, &notes, &scaleRoot, &scale, &lower, &higher, &addDrums, &addMelody, &editDrums, &editMelody })
+    for (auto* component : std::initializer_list<juce::Component*> { &steps, &notes, &scaleRoot, &scale, &lower, &higher, &addDrums, &addMelody, &editDrums, &editMelody })
         addAndMakeVisible (component);
 
     for (auto* component : std::initializer_list<juce::Component*> { &scaleRoot, &scale })
@@ -777,7 +685,7 @@ void BeatStage::refresh()
             numDrumTracks = ids.size();
     }
 
-    refreshSide (drums, circle, true);
+    refreshSide (drums, steps, true);
     refreshSide (melody, notes, false);
 
     if (ids != voiceIDs)
@@ -879,7 +787,7 @@ void BeatStage::showBar (Side& side, int bar)
         side.bars[(size_t) i]->setToggleState (i == bar, juce::dontSendNotification);
 
     if (&side == &drums)
-        circle.setBar (bar);
+        steps.setBar (bar);
     else
         notes.setBar (bar);
 }
@@ -915,7 +823,7 @@ void BeatStage::update()
             }
     }
 
-    circle.update();
+    steps.update();
     notes.update();
 }
 
@@ -924,7 +832,7 @@ void BeatStage::paint (juce::Graphics& g)
     g.setColour (Colours::dim);
     g.setFont (juce::FontOptions (16.0f));
 
-    for (const auto& [grid, side, text] : { std::tuple<juce::Component*, Side*, const char*> { &circle, &drums, "Keine Drum-Spur" }, { &notes, &melody, "Kein Instrument" } })
+    for (const auto& [grid, side, text] : { std::tuple<juce::Component*, Side*, const char*> { &steps, &drums, "Keine Drum-Spur" }, { &notes, &melody, "Kein Instrument" } })
         if (side->trackID == 0)
             g.drawText (text, grid->getBounds(), juce::Justification::centred);
 }
@@ -943,9 +851,8 @@ void BeatStage::layOutBars (Side& side, juce::Rectangle<int> area)
 void BeatStage::resized()
 {
     auto area = getLocalBounds().reduced (6, 0);
-    const int left = juce::jlimit (330, juce::jmax (330, area.getWidth() * 44 / 100), area.getHeight() - 74 + 60);
-    auto drumSide = area.removeFromLeft (left);
-    area.removeFromLeft (30);
+    auto drumSide = area.removeFromLeft (area.getWidth() / 2 - 12);
+    area.removeFromLeft (24);
 
     const auto placeVoices = [this] (juce::Rectangle<int> row, size_t from, size_t to, juce::TextButton& add, juce::TextButton& edit)
     {
@@ -973,7 +880,7 @@ void BeatStage::resized()
     drums.length.setBounds (below.removeFromLeft (92));
     below.removeFromLeft (8);
     layOutBars (drums, below);
-    circle.setBounds (drumSide);
+    steps.setBounds (drumSide);
 
     below = area.removeFromBottom (28);
     area.removeFromBottom (6);

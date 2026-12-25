@@ -3,17 +3,16 @@
 #include "PatternEditor.h"
 #include "SongOverview.h"
 
-/** One bar of drums as a circle. Each of the four groups of pads has a ring, with one pad in front that is being written. */
-class DrumCircle final : public NoteGrid
+/** One bar of drums: a row for each pad, a column for each 16th. */
+class DrumRows final : public NoteGrid
 {
 public:
-    DrumCircle (Session& s, PlaybackEngine& e);
+    DrumRows (Session& s, PlaybackEngine& e);
 
     void setBar (int newBar);
     void selectPad (int pad);
     void update();
 
-    /** Four names in the corners. A click plays them and offers the others of the group. */
     std::function<void()> onTouched;
 
     void paint (juce::Graphics&) override;
@@ -24,32 +23,29 @@ public:
     void mouseExit (const juce::MouseEvent&) override;
 
 private:
+    /** step -1: on the name */
     struct Place
     {
-        int group = -1, step = -1;
+        int row = -1, step = -1;
 
         bool operator== (const Place&) const = default;
     };
 
+    static constexpr int nameWidth = 112, groupGap = 6, numRows = Instrument::numPads;
+
+    // Rows are in the order of the pads on screen, see Instrument::getPadOrder().
     int getNumSteps() const                                 { return session.getSong().beatsPerBar * 4; }
-    int getPad (int group) const;
-    juce::String getPadName (int pad) const;
-    float getRadius() const;                                // of the outermost ring, to its middle
-    float getRingRadius (int group) const;
-    float getRingWidth() const;
-    juce::Point<float> getPoint (int group, double step) const;
-    Place getPlaceAt (juce::Point<float>) const;
-    juce::Rectangle<int> getCorner (int group) const;
+    int getPad (int row) const;
+    int toX (int step) const;
+    juce::Rectangle<int> getRowArea (int row) const;
+    juce::Rectangle<int> getCell (Place) const;
+    Place getPlaceAt (juce::Point<int>) const;
     const Note* findNote (int pitch, int step) const;       // step in the whole pattern
     void add (Place);
-    void showPadMenu (int group);
     int getPlayheadX (double) const override                { return 0; }
-    void targetChanged() override;
 
-    std::array<int, 4> front {};                            // which of the four pads of each group, 0 to 3
-    int bar = 0;
-    double hand = -1.0;                                     // steps in the bar, -1: not here
-    Place hovered, pressed, lastPainted;
+    int bar = 0, pad = 0, now = -1, lastStep = 0;           // now: the step that plays, -1: not here
+    Place hovered, pressed;
     bool adding = false, changing = false;
     float velocityBefore = 0.0f;
 };
@@ -112,7 +108,7 @@ public:
     std::function<void (int pad)> onPadTouched;
 
     void setSelected (juce::int64 trackID, juce::int64 clipID);
-    void selectPad (int pad)            { circle.selectPad (pad); }
+    void selectPad (int pad)            { steps.selectPad (pad); }
     void update();
 
     void paint (juce::Graphics&) override;
@@ -141,7 +137,7 @@ private:
     PlaybackEngine& engine;
     juce::int64 selectedTrack = 0, selectedClip = 0;
     Side drums, melody;
-    DrumCircle circle;
+    DrumRows steps;
     ScaleGrid notes;
     juce::ComboBox scaleRoot, scale;
     juce::TextButton lower, higher, addDrums, addMelody, editDrums, editMelody;
