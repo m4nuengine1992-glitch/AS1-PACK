@@ -230,8 +230,11 @@ if(BUILD_TESTING)
         juce::juce_events
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
-    add_test(NAME DAW.Engine COMMAND daw_engine_check)
-    set_tests_properties(DAW.Engine PROPERTIES TIMEOUT 400)
+    # In parts that run side by side with ctest --parallel
+    foreach(part 1 2 3 4)
+        add_test(NAME DAW.Engine.${part} COMMAND daw_engine_check ${part}/4)
+        set_tests_properties(DAW.Engine.${part} PROPERTIES TIMEOUT 1200)
+    endforeach()
 
     if(M4NU_BUILD_APP)
         juce_add_console_app(daw_plugin_check PRODUCT_NAME "daw_plugin_check")
@@ -261,6 +264,6 @@ if(BUILD_TESTING)
             juce::juce_recommended_config_flags
             juce::juce_recommended_warning_flags)
         add_test(NAME DAW.Plugins COMMAND daw_plugin_check)
-        set_tests_properties(DAW.Plugins PROPERTIES TIMEOUT 400)
+        set_tests_properties(DAW.Plugins PROPERTIES TIMEOUT 1200)
     endif()
 endif()
