@@ -48,6 +48,10 @@ CurveDisplay::CurveDisplay (const Song& song, PlaybackEngine& engine, juce::int6
             if (send.target == id.target)
                 fallback = send.level;
     }
+    else if (id.kind == Kind::wheel)
+    {
+        name = utf8 (id.target == bendWheel ? "Pitchbend" : id.target == modulationWheel ? "Modulation" : "Aftertouch");
+    }
     else if (id.kind == Kind::parameter)
     {
         slot = engine.getPlugins().find (id.target);
@@ -80,7 +84,7 @@ float CurveDisplay::toHeight (float value) const
     if (id.kind == Kind::volume || id.kind == Kind::send)
         return getVolumeRange().convertTo0to1 (juce::jlimit (Song::silentDb, 6.0f, value));
 
-    return juce::jlimit (0.0f, 1.0f, id.kind == Kind::pan ? (value + 1.0f) * 0.5f : value);
+    return juce::jlimit (0.0f, 1.0f, id.kind == Kind::pan || isBend() ? (value + 1.0f) * 0.5f : value);
 }
 
 float CurveDisplay::fromHeight (float height) const
@@ -90,7 +94,7 @@ float CurveDisplay::fromHeight (float height) const
     if (id.kind == Kind::volume || id.kind == Kind::send)
         return std::round (getVolumeRange().convertFrom0to1 (height) * 10.0f) * 0.1f;
 
-    if (id.kind == Kind::pan)
+    if (id.kind == Kind::pan || isBend())
         return std::abs (height - 0.5f) < 0.03f ? 0.0f : height * 2.0f - 1.0f; // the middle is easy to hit
 
     return height;
@@ -105,6 +109,9 @@ juce::String CurveDisplay::toText (float value) const
 
     if (id.kind == Kind::pan)
         return percent == "0" ? juce::String ("Mitte") : (value < 0.0f ? "L " : "R ") + percent;
+
+    if (isBend()) // that is how far the built-in sounds go
+        return (value > 0.0f ? "+" : "") + juce::String (value * 2.0f, 2).replaceCharacter ('.', ',') + " HT";
 
     if (parameter == nullptr)
         return percent + " %";
@@ -165,6 +172,13 @@ void showAutomationMenu (Session& session, PlaybackEngine& engine, juce::int64 t
 
     add (menu, { Kind::volume, 0, {} }, utf8 ("Lautstärke"));
     add (menu, { Kind::pan, 0, {} }, "Pan");
+
+    if (track->hasWheels())
+        for (const auto wheel : { bendWheel, modulationWheel, pressureWheel })
+        {
+            const CurveID id { Kind::wheel, wheel, {} };
+            add (menu, id, CurveDisplay (session.getSong(), engine, trackID, id).name);
+        }
 
     for (const auto& send : track->sends)
     {

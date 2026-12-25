@@ -52,13 +52,14 @@ public:
     /** Plays from startSeconds with clicks before countInEnd and keeps the notes that are played live. */
     void startNoteRecording (double startSeconds, double countInEnd);
 
-    /** A note played live, at the place in the song where the player heard it. */
+    /** A note played live or a wheel that was moved, at the place in the song where the player heard it. */
     struct PlayedNote
     {
         juce::int64 position = 0;   // frames, only ever goes up
         juce::int64 songFrame = 0;
-        int pitch = 0;
-        float velocity = 0.0f;      // 0: note off
+        int pitch = 0;              // -1: a wheel was moved
+        float velocity = 0.0f;      // 0: note off. Or where the wheel is
+        int wheel = -1;
     };
 
     std::vector<PlayedNote> readPlayedNotes();
@@ -173,8 +174,11 @@ private:
     struct LiveEvent
     {
         double time = 0.0;                  // milliseconds, juce::Time::getMillisecondCounterHiRes()
-        int pitch = 0;                      // -1: everything off
-        float velocity = 0.0f;
+        int pitch = 0;                      // -1: everything off, or no note
+        float velocity = 0.0f;              // or where the wheel is
+        int wheel = -1;
+        std::array<juce::uint8, 3> other {}; // for a plugin, as it came in. Only without a wheel
+        int otherSize = 0;
     };
 
     struct LiveVoice
@@ -277,6 +281,7 @@ private:
     float activeLevel = 0.0f, outgoingLevel = 0.0f;
     bool wasPlaying = false;
     std::array<LiveVoice, maxLiveVoices> liveVoices;
+    std::array<float, numWheels> liveWheels {};
     std::vector<float> click, accent;   // only written in prepare()
 
     std::atomic<bool> playing { false }, stoppedAtEnd { false }, metronome { false };

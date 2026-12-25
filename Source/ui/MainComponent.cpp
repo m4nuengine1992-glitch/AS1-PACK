@@ -570,6 +570,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     mixer.onSelect = [this] (juce::int64 trackID) { arrange.select (trackID, 0); };
     mixer.onAutomation = [this] (juce::int64 trackID, juce::Component& button) { showPanel ("tracks", true); arrange.chooseAutomation (trackID, button); };
 
+    setUpControllers();
     setWantsKeyboardFocus (true);
     engine.setExtraLatency (settings.getDoubleValue ("extraLatencyMs") / 1000.0);
 
@@ -641,6 +642,7 @@ MainComponent::~MainComponent()
     Shortcuts::get().onChange = nullptr;
     midiConnection.reset();
     devices.removeMidiInputDeviceCallback ({}, this);
+    controlWindow.reset();
     exporter.reset();
     session.removeChangeListener (this);
     saveDeviceSettings();
@@ -780,6 +782,7 @@ void MainComponent::showFileMenu()
         menu.addSubMenu ("Ansicht", makeLayoutMenu());
 
     menu.addItem (keys.label (utf8 ("Tastenkürzel..."), Action::shortcuts), [this] { showShortcuts(); });
+    menu.addItem (keys.label ("MIDI-Controller...", Action::controllers), [this] { showControllers(); });
     juce::PopupMenu help;
     const auto tell = [this] (const juce::Result& result) { if (result.failed()) showProblem (result.getErrorMessage()); };
     help.addItem ("Anleitung", [tell] { tell (Manual::open (getDataFolder())); });
@@ -1561,8 +1564,18 @@ void MainComponent::timerCallback()
     rack.update();
     rack.tellCrashed();
 
+    controls.update();
+
     if (engine.getPlugins().wasTouched())
+    {
         session.markAsChanged();
+
+        if (const auto [insertID, key] = engine.getPlugins().getLastTouched(); controls.isLearning() && key.isNotEmpty())
+            controls.waitFor (ControlSurface::makePluginTarget (insertID, key));
+    }
+
+    if (controlOverlay.isVisible())
+        controlOverlay.repaint();
 
     if (! isMouseButtonDownAnywhere())
     {
@@ -1657,6 +1670,8 @@ void MainComponent::paint (juce::Graphics& g)
 
 void MainComponent::resized()
 {
+    controlOverlay.setBounds (getLocalBounds());
+
     if (! classic)
     {
         placeStage (getLocalBounds().reduced (10));
@@ -2269,17 +2284,133 @@ void MainComponent::updateDock()
 //==============================================================================
 void MainComponent::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& message)
 {
-    engine.handleMidi (message);
+    if (! controls.take (message))
+        engine.handleMidi (message);
 }
 
 void MainComponent::openMidiInputs()
 {
     devices.removeMidiInputDeviceCallback ({}, this);
+    const auto available = juce::MidiInput::getAvailableDevices();
 
-    for (const auto& input : juce::MidiInput::getAvailableDevices())
+    // What was pulled out counts as open until it is closed, and would stay silent after it is plugged in again.
+    for (int i = openedInputs.size(); --i >= 0;)
+        if (std::none_of (available.begin(), available.end(), [&] (const auto& input) { return input.identifier == openedInputs[i]; }))
+        {
+            devices.setMidiInputDeviceEnabled (openedInputs[i], false);
+            openedInputs.remove (i);
+            engine.handleMidi (juce::MidiMessage::allNotesOff (1)); // nobody lets go of its keys any more
+        }
+
+    for (const auto& input : available)
+    {
         devices.setMidiInputDeviceEnabled (input.identifier, true);
 
+        if (devices.isMidiInputDeviceEnabled (input.identifier))
+            openedInputs.addIfNotAlreadyThere (input.identifier);
+    }
+
     devices.addMidiInputDeviceCallback ({}, this);
+    tellDevices();
+}
+
+void MainComponent::tellDevices()
+{
+    if (controlWindow == nullptr)
+        return;
+
+    juce::StringArray open, failed;
+
+    for (const auto& input : juce::MidiInput::getAvailableDevices())
+        (openedInputs.contains (input.identifier) ? open : failed).add (input.name);
+
+    static_cast<ControlPanel*> (controlWindow->getContentComponent())->setDevices (open, failed);
+}
+
+void MainComponent::setUpControllers()
+{
+    addChildComponent (controlOverlay);
+
+    // Mixer and track headers tell theirs themselves.
+    setControlTarget (volume, "master/volume");
+    setControlTarget (playButton, "transport/play");
+
+    for (const auto& [button, action] : std::initializer_list<std::pair<juce::Component*, Action>> {
+             { &startButton, Action::toStart }, { &recordButton, Action::record }, { &againButton, Action::again }, { &loopButton, Action::loop }, { &punchButton, Action::punch },
+             { &metronomeButton, Action::metronome }, { &countInButton, Action::countIn }, { &monitorButton, Action::monitor }, { &undoButton, Action::undo }, { &redoButton, Action::redo },
+             { &snapButton, Action::snap }, { &dockButton, Action::editor }, { &mixerButton, Action::mixer }, { &browserButton, Action::browser }, { &addTrackButton, Action::addTrack },
+             { &lyricsButton, Action::lyrics }, { &pocketButton, Action::pocket } })
+        setControlTarget (*button, "action/" + juce::String (Shortcuts::get().getEntry (action).id));
+
+    for (size_t i = 0; i < elements.size(); ++i)
+        setControlTarget (elementButtons[i], "action/" + juce::String (Shortcuts::get().getEntry (elements[i].action).id));
+
+    controls.onAction = [this] (const juce::String& id)
+    {
+        for (const auto& entry : Shortcuts::get().getEntries())
+            if (id == entry.id && (entry.whileRecording || ! session.isRecording()))
+            {
+                perform (entry.action);
+                return;
+            }
+    };
+    controls.onTransport = [this] (ControlTransport wanted)
+    {
+        const bool runs = engine.isPlaying() || session.isRecording();
+
+        if (wanted == ControlTransport::record)
+            toggleRecord();
+        else if (wanted == ControlTransport::toStart && ! session.isRecording())
+            seekToStart();
+        else if ((wanted == ControlTransport::play && ! runs) || (wanted == ControlTransport::stop && runs))
+            togglePlay();
+    };
+    controls.onSelect = [this] (juce::int64 trackID) { arrange.select (trackID, 0); };
+    controls.getInstrumentTrack = [this] { return arrange.getSelectedTrack(); };
+    controls.onMessage = [this] (const juce::String& text) { tell (text); };
+    controls.onLinksChanged = [this] { settings.setValue ("midiControls", writeControls (controls.getOwnLinks()).get()); };
+    controls.onHeard = [this] (const ControlMove& move)
+    {
+        if (controlWindow != nullptr)
+            static_cast<ControlPanel*> (controlWindow->getContentComponent())->hear (move);
+    };
+    controls.setPickup (settings.getBoolValue ("midiPickup"));
+    controls.setLinks (readControls (settings.getXmlValue ("midiControls").get()));
+}
+
+void MainComponent::showControllers()
+{
+    if (controlWindow != nullptr && controlWindow->isVisible())
+    {
+        controlWindow->toFront (true);
+        return;
+    }
+
+    auto panel = std::make_unique<ControlPanel> (controls);
+    panel->setPickup (settings.getBoolValue ("midiPickup"));
+    panel->onPickup = [this] (bool on)
+    {
+        settings.setValue ("midiPickup", on);
+        controls.setPickup (on);
+    };
+    panel->onLearn = [this] (bool on)
+    {
+        controlOverlay.setVisible (on);
+        controlOverlay.setBounds (getLocalBounds());
+        controlOverlay.toFront (false);
+    };
+    panel->onKey = [this] (const juce::KeyPress& key) { return keyPressed (key); };
+    juce::DialogWindow::LaunchOptions options;
+    options.dialogTitle = "MIDI-Controller";
+    options.dialogBackgroundColour = Colours::background;
+    options.content.setOwned (panel.release());
+    options.componentToCentreAround = this;
+    options.useNativeTitleBar = true;
+    options.resizable = true;
+    controlWindow.reset (options.create()); // the song has to go on playing under it, so it blocks nothing
+    controlWindow->setAlwaysOnTop (true);
+    controlWindow->setVisible (true);
+    tellDevices();
 }
 
 bool MainComponent::canTypeNotes() const
@@ -2499,6 +2630,7 @@ bool MainComponent::perform (Action action)
         case Action::import:            chooseImport (false); break;
         case Action::exportAudio:       showExport(); break;
         case Action::shortcuts:         showShortcuts(); break;
+        case Action::controllers:       showControllers(); break;
     }
 
     return true;

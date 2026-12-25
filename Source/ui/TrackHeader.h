@@ -10,6 +10,10 @@ struct MouseViewport final : public juce::Viewport
     bool keyPressed (const juce::KeyPress&) override    { return false; }
 };
 
+/** Says what a component on screen stands for, so that a MIDI controller can be linked to it. See ControlSurface for the names.
+    Channels count from the first track here, without the bank. */
+void setControlTarget (juce::Component&, const juce::String& target);
+
 inline juce::String utf8 (const char* text)     { return juce::String::fromUTF8 (text); }
 
 // Gunmetal like the V0K4LZ faceplate. Controls are steel, without any colour. Only notes have one, between

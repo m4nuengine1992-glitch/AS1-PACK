@@ -266,7 +266,10 @@ juce::int64 Song::duplicateTrack (juce::int64 trackID)
         }
 
         for (auto& insert : copy.inserts)
+        {
             insert.id = nextID++;
+            insert.controls.clear(); // one knob would turn both
+        }
     }
 
     // Inside a copied group the copies belong together and listen to each other.
@@ -384,6 +387,7 @@ void forgetTimeline (Track& track)
     track.noteClips.clear();
     track.variants = {};
     track.volumeCurve = track.panCurve = {};
+    track.wheels = {};
     track.thaw();
 
     for (auto& send : track.sends)

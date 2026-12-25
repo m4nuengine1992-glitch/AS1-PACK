@@ -64,7 +64,7 @@ Spuren, Piano Roll, Instrument, Mixer, Plugins und Sends, Browser, Spektrogramm 
 - **Anordnen:** `Ansicht`, `Fenster nebeneinander` verteilt alle offenen Fenster ohne Überlappung. `Zurücksetzen, nur Spuren` schließt alle anderen.
 - **Speichern:** `Ansicht speichern` sichert die Anordnung unter einem Namen, `Gespeicherte Ansichten` lädt oder löscht sie. Die Dateien liegen in `Musik\M4NU DAW\Ansichten`. Die letzte Anordnung ist beim nächsten Start wieder da.
 
-`Optionen` in der oberen Leiste enthält Vorzähler, Punch, Monitoring, Retake, Raster, Tastatur als MIDI, Groove, Lyrics und das Audiogerät.
+`Optionen` in der oberen Leiste enthält Vorzähler, Punch, Monitoring, Retake, Raster, Tastatur als MIDI, Groove, Lyrics, MIDI-Controller und das Audiogerät.
 
 `Datei`, `Aufbau`, `Klassisch` schaltet auf die feste Ansicht mit Arrangement, Editor und Mixer um. Neue Projekte beginnen in C-Moll, die Tonart steht in der Piano Roll.
 
@@ -97,13 +97,32 @@ Spuren, Piano Roll, Instrument, Mixer, Plugins und Sends, Browser, Spektrogramm 
 - **Time-Stretch:** Loops an das Projekttempo anpassen, Clips dem Tempo folgen lassen, Tonhöhe ändern. Umschalt+Ziehen am rechten Rand dehnt frei.
 - **Spektrogramm und Reparatur (N):** De-Click, Mouth De-Click und De-Hum sowie Reparieren, Absenken und Löschen einer rechteckigen Auswahl. Jede Bearbeitung erzeugt eine neue Datei.
 
+### MIDI-Controller
+
+Controller werden beim Anschließen erkannt, auch im laufenden Programm. Tasten, Pads, Pitchbend, Modulationsrad, Aftertouch und Sustain-Pedal funktionieren ohne Zuweisung auf der ausgewählten Instrumentenspur. Pitchbend, Modulationsrad und Aftertouch werden mit aufgenommen und lassen sich über `A` an der Spur als Linie bearbeiten. In den eingebauten Synths und Samplern reicht Pitchbend zwei Halbtöne weit, Modulationsrad und Aftertouch steuern ein Vibrato. Plugin-Instrumente erhalten alle MIDI-Daten.
+
+Regler, Fader und Knöpfe zuweisen:
+
+1. `Optionen`, `MIDI-Controller` öffnen und `Zuweisen` einschalten. Zuweisbare Elemente sind umrandet.
+2. Das Element im Hauptfenster anklicken. `Funktion` listet auch alles, was gerade nicht zu sehen ist. Bei Plugins den Regler im Plugin-Fenster bewegen.
+3. Den Regler am Controller nach rechts drehen oder die Taste drücken. Die Zuweisung erscheint in der Liste.
+4. `Zuweisen` ausschalten.
+
+- Potis, Fader und Endlosregler werden unterschieden. Läuft ein Endlosregler verkehrt oder springt er, in der Liste eine andere Art wählen.
+- `Mackie Control` belegt acht Kanäle mit Fader, Pan, R, S und M sowie Transport und Bankwechsel. Dafür den Controller auf den Modus Mackie Control stellen. Motorfader und Displays werden nicht angesteuert.
+- Transporttasten, die MMC oder MIDI-Start und -Stop senden, funktionieren ohne Zuweisung.
+- `Sprünge vermeiden`: Ein Regler greift erst, wenn er den angezeigten Wert erreicht hat.
+- Automatisierte Regler folgen der Automation, nicht dem Controller.
+- Zuweisungen gelten für alle Projekte, nur die zu Plugins gehören zum Projekt. Kanal 1 ist die oberste Spur.
+- Die Zeile `Empfangen` zeigt, was der Controller sendet. Bleibt sie leer, ist das Gerät nicht verbunden oder in einem anderen Programm geöffnet.
+
 ### Beats
 
 1. `+ Spur` und Drumpad, Drums einzeln, Synth oder Sampler wählen.
 2. Step-Sequencer: Klicken oder Ziehen setzt Steps, Rechtsklick öffnet Velocity, Roll und Wahrscheinlichkeit.
 3. Piano Roll: Klicken setzt Noten, Ziehen bestimmt die Länge, Rechtsklick löscht, Strg+Ziehen markiert. Pfeiltasten verschieben, mit Umschalt um eine Oktave.
 4. Werkzeuge: Skala, Akkorde, Quantisieren, Swing, Roll, Wahrscheinlichkeit, Arpeggio, Humanize, MIDI-Import und -Export.
-5. `Tastatur als MIDI`: Auf Synth- und Sampler-Spuren sind A bis L die weißen und W E T Z U O P die schwarzen Tasten, Komma und Punkt wechseln die Oktave. Drums liegen auf 1234, QWER, ASDF und YXCV. Aufnahme dort mit Strg+R. MIDI-Keyboards werden beim Anschließen erkannt.
+5. `Tastatur als MIDI`: Auf Synth- und Sampler-Spuren sind A bis L die weißen und W E T Z U O P die schwarzen Tasten, Komma und Punkt wechseln die Oktave. Drums liegen auf 1234, QWER, ASDF und YXCV. Aufnahme dort mit Strg+R. MIDI-Keyboards werden beim Anschließen erkannt, siehe Abschnitt MIDI-Controller.
 6. Loop-Aufnahmen ergänzen das Pattern bei jedem Durchgang. `Eingabequantisierung` richtet eingespielte Noten am Raster aus.
 7. `A` bis `D` in der Piano Roll wählen die Pattern-Variante des Clips. Alle Clips einer Spur mit derselben Variante teilen ihren Inhalt, eine unbenutzte Variante beginnt als Kopie. Rechtsklick kopiert, leert oder löst eine Variante.
 8. Patterns werden durch Ziehen am rechten Rand wiederholt. Audio-Clips lassen sich in einen Sampler laden oder auf 16 Pads aufteilen.

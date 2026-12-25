@@ -185,6 +185,7 @@ juce::String describe (const Track& a, const Track& b)
         if (x.bypass != y.bypass)                           return y.name + onOff (" Bypass", y.bypass);
         if (x.sidechain != y.sidechain)                     return y.name + " Sidechain";
         if (x.automation != y.automation)                   return "Automation " + y.name;
+        if (x.controls != y.controls)                       return "MIDI-Zuweisung " + y.name;
 
         return y.name;
     }
@@ -204,6 +205,7 @@ juce::String describe (const Track& a, const Track& b)
 
     if (a.volumeCurve != b.volumeCurve)                     return "Automation Pegel";
     if (a.panCurve != b.panCurve)                           return "Automation Pan";
+    if (a.wheels != b.wheels)                               return a.wheels[bendWheel] != b.wheels[bendWheel] ? "Pitchbend" : a.wheels[modulationWheel] != b.wheels[modulationWheel] ? "Modulation" : "Aftertouch";
     if (differ (a.pocket, b.pocket) || a.drumPocket != b.drumPocket) return "Groove";
     if (a.output != b.output)                               return "Ausgang";
     if (a.pads != b.pads)                                   return "Pads zugeordnet";

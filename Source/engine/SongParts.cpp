@@ -238,6 +238,9 @@ void forEachCurve (Track& track, const std::function<void (Curve&)>& visit)
     visit (track.volumeCurve);
     visit (track.panCurve);
 
+    for (auto& wheel : track.wheels)
+        visit (wheel);
+
     for (auto& send : track.sends)
         visit (send.automation);
 

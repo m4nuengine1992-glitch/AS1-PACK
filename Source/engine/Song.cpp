@@ -369,6 +369,7 @@ const Curve* Track::findCurve (const CurveID& curveID) const noexcept
 
             return nullptr;
 
+        case CurveID::Kind::wheel:      return juce::isPositiveAndBelow (curveID.target, (juce::int64) numWheels) ? &wheels[(size_t) curveID.target] : nullptr;
         case CurveID::Kind::none:
         default:                        return nullptr;
     }
@@ -841,6 +842,9 @@ void Song::setBeats (const BeatMap& next)
         bend (track.volumeCurve);
         bend (track.panCurve);
 
+        for (auto& wheel : track.wheels)
+            bend (wheel);
+
         for (auto& send : track.sends)
             bend (send.automation);
 
@@ -916,6 +920,9 @@ void Song::setTempo (double newBpm)
 
         stretch (track.volumeCurve);
         stretch (track.panCurve);
+
+        for (auto& wheel : track.wheels)
+            stretch (wheel);
 
         for (auto& send : track.sends)
             stretch (send.automation);
@@ -1037,14 +1044,14 @@ double Track::getPocket (int pitch) const
 
 bool Track::soundsLike (const Track& other) const noexcept
 {
-    return pads == other.pads && juce::exactlyEqual (pocket, other.pocket) && drumPocket == other.drumPocket && clips == other.clips && noteClips == other.noteClips && instrument == other.instrument
+    return pads == other.pads && juce::exactlyEqual (pocket, other.pocket) && drumPocket == other.drumPocket && clips == other.clips && noteClips == other.noteClips && wheels == other.wheels && instrument == other.instrument
         && std::equal (inserts.begin(), inserts.end(), other.inserts.begin(), other.inserts.end(),
                        [] (const auto& a, const auto& b) { return a.id == b.id && a.plugin == b.plugin && a.bypass == b.bypass && a.sidechain == b.sidechain && a.automation == b.automation; });
 }
 
 bool Track::isPlayedLike (const Track& other) const noexcept
 {
-    return pads == other.pads && frozen == other.frozen && juce::exactlyEqual (frozenLength, other.frozenLength) && clips == other.clips && instrument == other.instrument && noteClips == other.noteClips
+    return pads == other.pads && frozen == other.frozen && juce::exactlyEqual (frozenLength, other.frozenLength) && clips == other.clips && instrument == other.instrument && noteClips == other.noteClips && wheels == other.wheels
         && juce::exactlyEqual (pocket, other.pocket) && drumPocket == other.drumPocket;
 }
 
@@ -1298,6 +1305,7 @@ Curve readCurve (const juce::XmlElement* xml, double low, double high)
     return curve;
 }
 
+const char* const wheelNames[] { "BEND", "MODULATION", "PRESSURE" };
 const char* const roleNames[] { "track", "group", "effect", "master", "pads" };
 
 /** Everything the mixer needs. Other tracks are named by their place in the list, because ids are new after loading. */
@@ -1340,6 +1348,9 @@ void writeChannel (juce::XmlElement& t, const Track& track, const std::vector<Tr
     writeCurve (t, "VOLUME", track.volumeCurve);
     writeCurve (t, "PAN", track.panCurve);
 
+    for (size_t i = 0; i < track.wheels.size(); ++i)
+        writeCurve (t, wheelNames[i], track.wheels[i]);
+
     for (const auto& send : track.sends)
     {
         auto* s = t.createNewChildElement ("SEND");
@@ -1374,6 +1385,14 @@ void writeChannel (juce::XmlElement& t, const Track& track, const std::vector<Tr
             p->setAttribute ("key", parameter.key);
             p->setAttribute ("name", parameter.name);
             writeCurve (*p, "VALUE", parameter.curve);
+        }
+
+        for (const auto& control : insert.controls)
+        {
+            auto* c = i->createNewChildElement ("CONTROL");
+            c->setAttribute ("key", control.key);
+            c->setAttribute ("source", control.source.toString());
+            c->setAttribute ("mode", (int) control.mode);
         }
     }
 }
@@ -1468,6 +1487,9 @@ void readChannel (const juce::XmlElement& t, Track& track, juce::int64& nextID)
     track.volumeCurve = readCurve (t.getChildByName ("VOLUME"), Song::silentDb, 6.0);
     track.panCurve = readCurve (t.getChildByName ("PAN"), -1.0, 1.0);
 
+    for (size_t i = 0; i < track.wheels.size(); ++i)
+        track.wheels[i] = readCurve (t.getChildByName (wheelNames[i]), i == bendWheel ? -1.0 : 0.0, 1.0);
+
     for (const auto* i : t.getChildWithTagNameIterator ("INSERT"))
     {
         auto& insert = track.inserts.emplace_back();
@@ -1481,6 +1503,10 @@ void readChannel (const juce::XmlElement& t, Track& track, juce::int64& nextID)
 
         for (const auto* p : i->getChildWithTagNameIterator ("PARAMETER"))
             insert.automation.push_back ({ p->getStringAttribute ("key"), p->getStringAttribute ("name"), readCurve (p->getChildByName ("VALUE"), 0.0, 1.0) });
+
+        for (const auto* c : i->getChildWithTagNameIterator ("CONTROL"))
+            if (const auto source = ControlSource::fromString (c->getStringAttribute ("source")); source.isValid())
+                insert.controls.push_back ({ c->getStringAttribute ("key"), source, toControlMode (c->getIntAttribute ("mode")) });
     }
 }
 

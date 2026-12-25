@@ -706,6 +706,40 @@ bool Voice::moveGlide() noexcept
     return true;
 }
 
+void Voice::setWheels (float bendValue, float vibrato) noexcept
+{
+    wantedBend = bendValue;
+    wantedVibrato = vibrato;
+
+    if (age == 0)
+    {
+        bendNow = wantedBend;
+        vibratoNow = wantedVibrato;
+    }
+}
+
+/** One control step. Returns how far the pitch is off, in semitones. */
+double Voice::moveWheels() noexcept
+{
+    if (wheels != nullptr)
+    {
+        const double time = wheelStart + (age - 1) / instrument->rate;
+        bendNow = (*wheels)[bendWheel].getValue (time, 0.0f);
+        vibratoNow = juce::jmax ((*wheels)[modulationWheel].getValue (time, 0.0f), (*wheels)[pressureWheel].getValue (time, 0.0f));
+    }
+    else
+    {
+        // A wheel sends steps, and they must not be heard as such.
+        const auto approach = [] (float& now, float wanted) { now = std::abs (wanted - now) < 1.0e-4f ? wanted : now + (wanted - now) * 0.2f; };
+        approach (bendNow, wantedBend);
+        approach (vibratoNow, wantedVibrato);
+    }
+
+    vibratoPhase += vibratoRate * controlInterval / instrument->rate;
+    vibratoPhase -= std::floor (vibratoPhase);
+    return bendNow * bendRange + (vibratoNow > 0.0f ? vibratoNow * vibratoDepth * std::sin (2.0 * pi * vibratoPhase) : 0.0);
+}
+
 float Voice::nextChokeGain() noexcept
 {
     if (! choking)
@@ -737,8 +771,13 @@ void Voice::renderSample (float* left, float* right, int numFrames) noexcept
 
     for (int i = 0; i < numFrames && active; ++i)
     {
-        if (age++ % controlInterval == 0 && moveGlide())
-            ratio = std::pow (2.0, ((pitch - zone->root) + bend + (double) zone->tune) / 12.0);
+        if (age++ % controlInterval == 0 && instrument->type != Instrument::Type::drums)
+        {
+            const bool glided = moveGlide();
+
+            if (const double before = std::exchange (shift, moveWheels()); glided || ! juce::exactlyEqual (before, shift))
+                ratio = std::pow (2.0, ((pitch - zone->root) + bend + shift + (double) zone->tune) / 12.0);
+        }
 
         if (position >= zone->end)
         {
@@ -833,10 +872,11 @@ void Voice::renderSynth (float* left, float* right, int numFrames) noexcept
         if (age++ % controlInterval == 0)
         {
             moveGlide();
+            shift = moveWheels();
             const double lfo = std::sin (2.0 * pi * lfoPhase);
             lfoPhase += instrument->lfoStep * controlInterval;
             lfoPhase -= std::floor (lfoPhase);
-            const double base = 440.0 * std::pow (2.0, (pitch - 69 + bend + lfo * (double) p.lfoPitch + (double) pitchLevel) / 12.0);
+            const double base = 440.0 * std::pow (2.0, (pitch - 69 + bend + shift + lfo * (double) p.lfoPitch + (double) pitchLevel) / 12.0);
 
             if (p.lfoVolume > 0.0f)
             {

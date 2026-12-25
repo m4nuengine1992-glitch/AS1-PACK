@@ -2,6 +2,7 @@
 
 #include "ArrangeView.h"
 #include "BackupKeeper.h"
+#include "ControlPanel.h"
 #include "MixStage.h"
 #include "Workspace.h"
 #include "Browser.h"
@@ -48,6 +49,9 @@ private:
     void timerCallback() override;
     void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage&) override;
     void openMidiInputs();
+    void setUpControllers();
+    void showControllers();
+    void tellDevices();
 
     void showTrackMenu();
     void addInstrumentTrack (const juce::String& name, Instrument, juce::int64 emptyTrack = 0);
@@ -152,6 +156,9 @@ private:
     PlaybackEngine engine;
     DeviceIO output { engine };
     Session session;
+    ControlSurface controls { session, engine };
+    ControlOverlay controlOverlay { controls };
+    juce::StringArray openedInputs;         // identifiers of MIDI devices
 
     Stage::MenuButton againButton, undoButton, redoButton;
     juce::TextButton fileButton, startButton, playButton, recordButton,
@@ -227,7 +234,7 @@ private:
     juce::TooltipWindow tooltips { this };
 
     juce::Component::SafePointer<juce::DialogWindow> shortcutWindow;
-    std::unique_ptr<juce::DialogWindow> pocketWindow, historyWindow, lyricsWindow;
+    std::unique_ptr<juce::DialogWindow> pocketWindow, historyWindow, lyricsWindow, controlWindow;
     InputCheck recordCheck;         // while recording
     float recordPeak = 0.0f;
     double recordingRate = 0.0;

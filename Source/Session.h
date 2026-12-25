@@ -207,6 +207,17 @@ private:
     juce::StringArray thawChanged (const Song& before);
     juce::StringArray followLinks();
     void addPlayedNotes (bool finishHeldNotes);
+
+    /** Takes the wheels out of what was played. until is where the recording stands. Returns what they did, as lines from one time to another. */
+    struct WheelTake
+    {
+        int wheel = 0;
+        double until = 0.0;
+        std::vector<Curve::Point> points;
+    };
+
+    std::vector<WheelTake> takeWheels (bool isOver);
+    static void writeWheel (Curve&, const WheelTake&);
     void thawArmedTracks();
 
     /** From recordFrom to recordTo. */

@@ -36,6 +36,9 @@ struct ChannelStrip
     void endNotes (int offset, int numFrames, juce::int64 position) noexcept;
     void releaseNotes() noexcept;
 
+    /** Tells a plugin where a wheel is, unless it knows. Those the song has moved go back with releaseNotes(). */
+    void setWheel (int wheel, float value, int offset, bool fromSong) noexcept;
+
     static void raise (std::atomic<float>& peak, float level) noexcept
     {
         if (level > peak.load (std::memory_order_relaxed))
@@ -64,6 +67,8 @@ struct ChannelStrip
 private:
     static constexpr juce::int64 silent = std::numeric_limits<juce::int64>::max();
     std::array<juce::int64, 128> noteEnds;
+    std::array<int, numWheels> wheelPositions {};       // as sent
+    std::array<bool, numWheels> movedBySong {};
 };
 
 /** Runs every channel through its plugins, fader and sends into groups, effect tracks and the master.

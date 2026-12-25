@@ -61,7 +61,8 @@ std::vector<NoteEvent> collectNotes (const Track&, const BeatMap&, double rate);
 class NotePlayer
 {
 public:
-    NotePlayer (const PlayableInstrument&, std::vector<NoteEvent>);
+    /** late: seconds the notes are heard after their place in the song, the wheels go along. */
+    NotePlayer (const PlayableInstrument&, std::vector<NoteEvent>, const WheelCurves& = {}, double late = 0.0);
 
     /** Frame where the last note has died away. */
     juce::int64 getEnd() const noexcept     { return end; }
@@ -87,9 +88,13 @@ private:
     };
 
     void setNextEvent (juce::int64 frame);
+    juce::int64 getEnd (const NoteEvent&) const noexcept;
 
     const PlayableInstrument& instrument;
     std::vector<NoteEvent> events;
+    const WheelCurves wheels;
+    const double late;
+    const bool usesWheels;
     size_t nextEvent = 0;
     bool looped = false;
     juce::int64 end = 0;
@@ -200,7 +205,11 @@ private:
     {
         std::shared_ptr<ChannelStrip> strip;
         std::vector<NoteEvent> events;
+        WheelCurves wheels;
+        double late = 0.0;      // seconds
     };
+
+    static constexpr int wheelInterval = 64;    // frames between two positions of a wheel for a plugin
 
     /** Sees to it that notes heard early are not lost where the playing starts and where the loop does. */
     std::vector<NoteEvent> keepEarlyNotes (std::vector<NoteEvent>) const;

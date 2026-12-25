@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Notes.h"
+#include "Song.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <array>
@@ -84,6 +84,15 @@ public:
     void choke() noexcept       { choking = true; }
     void kill() noexcept        { active = false; }
 
+    /** Pitch bend and vibrato, for a note of a song. Its first frame is at a time of the curves, which have to stay. */
+    void follow (const WheelCurves* curves, double startSeconds) noexcept   { wheels = curves; wheelStart = startSeconds; }
+
+    /** The same for a note played live. */
+    void setWheels (float bend, float vibrato) noexcept;
+
+    static constexpr double bendRange = 2.0, vibratoDepth = 0.5, vibratoRate = 5.5;     // semitones, Hz
+    static constexpr double lowest = bendRange + vibratoDepth;                          // semitones below the written note at most
+
     /** Adds to left/right. */
     void render (float* left, float* right, int numFrames) noexcept;
 
@@ -100,6 +109,7 @@ private:
     float nextChokeGain() noexcept;
     void aim() noexcept;
     bool moveGlide() noexcept;
+    double moveWheels() noexcept;
 
     const PlayableInstrument* instrument = nullptr;
     const PlayableInstrument::Zone* zone = nullptr;
@@ -111,6 +121,11 @@ private:
     std::array<int, 8> keys {};
     int numKeys = 0, glideLeft = 0;
     double bend = 0.0, bendTarget = 0.0, bendStep = 0.0;
+
+    // Wheels
+    const WheelCurves* wheels = nullptr;
+    double wheelStart = 0.0, vibratoPhase = 0.0, shift = 0.0;   // semitones
+    float wantedBend = 0.0f, wantedVibrato = 0.0f, bendNow = 0.0f, vibratoNow = 0.0f;
 
     // Sample
     double position = 0.0, ratio = 1.0;

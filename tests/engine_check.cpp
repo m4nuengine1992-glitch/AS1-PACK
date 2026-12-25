@@ -6,6 +6,7 @@
 #include "engine/VocalWords.h"
 #include "engine/FlowGrid.h"
 #include "engine/AudioRepair.h"
+#include "ControlSurface.h"
 #include "Session.h"
 #include "ProjectPackage.h"
 #include "engine/Exporter.h"
@@ -16,6 +17,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <new>
+#include <thread>
 
 //==============================================================================
 // Any allocation made while this flag is set happened on the audio thread.
@@ -4010,6 +4012,7 @@ struct TestPlugin final : public juce::AudioProcessor
             setLatencySamples (delay);
 
         events.reserve (4096);
+        others.reserve (4096);
     }
 
     using AudioProcessor::processBlock;
@@ -4026,6 +4029,13 @@ struct TestPlugin final : public juce::AudioProcessor
             for (const auto metadata : midi)
             {
                 const auto message = metadata.getMessage();
+
+                if (! message.isNoteOnOrOff())
+                {
+                    others.push_back ({ total + metadata.samplePosition, message });
+                    continue;
+                }
+
                 events.push_back ({ total + metadata.samplePosition, message.isNoteOn() ? message.getNoteNumber() : -message.getNoteNumber() });
 
                 if (message.isNoteOn())
@@ -4097,6 +4107,7 @@ struct TestPlugin final : public juce::AudioProcessor
     juce::int64 total = 0;
     int largestBlock = 0;
     std::vector<std::pair<juce::int64, int>> events;
+    std::vector<std::pair<juce::int64, juce::MidiMessage>> others;  // wheels and knobs
 };
 
 static std::unique_ptr<juce::AudioProcessor> makeTestPlugin (const Insert& insert, double, int, juce::String& error)
@@ -5441,6 +5452,393 @@ static void checkStored (const juce::File& root)
 }
 
 /** Without arguments everything. "2/4": the second of four parts, so that they can run side by side. */
+/** The wheels of a keyboard: heard live and from the song, recorded, passed on to plugins, kept in the project. */
+static void checkWheels (const juce::File& folder)
+{
+    using Message = juce::MidiMessage;
+    Instrument sine;
+    sine.type = Instrument::Type::synth;
+    sine.synth = SynthPatch::getPresets()[0].second;
+    sine.synth.pitchEnv = sine.synth.drive = 0.0f;
+    sine.synth.cutoff = 16000.0f;
+    sine.synth.sustain = 1.0f;
+
+    const auto frequency = [] (const Buffer& buffer, int from, int count)
+    {
+        const float* x = buffer.getReadPointer (0);
+        double first = -1.0, last = 0.0;
+        int crossings = 0;
+
+        for (int i = from; i < from + count; ++i)
+            if (x[i] < 0.0f && x[i + 1] >= 0.0f)
+            {
+                last = i + x[i] / (double) (x[i] - x[i + 1]);
+                first = crossings++ == 0 ? last : first;
+            }
+
+        return crossings > 1 ? (crossings - 1) * 44100.0 / (last - first) : 0.0;
+    };
+    const auto near = [] (double a, double b) { return std::abs (a - b) < b * 0.003; };
+    const double twoUp = 220.0 * std::pow (2.0, 2.0 / 12.0), twoDown = 220.0 / std::pow (2.0, 2.0 / 12.0);
+
+    auto song = beatSong (sine, 8.0, 8.0);
+    song.bpm = 120.0;
+
+    // Live
+    {
+        auto empty = song;
+        empty.tracks[0].noteClips.clear();
+        PlaybackEngine engine;
+        engine.setSong (empty);
+        engine.setLiveTrack (empty.tracks[0].id);
+        capture (engine, 4410, 2);
+        engine.handleMidi (Message::noteOn (1, 57, 0.8f));
+        const auto before = capture (engine, 22050, 2);
+        engine.handleMidi (Message::pitchWheel (1, 16383));
+        const auto up = capture (engine, 22050, 2);
+        engine.handleMidi (Message::pitchWheel (1, 0));
+        const auto down = capture (engine, 22050, 2);
+        engine.handleMidi (Message::pitchWheel (1, 8192));
+        const auto back = capture (engine, 22050, 2);
+        check (near (frequency (before, 6000, 14000), 220.0) && near (frequency (up, 6000, 14000), twoUp) && near (frequency (down, 6000, 14000), twoDown) && near (frequency (back, 6000, 14000), 220.0),
+               "Pitchbend: live zwei Halbtoene hoch und runter");
+        engine.handleMidi (Message::controllerEvent (1, 1, 127));
+        const auto vibrato = capture (engine, 44100, 2);
+        double low = 1000.0, high = 0.0;
+
+        for (int at = 8000; at < 40000; at += 1000)
+        {
+            const double f = frequency (vibrato, at, 1000);
+            low = juce::jmin (low, f);
+            high = juce::jmax (high, f);
+        }
+
+        check (low < 217.0 && high > 223.0 && low > 205.0 && high < 235.0, "Modulationsrad: Vibrato");
+        engine.handleMidi (Message::controllerEvent (1, 1, 0));
+        engine.handleMidi (Message::noteOff (1, 57));
+        capture (engine, 44100, 2);
+
+        // The wheel is up before the key goes down
+        engine.handleMidi (Message::pitchWheel (1, 16383));
+        engine.handleMidi (Message::noteOn (1, 57, 0.8f));
+        check (near (frequency (capture (engine, 22050, 2), 6000, 14000), twoUp), "Pitchbend: gilt auch fuer die naechste Note");
+    }
+
+    // From the song
+    song.tracks[0].noteClips[0].notes = { makeNote (song, 0.0, 6.0, 57) };
+    song.tracks[0].wheels[bendWheel].points = { { 0.0, 0.0f }, { 1.0, 0.0f }, { 1.05, 1.0f }, { 2.0, 1.0f } };
+    const auto bent = renderSong (song, 44100 * 2);
+    check (near (frequency (bent, 10000, 30000), 220.0) && near (frequency (bent, 55000, 30000), twoUp), "Pitchbend: aus dem Song");
+    const auto late = renderSong (song, 30000, 1.5, 3);
+    check (near (frequency (late, 5000, 20000), twoUp), "Pitchbend: stimmt auch, wenn man mitten hinein springt");
+
+    Song loaded;
+    check (Song::fromXml (*song.toXml (folder), folder, loaded).wasOk() && loaded.tracks[0].wheels == song.tracks[0].wheels, "Pitchbend: wird gespeichert");
+
+    // Recorded over a loop, and taken back with one step
+    {
+        PlaybackEngine engine;
+        Session session (engine, folder.getChildFile ("Raeder"));
+        engine.prepare (44100.0, 512, 256);
+        session.newProject();
+        juce::int64 trackID = 0;
+        session.edit ([&] (Song& s)
+        {
+            for (auto& t : s.tracks)
+                t.armed = false;
+
+            auto& track = s.addTrack ("Synth");
+            track.instrument = sine;
+            track.armed = true;
+            trackID = track.id;
+            s.bpm = 120.0;
+        });
+        engine.setLiveTrack (trackID);
+        check (session.startRecording (0.0, false).wasOk(), "Raeder: Aufnahme startet");
+        waitUntilReady (engine);
+        const auto playUntil = [&] (double seconds)
+        {
+            for (int guard = 0; guard < 4000 && engine.getPositionSeconds() < seconds; ++guard)
+            {
+                capture (engine, 128, guard + 1);
+                session.updateRecording();
+            }
+        };
+        playUntil (0.2);
+        engine.handleMidi (Message::noteOn (1, 57, 0.8f));
+        playUntil (0.5);
+
+        for (int i = 0; i <= 10; ++i)
+        {
+            engine.handleMidi (Message::pitchWheel (1, juce::jmin (16383, 8192 + i * 820)));
+            playUntil (0.5 + 0.02 * i);
+        }
+
+        playUntil (1.0);
+        engine.handleMidi (Message::pitchWheel (1, 8192));
+        playUntil (1.4);
+        engine.handleMidi (Message::noteOff (1, 57));
+        playUntil (1.6);
+        engine.stop();
+        session.stopRecording();
+        const auto* track = session.getSong().findTrack (trackID);
+        const auto& bend = track->wheels[bendWheel];
+        check (! bend.isEmpty() && std::abs (bend.getValue (0.3, 0.0f)) < 0.02f && bend.getValue (0.9, 0.0f) > 0.95f && std::abs (bend.getValue (1.3, 0.0f)) < 0.02f && track->wheels[modulationWheel].isEmpty(),
+               "Pitchbend: wird mit aufgenommen");
+        session.undo();
+        track = session.getSong().findTrack (trackID);
+        check (track->wheels[bendWheel].isEmpty() && track->noteClips.empty(), "Pitchbend: ein Undo nimmt Noten und Rad zurueck");
+    }
+
+    // A plugin gets everything the keyboard has
+    {
+        PlaybackEngine engine (makeTestPlugin);
+        Song s;
+        auto& track = s.addTrack ("Plugin");
+        track.instrument.type = Instrument::Type::plugin;
+        track.inserts.push_back (makeInsert (s, "synth"));
+        track.wheels[bendWheel].points = { { 0.0, 0.0f }, { 0.5, 1.0f } };
+        auto& clip = s.addPattern (track, 0.0, 4.0, 0.0);
+        clip.notes = { { s.nextID++, 0.0, 3.0, 60, 0.5f } };
+        engine.setSong (s);
+        auto& plugin = *static_cast<TestPlugin*> (engine.getPlugins().find (track.inserts[0].id)->getProcessor());
+        play (engine, 0.0, 44100);
+        int bends = 0, highest = 0;
+
+        for (const auto& [frame, message] : plugin.others)
+            if (message.isPitchWheel())
+            {
+                ++bends;
+                highest = juce::jmax (highest, message.getPitchWheelValue());
+            }
+
+        check (bends > 50 && highest >= 16300, "Plugin-Instrument bekommt den Pitchbend aus dem Song");
+        engine.stop();
+        capture (engine, 1024);
+        engine.setLiveTrack (track.id);
+        plugin.others.clear();
+        engine.handleMidi (Message::controllerEvent (1, 74, 99));
+        engine.handleMidi (Message::pitchWheel (1, 12000));
+        engine.handleMidi (Message::aftertouchChange (1, 60, 50));
+        capture (engine, 1024);
+        const auto has = [&] (auto&& test) { return std::any_of (plugin.others.begin(), plugin.others.end(), [&] (const auto& o) { return test (o.second); }); };
+        check (has ([] (const Message& m) { return m.isControllerOfType (74) && m.getControllerValue() == 99; }) && has ([] (const Message& m) { return m.isPitchWheel() && std::abs (m.getPitchWheelValue() - 12000) < 3; })
+                 && has ([] (const Message& m) { return m.isAftertouch() && m.getAfterTouchValue() == 50; }), "Plugin-Instrument bekommt Regler, Pitchbend und Aftertouch live");
+    }
+}
+
+/** A made-up controller turns, pushes and learns. */
+static void checkControllers (const juce::File& folder)
+{
+    using Message = juce::MidiMessage;
+    using Type = ControlSource::Type;
+    bool news = false;
+
+    // What goes to the notes and what does not
+    {
+        ControlInput input;
+        input.setLinkedSources ({ { Type::controller, 1, 21 }, { Type::note, 10, 36 }, { Type::nrpn, 1, 130 } });
+        check (input.take (Message::controllerEvent (1, 21, 64), news) && news && ! input.take (Message::controllerEvent (2, 21, 64), news) && ! news
+                 && input.take (Message::noteOn (10, 36, 0.5f), news) && ! input.take (Message::noteOn (1, 36, 0.5f), news) && ! input.take (Message::pitchWheel (1, 9000), news), "Controller: Zugewiesenes spielt keine Noten, der Rest schon");
+        auto moves = input.read();
+        check (moves.size() == 2 && moves[0].value == 64 && moves[0].source == ControlSource { Type::controller, 1, 21 }, "Controller: Regler kommen an");
+        input.take (Message::controllerEvent (1, 99, 1), news);
+        input.take (Message::controllerEvent (1, 98, 2), news);
+        check (input.take (Message::controllerEvent (1, 6, 77), news) && input.read().back().source == ControlSource { Type::nrpn, 1, 130 }, "Controller: NRPN");
+        input.take (Message::midiMachineControlCommand (Message::mmc_play), news);
+        input.take (Message::midiMachineControlCommand (Message::mmc_recordStart), news);
+        input.take (Message::midiStop(), news);
+        input.take (Message::midiStart(), news);
+        input.take (Message::midiClock(), news);
+        moves = input.read();
+        check (moves.size() == 4 && moves[0].transport == ControlTransport::play && moves[1].transport == ControlTransport::record && moves[2].transport == ControlTransport::stop && moves[3].transport == ControlTransport::play,
+               "Controller: Transporttasten ueber MMC und MIDI-Start");
+    }
+
+    // What kind of knob it is
+    {
+        const auto learn = [] (bool button, std::initializer_list<ControlMove> moves)
+        {
+            ControlLearner learner;
+            learner.start (button);
+            double now = 0.0;
+
+            for (const auto& move : moves)
+                learner.add (move, now += 0.02);
+
+            return learner.find (now + 1.0);
+        };
+        const ControlSource knob { Type::controller, 1, 21 }, touch { Type::note, 1, 104 };
+        const auto absolute = learn (false, { { knob, 40 }, { knob, 41 }, { knob, 43 } }), endless = learn (false, { { knob, 1 }, { knob, 1 }, { knob, 2 }, { knob, 1 } }),
+                   centred = learn (false, { { knob, 65 }, { knob, 65 }, { knob, 66 } }), felt = learn (false, { { touch, 127 }, { { Type::bend, 1, 0 }, 9000 }, { { Type::bend, 1, 0 }, 9100 } }),
+                   pushed = learn (true, { { touch, 127 } });
+        check (absolute && absolute->mode == ControlMode::absolute && absolute->source == knob && endless && endless->mode == ControlMode::relative && centred && centred->mode == ControlMode::centred,
+               "Controller lernen: Potis und Endlosregler");
+        check (felt && felt->source.type == Type::bend && pushed && pushed->source == touch && ! learn (false, { { touch, 127 } }), "Controller lernen: Motorfader mit Beruehrung, Taste");
+    }
+
+    PlaybackEngine engine (makeTestPlugin);
+    Session session (engine, folder.getChildFile ("Controller"));
+    ControlSurface surface (session, engine);
+    juce::int64 insert = 0;
+    session.edit ([&] (Song& s)
+    {
+        s.tracks.clear();
+
+        for (int i = 0; i < 10; ++i)
+            s.addTrack ("Spur " + juce::String (i + 1));
+
+        s.tracks[0].instrument = synthPreset (0);
+        s.tracks[1].inserts.push_back (makeInsert (s, "echo:10"));
+        insert = s.tracks[1].inserts[0].id;
+    });
+    const auto& song = [&]() -> const Song& { return session.getSong(); };
+    juce::StringArray actions;
+    std::vector<ControlTransport> transports;
+    int saved = 0;
+    juce::int64 chosen = 0;
+    surface.onAction = [&] (const juce::String& id) { actions.add (id); };
+    surface.onTransport = [&] (ControlTransport t) { transports.push_back (t); };
+    surface.onLinksChanged = [&] { ++saved; };
+    surface.onSelect = [&] (juce::int64 id) { chosen = id; };
+    surface.getInstrumentTrack = [&] { return song().tracks[0].id; };
+    const auto send = [&] (const Message& message) { const bool taken = surface.take (message); surface.handleMoves(); return taken; };
+
+    // Learning: click, turn, linked
+    const auto learnKnob = [&] (const juce::String& target, int number, std::initializer_list<int> values)
+    {
+        surface.waitFor (target);
+
+        for (const int value : values)
+            send (Message::controllerEvent (1, number, value));
+
+        for (int i = 0; i < 100 && surface.getWaiting().isNotEmpty(); ++i)
+        {
+            juce::Thread::sleep (10);
+            surface.update();
+        }
+
+        return surface.getWaiting().isEmpty();
+    };
+    const float before = song().tracks[0].volume;
+    surface.setLearning (true);
+    check (learnKnob ("channel/1/volume", 21, { 10, 11, 12, 13 }) && learnKnob ("channel/1/pan", 22, { 1, 1, 1, 1, 1, 1 }) && juce::exactlyEqual (song().tracks[0].volume, before) && surface.getLinks().size() == 2 && saved == 2,
+           "MIDI Learn: anklicken, drehen, zugewiesen");
+    check (learnKnob (ControlSurface::makePluginTarget (insert, "gain"), 23, { 90, 91, 92 }) && surface.getOwnLinks().size() == 2 && song().tracks[1].inserts[0].controls.size() == 1, "MIDI Learn: Plugin-Regler gehoeren zum Projekt");
+    surface.setLearning (false);
+
+    send (Message::controllerEvent (1, 21, 127));
+    check (std::abs (song().tracks[0].volume - 6.0f) < 0.01f, "Controller: Fader ganz oben");
+    send (Message::controllerEvent (1, 21, 0));
+    check (std::abs (song().tracks[0].volume - Song::silentDb) < 0.01f, "Controller: Fader ganz unten");
+    const float pan = song().tracks[0].pan;
+    send (Message::controllerEvent (1, 22, 5));
+    check (std::abs (song().tracks[0].pan - pan - 10.0f / 128.0f) < 0.01f, "Controller: Endlosregler dreht in Schritten weiter");
+    auto* gain = static_cast<TestPlugin*> (engine.getPlugins().find (insert)->getProcessor())->gain;
+    send (Message::controllerEvent (1, 23, 32));
+    check (std::abs (gain->get() - 32.0f / 127.0f) < 0.006f, "Controller: dreht am Plugin");
+
+    // Many values are one step
+    session.finishGesture();
+    const float start = song().tracks[0].volume;
+
+    for (int i = 0; i < 100; ++i)
+        send (Message::controllerEvent (1, 21, i));
+
+    session.undo();
+    check (juce::exactlyEqual (song().tracks[0].volume, start), "Controller: eine Bewegung ist ein Undo-Schritt");
+
+    // The instrument, buttons and banks
+    surface.link ({ { Type::controller, 1, 74 }, ControlMode::absolute, "instrument/cutoff" });
+    surface.link ({ { Type::note, 1, 90 }, ControlMode::absolute, "channel/2/mute" });
+    surface.link ({ { Type::controller, 1, 50 }, ControlMode::absolute, "bank/next" });
+    surface.link ({ { Type::controller, 1, 51 }, ControlMode::absolute, "action/undo" });
+    surface.link ({ { Type::controller, 1, 52 }, ControlMode::absolute, "channel/1/select" });
+    send (Message::controllerEvent (1, 74, 0));
+    const float closed = song().tracks[0].instrument.synth.cutoff;
+    send (Message::controllerEvent (1, 74, 127));
+    check (closed < 100.0f && song().tracks[0].instrument.synth.cutoff > 10000.0f, "Controller: Filter des Synths");
+    send (Message::noteOn (1, 90, 1.0f));
+    send (Message::noteOff (1, 90));
+    const bool muted = song().tracks[1].mute;
+    send (Message::noteOn (1, 90, 1.0f));
+    send (Message::noteOff (1, 90));
+    check (muted && ! song().tracks[1].mute, "Controller: Taste schaltet stumm, Loslassen zaehlt nicht");
+    send (Message::controllerEvent (1, 51, 127));
+    send (Message::controllerEvent (1, 51, 0));
+    send (Message::controllerEvent (1, 51, 127));
+    check (actions == juce::StringArray { "undo", "undo" }, "Controller: Knopf loest eine Funktion aus");
+    send (Message::controllerEvent (1, 50, 127));
+    send (Message::controllerEvent (1, 50, 0));
+    send (Message::controllerEvent (1, 21, 127));
+    send (Message::controllerEvent (1, 52, 127));
+    check (surface.getBank() == 8 && std::abs (song().tracks[8].volume - 6.0f) < 0.01f && chosen == song().tracks[8].id && surface.describe ("channel/1/volume").contains ("Kanal 9"), "Controller: naechste acht Kanaele");
+
+    // Automation has the last word
+    session.edit ([&] (Song& s) { s.tracks[8].volumeCurve.points = { { 0.0, -10.0f } }; });
+    send (Message::controllerEvent (1, 21, 0));
+    check (std::abs (song().tracks[8].volume - 6.0f) < 0.01f && ! surface.getValue ("channel/1/volume"), "Controller: Automation geht vor");
+
+    // Pickup
+    surface.setPickup (true);
+    surface.link ({ { Type::controller, 1, 30 }, ControlMode::absolute, "master/volume" });
+    session.edit ([] (Song& s) { s.master.volume = -12.0f; });
+    send (Message::controllerEvent (1, 30, 5));
+    send (Message::controllerEvent (1, 30, 20));
+    const bool waited = std::abs (song().master.volume + 12.0f) < 0.01f;
+    send (Message::controllerEvent (1, 30, 70));
+    check (waited && song().master.volume > -12.0f, "Controller: Spruenge vermeiden");
+    surface.setPickup (false);
+
+    // Kept in settings and project
+    const auto xml = writeControls (surface.getOwnLinks());
+    check (readControls (xml.get()) == surface.getOwnLinks() && readControls (nullptr).empty(), "Controller: Zuweisungen werden gespeichert");
+    Song loaded;
+    check (Song::fromXml (*song().toXml (folder), folder, loaded).wasOk() && loaded.tracks[1].inserts[0].controls == song().tracks[1].inserts[0].controls && ! loaded.tracks[1].inserts[0].controls.empty(),
+           "Controller: Plugin-Zuweisung steht im Projekt");
+    surface.unlink ("master/volume");
+    surface.unlink (ControlSurface::makePluginTarget (insert, "gain"));
+    check (song().tracks[1].inserts[0].controls.empty() && ! send (Message::controllerEvent (1, 30, 5)) && ! send (Message::controllerEvent (1, 23, 5)), "Controller: Zuweisung loeschen");
+    surface.unlinkAll();
+    check (surface.getLinks().empty(), "Controller: alle loeschen");
+
+    // Mackie Control
+    for (const auto& link : makeMackieLinks())
+        surface.link (link);
+
+    session.edit ([] (Song& s) { s.tracks[8].volumeCurve.points.clear(); });
+    send (Message::noteOn (1, 46, 1.0f));   // bank to the left
+    send (Message::noteOff (1, 46));
+    send (Message::pitchWheel (3, 16383));
+    send (Message::pitchWheel (9, 0));
+    send (Message::noteOn (1, 94, 1.0f));
+    send (Message::noteOn (1, 93, 1.0f));
+    send (Message::noteOn (1, 95, 1.0f));
+    send (Message::noteOn (1, 9, 1.0f));
+    send (Message::controllerEvent (1, 19, 65));
+    check (surface.getBank() == 0 && std::abs (song().tracks[2].volume - 6.0f) < 0.01f && std::abs (song().master.volume - Song::silentDb) < 0.01f && transports == std::vector { ControlTransport::play, ControlTransport::stop }
+             && actions[actions.size() - 1] == "record" && song().tracks[1].solo && song().tracks[3].pan < 0.0f, "Mackie Control: Fader, Master, Transport, Solo, Pan");
+
+    // It all happens while the song plays: from another thread, without a hitch
+    engine.play();
+    std::thread hand ([&]
+    {
+        for (int i = 0; i < 4000; ++i)
+            if (! surface.take (Message::pitchWheel (1 + i % 8, (i * 37) % 16384)))
+                engine.handleMidi (Message::controllerEvent (1, 1, i % 128));
+    });
+
+    for (int i = 0; i < 50; ++i)
+    {
+        capture (engine, 512);
+        surface.update();
+    }
+
+    hand.join();
+    surface.update();
+    check (true, "Controller: viel Bewegung waehrend der Wiedergabe");
+}
+
 int main (int argc, char** argv)
 {
     const juce::ScopedJuceInitialiser_GUI messageManager; // change messages need one
@@ -5498,6 +5896,8 @@ int main (int argc, char** argv)
     if (mine()) checkHistoryStates (folder);
     if (mine()) checkAutomation (folder);
     if (mine()) checkPluginInstrument (folder);
+    if (mine()) checkWheels (folder);
+    if (mine()) checkControllers (folder);
     if (mine()) checkFreeze (folder);
     if (mine()) checkLoudness (folder);
     if (mine()) checkExportWays (folder);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BeatMap.h"
+#include "Controllers.h"
 #include "Notes.h"
 
 #include <functional>
@@ -159,6 +160,18 @@ struct Insert
     juce::int64 sidechain = 0;      // the track it listens to, before that one's fader. 0: none
     std::vector<Parameter> automation;
 
+    /** A knob of a MIDI controller that turns one of its parameters. */
+    struct Control
+    {
+        juce::String key;
+        ControlSource source;
+        ControlMode mode = ControlMode::absolute;
+
+        bool operator== (const Control&) const = default;
+    };
+
+    std::vector<Control> controls;
+
     bool operator== (const Insert&) const = default;
 };
 
@@ -173,13 +186,19 @@ struct Send
     bool operator== (const Send&) const = default;
 };
 
+/** What the wheels of a keyboard do over time. Times are seconds in the song. */
+enum Wheel { bendWheel, modulationWheel, pressureWheel, numWheels };
+
+/** Bend goes from -1 to 1, the others from 0 to 1. Without points they are at rest. */
+using WheelCurves = std::array<Curve, numWheels>;
+
 /** Says which curve is meant. */
 struct CurveID
 {
-    enum class Kind { none, volume, pan, send, parameter };
+    enum class Kind { none, volume, pan, send, parameter, wheel };      // wheel: target is the Wheel
 
     Kind kind = Kind::none;
-    juce::int64 target = 0;         // the effect track of a send, or the insert of a parameter
+    juce::int64 target = 0;         // the effect track of a send, the insert of a parameter, or a Wheel
     juce::String parameter;
 
     bool operator== (const CurveID&) const = default;
@@ -225,6 +244,7 @@ struct Track
     std::vector<Take> takes;            // what the clips can be put together from, oldest first
     Instrument instrument;
     std::vector<NoteClip> noteClips;    // instrument tracks
+    WheelCurves wheels;                 // instrument tracks
 
     static constexpr int numVariants = 4;
     std::array<Variant, numVariants> variants; // A to D, see Song::useVariant()
@@ -253,6 +273,9 @@ struct Track
 
     /** True if its clips, notes and sounds are the same, without plugins and mixer. */
     bool isPlayedLike (const Track&) const noexcept;
+
+    /** True if there is something for the wheels to do. */
+    bool hasWheels() const noexcept         { return instrument.type != Instrument::Type::none && instrument.type != Instrument::Type::drums; }
 
     bool isBus() const noexcept             { return role != Role::track; }
     bool playsPlugin() const noexcept       { return instrument.type == Instrument::Type::plugin; }

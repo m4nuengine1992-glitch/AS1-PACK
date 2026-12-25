@@ -264,12 +264,21 @@ void PlaybackEngine::handleMidi (const juce::MidiMessage& message)
     const std::lock_guard lock (liveLock);
     const double now = juce::Time::getMillisecondCounterHiRes();
 
-    const auto send = [&] (int pitch, float velocity)
+    const auto post = [&] (const LiveEvent& event)
     {
         const auto scope = liveFifo.write (1);
 
         if (scope.blockSize1 + scope.blockSize2 > 0)
-            liveEvents[(size_t) (scope.blockSize1 > 0 ? scope.startIndex1 : scope.startIndex2)] = { now, pitch, velocity };
+            liveEvents[(size_t) (scope.blockSize1 > 0 ? scope.startIndex1 : scope.startIndex2)] = event;
+    };
+    const auto send = [&] (int pitch, float velocity)   { post ({ now, pitch, velocity }); };
+    const auto moveWheel = [&] (int wheel, float value) { post ({ now, -1, value, wheel }); };
+    const auto passOn = [&]
+    {
+        LiveEvent event { now, -1 };
+        event.otherSize = juce::jmin ((int) event.other.size(), message.getRawDataSize());
+        std::copy_n (message.getRawData(), event.otherSize, event.other.begin());
+        post (event);
     };
 
     if (message.isNoteOn())
@@ -300,6 +309,30 @@ void PlaybackEngine::handleMidi (const juce::MidiMessage& message)
     {
         heldByPedal.fill (false);
         send (-1, 0.0f);
+    }
+    else if (message.isPitchWheel())
+    {
+        const int position = message.getPitchWheelValue() - 8192;
+        moveWheel (bendWheel, (float) position / (position < 0 ? 8192.0f : 8191.0f));
+    }
+    else if (message.isControllerOfType (1))
+    {
+        moveWheel (modulationWheel, (float) message.getControllerValue() / 127.0f);
+    }
+    else if (message.isChannelPressure())
+    {
+        moveWheel (pressureWheel, (float) message.getChannelPressureValue() / 127.0f);
+    }
+    else if (message.isResetAllControllers())
+    {
+        for (int wheel = 0; wheel < numWheels; ++wheel)
+            moveWheel (wheel, 0.0f);
+
+        passOn();
+    }
+    else if (message.isController() || message.isAftertouch() || message.isProgramChange())
+    {
+        passOn();
     }
 }
 
@@ -766,7 +799,7 @@ void PlaybackEngine::playLiveNotes (bool captureNotes, int numFrames) noexcept
     {
         const auto& event = liveEvents[(size_t) index];
 
-        if (captureNotes && event.pitch >= 0)
+        if (captureNotes && (event.pitch >= 0 || event.wheel >= 0))
         {
             // What the player heard when hitting the key left here one output latency earlier.
             const auto late = juce::jlimit (0.0, 200.0, now - event.time) * 0.001 * rate + outputLatency.load() + mixer.getLatency();
@@ -775,7 +808,23 @@ void PlaybackEngine::playLiveNotes (bool captureNotes, int numFrames) noexcept
 
             if (written.blockSize1 + written.blockSize2 > 0)
                 playedNotes[(size_t) (written.blockSize1 > 0 ? written.startIndex1 : written.startIndex2)]
-                    = { position, active->toSongFrame (position), event.pitch, event.velocity };
+                    = { position, active->toSongFrame (position), event.pitch, event.velocity, event.wheel };
+        }
+
+        if (event.wheel >= 0 || event.otherSize > 0)
+        {
+            if (event.wheel >= 0)
+                liveWheels[(size_t) event.wheel] = event.velocity;
+
+            if (sound == nullptr || sound->instrument->type != Instrument::Type::plugin)
+                return;
+
+            if (event.wheel >= 0)
+                sound->strip->setWheel (event.wheel, event.velocity, 0, false);
+            else
+                sound->strip->midi.addEvent (event.other.data(), event.otherSize, 0);
+
+            return;
         }
 
         if (sound != nullptr && sound->instrument->type == Instrument::Type::plugin)
@@ -853,6 +902,7 @@ void PlaybackEngine::playLiveNotes (bool captureNotes, int numFrames) noexcept
         if (v.sound == nullptr)
             continue;
 
+        v.voice.setWheels (liveWheels[bendWheel], juce::jmax (liveWheels[modulationWheel], liveWheels[pressureWheel]));
         v.voice.render (v.strip->input[0].data(), v.strip->input[1].data(), numFrames);
 
         if (! v.voice.isActive())

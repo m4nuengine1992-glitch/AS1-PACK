@@ -144,6 +144,9 @@ void InstrumentPanel::buildRows()
         addRow ("Ausklang", 0.005, 5.0, 0.3, 0.0, 0.1, [] (const Instrument& i) { return i.sampler.release; }, [] (Instrument& i, double v) { i.sampler.release = (float) v; }, toSeconds);
         addRow ("Glide", 0.0, 1.0, 0.15, 0.0, 0.0, [] (const Instrument& i) { return i.sampler.glide; }, [] (Instrument& i, double v) { i.sampler.glide = (float) v; }, toGlide);
         rows.back()->slider.setTooltip (utf8 (glideTip));
+
+        for (size_t i = 0; const auto* key : { "volume", "tune", "attack", "release", "glide" })
+            setControlTarget (rows[++i]->slider, "instrument/sampler-" + juce::String (key));
     }
     else if (shownType == Type::synth)
     {
@@ -158,6 +161,7 @@ void InstrumentPanel::buildRows()
         for (size_t i = 0; i < rows.size(); ++i)
         {
             const juce::String key (SynthPatch::getParameters()[i].key);
+            setControlTarget (rows[i]->slider, "instrument/" + key);
             rows[i]->slider.setTooltip (utf8 (key == "glide"     ? glideTip
                                             : key == "unison"    ? "Anzahl der Unison-Stimmen. Für Bass-Sounds wird eine Stimme empfohlen"
                                             : key == "detune"    ? "Verstimmung der Unison-Stimmen"

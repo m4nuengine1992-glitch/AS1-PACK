@@ -65,7 +65,7 @@ void MainComponent::setUpWorkspace()
     {
         makeLayoutMenu().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (layoutButton).withDeletionCheck (*this));
     });
-    Stage::setUp (optionsButton, "Optionen", utf8 ("Vorzähler, Punch, Monitoring, Retake, Raster, Tastatur als MIDI, Groove, Lyrics, Audiogerät"), [this] { showOptions(); });
+    Stage::setUp (optionsButton, "Optionen", utf8 ("Vorzähler, Punch, Monitoring, Retake, Raster, Tastatur als MIDI, Groove, Lyrics, MIDI-Controller, Audiogerät"), [this] { showOptions(); });
     optionsButton.setColour (juce::TextButton::buttonOnColourId, Colours::red);
     addChildComponent (layoutButton);
     addChildComponent (optionsButton);
@@ -266,6 +266,7 @@ void MainComponent::showOptions()
     menu.addItem (keys.label ("Groove...", Action::pocket), [this] { showPocket(); });
     menu.addItem (keys.label ("Lyrics...", Action::lyrics), [this] { showLyrics(); });
     menu.addSeparator();
+    menu.addItem (keys.label ("MIDI-Controller...", Action::controllers), [this] { showControllers(); });
     menu.addItem (utf8 ("Audiogerät..."), ! session.isRecording(), false, [this] { showDeviceSettings(); });
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (optionsButton).withDeletionCheck (*this));
 }

@@ -80,6 +80,25 @@ void ChannelStrip::releaseNotes() noexcept
     for (size_t pitch = 0; pitch < noteEnds.size(); ++pitch)
         if (std::exchange (noteEnds[pitch], silent) != silent)
             midi.addEvent (juce::MidiMessage::noteOff (1, (int) pitch), 0);
+
+    for (int wheel = 0; wheel < numWheels; ++wheel)
+        if (std::exchange (movedBySong[(size_t) wheel], false))
+            setWheel (wheel, 0.0f, 0, false);
+}
+
+void ChannelStrip::setWheel (int wheel, float value, int offset, bool fromSong) noexcept
+{
+    // The middle of the bend wheel is 0 here.
+    const int position = wheel == bendWheel ? juce::jlimit (-8192, 8191, juce::roundToInt (value * (value < 0.0f ? 8192.0f : 8191.0f)))
+                                            : juce::jlimit (0, 127, juce::roundToInt (value * 127.0f));
+    movedBySong[(size_t) wheel] = fromSong || movedBySong[(size_t) wheel];
+
+    if (std::exchange (wheelPositions[(size_t) wheel], position) == position)
+        return;
+
+    midi.addEvent (wheel == bendWheel         ? juce::MidiMessage::pitchWheel (1, position + 8192)
+                 : wheel == modulationWheel   ? juce::MidiMessage::controllerEvent (1, 1, position)
+                                              : juce::MidiMessage::channelPressureChange (1, position), offset);
 }
 
 //==============================================================================

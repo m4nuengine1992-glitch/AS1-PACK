@@ -84,7 +84,8 @@ Shortcuts::Shortcuts()
         { Action::keepVersion, "keepVersion", project, "Projektstand speichern...", { k ('S', ctrl | shift) } },
         { Action::import, "import", project, "Audio oder MIDI importieren...", { k ('I', ctrl) } },
         { Action::exportAudio, "export", project, "Exportieren...", { k ('E', ctrl) } },
-        { Action::shortcuts, "shortcuts", project, "Tastenkürzel...", { k (Key::F1Key) }, true } };
+        { Action::shortcuts, "shortcuts", project, "Tastenkürzel...", { k (Key::F1Key) }, true },
+        { Action::controllers, "controllers", project, "MIDI-Controller...", {} } };
 
     for (auto& e : entries)
         e.keys = e.defaults;

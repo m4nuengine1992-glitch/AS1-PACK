@@ -276,6 +276,12 @@ public:
 
         selected = isSelected;
         role = track->role;
+        const auto at = std::find_if (song.tracks.begin(), song.tracks.end(), [this] (const auto& t) { return t.id == trackID; });
+        const auto channel = at != song.tracks.end() ? "channel/" + juce::String ((int) (at - song.tracks.begin()) + 1) + "/" : juce::String ("master/");
+        setControlTarget (volume, channel + "volume");
+        setControlTarget (pan, channel + "pan");
+        setControlTarget (mute, channel + "mute");
+        setControlTarget (solo, channel + "solo");
         colour = track->colour;
         automatedVolume = ! track->volumeCurve.isEmpty();
         automatedPan = ! track->panCurve.isEmpty();
@@ -366,6 +372,7 @@ public:
             const auto& send = track->sends[i];
             const auto* target = song.findTrack (send.target);
             sends[i]->target = send.target;
+            setControlTarget (*sends[i], channel + "send/" + juce::String ((int) i + 1));
             sends[i]->name = (send.preFader ? "Pre: " : "") + (target != nullptr ? target->name : juce::String());
             sends[i]->setEnabled (send.automation.isEmpty());
             sends[i]->setValue (send.level, juce::dontSendNotification);

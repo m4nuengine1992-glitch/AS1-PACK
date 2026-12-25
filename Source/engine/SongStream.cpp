@@ -69,11 +69,25 @@ std::vector<NoteEvent> collectNotes (const Track& track, const BeatMap& beats, d
 }
 
 //==============================================================================
-NotePlayer::NotePlayer (const PlayableInstrument& i, std::vector<NoteEvent> e) : instrument (i), events (std::move (e))
+namespace
+{
+bool hasAny (const WheelCurves& wheels)     { return std::any_of (wheels.begin(), wheels.end(), [] (const auto& w) { return ! w.isEmpty(); }); }
+}
+
+NotePlayer::NotePlayer (const PlayableInstrument& i, std::vector<NoteEvent> e, const WheelCurves& w, double seconds)
+    : instrument (i), events (std::move (e)), wheels (w), late (seconds), usesWheels (hasAny (w))
 {
     for (const auto& event : events)
         if (! event.elsewhere)
-            end = juce::jmax (end, event.start + instrument.getDuration (event.runLowest, event.end - event.start));
+            end = juce::jmax (end, getEnd (event));
+}
+
+juce::int64 NotePlayer::getEnd (const NoteEvent& event) const noexcept
+{
+    const auto length = instrument.getDuration (event.runLowest, event.end - event.start);
+
+    // A sample that is bent down takes longer.
+    return event.start + (usesWheels ? (juce::int64) std::ceil ((double) length * std::pow (2.0, Voice::lowest / 12.0)) : length);
 }
 
 void NotePlayer::setNextEvent (juce::int64 frame)
@@ -88,7 +102,7 @@ void NotePlayer::startSeek (juce::int64 frame)
     looped = false;
 
     for (const auto& event : events)
-        if (! event.elsewhere && ! event.notFirst && event.start < frame && event.start + instrument.getDuration (event.runLowest, event.end - event.start) > frame)
+        if (! event.elsewhere && ! event.notFirst && event.start < frame && getEnd (event) > frame)
             from = juce::jmin (from, instrument.glides() ? event.runStart : event.start);
 
     voices.clear();
@@ -158,6 +172,10 @@ void NotePlayer::render (juce::int64 songFrame, float* left, float* right, int n
 
             auto& active = voices.emplace_back();
             active.voice.start (instrument, event.pitch, event.velocity);
+
+            if (usesWheels)
+                active.voice.follow (&wheels, (double) now / instrument.rate - late);
+
             active.keys.emplace_back (event.end, event.pitch);
         }
 
@@ -410,7 +428,7 @@ SongStream::SongStream (std::shared_ptr<const Song> newSong, const Strips& chann
         }
         else if (song.tracks[i].playsPlugin())
         {
-            midiTracks.push_back ({ strips[i], keepEarlyNotes (collectNotes (song.tracks[i], song, rate)) });
+            midiTracks.push_back ({ strips[i], keepEarlyNotes (collectNotes (song.tracks[i], song, rate)), song.tracks[i].wheels, song.tracks[i].pocket / 1000.0 });
 
             for (const auto& clip : song.tracks[i].noteClips)
                 songEnd = juce::jmax (songEnd, toFrame (song.toSeconds (clip.end)));
@@ -423,7 +441,7 @@ SongStream::SongStream (std::shared_ptr<const Song> newSong, const Strips& chann
             for (auto& event : own)
                 event.elsewhere = song.tracks[i].instrument.type == Instrument::Type::drums && song.findPadChannel (song.tracks[i].id, event.pitch - Instrument::firstPadNote) != nullptr;
 
-            notes = std::make_unique<NotePlayer> (*instrument, std::move (own));
+            notes = std::make_unique<NotePlayer> (*instrument, std::move (own), song.tracks[i].wheels, song.tracks[i].pocket / 1000.0);
 
             for (const auto& clip : song.tracks[i].noteClips)
                 songEnd = juce::jmax (songEnd, toFrame (song.toSeconds (clip.end)));
@@ -930,6 +948,11 @@ void SongStream::addMidi (const MidiStream& track, int offset, int numFrames) no
         const auto now = getPosition() + done;
         const auto songFrame = toSongFrame (now), untilLoop = getFramesToLoopEnd (now);
         const int count = (int) juce::jmin ((juce::int64) (numFrames - done), untilLoop);
+
+        for (size_t wheel = 0; wheel < track.wheels.size(); ++wheel)
+            if (const auto& curve = track.wheels[wheel]; ! curve.isEmpty())
+                for (int i = 0; i < count; i += wheelInterval)
+                    strip.setWheel ((int) wheel, curve.getValue ((double) (songFrame + i) / rate - track.late, 0.0f), offset + done + i, true);
 
         auto event = std::lower_bound (track.events.begin(), track.events.end(), songFrame, [] (const auto& e, auto frame) { return e.start < frame; });
 

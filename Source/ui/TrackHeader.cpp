@@ -162,6 +162,16 @@ void TrackHeader::refresh (bool isSelected)
 
     selected = isSelected;
 
+    const auto& others = session.getSong().tracks;
+    const auto at = std::find_if (others.begin(), others.end(), [this] (const auto& t) { return t.id == trackID; });
+    const auto channel = "channel/" + juce::String ((int) (at - others.begin()) + 1) + "/";
+    setControlTarget (volume, channel + "volume");
+    setControlTarget (pan, channel + "pan");
+    setControlTarget (mute, channel + "mute");
+    setControlTarget (solo, channel + "solo");
+    setControlTarget (arm, track->isBus() ? juce::String() : channel + "arm");
+    setControlTarget (name, channel + "select");
+
     if (! name.isBeingEdited())
         name.setText (track->name, juce::dontSendNotification);
 

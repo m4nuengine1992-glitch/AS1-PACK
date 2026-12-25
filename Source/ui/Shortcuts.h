@@ -14,7 +14,7 @@ enum class Action
     trackUp, trackDown, addTrack, trackMute, trackSolo, trackArm, duplicateTrack, freezeTrack,
     zoomIn, zoomOut, zoomToFit, snap, gainLines, timing, spectrum, tempo, flow, pocket, lyrics, editor, mixer, browser, typing,
     tracks, instrument, plugins,
-    newProject, open, save, saveAs, keepVersion, import, exportAudio, shortcuts
+    newProject, open, save, saveAs, keepVersion, import, exportAudio, shortcuts, controllers
 };
 
 /** Which key does what. There is one set for the whole program. Message thread. */

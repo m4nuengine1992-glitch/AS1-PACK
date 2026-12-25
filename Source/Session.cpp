@@ -854,8 +854,116 @@ void Session::updateRecording()
         addPlayedNotes (false);
 }
 
+std::vector<Session::WheelTake> Session::takeWheels (bool isOver)
+{
+    std::vector<PlaybackEngine::PlayedNote> moves, later;
+    std::copy_if (played.begin(), played.end(), std::back_inserter (moves), [] (const auto& p) { return p.wheel >= 0; });
+    std::erase_if (played, [] (const auto& p) { return p.wheel >= 0; });
+
+    if (const auto* track = song.findTrack (noteTrack); track == nullptr || ! track->hasWheels())
+        return {};
+
+    const double rate = engine.getSampleRate(), from = song.hasLoop() ? song.punchIn : recordFrom;
+    const auto toTime = [rate] (const auto& p) { return (double) p.songFrame / rate; };
+    const auto getPass = [] (const auto& p) { return p.position - p.songFrame; }; // stays the same up to the next jump back
+    std::vector<WheelTake> takes;
+
+    // What was moved since the jump belongs to the pass that has just begun.
+    if (! isOver && ! moves.empty())
+    {
+        const auto newest = getPass (moves.back());
+        const auto start = std::find_if (moves.begin(), moves.end(), [&] (const auto& p) { return getPass (p) == newest; });
+
+        if (std::all_of (start, moves.end(), [&] (const auto& p) { return toTime (p) <= lastPosition + 0.001; }))
+        {
+            later.assign (start, moves.end());
+            moves.erase (start, moves.end());
+        }
+    }
+
+    for (int wheel = 0; wheel < numWheels; ++wheel)
+    {
+        std::optional<juce::int64> pass;
+        const PlaybackEngine::PlayedNote* last = nullptr;
+
+        for (const auto& move : moves)
+        {
+            if (move.wheel != wheel)
+                continue;
+
+            if (! pass || *pass != getPass (move))
+            {
+                pass = getPass (move);
+                takes.push_back ({ wheel, song.hasLoop() ? song.punchOut : lastPosition, {} });
+            }
+
+            auto& points = takes.back().points;
+
+            // Where it stood when the recording began
+            const double time = juce::jmax (from, toTime (move));
+
+            if (! points.empty() && points.back().time >= time)
+                points.back().value = move.velocity;
+            else
+                points.push_back ({ time, move.velocity });
+
+            last = &move;
+        }
+
+        if (last == nullptr)
+            continue;
+
+        if (isOver)
+        {
+            takes.back().until = juce::jmax (lastPosition, takes.back().points.back().time);
+        }
+        else if (last->velocity != 0.0f)
+        {
+            // Still held, so the next pass begins with it.
+            auto held = *last;
+            held.songFrame = (juce::int64) std::llround (from * rate);
+            held.position = later.empty() ? held.songFrame + getPass (*last) + (juce::int64) std::llround ((song.punchOut - song.punchIn) * rate) : getPass (later.front()) + held.songFrame;
+            later.insert (later.begin(), held);
+        }
+    }
+
+    played.insert (played.end(), later.begin(), later.end());
+    return takes;
+}
+
+void Session::writeWheel (Curve& curve, const WheelTake& take)
+{
+    const double from = take.points.front().time, until = juce::jmax (from, take.until);
+    const float before = curve.getValue (from, 0.0f), after = curve.getValue (until, 0.0f);
+    std::erase_if (curve.points, [&] (const auto& p) { return p.time >= from && p.time <= until; });
+    std::vector<Curve::Point> line { { from, before }, take.points.front() };
+
+    for (size_t i = 1; i < take.points.size(); ++i)
+    {
+        const auto& point = take.points[i];
+
+        if (point.time > until)
+            break;
+
+        // It stands still until it moves again.
+        if (point.time - take.points[i - 1].time > 0.05)
+            line.push_back ({ point.time, take.points[i - 1].value });
+        else if (i + 1 < take.points.size() && point.time - line.back().time < 0.005 && take.points[i + 1].time - point.time <= 0.05)
+            continue;
+
+        line.push_back (point);
+    }
+
+    line.push_back ({ until, line.back().value });
+    line.push_back ({ until, after });
+
+    for (const auto& point : line)
+        curve.add (point);
+}
+
 void Session::addPlayedNotes (bool finishHeldNotes)
 {
+    const auto wheelTakes = takeWheels (finishHeldNotes);
     const double rate = engine.getSampleRate();
     const auto toBeat = [&] (juce::int64 frame) { return song.toBeats ((double) frame / rate); };
     const double startBeat = song.toBeats (recordFrom);
@@ -864,7 +972,7 @@ void Session::addPlayedNotes (bool finishHeldNotes)
 
     for (size_t i = 0; i < played.size(); ++i)
     {
-        if (played[i].velocity <= 0.0f)
+        if (played[i].velocity <= 0.0f || played[i].wheel >= 0)
             continue;
 
         const auto off = std::find_if (played.begin() + (std::ptrdiff_t) i + 1, played.end(), [&] (const auto& p) { return p.pitch == played[i].pitch; });
@@ -889,9 +997,13 @@ void Session::addPlayedNotes (bool finishHeldNotes)
         }
     }
 
+    for (const auto& p : played)
+        if (p.wheel >= 0)
+            held.push_back (p);
+
     played = std::move (held);
 
-    if (notes.empty())
+    if (notes.empty() && wheelTakes.empty())
         return;
 
     edit ([&] (Song& s)
@@ -900,6 +1012,9 @@ void Session::addPlayedNotes (bool finishHeldNotes)
 
         if (track == nullptr)
             return;
+
+        for (const auto& take : wheelTakes)
+            writeWheel (track->wheels[(size_t) take.wheel], take);
 
         for (auto note : notes)
         {

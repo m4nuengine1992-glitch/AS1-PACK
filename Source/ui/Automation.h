@@ -16,6 +16,8 @@ struct CurveDisplay
     float fallback = 0.0f;      // the value without any points
 
 private:
+    bool isBend() const noexcept    { return id.kind == CurveID::Kind::wheel && id.target == bendWheel; }
+
     std::shared_ptr<PluginHost::Slot> slot;
     juce::AudioProcessorParameter* parameter = nullptr;
 };
