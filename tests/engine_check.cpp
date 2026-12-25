@@ -7,6 +7,7 @@
 #include "engine/FlowGrid.h"
 #include "engine/AudioRepair.h"
 #include "Session.h"
+#include "ProjectPackage.h"
 #include "engine/Exporter.h"
 #include "engine/Mp3Writer.h"
 #include "engine/NoteTools.h"
@@ -1907,6 +1908,94 @@ static void checkVariants (const juce::File& folder)
         check (! track.variants[0].used && std::none_of (track.noteClips.begin(), track.noteClips.end(), [] (const auto& c) { return c.variant == 1; })
                 && std::count_if (track.noteClips.begin(), track.noteClips.end(), [] (const auto& c) { return c.notes.empty(); }) == 3, "Variante leeren und loeschen, die Clips bleiben");
     }
+}
+
+/** A project in one file, and back out of it somewhere else. */
+static void checkPackage (const juce::File& folder)
+{
+    const auto place = folder.getChildFile ("Paket"), other = folder.getChildFile (juce::String::fromUTF8 ("Anderer Rechner ä"));
+    place.getChildFile ("A").createDirectory();
+    place.getChildFile ("B").createDirectory();
+    other.createDirectory();
+    const auto first = writeWav (place.getChildFile ("A"), "take.wav", makeNoise (2, 48000, 1), 48000), second = writeWav (place.getChildFile ("B"), "Take.wav", makeNoise (1, 24000, 2), 48000);
+    Song song;
+    auto& track = song.addTrack ("Stimme");
+
+    for (const auto& file : { first, second, first, place.getChildFile ("weg.wav") })
+    {
+        Clip clip;
+        clip.id = song.nextID++;
+        clip.file = file;
+        clip.start = clip.fileStart = (double) track.clips.size();
+        clip.fileLength = file == second ? 0.5 : 1.0;
+        clip.end = clip.start + clip.fileLength;
+        track.clips.push_back (clip);
+    }
+
+    song.reference = first;
+    const auto package = place.getChildFile (juce::String::fromUTF8 ("Mein Stück.as1"));
+    const auto always = [] (double) { return true; };
+    juce::StringArray missing;
+    check (ProjectPackage::write (song, package, always, missing).wasOk() && missing.size() == 1 && missing[0].endsWith ("weg.wav"), "Eine Datei: gepackt, und was fehlt, wird genannt");
+    check (juce::ZipFile (package).getNumEntries() == 3 && place.getNumberOfChildFiles (juce::File::findFilesAndDirectories) == 3, "Eine Datei: jede Aufnahme nur einmal, nichts bleibt daneben liegen");
+    juce::File project;
+    const auto unpacked = ProjectPackage::unpack (package, other, always, project);
+    Song loaded;
+    const auto xml = juce::parseXML (project);
+    check (unpacked.wasOk() && xml != nullptr && Song::fromXml (*xml, project.getParentDirectory(), loaded).wasOk() && project.getFileName() == juce::String::fromUTF8 ("Mein Stück.m4nu"), "Eine Datei: laesst sich anderswo entpacken und oeffnen");
+
+    if (loaded.tracks.size() == 1 && loaded.tracks[0].clips.size() == 4)
+    {
+        const auto& clips = loaded.tracks[0].clips;
+        check (clips[0].file.isAChildOf (other) && clips[0].file.hasIdenticalContentTo (first) && clips[1].file.hasIdenticalContentTo (second) && clips[2].file == clips[0].file
+                 && ! clips[3].file.exists() && loaded.reference == juce::File(), "Eine Datei: der Ton ist Byte fuer Byte derselbe, auch bei gleichen Namen");
+        check (! project.loadFileAsString().contains (place.getFullPathName()), "Eine Datei: verraet nicht, wo etwas auf der Platte lag");
+    }
+    else
+    {
+        check (false, "Eine Datei: alle Clips sind da");
+    }
+
+    juce::File again;
+    check (ProjectPackage::unpack (package, other, always, again).wasOk() && again.getParentDirectory() != project.getParentDirectory() && project.existsAsFile(), "Eine Datei: beim zweiten Mal entsteht ein weiterer Ordner");
+
+    const auto count = [&] { return other.getNumberOfChildFiles (juce::File::findFilesAndDirectories); };
+    const int before = count();
+    juce::MemoryBlock data, now;
+    package.loadFileAsData (data);
+    juce::File none;
+    check (ProjectPackage::unpack (package, other, [] (double done) { return done < 0.5; }, none).failed() && count() == before, "Eine Datei: Abbrechen beim Entpacken laesst nichts zurueck");
+    check (ProjectPackage::write (song, package, [] (double done) { return done < 0.5; }, missing).failed() && package.loadFileAsData (now) && now == data && place.getNumberOfChildFiles (juce::File::findFilesAndDirectories) == 3,
+           "Eine Datei: Abbrechen beim Packen laesst die alte Datei stehen");
+
+    const auto cut = place.getChildFile ("halb.as1");
+    cut.replaceWithData (data.getData(), data.getSize() / 2);
+    check (ProjectPackage::unpack (cut, other, always, none).failed() && ProjectPackage::unpack (first, other, always, none).failed() && count() == before, "Eine Datei: halbe und fremde Dateien werden abgelehnt");
+
+    for (const auto* name : { "../boese.wav", "/boese.wav", "Mein Audio/../../boese.wav", "..\\boese.wav", "C:/boese.wav" })
+    {
+        juce::ZipFile::Builder builder;
+        builder.addEntry (std::make_unique<juce::MemoryInputStream> ("<M4NUDAW/>", 10, true), 0, "x.m4nu", juce::Time::getCurrentTime());
+        builder.addEntry (std::make_unique<juce::MemoryInputStream> ("x", 1, true), 0, name, juce::Time::getCurrentTime());
+        cut.deleteFile();
+        juce::FileOutputStream out (cut);
+        builder.writeToStream (out, nullptr);
+        out.flush();
+        check (ProjectPackage::unpack (cut, other, always, none).failed() && count() == before && ! folder.getChildFile ("boese.wav").exists() && ! other.getChildFile ("boese.wav").exists(), "Eine Datei: nichts landet ausserhalb des neuen Ordners");
+    }
+
+    // One packed anew by another program, so compressed
+    juce::ZipFile::Builder builder;
+
+    for (const auto& file : project.getParentDirectory().findChildFiles (juce::File::findFiles, true))
+        builder.addFile (file, 9, file.getRelativePathFrom (project.getParentDirectory()).replaceCharacter ('\\', '/'));
+
+    cut.deleteFile();
+    {
+        juce::FileOutputStream out (cut);
+        builder.writeToStream (out, nullptr);
+    }
+    check (ProjectPackage::unpack (cut, other, always, none).wasOk() && none.getSiblingFile (project.getFileNameWithoutExtension() + " Audio").getChildFile ("take.wav").hasIdenticalContentTo (first), "Eine Datei: auch neu gepackt lesbar");
 }
 
 /** Every step of the history gets a name from what changed, and any of them can be gone back to. */
@@ -4966,6 +5055,7 @@ int main (int argc, char** argv)
     if (mine()) checkVariants (folder);
     if (mine()) checkReference (folder);
     if (mine()) checkHistory (folder);
+    if (mine()) checkPackage (folder);
     if (mine()) checkWords();
     if (mine()) checkPocket (folder);
     if (mine()) checkPadChannels (folder);

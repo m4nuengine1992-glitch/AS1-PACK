@@ -138,6 +138,9 @@ public:
     /** For changes inside a plugin, which are not part of the undo history. */
     void markAsChanged();
 
+    /** A copy with everything the plugins are set to right now, to be written somewhere. */
+    Song getSongWithPlugins() const;
+
     /** Writes everything into one file without touching the project or its audio. */
     bool writeBackup (const juce::File&) const;
 
@@ -204,9 +207,6 @@ private:
     static juce::File getAudioFolderFor (const juce::File& projectFile);
     juce::File getVersionFolder() const;
     juce::Result writeVersion (const juce::String& name, juce::File& kept);
-
-    /** The settings of the plugins are only in the song after this. */
-    Song getSongWithPlugins() const;
 
     /** Copies what lies elsewhere into the folder and lets the song use the copies. */
     static juce::Result collectAudio (Song&, const juce::File& folder);

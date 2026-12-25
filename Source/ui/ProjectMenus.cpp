@@ -1,6 +1,7 @@
 // Versions of a project, templates and track presets: the part of MainComponent with their menus.
 
 #include "MainComponent.h"
+#include "../ProjectPackage.h"
 
 namespace
 {
@@ -18,6 +19,90 @@ juce::Array<juce::File> findStored (const juce::File& folder, const juce::String
     std::sort (files.begin(), files.end(), [] (const auto& a, const auto& b) { return a.getFileName().compareNatural (b.getFileName()) < 0; });
     return files;
 }
+
+/** Copies files with a bar to watch and a way to stop. */
+struct PackageJob final : public juce::ThreadWithProgressWindow
+{
+    using Work = std::function<juce::Result (const ProjectPackage::Progress&)>;
+
+    PackageJob (const juce::String& title, juce::Component* parent, Work w, std::function<void (const juce::Result&)> d)
+        : ThreadWithProgressWindow (title, true, true, 10000, "Abbrechen", parent), work (std::move (w)), done (std::move (d)) {}
+
+    void run() override
+    {
+        result = work ([this] (double fraction)
+        {
+            setProgress (fraction);
+            return ! threadShouldExit();
+        });
+    }
+
+    void threadComplete (bool cancelled) override
+    {
+        if (! cancelled)
+            done (result);
+    }
+
+    const Work work;
+    const std::function<void (const juce::Result&)> done;
+    juce::Result result = juce::Result::ok();
+};
+}
+
+void MainComponent::packProject()
+{
+    if (session.isRecording())
+        return;
+
+    const auto name = session.getFile() == juce::File() ? juce::String ("Projekt") : session.getFile().getFileNameWithoutExtension();
+    chooser = std::make_unique<juce::FileChooser> ("Als eine Datei speichern", getFolder ("packageFolder").getChildFile (name + ProjectPackage::getExtension()), "*" + ProjectPackage::getExtension());
+    launchChooser (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting, [this] (const juce::FileChooser& c)
+    {
+        if (c.getResult() == juce::File() || session.isRecording())
+            return;
+
+        const auto target = c.getResult().withFileExtension (ProjectPackage::getExtension());
+        settings.setValue ("packageFolder", target.getParentDirectory().getFullPathName());
+        auto missing = std::make_shared<juce::StringArray>();
+        exporter = std::make_unique<PackageJob> ("Als eine Datei speichern", this,
+            [song = session.getSongWithPlugins(), target, missing] (const auto& progress) { return ProjectPackage::write (song, target, progress, *missing); },
+            [this, target, missing] (const juce::Result& result)
+            {
+                if (result.failed())
+                    showProblem (result.getErrorMessage());
+                else if (! missing->isEmpty())
+                    showProblem (utf8 ("Gespeichert. Folgende Dateien fehlen und sind nicht enthalten:\n") + missing->joinIntoString ("\n"));
+                else
+                    tell ("Gespeichert: " + target.getFileName() + ", " + juce::File::descriptionOfSizeInBytes (target.getSize()));
+            });
+        exporter->launchThread();
+    });
+}
+
+void MainComponent::unpackProject (const juce::File& package)
+{
+    // Not right beside it without asking, since that may be a folder for downloads or attachments.
+    chooser = std::make_unique<juce::FileChooser> (utf8 ("Zielordner auswählen, darin wird der Ordner \"") + package.getFileNameWithoutExtension() + "\" angelegt", getFolder ("unpackFolder"));
+    launchChooser (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this, package] (const juce::FileChooser& c)
+    {
+        const auto folder = c.getResult();
+
+        if (folder == juce::File())
+            return;
+
+        settings.setValue ("unpackFolder", folder.getFullPathName());
+        auto project = std::make_shared<juce::File>();
+        exporter = std::make_unique<PackageJob> ("Projekt entpacken", this,
+            [package, folder, project] (const auto& progress) { return ProjectPackage::unpack (package, folder, progress, *project); },
+            [this, project] (const juce::Result& result)
+            {
+                if (result.failed())
+                    showProblem (result.getErrorMessage());
+                else
+                    openProject (*project);
+            });
+        exporter->launchThread();
+    });
 }
 
 void MainComponent::tell (const juce::String& text)

@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "../ProjectPackage.h"
 #include "HistoryPanel.h"
 #include "LyricsPanel.h"
 #include "PocketPanel.h"
@@ -481,7 +482,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     arrange.getInputNames = [this] { return getInputNames(); };
     arrange.onFilesDropped = [this] (const juce::StringArray& files, juce::int64 trackID, double seconds)
     {
-        if (files.size() == 1 && files[0].endsWithIgnoreCase (Session::getExtension()))
+        if (files.size() == 1 && (files[0].endsWithIgnoreCase (Session::getExtension()) || files[0].endsWithIgnoreCase (ProjectPackage::getExtension())))
             openFile (juce::File (files[0]));
         else
             importFiles (files, trackID, seconds);
@@ -746,6 +747,7 @@ void MainComponent::showFileMenu()
     menu.addSeparator();
     menu.addItem (keys.label ("Speichern", Action::save), [this] { save (false); });
     menu.addItem (keys.label ("Speichern unter...", Action::saveAs), [this] { save (true); });
+    menu.addItem (utf8 ("Als eine Datei speichern..."), [this] { packProject(); });
     menu.addSubMenu (utf8 ("Projektstände"), makeVersionMenu());
     menu.addSeparator();
     menu.addItem (keys.label ("Verlauf...", Action::history), [this] { showHistory(); });
@@ -829,6 +831,8 @@ void MainComponent::openFile (const juce::File& file)
 {
     if (file.hasFileExtension (Session::getExtension()))
         whenSafeToLeave ([this, file] { openProject (file); });
+    else if (file.hasFileExtension (ProjectPackage::getExtension()))
+        whenSafeToLeave ([this, file] { unpackProject (file); });
     else
         importFiles ({ file.getFullPathName() }, 0, 0.0);
 }
@@ -898,7 +902,7 @@ void MainComponent::chooseMissingFiles()
 
 void MainComponent::chooseProject()
 {
-    chooser = std::make_unique<juce::FileChooser> (utf8 ("Projekt öffnen"), getFolder ("projectFolder"), "*" + Session::getExtension());
+    chooser = std::make_unique<juce::FileChooser> (utf8 ("Projekt öffnen"), getFolder ("projectFolder"), "*" + Session::getExtension() + ";*" + ProjectPackage::getExtension());
     launchChooser (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                           [this] (const juce::FileChooser& c)
                           {

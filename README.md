@@ -109,6 +109,7 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
 
 ### Projekte
 
+- **Eine Datei:** `Datei`, `Als eine Datei speichern` packt das Projekt mit allen Audiodateien in eine `.as1`-Datei, zum Archivieren oder Weitergeben. Beim Öffnen wird sie in einen neuen Ordner entpackt, vorhandene Ordner bleiben unberührt. Nicht enthalten sind Projektstände, der Referenztrack und Plugins. Obergrenze: 2 GB. Die Datei ist ein normales ZIP-Archiv und lässt sich auch ohne AS1 entpacken.
 - **Verlauf:** `Datei`, `Verlauf` oder ein Rechtsklick auf `Undo` öffnet die Liste der letzten 500 Bearbeitungsschritte. Ein Klick stellt den Stand nach diesem Schritt her. Spätere Schritte bleiben erhalten, bis eine neue Änderung folgt. Der Verlauf gilt bis zum Schließen des Projekts.
 - **Projektstände:** Strg+Umschalt+S speichert den aktuellen Stand unter einem Namen. Vor dem Wiederherstellen wird der geöffnete Stand automatisch gesichert.
 - **Vorlagen:** Jedes Projekt lässt sich als Vorlage speichern, mit oder ohne Clips, und als Standardvorlage festlegen.
@@ -134,7 +135,7 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
   - `PluginHost`: besitzt die laufenden Plugins. `Mixer`: Plugins, Sends, Gruppen, Automation und Latenzausgleich.
   - `PlaybackEngine`: tauscht Streams, Metronom, Mithören. `Recording`: schreibt Aufnahmen. `Exporter`: Mix, Stems und eingefrorene Spuren. `Mp3Writer`: MP3 über Windows.
 - `Source/ui/`: die Oberfläche. `Steps`: die Arbeitsschritte. `BeatStage`, `VocalStage`, `MixStage`, `ReferencePanel`, `SongOverview`: ihre Flächen und der Songstreifen. `HistoryPanel`: der Verlauf.
-- `Source/Session`: das offene Projekt mit Undo, Import, Aufnahme, Speichern. `SessionFiles`: Projektstände, Vorlagen und Presets.
+- `Source/Session`: das offene Projekt mit Undo, Import, Aufnahme, Speichern. `SessionFiles`: Projektstände, Vorlagen und Presets. `ProjectPackage`: Projekt samt Audio in einer Datei.
 - `Source/PluginLibrary`: sucht VST3-Plugins, jedes in einem eigenen Prozess, damit fehlerhafte Plugins AS1 nicht beenden. `Source/BackupKeeper`: automatische Sicherung.
 - `Source/ui/`: Oberfläche. `Shortcuts`: Tastenbelegung.
 - `plugins/`: Hall und Delay. V0K4LZ und Master Channel sind bewusst nicht dabei, sie bleiben Einzel-Plugins. Dazu freie Plugins anderer, alle unter MIT-Lizenz, die Lizenztexte stehen in `Lizenzen.txt` und müssen beim Weitergeben dabei sein: `airwindows/` (Chris Johnson, Paul Walker), `mda/` (Paul Kellett, M.I. Hollemans), `signalsmith/` (Geraint Luff, verwendet in Pitch & Formant).

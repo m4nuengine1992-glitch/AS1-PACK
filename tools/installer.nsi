@@ -97,7 +97,8 @@ Section "AS1" SecMain
   WriteRegDWORD HKCU "${UNKEY}" "EstimatedSize" $0
 SectionEnd
 
-Section "Projekte (.m4nu) per Doppelklick öffnen"
+Section "Projekte (.m4nu, .as1) per Doppelklick öffnen"
+  WriteRegStr HKCU "Software\Classes\.as1" "" "AS1.Projekt"
   WriteRegStr HKCU "Software\Classes\.m4nu" "" "AS1.Projekt"
   WriteRegStr HKCU "Software\Classes\AS1.Projekt" "" "AS1 Projekt"
   WriteRegStr HKCU "Software\Classes\AS1.Projekt\DefaultIcon" "" "$INSTDIR\AS1.exe,0"
@@ -120,6 +121,10 @@ Section "Uninstall"
   ReadRegStr $0 HKCU "Software\Classes\.m4nu" ""
   ${If} $0 == "AS1.Projekt"
     DeleteRegKey HKCU "Software\Classes\.m4nu"
+  ${EndIf}
+  ReadRegStr $0 HKCU "Software\Classes\.as1" ""
+  ${If} $0 == "AS1.Projekt"
+    DeleteRegKey HKCU "Software\Classes\.as1"
   ${EndIf}
   DeleteRegKey HKCU "Software\Classes\AS1.Projekt"
   DeleteRegKey HKCU "${UNKEY}"
