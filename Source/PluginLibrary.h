@@ -10,8 +10,8 @@ class PluginLibrary  : public juce::ChangeBroadcaster,
                        private juce::Thread
 {
 public:
-    /** listFile keeps the result of the last search. */
-    explicit PluginLibrary (juce::File listFile);
+    /** listFile keeps the result of the last search. What lies in ownFolder belongs to the DAW and always shows. */
+    PluginLibrary (juce::File listFile, juce::File ownFolder);
     ~PluginLibrary() override;
 
     struct Entry
@@ -21,16 +21,19 @@ public:
         juce::String group, description;
         juce::String plugin;        // for Insert::plugin
         bool isInstrument = false;
+        bool isOwn = false;         // a VST3 file from the folder of the DAW
     };
 
     /** The ones on board come first. */
     std::vector<Entry> getEntries() const;
 
     /** Files that crashed, hung or are no plugins for this version of the program. */
-    juce::StringArray getFailedFiles() const;
+    juce::StringArray getFailedFiles (bool onlyOwn = false) const;
 
-    /** Looks for new and changed VST3 files in the background. Sends change messages on the way. */
-    void search();
+    /** Looks for new and changed VST3 files in the background. Sends change messages on the way.
+        Without everywhere only the folder of the DAW is looked at, which is quick. */
+    void search (bool everywhere = true);
+    const juce::File& getOwnFolder() const noexcept     { return ownFolder; }
     bool isSearching() const                    { return isThreadRunning(); }
     juce::String getSearchStatus() const;
     bool wasSearched() const;
@@ -58,12 +61,15 @@ private:
     void load();
     void save() const;
 
-    const juce::File listFile;
+    bool isOwn (const juce::String& path) const { return juce::File (path).isAChildOf (ownFolder); }
+
+    const juce::File listFile, ownFolder;
     juce::AudioPluginFormatManager formats;
     mutable juce::CriticalSection lock;
     std::map<juce::String, Scanned> files;
     juce::String status;
     bool searched = false, externalAllowed = true;
+    std::atomic<bool> everywhere { true };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginLibrary)
 };

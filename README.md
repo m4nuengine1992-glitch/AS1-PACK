@@ -78,7 +78,9 @@ Das Startfenster bietet vier Einstiege: Vocals auf einen vorhandenen Beat aufneh
 
 ### Mix
 
-- **Plugins:** Integriert sind EQ, Kompressor, Limiter, Hall, Delay, Pitch & Formant und rund 40 weitere Effekte und Instrumente. Installierte VST3-Plugins werden über `Datei`, `Installierte VST3-Plugins anzeigen` eingeblendet. Die 64-Bit-Version lädt 64-Bit-Plugins, die 32-Bit-Version 32-Bit-Plugins.
+- **Plugins:** Das Menü zeigt eine kurze Auswahl: EQ, Kompressor, Limiter, Hall, Delay, Pitch & Formant, Sättigung, De-Esser und die integrierten Instrumente. Alles Weitere liegt unter `Datei`, `Plugins`: `Alle integrierten Plugins anzeigen` blendet rund 30 weitere Effekte ein, `Installierte VST3-Plugins anzeigen` die Plugins des Rechners.
+- **Plugin-Ordner:** VST3-Dateien in `Musik\M4NU DAW\Plugins\64 Bit` oder `32 Bit` erscheinen direkt in der kurzen Auswahl. Der Ordner wird bei jedem Start und über `Plugin-Ordner neu einlesen` geprüft. Projekte mit ausgeblendeten Plugins laden unverändert.
+- **Bitbreite:** Die 64-Bit-Version lädt 64-Bit-Plugins, die 32-Bit-Version 32-Bit-Plugins.
 - **EQ:** Punkte ziehen ändert Frequenz und Pegel, das Mausrad die Güte, ein Doppelklick setzt zurück.
 - **Limiter:** True-Peak-Limiter mit Gain, Ceiling und Release, vorgesehen als letztes Plugin auf dem Master.
 - **Routing:** `+ Send` sendet an eine Effektspur, der Ausgang wählt Master oder Gruppe. `Einzelausgänge für Pads` legt Mixerkanäle für einzelne Pads oder Drum-Gruppen an.

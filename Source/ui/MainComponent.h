@@ -31,6 +31,7 @@ public:
 
     /** Asks about unsaved changes first, then calls the function unless the user cancels. */
     void whenSafeToLeave (std::function<void()>);
+    void openPluginFolder();
 
     /** After a crash: asks what to do with the backup. */
     bool offerBackup();     // false: there is none

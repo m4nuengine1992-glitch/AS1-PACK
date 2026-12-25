@@ -40,10 +40,22 @@ juce::String getReason (const juce::String& path)
 
 constexpr int longestScanMs = 60000;
 
-juce::int64 getTime (const juce::String& path)      { return juce::File (path).getLastModificationTime().toMilliseconds(); }
+/** Of the newest file inside, because a folder keeps its time when a new build goes into it. */
+juce::int64 getTime (const juce::String& path)
+{
+    const juce::File plugin (path);
+    auto time = plugin.getLastModificationTime().toMilliseconds();
+
+    if (plugin.isDirectory())
+        for (const auto& entry : juce::RangedDirectoryIterator (plugin.getChildFile ("Contents"), true, "*", juce::File::findFiles))
+            time = juce::jmax (time, entry.getModificationTime().toMilliseconds());
+
+    return time;
+}
 }
 
-PluginLibrary::PluginLibrary (juce::File file)  : Thread ("Plugin search"), listFile (std::move (file))
+PluginLibrary::PluginLibrary (juce::File file, juce::File folder)
+    : Thread ("Plugin search"), listFile (std::move (file)), ownFolder (std::move (folder))
 {
     formats.addFormat (std::make_unique<juce::VST3PluginFormat>());
     load();
@@ -68,19 +80,19 @@ std::vector<PluginLibrary::Entry> PluginLibrary::getEntries() const
     for (const auto& [path, scanned] : files)
         for (const auto& description : scanned.plugins)
             entries.push_back ({ description.name, description.manufacturerName.isEmpty() ? juce::String ("Andere") : description.manufacturerName, {}, {},
-                                 description.createXml()->toString (juce::XmlElement::TextFormat().singleLine().withoutHeader()), description.isInstrument });
+                                 description.createXml()->toString (juce::XmlElement::TextFormat().singleLine().withoutHeader()), description.isInstrument, isOwn (path) });
 
     std::sort (entries.begin() + firstExternal, entries.end(), [] (const auto& a, const auto& b) { return a.name.compareIgnoreCase (b.name) < 0; });
     return entries;
 }
 
-juce::StringArray PluginLibrary::getFailedFiles() const
+juce::StringArray PluginLibrary::getFailedFiles (bool onlyOwn) const
 {
     const juce::ScopedLock guard (lock);
     juce::StringArray result;
 
     for (const auto& [path, scanned] : files)
-        if (scanned.failed)
+        if (scanned.failed && (! onlyOwn || isOwn (path)))
             result.add (juce::File (path).getFileName());
 
     return result;
@@ -98,17 +110,36 @@ bool PluginLibrary::wasSearched() const
     return searched;
 }
 
-void PluginLibrary::search()
+void PluginLibrary::search (bool all)
 {
-    if (! isThreadRunning())
-        startThread (Priority::low);
+    if (isThreadRunning())
+        return;
+
+    everywhere = all;
+    startThread (Priority::low);
 }
 
 void PluginLibrary::run()
 {
     juce::VST3PluginFormat format;
-    const auto paths = format.searchPathsForPlugins (format.getDefaultLocationsToSearch(), true, false);
+    const bool all = everywhere;
+    auto paths = format.searchPathsForPlugins (juce::FileSearchPath (ownFolder.getFullPathName()), true, false);
     std::map<juce::String, Scanned> result;
+
+    if (all)
+    {
+        paths.addArray (format.searchPathsForPlugins (format.getDefaultLocationsToSearch(), true, false));
+        paths.removeDuplicates (true);
+    }
+    else
+    {
+        const juce::ScopedLock guard (lock);
+
+        for (const auto& [path, scanned] : files)
+            if (! isOwn (path))
+                result[path] = scanned;
+    }
+
     int done = 0;
 
     for (const auto& path : paths)
@@ -133,7 +164,7 @@ void PluginLibrary::run()
     {
         const juce::ScopedLock guard (lock);
         files = std::move (result);
-        searched = true;
+        searched = searched || all;
         status.clear();
         save();
     }
@@ -204,7 +235,7 @@ void PluginLibrary::load()
     if (xml == nullptr)
         return;
 
-    searched = true;
+    searched = xml->getBoolAttribute ("everywhere", true);
 
     for (const auto* file : xml->getChildWithTagNameIterator ("FILE"))
     {
@@ -221,6 +252,7 @@ void PluginLibrary::load()
 void PluginLibrary::save() const
 {
     juce::XmlElement xml ("PLUGINS");
+    xml.setAttribute ("everywhere", searched ? 1 : 0);
 
     for (const auto& [path, scanned] : files)
     {

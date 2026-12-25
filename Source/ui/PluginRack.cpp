@@ -84,13 +84,15 @@ void PluginRack::addToMenu (juce::PopupMenu& menu, bool instruments, std::functi
 
     for (const auto& entry : library.getEntries())
     {
-        if (entry.isInstrument != instruments || (entry.maker.isNotEmpty() && ! showsInstalled))
+        const bool installed = entry.maker.isNotEmpty() && ! entry.isOwn;
+
+        if (entry.isInstrument != instruments || (installed && ! showsInstalled) || (entry.group.isNotEmpty() && ! showsAll))
             continue;
 
         const auto text = entry.description.isEmpty() ? entry.name : entry.name + " - " + entry.description;
         auto* target = &menu;
 
-        if (entry.maker.isNotEmpty())
+        if (installed)
         {
             target = &makers[entry.maker];
         }
@@ -133,7 +135,12 @@ void PluginRack::addSearchToMenu (juce::PopupMenu& menu)
     else
         menu.addItem (library.wasSearched() ? "VST3-Plugins neu suchen" : "VST3-Plugins suchen", [this] { library.search(); });
 
-    if (const auto failed = library.getFailedFiles(); ! failed.isEmpty())
+    addFailedToMenu (menu, false);
+}
+
+void PluginRack::addFailedToMenu (juce::PopupMenu& menu, bool onlyOwn)
+{
+    if (const auto failed = library.getFailedFiles (onlyOwn); ! failed.isEmpty())
         menu.addItem (juce::String (failed.size()) + " nicht ladbar...", [this, failed]
         {
             if (onProblem)

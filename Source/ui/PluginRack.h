@@ -16,14 +16,18 @@ public:
     std::function<void()> onKeyState;
     std::function<void (juce::PopupMenu&, juce::int64 trackID)> addPresetsTo;
 
-    /** Adds what is on board to a menu. If wanted, also a submenu with the VST3 files of this computer. */
+    /** Adds the short selection to a menu: the main plugins on board and the VST3 files in the folder of the DAW. If wanted, also a submenu with the VST3 files of this computer. */
     void addToMenu (juce::PopupMenu&, bool instruments, std::function<void (const PluginLibrary::Entry&)> chosen);
 
     /** The search for VST3 files alone, with what could not be loaded. */
     void addSearchToMenu (juce::PopupMenu&);
+    void addFailedToMenu (juce::PopupMenu&, bool onlyOwn);
 
     /** Off at first: the DAW only offers its own plugins. Projects with others still open. */
     void setShowsInstalled (bool shows)         { showsInstalled = shows; }
+
+    /** Off at first: the many smaller plugins on board, in groups. Projects with them always open. */
+    void setShowsAll (bool shows)               { showsAll = shows; }
 
     /** Puts a plugin at the end of a track and opens it. */
     void add (juce::int64 trackID, const PluginLibrary::Entry&);
@@ -59,7 +63,7 @@ private:
     Session& session;
     PlaybackEngine& engine;
     PluginLibrary& library;
-    bool dialogOpen = false, showsInstalled = false;
+    bool dialogOpen = false, showsInstalled = false, showsAll = false;
     std::shared_ptr<int> lifetime = std::make_shared<int> (0);
     std::map<juce::int64, std::unique_ptr<Window>> windows;
 

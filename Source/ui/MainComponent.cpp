@@ -236,7 +236,8 @@ struct FreezeJob final : public juce::ThreadWithProgressWindow
 
 //==============================================================================
 MainComponent::MainComponent (juce::PropertiesFile& s)
-    : settings (s), library (getDataFolder().getChildFile (sizeof (void*) == 8 ? "Plugins 64 Bit.xml" : "Plugins 32 Bit.xml")),
+    : settings (s), library (getDataFolder().getChildFile (sizeof (void*) == 8 ? "Plugins 64 Bit.xml" : "Plugins 32 Bit.xml"),
+                                getDefaultFolder().getChildFile ("Plugins").getChildFile (sizeof (void*) == 8 ? "64 Bit" : "32 Bit")),
       engine ([this] (const Insert& insert, double rate, int blockSize, juce::String& error) { return library.create (insert, rate, blockSize, error); }),
       session (engine, getDefaultFolder().getChildFile ("Aufnahmen")),
       instrumentPanel (session, engine, getFolder ("audioFolder")),
@@ -493,6 +494,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     instrumentPanel.onProblem = rack.onProblem = [this] (const juce::String& message) { showProblem (message); };
     instrumentPanel.onOpenPlugin = [this] (juce::int64 insertID) { rack.open (insertID); };
     rack.setShowsInstalled (settings.getBoolValue ("showInstalledPlugins"));
+    rack.setShowsAll (settings.getBoolValue ("showAllPlugins"));
     rack.onBusy = [this] (const juce::String& text)
     {
         busyNotice.setText (text, juce::dontSendNotification);
@@ -532,6 +534,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         safe->openMidiInputs();
         safe->midiConnection = juce::MidiDeviceListConnection::make ([safe] { if (safe != nullptr) safe->openMidiInputs(); });
         logStart ("MIDI bereit");
+        safe->library.search (false);
     });
 }
 
@@ -685,12 +688,23 @@ void MainComponent::showFileMenu()
     menu.addItem (keys.label ("Exportieren...", Action::exportAudio), [this] { showExport(); });
     menu.addItem ("Noten als MIDI speichern...", [this] { chooseMidiTarget (0); });
     menu.addSeparator();
-    const bool shows = settings.getBoolValue ("showInstalledPlugins");
-    menu.addItem ("Installierte VST3-Plugins anzeigen", true, shows, [this, shows]
+    const bool shows = settings.getBoolValue ("showInstalledPlugins"), showsAll = settings.getBoolValue ("showAllPlugins");
+    juce::PopupMenu plugins;
+    plugins.addItem (utf8 ("Plugin-Ordner öffnen"), [this] { openPluginFolder(); });
+    plugins.addItem ("Plugin-Ordner neu einlesen", ! library.isSearching(), false, [this] { library.search (false); });
+    rack.addFailedToMenu (plugins, true);
+    plugins.addSeparator();
+    plugins.addItem ("Alle integrierten Plugins anzeigen", true, showsAll, [this, showsAll]
+    {
+        settings.setValue ("showAllPlugins", ! showsAll);
+        rack.setShowsAll (! showsAll);
+    });
+    plugins.addItem ("Installierte VST3-Plugins anzeigen", true, shows, [this, shows]
     {
         settings.setValue ("showInstalledPlugins", ! shows);
         rack.setShowsInstalled (! shows);
     });
+    menu.addSubMenu ("Plugins", plugins);
     juce::PopupMenu sizes;
 
     for (const int percent : { 70, 80, 90, 100, 110, 125 })
@@ -699,6 +713,16 @@ void MainComponent::showFileMenu()
     menu.addSubMenu (utf8 ("Ansichtsgröße"), sizes);
     menu.addItem (keys.label (utf8 ("Tastenkürzel..."), Action::shortcuts), [this] { showShortcuts(); });
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (fileButton).withDeletionCheck (*this));
+}
+
+void MainComponent::openPluginFolder()
+{
+    const auto& folder = library.getOwnFolder();
+
+    if (const auto made = folder.createDirectory(); made.failed())
+        showProblem (utf8 ("Der Plugin-Ordner konnte nicht angelegt werden:\n") + folder.getFullPathName());
+    else
+        folder.startAsProcess();
 }
 
 void MainComponent::whenSafeToLeave (std::function<void()> action)

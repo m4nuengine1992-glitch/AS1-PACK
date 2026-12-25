@@ -250,6 +250,21 @@ const std::vector<BuiltInPlugin>& getBuiltInPlugins()
         made.push_back ({ "demon", utf8 ("Pitch & Formant"), utf8 ("Tonhöhe und Formanten unabhängig regelbar"), {}, false, createDemon });
         addAirwindows (made);
         addMda (made);
+
+        // Two of them belong to the short selection. The keys stay, so older projects find them.
+        for (auto& plugin : made)
+        {
+            if (plugin.key == "aw-Density3")
+                plugin.name = utf8 ("Sättigung");
+            else if (plugin.key == "aw-DeBess")
+                plugin.name = "De-Esser";
+            else
+                continue;
+
+            plugin.description = {};
+            plugin.group = {};
+        }
+
         return made;
     }();
     return list;
