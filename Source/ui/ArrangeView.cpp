@@ -135,6 +135,7 @@ void ArrangeView::rebuild()
             header->addPresetsTo = [this, id] (juce::PopupMenu& menu) { if (addPresetsTo) addPresetsTo (menu, id); };
             header->onFreeze = [this] (const auto& ids) { if (onFreeze) onFreeze (ids); };
             header->onMade = [this] (juce::int64 made) { select (made, 0); };
+            header->setPlain (plainHeaders);
             headerArea.addAndMakeVisible (*header);
         }
 
@@ -167,6 +168,21 @@ void ArrangeView::select (juce::int64 trackID, juce::int64 clipID)
 
     if (onSelectionChanged)
         onSelectionChanged();
+}
+
+void ArrangeView::setPlainHeaders (bool shouldBePlain)
+{
+    if (std::exchange (plainHeaders, shouldBePlain) == shouldBePlain)
+        return;
+
+    headerWidth = plainHeaders ? plainHeader : fullHeader;
+    flowButton.setVisible (! plainHeaders); // no room
+
+    for (auto& header : headers)
+        header->setPlain (plainHeaders);
+
+    resized();
+    repaint();
 }
 
 juce::int64 ArrangeView::getCurrentPattern() const

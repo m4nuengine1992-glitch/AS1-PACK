@@ -146,6 +146,9 @@ void MainComponent::updateStage()
         stepButtons[i].setToggleState (i == (size_t) step, juce::dontSendNotification);
     }
 
+    // The mixer has the fader of each track and of the master, so they are not shown twice.
+    hideDoubles (inMix || (classic && mixerButton.getToggleState()));
+
     if (classic)
         return;
 
@@ -208,6 +211,13 @@ void MainComponent::playOn (juce::int64 trackID)
     // Pads and piano roll can show two tracks at once.
     if (! session.isRecording())
         engine.setLiveTrack (trackID);
+}
+
+void MainComponent::hideDoubles (bool showsMixer)
+{
+    arrange.setPlainHeaders (showsMixer);
+    volumeLabel.setVisible (! showsMixer);
+    volume.setVisible (! showsMixer);
 }
 
 void MainComponent::updateMiddle()
@@ -329,7 +339,7 @@ void MainComponent::placeStage (juce::Rectangle<int> area)
     volumeLabel.setBounds (bottom.removeFromLeft (58));
     volume.setBounds (bottom.removeFromLeft (juce::jlimit (120, 230, bottom.getWidth() / 2)));
     bottom.removeFromLeft (14);
-    meterArea = bottom.withSizeKeepingCentre (juce::jmax (0, bottom.getWidth()), 14);
+    meterArea = step == Step::mix ? juce::Rectangle<int>() : bottom.withSizeKeepingCentre (juce::jmax (0, bottom.getWidth()), 14);
     area.removeFromBottom (8);
 
     // It keeps a size while it is hidden: a project that is opened meanwhile gets a zoom that fits.

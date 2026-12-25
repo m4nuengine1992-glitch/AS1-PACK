@@ -68,6 +68,7 @@ private:
     void openFromSong (juce::int64 trackID, juce::int64 clipID);
     void setClassic (bool);         // everything in one window, as before 0.38
     void updateStage();
+    void hideDoubles (bool showsMixer);
     void updateMiddle();            // what is open between the channels of the mix step
     void placeMix (juce::Rectangle<int>);
     juce::int64 findPatternOf (juce::int64 trackID) const;     // the selected one or the one at the playhead

@@ -1919,7 +1919,7 @@ void MainComponent::resized()
     deviceButton.setBounds (bottom.removeFromRight (90));
     bottom.removeFromRight (12);
     bottom.removeFromLeft (16);
-    meterArea = bottom.withSizeKeepingCentre (bottom.getWidth(), 16);
+    meterArea = mixerButton.getToggleState() ? juce::Rectangle<int>() : bottom.withSizeKeepingCentre (bottom.getWidth(), 16);
 
     area.removeFromBottom (8);
 
@@ -2423,6 +2423,7 @@ void MainComponent::updateDock()
     }
 
     mixer.setDesk (false, false);
+    hideDoubles (showMixer);
     padsDivider.setVisible (false);
 
     if (show)

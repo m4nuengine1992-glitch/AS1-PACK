@@ -39,6 +39,9 @@ public:
     /** The selected pattern, or the one at the playhead on the selected track. 0: none. */
     juce::int64 getCurrentPattern() const;
 
+    /** Without pan, fader, mute and solo in the headers: they are on the channels of a mixer next to it. */
+    void setPlainHeaders (bool);
+
     /** Time range of the selected clip, empty if there is none. */
     juce::Range<double> getSelectedRange() const;
 
@@ -114,7 +117,7 @@ private:
         Drag action = Drag::none;
     };
 
-    static constexpr int headerWidth = 250, sectionHeight = 22, rulerEnd = sectionHeight + 30, tempoHeight = 62, lyricsHeight = 22, // the ruler is below the sections, then the tempo, then the lyrics
+    static constexpr int fullHeader = 250, plainHeader = 160, sectionHeight = 22, rulerEnd = sectionHeight + 30, tempoHeight = 62, lyricsHeight = 22, // the ruler is below the sections, then the tempo, then the lyrics
                           takeHeight = TrackHeader::takeHeight, barSize = 12;
 
     int rulerHeight = rulerEnd;                              // with all lanes that are there
@@ -128,6 +131,8 @@ private:
     void rebuild();
     void updateScrollBars();
 
+    int headerWidth = fullHeader;
+    bool plainHeaders = false;
     double toTime (int x) const                 { return scrollSeconds + (x - headerWidth) / pixelsPerSecond; }
     int toX (double seconds) const              { return headerWidth + juce::roundToInt (juce::jlimit (-2.0e4, 4.0e4, (seconds - scrollSeconds) * pixelsPerSecond)); } // far outside is far enough, drawing cannot handle millions of pixels
     int trackAt (int y) const;

@@ -69,6 +69,9 @@ public:
 
     juce::int64 getTrackID() const noexcept     { return trackID; }
     void refresh (bool isSelected);
+
+    /** Only what a mixer channel does not have: name, takes, input and the button to record. */
+    void setPlain (bool);
     void setAutomationShown (bool shown)        { automation.setToggleState (shown, juce::dontSendNotification); }
     void setTakesShown (bool shown)             { takes.setToggleState (shown, juce::dontSendNotification); }
     void updateMeters();
@@ -102,7 +105,7 @@ private:
     bool isGroup = false, folded = false, dragging = false, resizing = false;
     int heightBefore = 0;
     int level = 0;      // how deep it lies in groups and drum tracks
-    bool selected = false, automatedVolume = false, automatedPan = false;
+    bool plain = false, selected = false, automatedVolume = false, automatedPan = false;
 
     /** The little triangle of a group. */
     struct FoldButton final : public juce::Button

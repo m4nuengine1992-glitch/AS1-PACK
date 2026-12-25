@@ -187,7 +187,7 @@ void TrackHeader::refresh (bool isSelected)
         resized();
     }
 
-    solo.setVisible (track->role != Track::Role::master);
+    solo.setVisible (track->role != Track::Role::master && ! plain);
     arm.setEnabled (! session.isRecording());
     input.setEnabled (! session.isRecording() && (track->isFrozen() || (! track->isInstrument() && ! track->isBus())));
     input.setTooltip (utf8 (track->isFrozen() ? "Spur eingefroren, Plugins sind entladen. Klicken zum Reaktivieren" : "Eingang"));
@@ -686,7 +686,10 @@ void TrackHeader::paint (juce::Graphics& g)
 
     g.setColour (Colours::line);
     g.fillRect (0, getHeight() - 1, getWidth(), 1);
-    meter.paint (g, meterArea);
+
+    if (! plain)
+        meter.paint (g, meterArea);
+
 
     const auto* track = session.getSong().findTrack (trackID);
 
@@ -711,6 +714,18 @@ void TrackHeader::paint (juce::Graphics& g)
     }
 }
 
+void TrackHeader::setPlain (bool shouldBePlain)
+{
+    if (std::exchange (plain, shouldBePlain) == shouldBePlain)
+        return;
+
+    for (auto* component : std::initializer_list<juce::Component*> { &mute, &solo, &automation, &volume, &pan })
+        component->setVisible (! plain);
+
+    refresh (selected);
+    resized();
+}
+
 void TrackHeader::resized()
 {
     const int height = getMainHeight();
@@ -722,12 +737,13 @@ void TrackHeader::resized()
 
     auto top = area.removeFromTop (22);
     arm.setBounds (top.removeFromRight (26));
-    top.removeFromRight (3);
-    solo.setBounds (top.removeFromRight (26));
-    top.removeFromRight (3);
-    mute.setBounds (top.removeFromRight (26));
-    top.removeFromRight (3);
-    automation.setBounds (top.removeFromRight (26));
+
+    if (! plain)
+        for (auto* button : { &solo, &mute, &automation })
+        {
+            top.removeFromRight (3);
+            button->setBounds (top.removeFromRight (26));
+        }
 
     if (takes.isVisible())
     {
@@ -743,6 +759,13 @@ void TrackHeader::resized()
     area.removeFromTop (3);
     meterArea = area.removeFromBottom (9);
     area.removeFromBottom (3);
+
+    // A plain one has room for the input.
+    if (plain)
+    {
+        input.setBounds (height < 72 ? juce::Rectangle<int>() : area.withSizeKeepingCentre (area.getWidth(), 20));
+        return;
+    }
 
     // A low one only has its name, the buttons and the meter.
     if (height < 72)
