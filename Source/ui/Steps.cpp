@@ -16,6 +16,14 @@ void MainComponent::StepButton::paintButton (juce::Graphics& g, bool isOver, boo
     }
 }
 
+MainComponent::Divider::Divider()   { setMouseCursor (juce::MouseCursor::UpDownResizeCursor); }
+
+void MainComponent::Divider::paint (juce::Graphics& g)
+{
+    g.setColour (isMouseOverOrDragging() ? Colours::text : Colours::outline);
+    g.fillRoundedRectangle (getLocalBounds().withSizeKeepingCentre (60, 3).toFloat(), 1.5f);
+}
+
 juce::int64 MainComponent::findTrackFor (Step wanted) const
 {
     const auto& song = session.getSong();
@@ -66,7 +74,7 @@ void MainComponent::openFromSong (juce::int64 trackID, juce::int64 clipID)
     if (track == nullptr)
         return;
 
-    const auto wanted = step == Step::mix || track->isBus() ? Step::mix : track->isInstrument() ? Step::beat : Step::vocals;
+    const auto wanted = track->isBus() ? Step::mix : track->isInstrument() ? Step::beat : Step::vocals;
     lastTracks[(size_t) wanted] = trackID;
     arrange.select (trackID, clipID);
     goTo (wanted);
@@ -110,17 +118,20 @@ void MainComponent::updateStage()
     const auto selected = arrange.getSelectedTrack(), clip = arrange.getSelectedClip();
     const auto* track = session.getSong().findTrack (selected);
     const bool inSong = ! classic && step == Step::song, inBeat = ! classic && step == Step::beat, inVocals = ! classic && step == Step::vocals, inMix = ! classic && step == Step::mix;
-    const bool details = inBeat && detailButton.getToggleState() && track != nullptr && track->isInstrument(), board = inMix && boardButton.getToggleState();
+    const bool details = inBeat && detailButton.getToggleState() && track != nullptr && track->isInstrument();
 
     if (track != nullptr && ! classic && (! inBeat || track->isInstrument()) && (! inVocals || (! track->isBus() && ! track->isInstrument())))
         lastTracks[(size_t) step] = selected;
 
     // Everything has its place, and what the step has no use for is out of the way.
     for (const auto& [component, visible] : std::initializer_list<std::pair<juce::Component*, bool>> {
-             { &overview, ! classic && ! inSong },          { &beatStage, inBeat && ! details },    { &vocalStage, inVocals },      { &mixStage, inMix && ! board },
-             { &arrange, classic || inSong },
-             { &detailButton, inBeat },                     { &boardButton, inMix },                { &dockButton, classic },       { &mixerButton, classic },
-             { &addTrackButton, ! inVocals },               { &typingButton, classic || inBeat },   { &snapButton, classic || inSong },
+             { &overview, inBeat || inVocals },             { &overviewDivider, inBeat || inVocals },
+             { &mixDivider, inMix },
+
+                    { &beatStage, inBeat && ! details },    { &vocalStage, inVocals },      { &mixStage, inMix },
+             { &arrange, classic || inSong || inMix },
+             { &detailButton, inBeat },                     { &dockButton, classic },       { &mixerButton, classic },
+             { &addTrackButton, ! inVocals },               { &typingButton, classic || inBeat },   { &snapButton, classic || inSong || inMix },
              { &pocketButton, ! inVocals && ! inMix },      { &lyricsButton, classic || inSong },   { &monitorButton, ! inBeat && ! inMix },
              { &againButton, ! inBeat && ! inMix },         { &punchButton, classic || inSong || inVocals },
              { &countInButton, ! inMix },                   { &browserButton, ! inVocals && ! inMix } })
@@ -135,6 +146,7 @@ void MainComponent::updateStage()
     if (classic)
         return;
 
+    dockDivider.setVisible (false);
     browser.setVisible (browserButton.getToggleState() && (inSong || inBeat));
     overview.setSelectedTrack (selected);
 
@@ -148,7 +160,11 @@ void MainComponent::updateStage()
         spectrum.setTarget (pickedClip);
 
     spectrum.setVisible (showPicture);
-    mixer.setVisible (board);
+    mixer.setVisible (inMix);
+
+    if (inMix)
+        mixer.toFront (false);
+
     instrumentPanel.setVisible (details);
     patternEditor.setVisible (details);
 
@@ -163,9 +179,6 @@ void MainComponent::updateStage()
 
     if (vocalStage.isVisible())
         vocalStage.setSelected (selected);
-
-    if (mixStage.isVisible())
-        mixStage.setSelected (selected);
 
     resized();
 }
@@ -222,7 +235,7 @@ void MainComponent::placeStage (juce::Rectangle<int> area)
     deviceButton.setBounds (bottom.removeFromRight (90));
     bottom.removeFromRight (12);
 
-    for (const auto& [button, size] : std::initializer_list<std::pair<juce::Component*, int>> { { &addTrackButton, 70 }, { &detailButton, 62 }, { &boardButton, 98 }, { &browserButton, 70 }, { &typingButton, 132 },
+    for (const auto& [button, size] : std::initializer_list<std::pair<juce::Component*, int>> { { &addTrackButton, 70 }, { &detailButton, 62 }, { &browserButton, 70 }, { &typingButton, 132 },
                                                                                                 { &snapButton, 60 }, { &pocketButton, 66 }, { &lyricsButton, 54 }, { &monitorButton, 84 }, { &countInButton, 80 },
                                                                                                 { &punchButton, 58 }, { &againButton, 68 } })
         place (bottom, *button, size);
@@ -240,8 +253,9 @@ void MainComponent::placeStage (juce::Rectangle<int> area)
 
     if (overview.isVisible())
     {
-        overview.setBounds (area.removeFromBottom (juce::jlimit (70, juce::jmax (70, area.getHeight() * 34 / 100), overview.getIdealHeight())));
-        area.removeFromBottom (12);
+        overview.setBounds (area.removeFromBottom (overviewHeight > 0 ? juce::jlimit (52, juce::jmax (52, area.getHeight() / 2), overviewHeight)
+                                                                      : juce::jlimit (70, juce::jmax (70, area.getHeight() * 34 / 100), overview.getIdealHeight())));
+        overviewDivider.setBounds (area.removeFromBottom (12));
     }
 
     if (browser.isVisible())
@@ -250,7 +264,17 @@ void MainComponent::placeStage (juce::Rectangle<int> area)
         area.removeFromRight (10);
     }
 
-    if (step == Step::song)
+    if (step == Step::mix)
+    {
+        // The tracks above, their channels below
+        const int height = mixHeight > 0 ? mixHeight : area.getHeight() * 54 / 100;
+        auto below = area.removeFromBottom (juce::jlimit (250, juce::jmax (250, area.getHeight() - 180), height));
+        mixDivider.setBounds (area.removeFromBottom (12));
+        mixStage.setBounds (below);
+        mixer.setBounds (mixStage.getMiddle() + below.getPosition());
+    }
+
+    if (step == Step::song || step == Step::mix)
     {
         if (spectrum.isVisible())
         {
@@ -276,6 +300,4 @@ void MainComponent::placeStage (juce::Rectangle<int> area)
 
     beatStage.setBounds (area);
     vocalStage.setBounds (area);
-    mixStage.setBounds (area);
-    mixer.setBounds (area);
 }

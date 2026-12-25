@@ -45,7 +45,13 @@ juce::PopupMenu getPadChannelMenu (Session&, juce::int64 drumID);
 class TrackHeader final : public juce::Component
 {
 public:
-    static constexpr int mainHeight = 78, takeHeight = 30;
+    static constexpr int usualHeight = 78, audioHeight = 140, smallest = 44, highest = 600, takeHeight = 30;
+
+    /** Without the takes. Audio gets more room than patterns, unless the user has chosen something else. */
+    static int getMainHeight (const Track&);
+
+    /** This track, or all of its kind. 0: back to the usual height. */
+    void setTrackHeight (int height, bool all);
 
     TrackHeader (Session&, PlaybackEngine&, juce::int64 trackID);
 
@@ -76,20 +82,25 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
 
 private:
+    int getMainHeight() const;
+    bool isOnEdge (const juce::MouseEvent&) const;
     void editTrack (const std::function<void (Track&)>&, const juce::String& mergeKey);
     void showInputMenu();
     void showTrackMenu();
     void editTakes (const std::function<void (Track&, Song&)>&);
-    juce::Rectangle<int> getTakeArea (int index) const  { return { 0, mainHeight + index * takeHeight, getWidth(), takeHeight }; }
+    juce::Rectangle<int> getTakeArea (int index) const  { return { 0, getMainHeight() + index * takeHeight, getWidth(), takeHeight }; }
 
     Session& session;
     PlaybackEngine& engine;
     const juce::int64 trackID;
     static constexpr int indent = 14;               // of tracks in a group
     int colour = 0;
-    bool isGroup = false, folded = false, dragging = false;
+    bool isGroup = false, folded = false, dragging = false, resizing = false;
+    int heightBefore = 0;
     int level = 0;      // how deep it lies in groups and drum tracks
     bool selected = false, automatedVolume = false, automatedPan = false;
 

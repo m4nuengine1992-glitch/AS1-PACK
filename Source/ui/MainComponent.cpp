@@ -479,8 +479,6 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         addChildComponent (button);
     };
     setUpDetail (detailButton, "Editor", "Step-Sequencer, Piano Roll und Klangeditor der ausgewählten Spur", "beatEditor", Action::editor);
-    setUpDetail (boardButton, "Alle Kanäle", "Mixer mit allen Kanälen nebeneinander", "mixBoard", Action::mixer);
-    boardButton.setButtonText (utf8 ("Alle Kanäle"));
     addChildComponent (flow);
     addChildComponent (browser);
 
@@ -530,6 +528,9 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     patternEditor.onClipCreated = [this] (juce::int64 clipID) { arrange.select (arrange.getSelectedTrack(), clipID); };
     patternEditor.onLoadMidi = [this] { chooseImport (true); };
     patternEditor.onSaveMidi = [this] (bool wholeSong) { chooseMidiTarget (wholeSong ? 0 : patternEditor.getClipID()); };
+    patternEditor.onInstrument = [this] (juce::Component& button) { showSoundMenu (arrange.getSelectedTrack(), button); };
+    patternEditor.onFileDropped = [this] (const juce::File& file) { loadIntoRoll (arrange.getSelectedTrack(), file); };
+    patternEditor.onSoundDropped = [this] (const NamedSound& sound) { loadIntoRoll (arrange.getSelectedTrack(), sound); };
     patternEditor.onPitchTouched = [this] (int pitch) { instrumentPanel.selectPad (pitch); };
     instrumentPanel.onPadSelected = [this] (int pad) { patternEditor.selectPad (pad); beatStage.selectPad (pad); };
     instrumentPanel.onProblem = rack.onProblem = [this] (const juce::String& message) { showProblem (message); };
@@ -573,16 +574,72 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     beatStage.onEditor = [this] { if (! detailButton.getToggleState()) detailButton.triggerClick(); };
     beatStage.onAddDrums = [this] (juce::Component& button) { showDrumMenu (button); };
     beatStage.onAddMelody = [this] (juce::Component& button) { showInstrumentMenu (button); };
+    beatStage.onInstrument = [this] (juce::int64 trackID, juce::Component& button) { showSoundMenu (trackID, button); };
+    beatStage.onFileDropped = [this] (juce::int64 trackID, const juce::File& file) { loadIntoRoll (trackID, file); };
+    beatStage.onPadDropped = [this] (juce::int64 trackID, int pad, const juce::File& file)
+    {
+        instrumentPanel.setTrack (trackID);
+        instrumentPanel.loadSample (file, pad);
+    };
+    beatStage.onSoundDropped = [this] (juce::int64 trackID, const NamedSound& sound) { loadIntoRoll (trackID, sound); };
+    beatStage.setSplit (settings.getDoubleValue ("beatSplit", 0.5));
+    beatStage.onSplit = [this] (double split) { settings.setValue ("beatSplit", split); };
     vocalStage.onSelect = [this] (juce::int64 trackID) { arrange.select (trackID, 0); };
     vocalStage.onAddTrack = [this] { addAudioTrack(); };
     vocalStage.onLyrics = [this] { showLyrics (0); };
     vocalStage.onRetake = [this] (juce::int64 trackID, double seconds) { retakeFrom (trackID, seconds); };
-    mixStage.onSelect = [this] (juce::int64 trackID) { arrange.select (trackID, 0); };
-    mixStage.onAutomation = [this] (juce::int64 trackID, juce::Component& button) { goTo (Step::song); arrange.chooseAutomation (trackID, button); };
+    mixStage.onMiddle = [this] { mixer.setBounds (mixStage.getMiddle() + mixStage.getPosition()); };
     classic = settings.getBoolValue ("classicLayout");
+    dockHeight = settings.getIntValue ("dockHeight");
+    dockDivider.onStart = [this] { heightBefore = patternEditor.getHeight(); };
+    dockDivider.onMove = [this] (int distance)
+    {
+        dockHeight = juce::jmax (210, heightBefore - distance);
+        settings.setValue ("dockHeight", dockHeight);
+        resized();
+    };
+    dockDivider.onReset = [this]
+    {
+        dockHeight = 0;
+        settings.setValue ("dockHeight", 0);
+        resized();
+    };
+    addChildComponent (dockDivider);
+    overviewHeight = settings.getIntValue ("overviewHeight");
+    overviewDivider.onStart = [this] { heightBefore = overview.getHeight(); };
+    overviewDivider.onMove = [this] (int distance)
+    {
+        overviewHeight = juce::jmax (52, heightBefore - distance);
+        settings.setValue ("overviewHeight", overviewHeight);
+        resized();
+    };
+    overviewDivider.onReset = [this]
+    {
+        overviewHeight = 0;
+        settings.setValue ("overviewHeight", 0);
+        resized();
+    };
+    addChildComponent (overviewDivider);
+    mixHeight = settings.getIntValue ("mixHeight");
+    mixDivider.onStart = [this] { heightBefore = mixStage.getHeight(); };
+    mixDivider.onMove = [this] (int distance)
+    {
+        mixHeight = juce::jmax (250, heightBefore - distance);
+        settings.setValue ("mixHeight", mixHeight);
+        resized();
+    };
+    mixDivider.onReset = [this]
+    {
+        mixHeight = 0;
+        settings.setValue ("mixHeight", 0);
+        resized();
+    };
+    addChildComponent (mixDivider);
+    vocalStage.setLineHeight (settings.getIntValue ("vocalLineHeight", 100));
+    vocalStage.onLineHeight = [this] (int height) { settings.setValue ("vocalLineHeight", height); };
     step = (Step) juce::jlimit (0, 3, settings.getIntValue ("step"));
     mixer.onSelect = [this] (juce::int64 trackID) { arrange.select (trackID, 0); };
-    mixer.onAutomation = [this] (juce::int64 trackID, juce::Component& button) { if (! classic) goTo (Step::song); arrange.chooseAutomation (trackID, button); };
+    mixer.onAutomation = [this] (juce::int64 trackID, juce::Component& button) { if (! classic && ! arrange.isVisible()) goTo (Step::song); arrange.chooseAutomation (trackID, button); };
 
     setWantsKeyboardFocus (true);
     engine.setExtraLatency (settings.getDoubleValue ("extraLatencyMs") / 1000.0);
@@ -1835,10 +1892,12 @@ void MainComponent::resized()
     if (browser.isVisible() && wide)
         placeBrowser();
 
+    dockDivider.setVisible (patternEditor.isVisible());
+
     if (patternEditor.isVisible())
     {
-        auto dock = area.removeFromBottom (juce::jlimit (210, 380, area.getHeight() * 55 / 100));
-        area.removeFromBottom (8);
+        auto dock = area.removeFromBottom (dockHeight > 0 ? juce::jlimit (210, juce::jmax (210, area.getHeight() - 130), dockHeight) : juce::jlimit (210, 380, area.getHeight() * 55 / 100));
+        dockDivider.setBounds (area.removeFromBottom (8));
         instrumentPanel.setBounds (dock.removeFromLeft (400));
         dock.removeFromLeft (8);
         patternEditor.setBounds (dock);
@@ -1922,6 +1981,153 @@ void MainComponent::showInstrumentMenu (juce::Component& target)
 {
     juce::PopupMenu menu;
     addInstrumentItems (menu);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withDeletionCheck (*this));
+}
+
+void MainComponent::replaceInstrument (juce::int64 trackID, const juce::String& name, Instrument instrument)
+{
+    if (session.isRecording())
+        return;
+
+    const int root = instrument.type == Instrument::Type::sampler ? instrument.sampler.root : 60;
+    const bool isDrums = instrument.type == Instrument::Type::drums;
+    session.finishGesture();
+    session.edit ([&] (Song& song) { song.replaceInstrument (trackID, std::move (instrument), name); });
+
+    // One note to hear what it is
+    if (! engine.isPlaying() && ! isDrums && arrange.getSelectedTrack() == trackID)
+    {
+        engine.handleMidi (juce::MidiMessage::noteOn (1, root, 0.8f));
+        juce::Timer::callAfterDelay (350, [safe = juce::Component::SafePointer (this), root]
+        {
+            if (safe != nullptr)
+                safe->engine.handleMidi (juce::MidiMessage::noteOff (1, root));
+        });
+    }
+}
+
+void MainComponent::loadIntoRoll (juce::int64 trackID, const juce::File& file)
+{
+    const auto* track = session.getSong().findTrack (trackID);
+
+    if (track == nullptr || ! track->isInstrument() || track->instrument.type == Instrument::Type::drums)
+    {
+        useFile (file, trackID, engine.getPositionSeconds());
+        return;
+    }
+
+    if (session.isRecording() || ! instrumentPanel.canLoad (file))
+        return;
+
+    Pad sound;
+    sound.file = file;
+    replaceInstrument (trackID, file.getFileNameWithoutExtension(), Instrument::makeSampler (sound));
+}
+
+void MainComponent::loadIntoRoll (juce::int64 trackID, const NamedSound& sound)
+{
+    const auto* track = session.getSong().findTrack (trackID);
+
+    // A kit does not play melodies, and the other way round.
+    if (track != nullptr && track->isInstrument() && track->instrument.type != Instrument::Type::drums && sound.instrument.type != Instrument::Type::drums)
+        replaceInstrument (trackID, sound.name, sound.instrument);
+    else
+        useSound (sound, trackID);
+}
+
+void MainComponent::showSoundMenu (juce::int64 trackID, juce::Component& target)
+{
+    const auto* track = session.getSong().findTrack (trackID);
+
+    if (track == nullptr || ! track->isInstrument() || session.isRecording())
+        return;
+
+    juce::PopupMenu menu;
+    const auto& now = track->instrument;
+
+    if (now.type == Instrument::Type::drums)
+    {
+        for (int kit = 0; kit < Instrument::numKits; ++kit)
+            menu.addItem (juce::String ("Kit ") + Instrument::getKitName (kit), true, now.getKit() == kit, [this, trackID, kit] { replaceInstrument (trackID, "Drums", Instrument::makeDrums (kit)); });
+
+        // A pad plays one pitch. For a melody its sound gets a track of its own.
+        juce::PopupMenu single;
+        const auto order = now.getPadOrder();
+
+        for (int slot = 0; slot < Instrument::numPads && now.pads.size() == (size_t) Instrument::numPads; ++slot)
+        {
+            const auto& pad = now.pads[(size_t) order[(size_t) slot]];
+
+            if (slot > 0 && slot % 4 == 0)
+                single.addSeparator();
+
+            if (pad.builtIn >= 0 || pad.file != juce::File())
+                single.addItem (pad.name, [this, pad] { addInstrumentTrack (pad.name, Instrument::makeSampler (pad)); });
+        }
+
+        menu.addSeparator();
+        menu.addSubMenu ("Sound als eigene Spur in die Piano Roll", single);
+        juce::PopupMenu others;
+        addInstrumentItems (others);
+        menu.addSubMenu ("Neue Instrumentenspur", others);
+    }
+    else
+    {
+        juce::PopupMenu synths, sounds, own, plugins;
+
+        for (const auto& preset : SynthPatch::getPresets())
+            synths.addItem (utf8 (preset.first), true, now.type == Instrument::Type::synth && now.synth == preset.second, [this, trackID, name = utf8 (preset.first), patch = preset.second]
+            {
+                Instrument instrument;
+                instrument.type = Instrument::Type::synth;
+                instrument.synth = patch;
+                replaceInstrument (trackID, name, instrument);
+            });
+
+        for (int kit = 0; kit < Instrument::numKits; ++kit)
+        {
+            juce::PopupMenu pads;
+            const auto source = Instrument::makeDrums (kit);
+            const auto order = source.getPadOrder();
+
+            for (int slot = 0; slot < Instrument::numPads; ++slot)
+            {
+                const auto& pad = source.pads[(size_t) order[(size_t) slot]];
+
+                if (slot > 0 && slot % 4 == 0)
+                    pads.addSeparator();
+
+                pads.addItem (pad.name, true, now.type == Instrument::Type::sampler && now.sampler.builtIn == pad.builtIn, [this, trackID, pad] { replaceInstrument (trackID, pad.name, Instrument::makeSampler (pad)); });
+            }
+
+            sounds.addSubMenu (juce::String ("Kit ") + Instrument::getKitName (kit), pads);
+        }
+
+        for (const auto& sound : browser.getSoundLibrary().getSounds())
+            if (sound.file != juce::File() && sound.instrument.type != Instrument::Type::drums)
+                own.addItem (sound.name, [this, trackID, sound] { replaceInstrument (trackID, sound.name, sound.instrument); });
+
+        rack.addToMenu (plugins, true, [this, trackID] (const auto& entry) { rack.replaceInstrument (trackID, entry); });
+        menu.addSubMenu ("Synth", synths);
+        menu.addSubMenu ("Einzelner Drum-Sound", sounds);
+        menu.addItem ("Sample laden...", [this, trackID]
+        {
+            juce::AudioFormatManager formats;
+            formats.registerBasicFormats();
+            chooser = std::make_unique<juce::FileChooser> ("Sample laden", getFolder ("sampleFolder"), formats.getWildcardForAllFormats());
+            launchChooser (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this, trackID] (const juce::FileChooser& c)
+            {
+                if (c.getResult() == juce::File())
+                    return;
+
+                settings.setValue ("sampleFolder", c.getResult().getParentDirectory().getFullPathName());
+                loadIntoRoll (trackID, c.getResult());
+            });
+        });
+        menu.addSubMenu ("Eigene Sounds", own, own.getNumItems() > 0);
+        menu.addSubMenu ("Weitere Instrumente", plugins);
+    }
+
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withDeletionCheck (*this));
 }
 
@@ -2414,10 +2620,10 @@ bool MainComponent::perform (Action action)
 
             break;
         case Action::mixer:
-            if (! classic && step != Step::mix)
+            if (! classic)
                 goTo (Step::mix);
             else
-                click (classic ? mixerButton : boardButton);
+                click (mixerButton);
 
             break;
         case Action::stepSong:          if (! classic) goTo (Step::song); break;

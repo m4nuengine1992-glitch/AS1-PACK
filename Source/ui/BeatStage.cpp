@@ -730,7 +730,7 @@ void BeatStage::setUpSide (Side& side, NoteGrid& grid)
         return side.clipID;
     };
 
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 5; ++i)
         side.length.addItem (juce::String (1 << i) + (i == 0 ? " Takt" : " Takte"), 1 << i);
 
     side.length.setTooltip (utf8 ("Pattern-Länge. Beim Verlängern wird der Inhalt wiederholt."));
@@ -748,6 +748,22 @@ void BeatStage::setUpSide (Side& side, NoteGrid& grid)
         setPatternLength (session, side.clipID, bars);
     };
     addAndMakeVisible (side.length);
+    Stage::setUp (side.addBar, "+", utf8 ("Leeren Takt anhängen. Strg: Inhalt wiederholen"), [this, &side, &grid]
+    {
+        const int bars = side.numBars + 1;
+
+        if (session.isRecording() || bars > maxPatternBars)
+            return;
+
+        if (side.clipID == 0)
+            grid.createClip();
+
+        session.finishGesture();
+        setPatternLength (session, side.clipID, bars, juce::ModifierKeys::currentModifiers.isCtrlDown());
+        side.bar = bars - 1;
+        refresh();
+    });
+    addChildComponent (side.addBar);
 
     for (int number = 1; number <= Track::numVariants; ++number)
     {
@@ -836,7 +852,16 @@ void BeatStage::refresh()
         for (const auto id : ids)
         {
             auto& button = *voices.emplace_back (std::make_unique<juce::TextButton>());
-            Stage::setUp (button, {}, {}, [this, id] { if (onSelect) onSelect (id, 0); });
+            Stage::setUp (button, {}, utf8 ("Klick wählt die Spur, ein weiterer Klick ihr Instrument"), [this, id, &button]
+            {
+                const bool wasShown = id == drums.trackID || id == melody.trackID;
+
+                if (onSelect && selectedTrack != id)
+                    onSelect (id, 0);
+
+                if (wasShown && onInstrument)
+                    onInstrument (id, button);
+            });
             button.setColour (juce::TextButton::buttonOnColourId, Colours::accent);
             button.setColour (juce::TextButton::textColourOnId, Colours::onAccent);
             addAndMakeVisible (button);
@@ -847,8 +872,9 @@ void BeatStage::refresh()
 
     for (size_t i = 0; i < voices.size(); ++i)
     {
-        voices[i]->setButtonText (song.findTrack (ids[i])->name);
-        voices[i]->setToggleState (ids[i] == drums.trackID || ids[i] == melody.trackID, juce::dontSendNotification);
+        const bool shown = ids[i] == drums.trackID || ids[i] == melody.trackID;
+        voices[i]->setButtonText (song.findTrack (ids[i])->name + (shown ? " " + juce::String::charToString ((juce::juce_wchar) 0x25be) : juce::String()));
+        voices[i]->setToggleState (shown, juce::dontSendNotification);
     }
 
     scaleRoot.setSelectedId (song.scaleRoot + 1, juce::dontSendNotification);
@@ -856,7 +882,7 @@ void BeatStage::refresh()
     scaleRoot.setEnabled (song.scale > 0);
     const bool idle = ! session.isRecording();
 
-    for (auto* component : std::initializer_list<juce::Component*> { &addDrums, &addMelody, &drums.length, &melody.length })
+    for (auto* component : std::initializer_list<juce::Component*> { &addDrums, &addMelody, &drums.length, &melody.length, &drums.addBar, &melody.addBar })
         component->setEnabled (idle);
 
     repaint();
@@ -889,9 +915,9 @@ void BeatStage::refreshSide (Side& side, NoteGrid& grid, bool isDrums)
                 clip = &c;
 
     const double length = (clip != nullptr ? clip->patternLength : (double) song.beatsPerBar) / song.beatsPerBar;
-    const int numBars = juce::jlimit (1, 16, (int) std::ceil (length - 1.0e-6));
+    const int numBars = juce::jlimit (1, maxPatternBars, (int) std::ceil (length - 1.0e-6));
     side.length.setTextWhenNothingSelected (juce::String (length, 2).replaceCharacter ('.', ',') + " Takte");
-    side.length.setSelectedId (juce::approximatelyEqual (length, std::round (length)) && juce::isPowerOfTwo ((int) length) && length <= 8.0 ? (int) length : 0, juce::dontSendNotification);
+    side.length.setSelectedId (juce::approximatelyEqual (length, std::round (length)) && juce::isPowerOfTwo ((int) length) && length <= 16.0 ? (int) length : 0, juce::dontSendNotification);
 
     if (std::exchange (side.numBars, numBars) != numBars || (int) side.bars.size() != (numBars > 1 ? numBars : 0))
     {
@@ -920,6 +946,7 @@ void BeatStage::refreshSide (Side& side, NoteGrid& grid, bool isDrums)
 
     grid.setVisible (track != nullptr);
     side.length.setVisible (track != nullptr);
+    side.addBar.setVisible (track != nullptr);
     grid.setTarget (side.trackID, side.clipID);
     showBar (side, juce::jmin (side.bar, numBars - 1));
 
@@ -941,6 +968,8 @@ void BeatStage::showBar (Side& side, int bar)
         steps.setBar (bar);
     else
         notes.setBar (bar);
+
+    layOutBars (side, side.barArea);
 }
 
 void BeatStage::update()
@@ -991,19 +1020,148 @@ void BeatStage::paint (juce::Graphics& g)
 void BeatStage::layOutBars (Side& side, juce::Rectangle<int> area)
 {
     side.barArea = area;
+    constexpr int gap = 3, smallest = 24;
+    const int count = (int) side.bars.size(), room = area.getWidth() - 28 - gap;
+    const int shown = juce::jlimit (0, count, room / (smallest + gap));
 
-    for (auto& button : side.bars)
+    // Of a long pattern only those around the current bar
+    const int first = juce::jlimit (0, juce::jmax (0, count - shown), side.bar - shown / 2);
+    const int width = shown > 0 ? juce::jmin (32, room / shown - gap) : 0;
+
+    for (int i = 0; i < count; ++i)
     {
-        button->setBounds (area.removeFromLeft (juce::jmin (32, side.barArea.getWidth() / juce::jmax (1, (int) side.bars.size()) - 3)));
-        area.removeFromLeft (3);
+        auto& button = *side.bars[(size_t) i];
+        button.setVisible (i >= first && i < first + shown);
+
+        if (button.isVisible())
+        {
+            button.setBounds (area.removeFromLeft (width));
+            area.removeFromLeft (gap);
+        }
     }
+
+    side.addBar.setBounds (area.removeFromLeft (juce::jmin (28, area.getWidth())));
+}
+
+void BeatStage::paintOverChildren (juce::Graphics& g)
+{
+    g.setColour (isMouseOver() && divider.contains (getMouseXYRelative()) ? Colours::text : Colours::outline);
+    g.fillRoundedRectangle (divider.withSizeKeepingCentre (3, 60).toFloat(), 1.5f);
+
+    if (! dropArea.isEmpty())
+    {
+        g.setColour (Colours::text);
+        g.drawRect (dropArea, 2);
+    }
+}
+
+void BeatStage::mouseMove (const juce::MouseEvent& e)
+{
+    setMouseCursor (divider.contains (e.getPosition()) ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+    repaint (divider);
+}
+
+void BeatStage::mouseDrag (const juce::MouseEvent& e)
+{
+    if (divider.contains (e.getMouseDownPosition()) || dragsDivider)
+    {
+        dragsDivider = true;
+        setSplit ((double) e.x / juce::jmax (1, getWidth()));
+    }
+}
+
+void BeatStage::mouseUp (const juce::MouseEvent&)
+{
+    if (std::exchange (dragsDivider, false) && onSplit)
+        onSplit (split);
+}
+
+void BeatStage::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (! divider.contains (e.getPosition()))
+        return;
+
+    setSplit (0.5);
+
+    if (onSplit)
+        onSplit (split);
+}
+
+void BeatStage::showDrop (juce::Point<int> point)
+{
+    juce::Rectangle<int> area;
+
+    if (melody.trackID != 0 && notes.getBounds().contains (point))
+        area = notes.getBounds();
+    else if (drums.trackID != 0 && steps.getBounds().contains (point))
+        area = steps.getAreaOf (point - steps.getPosition()) + steps.getPosition();
+
+    if (std::exchange (dropArea, area) != area)
+        repaint();
+}
+
+bool BeatStage::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    return ! session.isRecording() && files.size() == 1 && SampleIndex::isSample (juce::File (files[0]));
+}
+
+void BeatStage::filesDropped (const juce::StringArray& files, int x, int y)
+{
+    showDrop ({ -1, -1 });
+    const juce::Point<int> point (x, y);
+
+    if (onFileDropped == nullptr || onSelect == nullptr)
+        return;
+
+    if (melody.trackID != 0 && notes.getBounds().contains (point))
+    {
+        const auto id = melody.trackID;
+        onSelect (id, melody.clipID);
+        onFileDropped (id, juce::File (files[0]));
+    }
+    else if (drums.trackID != 0 && steps.getBounds().contains (point))
+    {
+        if (const int pad = steps.getPadAt (point - steps.getPosition()); pad >= 0)
+        {
+            const auto id = drums.trackID;
+            onSelect (id, drums.clipID);
+            steps.selectPad (pad);
+            refreshPad();
+
+            if (onPadDropped)
+                onPadDropped (id, pad, juce::File (files[0]));
+        }
+    }
+}
+
+bool BeatStage::isInterestedInDragSource (const SourceDetails& details)
+{
+    const auto* dragged = Browser::getDragged (details);
+    return dragged != nullptr && ! session.isRecording() && (dragged->sound.has_value() || SampleIndex::isSample (dragged->file));
+}
+
+void BeatStage::itemDropped (const SourceDetails& details)
+{
+    const auto* dragged = Browser::getDragged (details);
+
+    if (! dragged->sound.has_value())
+    {
+        filesDropped ({ dragged->file.getFullPathName() }, details.localPosition.x, details.localPosition.y);
+        return;
+    }
+
+    showDrop ({ -1, -1 });
+    const auto id = dragged->sound->instrument.type == Instrument::Type::drums ? drums.trackID : melody.trackID;
+
+    if (onSoundDropped)
+        onSoundDropped (id, *dragged->sound);
 }
 
 void BeatStage::resized()
 {
     auto area = getLocalBounds().reduced (6, 0);
-    auto drumSide = area.removeFromLeft (area.getWidth() / 2 - 12);
-    area.removeFromLeft (24);
+    auto drumSide = area.removeFromLeft (juce::roundToInt (area.getWidth() * split) - 12);
+    divider = area.removeFromLeft (24);
 
     const auto placeVoices = [this] (juce::Rectangle<int> row, size_t from, size_t to, juce::TextButton& add, juce::TextButton& edit, Side& side)
     {

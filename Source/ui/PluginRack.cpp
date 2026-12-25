@@ -235,6 +235,33 @@ void PluginRack::addInstrumentTrack (const PluginLibrary::Entry& entry, std::fun
     });
 }
 
+void PluginRack::replaceInstrument (juce::int64 trackID, const PluginLibrary::Entry& entry)
+{
+    whenShown (entry, [this, trackID, entry] { replaceInstrumentNow (trackID, entry); });
+}
+
+void PluginRack::replaceInstrumentNow (juce::int64 trackID, const PluginLibrary::Entry& entry)
+{
+    if (library.isBlocked (entry.plugin))
+        library.allow();
+
+    juce::int64 made = 0;
+    juce::MouseCursor::showWaitCursor();
+    session.finishGesture();
+    session.edit ([&] (Song& song)
+    {
+        Instrument instrument;
+        instrument.type = Instrument::Type::plugin;
+        const auto insert = makeInsert (entry, song);
+        made = insert.id;
+        song.replaceInstrument (trackID, instrument, entry.name, &insert);
+    });
+    juce::MouseCursor::hideWaitCursor();
+
+    if (! takeBackIfBroken (made, entry.name))
+        open (made);
+}
+
 void PluginRack::addNow (juce::int64 trackID, const PluginLibrary::Entry& entry)
 {
     if (library.isBlocked (entry.plugin))

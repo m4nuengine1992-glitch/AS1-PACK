@@ -115,7 +115,7 @@ private:
     };
 
     static constexpr int headerWidth = 250, sectionHeight = 22, rulerEnd = sectionHeight + 30, tempoHeight = 62, lyricsHeight = 22, // the ruler is below the sections, then the tempo, then the lyrics
-                          trackHeight = TrackHeader::mainHeight, takeHeight = TrackHeader::takeHeight, barSize = 12;
+                          takeHeight = TrackHeader::takeHeight, barSize = 12;
 
     int rulerHeight = rulerEnd;                              // with all lanes that are there
     bool tempoShown = false;
@@ -132,6 +132,8 @@ private:
     int toX (double seconds) const              { return headerWidth + juce::roundToInt (juce::jlimit (-2.0e4, 4.0e4, (seconds - scrollSeconds) * pixelsPerSecond)); } // far outside is far enough, drawing cannot handle millions of pixels
     int trackAt (int y) const;
     int getRowY (int row) const                 { return rulerHeight + rowTops[juce::jmin ((size_t) row, rowTops.size() - 1)] - scrollY; } // a new track may not have its row yet
+    int getMainHeight (int row) const;          // without the takes
+    void zoomTracks (double factor);
     int getRowHeight (int row) const            { return getRowY (row + 1) - getRowY (row); }
 
     /** The take under the mouse, as its number in the track's list. -1: none. */

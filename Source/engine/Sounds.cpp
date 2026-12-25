@@ -107,6 +107,51 @@ Instrument Instrument::makeDrums (int kit)
     return result;
 }
 
+Instrument Instrument::makeSampler (const Pad& pad)
+{
+    Instrument result;
+    result.type = Type::sampler;
+    auto& s = result.sampler;
+    s.file = pad.file;
+    s.builtIn = pad.builtIn;
+    s.start = pad.start;
+    s.end = pad.end;
+    s.volume = pad.volume;
+    s.tune = pad.tune;
+
+    if (pad.builtIn < 0)
+        return result;
+
+    // An 808 is a bass, and the bell has a pitch as well. Everything else sounds as it is on the middle C.
+    const int kit = pad.builtIn / numPads, sound = pad.builtIn % numPads;
+    const bool isBass = sound == 12;
+    s.root = isBass ? (kit == 3 ? 28 : 29) : sound == 11 ? (kit == 3 ? 73 : 56) : 60;
+    s.mono = isBass;
+    s.oneShot = ! isBass;
+    return result;
+}
+
+juce::String Instrument::getSoundName() const
+{
+    if (type == Type::drums)
+        return getKit() >= 0 ? juce::String ("Kit ") + getKitName (getKit()) : juce::String ("Eigenes Kit");
+
+    if (type == Type::sampler)
+        return sampler.builtIn >= 0 ? makeDrums (sampler.builtIn / numPads).pads[(size_t) (sampler.builtIn % numPads)].name
+             : sampler.file != juce::File() ? sampler.file.getFileNameWithoutExtension() : juce::String ("Sampler");
+
+    if (type == Type::synth)
+    {
+        for (const auto& [name, patch] : SynthPatch::getPresets())
+            if (patch == synth)
+                return juce::String::fromUTF8 (name);
+
+        return "Synth";
+    }
+
+    return {};
+}
+
 bool Instrument::isChopped() const
 {
     return ! pads.empty() && pads.front().file != juce::File()
@@ -490,7 +535,8 @@ PlayableInstrument::PlayableInstrument (const Instrument& instrument, double out
     {
         const auto& s = instrument.sampler;
         auto& zone = zones.emplace_back();
-        zone.sample = s.file != juce::File() ? SampleStore::get().load (s.file, rate) : nullptr;
+        zone.sample = s.builtIn >= 0 ? SampleStore::get().getBuiltIn (s.builtIn, rate)
+                    : s.file != juce::File() ? SampleStore::get().load (s.file, rate) : nullptr;
         setRegion (zone, s.start, s.end);
         zone.left = zone.right = juce::Decibels::decibelsToGain (s.volume, -60.0f);
         zone.root = s.root;

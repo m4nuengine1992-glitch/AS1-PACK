@@ -2,12 +2,43 @@
 
 namespace
 {
-constexpr int channelWidth = 172, rowHeight = 21;
+constexpr int wideChannel = 172, tallChannel = 124, tallFrom = 350, rowHeight = 21;
 
 juce::String toDecibels (double v)
 {
     return v <= Song::silentDb ? juce::String ("aus") : juce::String (v, 1).replaceCharacter ('.', ',') + " dB";
 }
+
+/** With a cap to take hold of and a line at each step of the scale. */
+struct Fader final : public juce::Slider
+{
+    Fader()  : Slider (LinearVertical, NoTextBox) {}
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto area = getLocalBounds();
+        const int middle = area.getCentreX();
+        g.setColour (Colours::lane);
+        g.fillRoundedRectangle (juce::Rectangle<int> (middle - 2, 6, 4, juce::jmax (0, area.getHeight() - 12)).toFloat(), 2.0f);
+
+        if (area.getWidth() >= 40)
+            for (const int dB : { 6, 3, 0, -3, -6, -12, -18, -24, -36, -60 })
+            {
+                g.setColour (dB == 0 ? Colours::text : Colours::outline);
+                const auto y = (int) getPositionOfValue (dB);
+                g.fillRect (middle - 13, y, 8, 1);
+                g.fillRect (middle + 5, y, 8, 1);
+            }
+
+        const auto cap = juce::Rectangle<int> (juce::jmin (30, area.getWidth() - 4), area.getWidth() >= 40 ? 30 : 20).withCentre ({ middle, (int) getPositionOfValue (getValue()) }).toFloat();
+        const auto colour = isEnabled() ? Colours::accent : Colours::outline;
+        g.setGradientFill (juce::ColourGradient::vertical (colour.brighter (isMouseOverOrDragging() ? 0.35f : 0.15f), cap.getY(), colour.darker (0.45f), cap.getBottom()));
+        g.fillRoundedRectangle (cap, 3.0f);
+        g.setColour (Colours::lane);
+        g.drawRoundedRectangle (cap, 3.0f, 1.0f);
+        g.fillRect (cap.withSizeKeepingCentre (cap.getWidth() - 4.0f, 2.0f));
+    }
+};
 
 /** A plugin in its place: switch on the left, name on the right. */
 struct InsertRow final : public juce::Component,
@@ -180,7 +211,7 @@ public:
         };
         pan.onValueChange = [this] { edit ([this] (Track& t) { t.pan = (float) pan.getValue(); }, "pan"); };
 
-        for (auto* slider : { &volume, &pan })
+        for (auto* slider : std::initializer_list<juce::Slider*> { &volume, &pan })
         {
             slider->onDragStart = slider->onDragEnd = [this] { session.finishGesture(); };
             slider->setScrollWheelEnabled (false);
@@ -366,12 +397,25 @@ public:
             g.fillRect (area.withHeight (4));
         }
 
+        if (isTall())
+        {
+            g.setColour (Colours::dim);
+            g.setFont (juce::FontOptions (10.5f));
+
+            for (const int dB : { 6, 0, -6, -12, -24, -36, -60 })
+                g.drawText (dB == -60 ? juce::String (juce::CharPointer_UTF8 ("-\xe2\x88\x9e")) : juce::String (std::abs (dB)), 4, volume.getY() + (int) volume.getPositionOfValue (dB) - 6, 20, 12, juce::Justification::centredRight, false);
+
+            // The strip for the name at the bottom, like on a desk
+            g.setColour (selected ? Colours::accent : colour > 0 ? Colours::forTrack (colour).darker (0.3f) : Colours::key);
+            g.fillRect (name.getBounds().withX (0).withWidth (area.getWidth()));
+        }
+
         // Two upright bars
         auto bars = meterArea;
 
         for (const float value : meter.levels)
         {
-            const auto bar = bars.removeFromLeft (4);
+            const auto bar = bars.removeFromLeft (isTall() ? 7 : 4);
             bars.removeFromLeft (1);
             const float dB = juce::Decibels::gainToDecibels (value, -60.0f);
             g.setColour (Colours::lane);
@@ -381,8 +425,78 @@ public:
         }
     }
 
+    bool isTall() const     { return getHeight() >= tallFrom; }
+
+    void placeRows (juce::Rectangle<int> area)
+    {
+        scroller.setBounds (area);
+
+        int y = 0;
+        const int rows = (int) (inserts.size() + sends.size()) + (addSend.isVisible() ? 2 : 1);
+        const int width = area.getWidth() - (rows * rowHeight + 5 > area.getHeight() ? 8 : 0);
+        const auto place = [&] (juce::Component& component) { component.setBounds (0, y, width, rowHeight - 1); y += rowHeight; };
+
+        for (auto& row : inserts)
+            place (*row);
+
+        place (addPlugin);
+        y += 5;
+
+        for (auto& row : sends)
+            place (*row);
+
+        if (addSend.isVisible())
+            place (addSend);
+
+        list.setSize (width, y);
+    }
+
+    /** From the top down: plugins and sends, output, pan, switches, fader, name. */
+    void placeTall()
+    {
+        auto area = getLocalBounds().withTrimmedRight (4);
+        name.setBounds (area.removeFromBottom (24).withTrimmedLeft (4).withTrimmedRight (4));
+        area = area.reduced (6, 5);
+        placeRows (area.removeFromTop (juce::jlimit (4 * rowHeight + 5, 12 * rowHeight, area.getHeight() * 36 / 100)));
+        area.removeFromTop (5);
+
+        if (role != Track::Role::master)
+        {
+            output.setBounds (area.removeFromTop (22));
+            area.removeFromTop (5);
+        }
+
+        pan.setBounds (area.removeFromTop (20));
+        area.removeFromTop (4);
+        auto buttons = area.removeFromTop (22);
+        const int count = solo.isVisible() ? 3 : 2, width = (buttons.getWidth() - (count - 1) * 3) / count;
+
+        for (auto* button : { &mute, &solo, &automation })
+            if (button->isVisible())
+            {
+                button->setBounds (buttons.removeFromLeft (width));
+                buttons.removeFromLeft (3);
+            }
+
+        area.removeFromTop (6);
+        level.setBounds (area.removeFromBottom (18));
+        meterArea = area.removeFromRight (15).withTrimmedTop (6).withTrimmedBottom (6);
+        area.removeFromRight (4);
+        area.removeFromLeft (20);
+        volume.setBounds (area);
+    }
+
     void resized() override
     {
+        name.setJustificationType (isTall() ? juce::Justification::centred : juce::Justification::centredLeft);
+        name.setColour (juce::Label::textColourId, isTall() && selected ? Colours::onAccent : Colours::text);
+
+        if (isTall())
+        {
+            placeTall();
+            return;
+        }
+
         auto area = getLocalBounds().withTrimmedRight (4).reduced (6, 5);
         name.setBounds (area.removeFromTop (20));
         area.removeFromTop (3);
@@ -407,26 +521,7 @@ public:
         level.setBounds (left.removeFromBottom (15));
         meterArea = left.removeFromRight (10).reduced (0, 4);
         volume.setBounds (left);
-        scroller.setBounds (area);
-
-        int y = 0;
-        const int rows = (int) (inserts.size() + sends.size()) + (addSend.isVisible() ? 2 : 1);
-        const int width = area.getWidth() - (rows * rowHeight + 5 > area.getHeight() ? 8 : 0);
-        const auto place = [&] (juce::Component& component) { component.setBounds (0, y, width, rowHeight - 1); y += rowHeight; };
-
-        for (auto& row : inserts)
-            place (*row);
-
-        place (addPlugin);
-        y += 5;
-
-        for (auto& row : sends)
-            place (*row);
-
-        if (addSend.isVisible())
-            place (addSend);
-
-        list.setSize (width, y);
+        placeRows (area);
     }
 
     void mouseDown (const juce::MouseEvent&) override
@@ -527,7 +622,7 @@ private:
     bool selected = false, automatedVolume = false, automatedPan = false;
 
     juce::Label name, level;
-    juce::Slider volume { juce::Slider::LinearVertical, juce::Slider::NoTextBox };
+    Fader volume;
     juce::Slider pan { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
     juce::TextButton mute { "M" }, solo { "S" }, automation { "A" }, output, addPlugin { "+ Plugin" }, addSend { "+ Send" };
     juce::Component list;
@@ -617,6 +712,7 @@ void MixerView::paint (juce::Graphics& g)       { g.fillAll (Colours::lane); }
 void MixerView::resized()
 {
     auto area = getLocalBounds();
+    const int channelWidth = area.getHeight() >= tallFrom + 10 ? tallChannel : wideChannel;
     master->setBounds (area.removeFromRight (channelWidth));
     area.removeFromRight (6);
     viewport.setBounds (area);

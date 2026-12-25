@@ -35,6 +35,9 @@ public:
     /** A new track that a plugin plays. Hands over its id, if the plugin loads. */
     void addInstrumentTrack (const PluginLibrary::Entry&, std::function<void (juce::int64)> done);
 
+    /** Plays the notes of a track from now on, instead of what did before. */
+    void replaceInstrument (juce::int64 trackID, const PluginLibrary::Entry&);
+
     /** An effect track with a plugin from on board, or none. Returns its id. */
     juce::int64 addEffectTrack (const juce::String& plugin, const juce::String& name);
 
@@ -59,6 +62,7 @@ private:
     void whenShown (const PluginLibrary::Entry&, std::function<void()> load);
     void addNow (juce::int64 trackID, const PluginLibrary::Entry&);
     juce::int64 addInstrumentTrackNow (const PluginLibrary::Entry&);
+    void replaceInstrumentNow (juce::int64 trackID, const PluginLibrary::Entry&);
     static Insert makeInsert (const PluginLibrary::Entry&, Song&);
 
     /** Undoes adding a plugin that turns out not to load, and says why. */

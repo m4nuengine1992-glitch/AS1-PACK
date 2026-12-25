@@ -220,7 +220,7 @@ void InstrumentPanel::refresh()
     else if (shownType == Type::sampler)
     {
         title.setColour (juce::Label::textColourId, Colours::text);
-        title.setText (instrument->sampler.file == juce::File() ? juce::String ("Kein Sample geladen") : instrument->sampler.file.getFileNameWithoutExtension(), juce::dontSendNotification);
+        title.setText (instrument->sampler.file == juce::File() && instrument->sampler.builtIn < 0 ? juce::String ("Kein Sample geladen") : instrument->getSoundName(), juce::dontSendNotification);
         oneShot.setToggleState (instrument->sampler.oneShot, juce::dontSendNotification);
         mono.setToggleState (instrument->sampler.mono, juce::dontSendNotification);
         updateWave();
@@ -343,7 +343,7 @@ void InstrumentPanel::chooseSample()
     });
 }
 
-void InstrumentPanel::loadSample (const juce::File& file, int targetPad)
+bool InstrumentPanel::canLoad (const juce::File& file) const
 {
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
@@ -354,7 +354,7 @@ void InstrumentPanel::loadSample (const juce::File& file, int targetPad)
         if (onProblem)
             onProblem ("Datei konnte nicht gelesen werden: " + file.getFileName());
 
-        return;
+        return false;
     }
 
     if ((double) reader->lengthInSamples / reader->sampleRate > SampleStore::maxSeconds)
@@ -362,8 +362,16 @@ void InstrumentPanel::loadSample (const juce::File& file, int targetPad)
         if (onProblem)
             onProblem (utf8 ("Sample überschreitet die maximale Länge von 5 Minuten. Datei auf einer Audiospur importieren und zuschneiden."));
 
-        return;
+        return false;
     }
+
+    return true;
+}
+
+void InstrumentPanel::loadSample (const juce::File& file, int targetPad)
+{
+    if (! canLoad (file))
+        return;
 
     folder = file.getParentDirectory();
     edit ([&] (Instrument& i)
@@ -379,6 +387,9 @@ void InstrumentPanel::loadSample (const juce::File& file, int targetPad)
         }
         else if (i.type == Type::sampler)
         {
+            if (std::exchange (i.sampler.builtIn, -1) >= 0)
+                i.sampler.root = 60;
+
             i.sampler.file = file;
             i.sampler.start = i.sampler.end = 0.0;
         }
@@ -427,11 +438,28 @@ void InstrumentPanel::updateWave()
 {
     const auto& sampler = getInstrument()->sampler;
 
-    if (std::exchange (waveFile, sampler.file) == sampler.file && ! wave.empty())
+    const bool sameSound = std::exchange (waveSound, sampler.builtIn) == sampler.builtIn;
+
+    if (std::exchange (waveFile, sampler.file) == sampler.file && sameSound && ! wave.empty())
         return;
 
     wave.clear();
     waveLength = 0.0;
+    constexpr int columns = 400;
+
+    if (sampler.builtIn >= 0)
+    {
+        constexpr double rate = 48000.0;
+        const auto sound = SampleStore::get().getBuiltIn (sampler.builtIn, rate);
+        const int length = sound->getNumSamples();
+        waveLength = length / rate;
+
+        for (int i = 0; i < columns; ++i)
+            wave.push_back (sound->getMagnitude (0, length * i / columns, juce::jmax (1, length * (i + 1) / columns - length * i / columns)));
+
+        return;
+    }
+
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (waveFile));
@@ -440,7 +468,6 @@ void InstrumentPanel::updateWave()
         return;
 
     waveLength = (double) reader->lengthInSamples / reader->sampleRate;
-    constexpr int columns = 400;
 
     for (int i = 0; i < columns; ++i)
     {

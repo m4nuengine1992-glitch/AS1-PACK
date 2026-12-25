@@ -70,6 +70,7 @@ struct Pad
 struct SamplerSettings
 {
     juce::File file;
+    int builtIn = -1;           // a factory sound instead of the file, numbered like those of the pads. -1: none
     double start = 0.0, end = 0.0;
     int root = 60;
     float volume = 0.0f, tune = 0.0f, attack = 0.001f, release = 0.1f;
@@ -120,6 +121,12 @@ struct Instrument
 
     static Instrument makeDrums (int kit);
     static const char* getKitName (int kit);
+
+    /** One sound of a kit across the keyboard. Pitched ones play in tune. */
+    static Instrument makeSampler (const Pad&);
+
+    /** The preset, the kit, or the sample. Empty for a plugin. */
+    juce::String getSoundName() const;
 
     /** Which pad sits where on screen, top left first: kicks and effects, snares, hats, toms, four of each.
         Notes and files keep the numbers of the pads. A chopped sample stays in its own order. */

@@ -627,6 +627,65 @@ juce::int64 Song::glueNoteClips (juce::int64 trackID, const std::set<juce::int64
     return track->noteClips.back().id;
 }
 
+void Song::setPatternLength (juce::int64 clipID, double after, bool repeat)
+{
+    Track* track = nullptr;
+    auto* clip = findNoteClip (clipID, &track);
+
+    if (clip == nullptr || after <= 0.0)
+        return;
+
+    const double before = clip->patternLength;
+    const bool onePass = clip->getLength() <= before + 1.0e-6;
+    const auto original = clip->notes;
+
+    // Something may still be there from before it was shortened. Then that comes back.
+    if (repeat && after > before && std::none_of (original.begin(), original.end(), [&] (const auto& n) { return n.start >= before - 1.0e-6; }))
+        for (double offset = before; offset < after - 1.0e-6; offset += before)
+            for (auto note : original)
+                if (note.start + offset < after - 1.0e-6)
+                {
+                    note.id = nextID++;
+                    note.start += offset;
+                    clip->notes.push_back (note);
+                }
+
+    clip->patternLength = after;
+
+    if (onePass)
+    {
+        clip->end = clip->start + after;
+
+        for (const auto& other : track->noteClips)
+            if (other.id != clip->id && other.start >= clip->start + 1.0e-6)
+                clip->end = juce::jmin (clip->end, other.start);
+    }
+}
+
+void Song::replaceInstrument (juce::int64 trackID, Instrument instrument, const juce::String& name, const Insert* plugin)
+{
+    auto* track = findTrack (trackID);
+
+    if (track == nullptr || ! track->isInstrument())
+        return;
+
+    const bool wasPlugin = track->playsPlugin() && ! track->inserts.empty();
+    const auto before = wasPlugin ? track->inserts.front().name : track->instrument.getSoundName();
+    const auto& presets = SynthPatch::getPresets();
+
+    // Also if a preset was changed meanwhile
+    if (track->name == before || std::any_of (presets.begin(), presets.end(), [&] (const auto& p) { return track->name == juce::String::fromUTF8 (p.first); }))
+        track->name = name;
+
+    if (wasPlugin)
+        track->inserts.erase (track->inserts.begin());
+
+    track->instrument = std::move (instrument);
+
+    if (plugin != nullptr)
+        track->inserts.insert (track->inserts.begin(), *plugin);
+}
+
 NoteClip* Song::findNoteClip (juce::int64 clipID, Track** owner) noexcept
 {
     for (auto& track : tracks)
@@ -1062,6 +1121,9 @@ void writeInstrument (juce::XmlElement& parent, const Instrument& instrument, co
         if (s.file != juce::File())
             xml->setAttribute ("file", toPath (s.file, folder));
 
+        if (s.builtIn >= 0)
+            xml->setAttribute ("builtIn", s.builtIn);
+
         xml->setAttribute ("start", exact (s.start));
         xml->setAttribute ("end", exact (s.end));
         xml->setAttribute ("root", s.root);
@@ -1157,6 +1219,7 @@ Instrument readInstrument (const juce::XmlElement& parent, const juce::File& fol
         instrument.type = Instrument::Type::sampler;
         auto& s = instrument.sampler;
         s.file = fromPath (sampler->getStringAttribute ("file"), folder);
+        s.builtIn = juce::jlimit (-1, Instrument::numKits * Instrument::numPads - 1, sampler->getIntAttribute ("builtIn", -1));
         s.start = number (*sampler, "start", 0.0, 0.0, longest);
         s.end = number (*sampler, "end", 0.0, 0.0, longest);
         s.root = juce::jlimit (0, 127, sampler->getIntAttribute ("root", 60));
@@ -1239,6 +1302,9 @@ void writeChannel (juce::XmlElement& t, const Track& track, const std::vector<Tr
 
     if (track.folded)
         t.setAttribute ("folded", 1);
+
+    if (track.height > 0)
+        t.setAttribute ("height", track.height);
 
     if (track.isBus())
         t.setAttribute ("role", roleNames[(int) track.role]);
@@ -1705,6 +1771,7 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
         track.solo = t->getBoolAttribute ("solo");
         track.colour = juce::jlimit (0, 8, t->getIntAttribute ("colour"));
         track.folded = t->getBoolAttribute ("folded");
+        track.height = juce::jlimit (0, 2000, t->getIntAttribute ("height"));
         track.armed = t->getBoolAttribute ("armed");
         track.frozen = fromPath (t->getStringAttribute ("frozen"), projectFolder);
         track.frozenLength = t->getDoubleAttribute ("frozenLength");

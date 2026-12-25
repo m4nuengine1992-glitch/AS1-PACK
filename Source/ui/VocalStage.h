@@ -14,6 +14,8 @@ public:
     std::function<juce::AudioThumbnail& (const juce::File&)> getThumbnail;
     std::function<const std::vector<AudioAnalysis::Onset>* (const juce::File&)> findOnsets;     // null: not known yet, calls soundsFound() later
     std::function<void (juce::int64 trackID)> onSelect;
+    std::function<void (int)> onLineHeight;
+    void setLineHeight (int);
     std::function<void()> onAddTrack, onLyrics;
     std::function<void (juce::int64 trackID, double seconds)> onRetake;
 
@@ -47,7 +49,8 @@ private:
     };
 
     struct Sheet;                                           // all lines, inside the viewport
-    static constexpr int lineHeight = 84, numberWidth = 44, takeWidth = 150;
+    static constexpr int numberWidth = 44, takeWidth = 150;
+    int lineHeight = 100;
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override     { refresh(); }
     void refresh();

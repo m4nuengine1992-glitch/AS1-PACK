@@ -55,42 +55,9 @@ juce::String getChanceName (int percent)    { return percent == 100 ? juce::Stri
 int toStep (const Note& note)   { return juce::roundToInt (note.start * 4.0); }
 }
 
-void setPatternLength (Session& session, juce::int64 clipID, int bars)
+void setPatternLength (Session& session, juce::int64 clipID, int bars, bool repeat)
 {
-    session.edit ([&] (Song& song)
-    {
-        Track* track = nullptr;
-        auto* clip = song.findNoteClip (clipID, &track);
-
-        if (clip == nullptr)
-            return;
-
-        const double before = clip->patternLength, after = bars * song.beatsPerBar;
-        const bool onePass = clip->getLength() <= before + 1.0e-6;
-        const auto original = clip->notes;
-
-        // Something may still be there from before it was shortened. Then that comes back.
-        if (after > before && std::none_of (original.begin(), original.end(), [&] (const auto& n) { return n.start >= before - 1.0e-6; }))
-            for (double offset = before; offset < after - 1.0e-6; offset += before)
-                for (auto note : original)
-                    if (note.start + offset < after - 1.0e-6)
-                    {
-                        note.id = song.nextID++;
-                        note.start += offset;
-                        clip->notes.push_back (note);
-                    }
-
-        clip->patternLength = after;
-
-        if (onePass)
-        {
-            clip->end = clip->start + after;
-
-            for (const auto& other : track->noteClips)
-                if (other.id != clip->id && other.start >= clip->start + 1.0e-6)
-                    clip->end = juce::jmin (clip->end, other.start);
-        }
-    });
+    session.edit ([&] (Song& song) { song.setPatternLength (clipID, bars * song.beatsPerBar, repeat); });
 }
 
 //==============================================================================
@@ -169,7 +136,12 @@ void NoteGrid::update()
         if (beat >= clip->start && beat < clip->end)
         {
             const double offset = beat - clip->contentStart;
-            x = getPlayheadX (offset - std::floor (offset / clip->patternLength) * clip->patternLength);
+            const double inPattern = offset - std::floor (offset / clip->patternLength) * clip->patternLength;
+
+            if (engine.isPlaying())
+                playheadMoved (inPattern);
+
+            x = getPlayheadX (inPattern);
         }
     }
 
@@ -453,21 +425,112 @@ void StepGrid::applyAt (juce::Point<int> point)
 //==============================================================================
 PianoGrid::PianoGrid (Session& s, PlaybackEngine& e)  : NoteGrid (s, e)
 {
-    scrollBar.setAutoHide (false);
-    scrollBar.addListener (this);
-    addAndMakeVisible (scrollBar);
+    for (auto* bar : { &scrollBar, &timeBar })
+    {
+        bar->setAutoHide (false);
+        bar->addListener (this);
+        addAndMakeVisible (bar);
+    }
 }
 
 juce::Rectangle<int> PianoGrid::getNoteArea() const
 {
-    return getLocalBounds().withTrimmedLeft (keyWidth).withTrimmedRight (barSize).withTrimmedBottom (velocityHeight);
+    return getLocalBounds().withTrimmedLeft (keyWidth).withTrimmedRight (barSize).withTrimmedTop (rulerHeight).withTrimmedBottom (velocityHeight + barSize);
 }
 
-int PianoGrid::toX (double beat) const          { return keyWidth + juce::roundToInt (beat / getPatternLength() * getNoteArea().getWidth()); }
-double PianoGrid::toBeat (int x) const          { return (x - keyWidth) * getPatternLength() / juce::jmax (1, getNoteArea().getWidth()); }
-int PianoGrid::toY (int pitch) const            { return (127 - pitch) * rowHeight - scrollY; }
-int PianoGrid::toPitch (int y) const            { return juce::jlimit (0, 127, 127 - (y + scrollY) / rowHeight); }
-int PianoGrid::getPlayheadX (double beat) const { return toX (beat); }
+juce::Rectangle<int> PianoGrid::getVelocityArea() const     { return getNoteArea().withY (getHeight() - velocityHeight - barSize).withHeight (velocityHeight); }
+juce::Rectangle<int> PianoGrid::getRuler() const            { return getNoteArea().withY (0).withHeight (rulerHeight); }
+double PianoGrid::getShownLength() const                    { return drag == Drag::length ? newLength : getPatternLength(); }
+
+int PianoGrid::toX (double beat) const          { return keyWidth + juce::roundToInt ((beat - viewStart) / juce::jmax (0.01, viewLength) * getNoteArea().getWidth()); }
+double PianoGrid::toBeat (int x) const          { return viewStart + (x - keyWidth) * viewLength / juce::jmax (1, getNoteArea().getWidth()); }
+int PianoGrid::toY (int pitch) const            { return rulerHeight + (127 - pitch) * rowHeight - scrollY; }
+int PianoGrid::toPitch (int y) const            { return juce::jlimit (0, 127, 127 - (y - rulerHeight + scrollY) / rowHeight); }
+
+int PianoGrid::getPlayheadX (double beat) const
+{
+    return beat >= viewStart && beat <= viewStart + viewLength ? toX (beat) : -1;
+}
+
+/** The end of the pattern can be taken in the ruler and right behind the last bar. */
+bool PianoGrid::isOnGrip (juce::Point<int> point) const
+{
+    const int end = toX (getPatternLength());
+
+    if (point.x < keyWidth || point.x >= getNoteArea().getRight() || point.y >= getNoteArea().getBottom())
+        return false;
+
+    return point.y < rulerHeight ? std::abs (point.x - end) <= 9 : point.x >= end && point.x <= end + 7;
+}
+
+void PianoGrid::setView (double start, double length)
+{
+    const int bar = session.getSong().beatsPerBar;
+    viewLength = juce::jlimit (1.0, (double) maxPatternBars * bar, length);
+
+    // There is always room behind the end.
+    const double total = juce::jmax (getShownLength() + 2.0 * bar, viewLength);
+    viewStart = juce::jlimit (0.0, juce::jmax (0.0, total - viewLength), start);
+    timeBar.setRangeLimits (0.0, total, juce::dontSendNotification);
+    timeBar.setCurrentRange (viewStart, viewLength, juce::dontSendNotification);
+    repaint();
+}
+
+void PianoGrid::zoom (double factor, int x)
+{
+    const double beat = toBeat (juce::jlimit (keyWidth, juce::jmax (keyWidth, getNoteArea().getRight()), x)), before = viewLength;
+    const double after = juce::jlimit (1.0, (double) maxPatternBars * session.getSong().beatsPerBar, viewLength / factor);
+    setView (beat - (beat - viewStart) * after / before, after);
+}
+
+void PianoGrid::showAll()
+{
+    const int bar = session.getSong().beatsPerBar;
+    setView (0.0, getPatternLength() + bar);
+}
+
+void PianoGrid::scrollAtEdge (int x)
+{
+    const auto area = getNoteArea();
+    const int over = x > area.getRight() - 12 ? x - area.getRight() + 12 : x < area.getX() ? x - area.getX() : 0;
+
+    if (over != 0)
+        setView (viewStart + juce::jlimit (-1.0, 1.0, over / 40.0) * viewLength / 24.0, viewLength);
+}
+
+void PianoGrid::playheadMoved (double beat)
+{
+    // Turns the page when the playhead leaves the view, but only then: whoever looks elsewhere is left alone.
+    const auto isInside = [this] (double b) { return b >= viewStart && b < viewStart + viewLength; };
+    const bool wasInside = isInside (std::exchange (lastBeat, beat));
+
+    if (wasInside && ! isInside (beat) && ! isMouseButtonDown())
+    {
+        const int bar = session.getSong().beatsPerBar;
+        setView (std::floor (beat / bar) * bar, viewLength);
+    }
+}
+
+void PianoGrid::seekTo (int x)
+{
+    if (const auto* clip = getClip(); clip != nullptr && ! session.isRecording())
+    {
+        const double step = juce::jmax (grid, 0.25);
+        const double beat = clip->contentStart + juce::jlimit (0.0, clip->patternLength, std::round (toBeat (x) / step) * step);
+        engine.seek (session.getSong().toSeconds (juce::jlimit (clip->start, juce::jmax (clip->start, clip->end - 0.01), beat)));
+    }
+}
+
+void PianoGrid::finishLength (bool repeat)
+{
+    if (std::abs (newLength - getPatternLength()) < 1.0e-6)
+        return;
+
+    if (clipID == 0 && createClip)
+        clipID = createClip();
+
+    session.edit ([&] (Song& song) { song.setPatternLength (clipID, newLength, repeat); });
+}
 
 juce::Rectangle<int> PianoGrid::getBounds (const Note& note) const
 {
@@ -500,6 +563,8 @@ void PianoGrid::targetChanged()
 {
     selection.clear();
     drag = Drag::none;
+    const int bar = session.getSong().beatsPerBar;
+    setView (0.0, juce::jlimit (2.0 * bar, 8.0 * bar, getPatternLength() + bar));
 
     // Show what is there, otherwise the range the letter keys play.
     const bool sameTrack = std::exchange (scrolledTrack, trackID) == trackID;
@@ -531,20 +596,30 @@ void PianoGrid::resized()
         scrollY = (127 - std::exchange (middlePitch, -1)) * rowHeight - visible / 2;
 
     scrollY = juce::jlimit (0, juce::jmax (0, total - visible), scrollY);
-    scrollBar.setBounds (getWidth() - barSize, 0, barSize, getHeight() - velocityHeight);
+    scrollBar.setBounds (getWidth() - barSize, rulerHeight, barSize, visible);
+    timeBar.setBounds (getNoteArea().withY (getHeight() - barSize).withHeight (barSize));
     scrollBar.setRangeLimits (0.0, total, juce::dontSendNotification);
     scrollBar.setCurrentRange (scrollY, visible, juce::dontSendNotification);
 }
 
-void PianoGrid::scrollBarMoved (juce::ScrollBar*, double start)
+void PianoGrid::scrollBarMoved (juce::ScrollBar* moved, double start)
 {
-    scrollY = juce::roundToInt (start);
+    if (moved == &timeBar)
+        viewStart = start;
+    else
+        scrollY = juce::roundToInt (start);
+
     repaint();
 }
 
-void PianoGrid::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
+void PianoGrid::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
-    scrollBar.setCurrentRangeStart (scrollY - wheel.deltaY * 200.0, juce::sendNotificationSync);
+    if (e.mods.isCtrlDown())
+        zoom (std::exp2 ((double) wheel.deltaY * 1.5), e.x);
+    else if (e.mods.isShiftDown() || std::abs (wheel.deltaX) > std::abs (wheel.deltaY))
+        setView (viewStart - (std::abs (wheel.deltaX) > std::abs (wheel.deltaY) ? wheel.deltaX : wheel.deltaY) * viewLength * 0.5, viewLength);
+    else
+        scrollBar.setCurrentRangeStart (scrollY - wheel.deltaY * 200.0, juce::sendNotificationSync);
 }
 
 void PianoGrid::paint (juce::Graphics& g)
@@ -557,7 +632,7 @@ void PianoGrid::paint (juce::Graphics& g)
         return;
 
     const auto* clip = getClip();
-    const double pattern = getPatternLength();
+    const double pattern = getShownLength();
     const int barBeats = session.getSong().beatsPerBar;
     const bool drums = track->instrument.type == Instrument::Type::drums;
     g.setFont (juce::FontOptions (11.0f));
@@ -566,7 +641,7 @@ void PianoGrid::paint (juce::Graphics& g)
         const juce::Graphics::ScopedSaveState state (g);
         g.reduceClipRegion (area.withLeft (0));
 
-        for (int pitch = toPitch (area.getBottom()); pitch <= toPitch (0); ++pitch)
+        for (int pitch = toPitch (area.getBottom()); pitch <= toPitch (area.getY()); ++pitch)
         {
             const bool black = juce::MidiMessage::isMidiNoteBlack (pitch);
             const juce::Rectangle<int> row (area.getX(), toY (pitch), area.getWidth(), rowHeight);
@@ -590,9 +665,15 @@ void PianoGrid::paint (juce::Graphics& g)
 
         g.reduceClipRegion (area);
 
-        for (int i = 0; i * grid < pattern - 1.0e-6; ++i)
+        // Lines closer than that would only be a grey area.
+        double step = grid;
+
+        while (toX (viewStart + step) - toX (viewStart) < 6 && step < barBeats)
+            step = step < 1.0 ? (step * 2.0 > 1.0 - 1.0e-6 ? 1.0 : step * 2.0) : barBeats;
+
+        for (auto i = (int) std::floor (viewStart / step); i * step < viewStart + viewLength; ++i)
         {
-            const double beat = i * grid;
+            const double beat = i * step;
             const bool isBar = std::abs (std::remainder (beat, (double) barBeats)) < 1.0e-6, isBeat = std::abs (std::remainder (beat, 1.0)) < 1.0e-6;
             g.setColour (Colours::line.brighter (isBar ? 0.6f : 0.0f).withAlpha (isBeat ? 1.0f : 0.5f));
             g.fillRect (toX (beat), area.getY(), 1, area.getHeight());
@@ -614,6 +695,16 @@ void PianoGrid::paint (juce::Graphics& g)
             }
         }
 
+        // Behind the end
+        if (const auto rest = area.withLeft (juce::jmax (area.getX(), toX (pattern))); ! rest.isEmpty())
+        {
+            g.setColour (Colours::lane.withAlpha (0.72f));
+            g.fillRect (rest);
+        }
+
+        g.setColour (Colours::text.withAlpha (0.7f));
+        g.fillRect (toX (pattern), area.getY(), 2, area.getHeight());
+
         if (drag == Drag::select)
         {
             g.setColour (Colours::text.withAlpha (0.15f));
@@ -626,12 +717,12 @@ void PianoGrid::paint (juce::Graphics& g)
         {
             g.setColour (Colours::dim);
             g.setFont (juce::FontOptions (14.0f));
-            g.drawText (utf8 ("Klick setzt eine Note, Rechtsklick löscht sie"), area, juce::Justification::centred);
+            g.drawFittedText (utf8 ("Klick setzt eine Note, Rechtsklick löscht sie.\nDas Pattern-Ende lässt sich ziehen."), area.withRight (juce::jlimit (area.getX(), area.getRight(), toX (pattern))).reduced (8, 0), juce::Justification::centred, 3);
         }
     }
 
     // How hard each note is hit
-    const auto lane = getLocalBounds().removeFromBottom (velocityHeight).withTrimmedLeft (keyWidth).withTrimmedRight (barSize);
+    const auto lane = getVelocityArea();
     g.setColour (Colours::panel);
     g.fillRect (lane.withLeft (0).withTrimmedTop (2));
     g.setColour (Colours::dim);
@@ -640,24 +731,98 @@ void PianoGrid::paint (juce::Graphics& g)
 
     if (clip != nullptr)
         for (const auto& note : clip->notes)
-            if (note.start < pattern)
+            if (note.start < pattern && toX (note.start) >= lane.getX() && toX (note.start) < lane.getRight())
             {
                 const int height = juce::roundToInt (note.velocity * (float) (velocityHeight - 6));
                 g.setColour (isSelected (note.id) ? juce::Colours::white : getNoteColour (track->instrument, note));
                 g.fillRect (toX (note.start), lane.getBottom() - height, 5, height);
             }
 
-    if (playhead >= 0)
+    paintRuler (g);
+
+    if (playhead >= keyWidth)
     {
         g.setColour (Colours::text);
-        g.fillRect (playhead, 0, 1, getHeight());
+        g.fillRect (playhead, 0, 1, getHeight() - barSize);
+    }
+}
+
+void PianoGrid::paintRuler (juce::Graphics& g)
+{
+    const auto ruler = getRuler();
+    const int barBeats = session.getSong().beatsPerBar;
+    const double pattern = getShownLength();
+    g.setColour (Colours::panel);
+    g.fillRect (ruler.withLeft (0).withRight (getWidth()));
+
+    const juce::Graphics::ScopedSaveState state (g);
+    g.reduceClipRegion (ruler);
+    const int end = toX (pattern);
+    g.setColour (Colours::clip);
+    g.fillRect (ruler.withLeft (toX (0.0)).withRight (end).withTrimmedBottom (1));
+    g.setFont (juce::FontOptions (11.0f));
+
+    // Every bar has its number as long as there is room for it.
+    const int barWidth = juce::jmax (1, toX (viewStart + barBeats) - toX (viewStart));
+    int every = 1;
+
+    while (barWidth * every < 26)
+        every *= 2;
+
+    for (int bar = (int) std::floor (viewStart / barBeats); bar * barBeats < viewStart + viewLength; ++bar)
+    {
+        const int x = toX (bar * barBeats);
+        g.setColour (Colours::outline);
+        g.fillRect (x, ruler.getY(), 1, ruler.getHeight());
+
+        if (bar % every == 0)
+        {
+            g.setColour (bar * barBeats < pattern ? Colours::text : Colours::dim);
+            g.drawText (juce::String (bar + 1), x + 4, ruler.getY(), 40, ruler.getHeight(), juce::Justification::centredLeft, false);
+        }
+    }
+
+    g.setColour (gripHovered || drag == Drag::length ? juce::Colours::white : Colours::wave);
+    g.fillRoundedRectangle ((float) end - 5.0f, 2.0f, 11.0f, (float) rulerHeight - 4.0f, 2.0f);
+    g.setColour (Colours::lane);
+    g.fillRect (end - 2, 6, 1, rulerHeight - 12);
+    g.fillRect (end + 2, 6, 1, rulerHeight - 12);
+
+    if (drag == Drag::length)
+    {
+        const double bars = pattern / barBeats;
+        g.setColour (juce::Colours::white);
+        g.drawText (juce::String (bars, juce::approximatelyEqual (bars, std::round (bars)) ? 0 : 2).replaceCharacter ('.', ',') + (juce::approximatelyEqual (bars, 1.0) ? " Takt" : " Takte"),
+                    end + 10, ruler.getY(), 90, ruler.getHeight(), juce::Justification::centredLeft, false);
     }
 }
 
 void PianoGrid::mouseMove (const juce::MouseEvent& e)
 {
     const auto* note = findNoteAt (e.getPosition());
-    setMouseCursor (note != nullptr && e.x >= getBounds (*note).getRight() - 6 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+    const bool onGrip = note == nullptr && isOnGrip (e.getPosition()) && ! session.isRecording();
+    setMouseCursor (onGrip || (note != nullptr && e.x >= getBounds (*note).getRight() - 6) ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+
+    if (std::exchange (gripHovered, onGrip) != onGrip)
+        repaint (getRuler());
+}
+
+void PianoGrid::mouseExit (const juce::MouseEvent&)
+{
+    if (std::exchange (gripHovered, false))
+        repaint (getRuler());
+}
+
+juce::String PianoGrid::getTooltip()
+{
+    return gripHovered ? utf8 ("Pattern-Länge ziehen. Strg: Inhalt wiederholen, Alt: in Zählzeiten")
+         : getMouseXYRelative().y < rulerHeight ? utf8 ("Klick setzt die Abspielposition. Strg + Mausrad zoomt, Umschalt + Mausrad scrollt, Doppelklick zeigt alles") : juce::String();
+}
+
+void PianoGrid::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (e.y < rulerHeight && e.x >= keyWidth)
+        showAll();
 }
 
 void PianoGrid::eraseAt (juce::Point<int> point)
@@ -683,7 +848,7 @@ void PianoGrid::setVelocityAt (juce::Point<int> point)
     if (nearest == nullptr || std::abs (toX (nearest->start) + 2 - point.x) > 10)
         return;
 
-    const float velocity = juce::jlimit (0.05f, 1.0f, (float) (getHeight() - point.y) / (float) (velocityHeight - 6));
+    const float velocity = juce::jlimit (0.05f, 1.0f, (float) (getVelocityArea().getBottom() - point.y) / (float) (velocityHeight - 6));
     const bool all = isSelected (nearest->id);
     editClip ([&, id = nearest->id, start = nearest->start] (Song&, NoteClip& c)
     {
@@ -698,7 +863,34 @@ void PianoGrid::mouseDown (const juce::MouseEvent& e)
     session.finishGesture();
     drag = Drag::none;
     dragStart = e.getPosition();
+    dragStartBeat = toBeat (e.x);
     const auto area = getNoteArea();
+
+    if (getTrack() == nullptr)
+        return;
+
+    if (isOnGrip (dragStart) && findNoteAt (dragStart) == nullptr)
+    {
+        if (session.isRecording() || e.mods.isPopupMenu())
+            return;
+
+        newLength = getPatternLength();
+        drag = Drag::length;
+        beginDragAutoRepeat (40);
+        repaint();
+        return;
+    }
+
+    if (e.y < rulerHeight)
+    {
+        if (e.x >= keyWidth)
+        {
+            drag = Drag::seek;
+            seekTo (e.x);
+        }
+
+        return;
+    }
 
     if (e.y >= area.getBottom())
     {
@@ -767,7 +959,9 @@ void PianoGrid::mouseDown (const juce::MouseEvent& e)
         const int root = session.getSong().scaleRoot, scale = getScale();
         note.pitch = NoteTools::toScale (toPitch (e.y), root, scale);
 
-        if (note.start < 0.0 || note.start >= getPatternLength())
+        const double length = session.getSong().beatsPerBar, limit = maxPatternBars * length;
+
+        if (note.start < 0.0 || note.start >= limit || (note.start >= getPatternLength() && session.isRecording()))
             return;
 
         const auto* track = getTrack();
@@ -776,6 +970,10 @@ void PianoGrid::mouseDown (const juce::MouseEvent& e)
         selection.clear();
         editClip ([&] (Song& song, NoteClip& clip)
         {
+            // Behind the end, the pattern grows up to there.
+            if (note.start >= clip.patternLength - 1.0e-6)
+                song.setPatternLength (clip.id, (std::floor (note.start / length + 1.0e-6) + 1.0) * length, false);
+
             for (const int pitch : pitches)
             {
                 note.id = song.nextID++;
@@ -787,7 +985,10 @@ void PianoGrid::mouseDown (const juce::MouseEvent& e)
         dragNote = selection.empty() ? 0 : selection.front();
         drag = Drag::resize;
         playNotes (pitches, note.velocity);
+        setView (viewStart, viewLength);
     }
+
+    beginDragAutoRepeat (40);
 
     if (onPitchTouched)
         onPitchTouched (toPitch (e.y));
@@ -804,6 +1005,24 @@ void PianoGrid::mouseDown (const juce::MouseEvent& e)
 
 void PianoGrid::mouseDrag (const juce::MouseEvent& e)
 {
+    if (drag == Drag::seek)
+    {
+        seekTo (e.x);
+        return;
+    }
+
+    if (drag == Drag::length)
+    {
+        if (e.getDistanceFromDragStart() < 4)
+            return;
+
+        const double bar = session.getSong().beatsPerBar, step = e.mods.isAltDown() ? 1.0 : bar;
+        newLength = juce::jlimit (step, maxPatternBars * bar, std::round (toBeat (e.x) / step) * step);
+        scrollAtEdge (e.x);
+        repaint();
+        return;
+    }
+
     if (drag == Drag::erase)
     {
         eraseAt (e.getPosition());
@@ -849,9 +1068,10 @@ void PianoGrid::mouseDrag (const juce::MouseEvent& e)
     if (original == dragOriginals.end())
         return;
 
+    scrollAtEdge (e.x);
     const double step = e.mods.isAltDown() ? 0.001 : grid, pattern = getPatternLength();
     const auto snapped = [step] (double beat) { return std::round (beat / step) * step; };
-    double beats = toBeat (e.x) - toBeat (dragStart.x);
+    double beats = toBeat (e.x) - dragStartBeat;
     int semitones = 0;
 
     if (drag == Drag::move)
@@ -891,8 +1111,12 @@ void PianoGrid::mouseDrag (const juce::MouseEvent& e)
 
 void PianoGrid::mouseUp (const juce::MouseEvent& e)
 {
+    if (drag == Drag::length)
+        finishLength (e.mods.isCtrlDown());
+
     NoteGrid::mouseUp (e);
     drag = Drag::none;
+    setView (viewStart, viewLength);
     repaint();
 }
 
@@ -957,9 +1181,16 @@ bool PianoGrid::copySelection()
     return true;
 }
 
-void PianoGrid::addNotes (std::vector<Note> notes, double start)
+void PianoGrid::addNotes (std::vector<Note> notes, double start, bool makeRoom)
 {
-    const double length = getPatternLength();
+    const double bar = session.getSong().beatsPerBar;
+    double length = getPatternLength();
+
+    if (makeRoom && ! session.isRecording())
+        for (const auto& n : notes)
+            if (start + n.start > length - 0.01)
+                length = juce::jmin (maxPatternBars * bar, (std::floor ((start + n.start) / bar + 1.0e-6) + 1.0) * bar);
+
     std::erase_if (notes, [&] (const auto& n) { return start + n.start > length - 0.01; });
 
     if (notes.empty())
@@ -969,6 +1200,9 @@ void PianoGrid::addNotes (std::vector<Note> notes, double start)
     std::vector<juce::int64> made;
     editClip ([&] (Song& song, NoteClip& clip)
     {
+        if (length > clip.patternLength + 1.0e-6)
+            song.setPatternLength (clip.id, length, false);
+
         for (auto note : notes)
         {
             note.id = song.nextID++;
@@ -992,7 +1226,7 @@ bool PianoGrid::paste()
         if (const double beat = session.getSong().toBeats (engine.getPositionSeconds()); beat >= clip->start - 1.0e-6 && beat < clip->end)
             start = std::round (std::fmod (juce::jmax (0.0, beat - clip->contentStart), clip->patternLength) / grid) * grid;
 
-    addNotes (clipboard, start);
+    addNotes (clipboard, start, false);
     return true;
 }
 
@@ -1010,7 +1244,7 @@ bool PianoGrid::duplicateSelection()
         if (isSelected (note.id))
             from = juce::jmin (from, note.start);
 
-    addNotes (clipboard, std::floor (from / grid + 1.0e-6) * grid + clipboardLength);
+    addNotes (clipboard, std::floor (from / grid + 1.0e-6) * grid + clipboardLength, true);
     clipboard = before;
     clipboardLength = lengthBefore;
     return true;
@@ -1051,10 +1285,17 @@ PatternEditor::PatternEditor (Session& s, PlaybackEngine& e)  : session (s), eng
         addChildComponent (target);
     }
 
+    instrumentButton.setTooltip (utf8 ("Instrument der Spur wählen, die Noten bleiben. Samples und Sounds lassen sich auch hierher ziehen"));
+    instrumentButton.setTriggeredOnMouseDown (true);
+    instrumentButton.onClick = [this]
+    {
+        if (onInstrument)
+            onInstrument (instrumentButton);
+    };
     stepsButton.onClick = [this] { showGrid (true); };
     rollButton.onClick = [this] { showGrid (false); };
 
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 5; ++i)
         length.addItem (juce::String (1 << i) + (i == 0 ? " Takt" : " Takte"), 1 << i);
 
     length.setTooltip (utf8 ("Pattern-Länge. Beim Verlängern wird der Inhalt wiederholt."));
@@ -1174,7 +1415,7 @@ PatternEditor::PatternEditor (Session& s, PlaybackEngine& e)  : session (s), eng
 
     title.setColour (juce::Label::textColourId, Colours::dim);
 
-    for (auto* component : std::initializer_list<juce::Component*> { &stepsButton, &rollButton, &length, &grid, &quantiseButton, &recordGridButton, &swingLabel, &swing, &title })
+    for (auto* component : std::initializer_list<juce::Component*> { &instrumentButton, &stepsButton, &rollButton, &length, &grid, &quantiseButton, &recordGridButton, &swingLabel, &swing, &title })
     {
         component->setWantsKeyboardFocus (false);
         addAndMakeVisible (component);
@@ -1330,7 +1571,12 @@ void PatternEditor::refresh()
 
     const bool drums = track != nullptr && track->instrument.type == Instrument::Type::drums;
     const bool showSteps = drums && stepsForDrums;
-    stepsButton.setEnabled (drums);
+    stepsButton.setVisible (drums);
+    instrumentButton.setEnabled (track != nullptr && ! session.isRecording());
+
+    if (track != nullptr)
+        instrumentButton.setButtonText ((track->playsPlugin() ? (track->inserts.empty() ? juce::String ("Plugin") : track->inserts.front().name) : track->instrument.getSoundName()) + " " + juce::String::charToString ((juce::juce_wchar) 0x25be));
+
     stepsButton.setToggleState (showSteps, juce::dontSendNotification);
     rollButton.setToggleState (! showSteps, juce::dontSendNotification);
     steps.setVisible (showSteps);
@@ -1358,7 +1604,7 @@ void PatternEditor::refresh()
 
     const double bars = (clip != nullptr ? clip->patternLength : session.getSong().beatsPerBar) / session.getSong().beatsPerBar;
     length.setTextWhenNothingSelected (juce::String (bars, 2).replaceCharacter ('.', ',') + " Takte");
-    length.setSelectedId (juce::approximatelyEqual (bars, std::round (bars)) && juce::isPowerOfTwo ((int) bars) && bars <= 8.0 ? (int) bars : 0, juce::dontSendNotification);
+    length.setSelectedId (juce::approximatelyEqual (bars, std::round (bars)) && juce::isPowerOfTwo ((int) bars) && bars <= 16.0 ? (int) bars : 0, juce::dontSendNotification);
     steps.setTarget (trackID, clipID);
     roll.setTarget (trackID, clipID);
     refreshNoteControls();
@@ -1408,6 +1654,45 @@ void PatternEditor::paint (juce::Graphics& g)
     g.fillAll (Colours::background);
 }
 
+void PatternEditor::paintOverChildren (juce::Graphics& g)
+{
+    if (dropping)
+    {
+        g.setColour (Colours::text);
+        g.drawRect (getLocalBounds(), 2);
+    }
+}
+
+bool PatternEditor::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    return ! session.isRecording() && files.size() == 1 && SampleIndex::isSample (juce::File (files[0]));
+}
+
+void PatternEditor::filesDropped (const juce::StringArray& files, int, int)
+{
+    showDrop (false);
+
+    if (onFileDropped)
+        onFileDropped (juce::File (files[0]));
+}
+
+bool PatternEditor::isInterestedInDragSource (const SourceDetails& details)
+{
+    const auto* dragged = Browser::getDragged (details);
+    return dragged != nullptr && ! session.isRecording() && (dragged->sound.has_value() || SampleIndex::isSample (dragged->file));
+}
+
+void PatternEditor::itemDropped (const SourceDetails& details)
+{
+    showDrop (false);
+    const auto* dragged = Browser::getDragged (details);
+
+    if (! dragged->sound.has_value())
+        filesDropped ({ dragged->file.getFullPathName() }, 0, 0);
+    else if (onSoundDropped)
+        onSoundDropped (*dragged->sound);
+}
+
 void PatternEditor::resized()
 {
     auto area = getLocalBounds();
@@ -1420,7 +1705,11 @@ void PatternEditor::resized()
         top.removeFromLeft (gap);
     };
 
-    place (stepsButton, 56, 2);
+    place (instrumentButton, juce::jlimit (110, 170, getWidth() / 7), 10);
+
+    if (stepsButton.isVisible())
+        place (stepsButton, 56, 2);
+
     place (rollButton, 80, 10);
     place (length, 88);
     place (grid, 100);

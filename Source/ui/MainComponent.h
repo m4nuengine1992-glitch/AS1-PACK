@@ -71,6 +71,10 @@ private:
     void placeStage (juce::Rectangle<int>);
     void showDrumMenu (juce::Component& target);
     void showInstrumentMenu (juce::Component& target);
+    void showSoundMenu (juce::int64 trackID, juce::Component& target);      // another instrument for the notes of a track
+    void replaceInstrument (juce::int64 trackID, const juce::String& name, Instrument);
+    void loadIntoRoll (juce::int64 trackID, const juce::File&);
+    void loadIntoRoll (juce::int64 trackID, const NamedSound&);
     juce::PopupMenu makeDrumMenu();
     juce::PopupMenu makeSynthMenu();
     void addInstrumentItems (juce::PopupMenu&);
@@ -170,6 +174,25 @@ private:
     juce::Label busyNotice;
     MixerView mixer { session, engine, rack };
 
+    /** Between two areas: dragging it changes their sizes. */
+    struct Divider final : public juce::Component
+    {
+        Divider();
+        std::function<void()> onStart, onReset;
+        std::function<void (int distance)> onMove;
+        void paint (juce::Graphics&) override;
+        void mouseEnter (const juce::MouseEvent&) override          { repaint(); }
+        void mouseExit (const juce::MouseEvent&) override           { repaint(); }
+        void mouseDown (const juce::MouseEvent&) override           { onStart(); }
+        void mouseDrag (const juce::MouseEvent& e) override         { onMove (e.getScreenY() - e.getMouseDownScreenY()); }
+        void mouseDoubleClick (const juce::MouseEvent&) override    { onReset(); }
+    };
+
+    Divider dockDivider, overviewDivider, mixDivider;
+    int mixHeight = 0;                              // of the channels below the tracks. 0: about half
+    int overviewHeight = 0;                         // of the song strip below the steps. 0: as it fits
+    int dockHeight = 0, heightBefore = 0;           // of the editor below the song. 0: as it fits
+
     struct StepButton final : public juce::Button
     {
         StepButton() : Button ({}) {}
@@ -177,14 +200,14 @@ private:
     };
 
     std::array<StepButton, 4> stepButtons;
-    juce::TextButton detailButton, boardButton;     // the full editor in the beat step, all channels in the mix
+    juce::TextButton detailButton;                  // the full editor in the beat step
     Step step = Step::song;
     bool classic = false;
     std::array<juce::int64, 4> lastTracks {};       // that were worked on in each step
     SongOverview overview { session, engine };
     BeatStage beatStage { session, engine };
     VocalStage vocalStage { session, engine };
-    MixStage mixStage { session, engine, rack };
+    MixStage mixStage { session, engine };
     Browser browser;
     BackupKeeper backups;
     juce::String crashedPlugin;         // took the last session down

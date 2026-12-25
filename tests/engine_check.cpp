@@ -3106,6 +3106,83 @@ static void checkBrowser (const juce::File& folder)
     check (capture (engine, 1000, 2).getMagnitude (0, 1000) < 1.0e-6f, "Vorhoeren: laesst sich abbrechen");
 }
 
+static void checkRoll (const juce::File& folder)
+{
+    // A factory sound across the keyboard
+    const auto kit = Instrument::makeDrums (0);
+    const auto bass = Instrument::makeSampler (kit.pads[12]), snare = Instrument::makeSampler (kit.pads[2]);
+    const auto original = SampleStore::get().getBuiltIn (kit.pads[2].builtIn, 44100.0);
+    auto song = beatSong (snare, 4.0, 4.0);
+    song.tracks[0].noteClips[0].notes = { makeNote (song, 0.0, 0.1, 60, 1.0f) };
+    const auto played = renderSong (song, 20000);
+    const int length = juce::jmin (15000, original->getNumSamples() - 200);
+    check (snare.sampler.oneShot && maxDifference (played, 100, *original, 100, length) < 1.0e-5f, "Einzelner Drum-Sound klingt auf dem Grundton wie im Kit");
+    check (snare.getSoundName() == "Snare" && bass.getSoundName() == "808", "Einzelner Drum-Sound kennt seinen Namen");
+
+    // The 808 is in tune: F1 on its root, an octave above twice that.
+    const auto pitchOf = [&] (const Instrument& instrument, int pitch)
+    {
+        auto one = beatSong (instrument, 4.0, 4.0);
+        one.tracks[0].noteClips[0].notes = { makeNote (one, 0.0, 3.0, pitch, 1.0f) };
+        const auto sound = renderSong (one, 44100);
+        int crossings = 0;
+
+        for (int i = 11025; i < 33075; ++i)
+            crossings += sound.getSample (0, i) < 0.0f && sound.getSample (0, i + 1) >= 0.0f;
+
+        return crossings * 2.0;
+    };
+    check (std::abs (pitchOf (bass, 29) - 43.65) <= 2.1 && std::abs (pitchOf (bass, 41) - 87.3) <= 2.1, "Die 808 ist gestimmt");
+
+    // Through a file and back
+    auto kept = beatSong (bass, 4.0, 4.0);
+    Song loaded;
+    kept.tracks[0].height = 222;
+    check (Song::fromXml (*kept.toXml (folder), folder, loaded).wasOk() && loaded.tracks[0].instrument == bass && loaded.tracks[0].height == 222, "Einzelner Drum-Sound und Spurhoehe stehen im Projekt");
+
+    // Other sound, same notes
+    auto& track = kept.tracks[0];
+    const auto notes = track.noteClips;
+    Instrument synth;
+    synth.type = Instrument::Type::synth;
+    synth.synth = SynthPatch::getPresets()[2].second;
+    track.name = "808";
+    kept.replaceInstrument (track.id, synth, "Bass");
+    check (track.instrument == synth && track.noteClips == notes && track.name == "Bass", "Instrument wechseln: Noten bleiben, der Name geht mit");
+    track.name = "Hook";
+    Instrument plugin;
+    plugin.type = Instrument::Type::plugin;
+    Insert first, second, effect;
+    first.id = kept.nextID++;
+    first.name = "Eins";
+    second.id = kept.nextID++;
+    second.name = "Zwei";
+    effect.id = kept.nextID++;
+    effect.name = "Hall";
+    track.inserts = { effect };
+    kept.replaceInstrument (track.id, plugin, "Eins", &first);
+    const bool inFront = track.inserts.size() == 2 && track.inserts[0] == first && track.inserts[1] == effect && track.playsPlugin();
+    kept.replaceInstrument (track.id, plugin, "Zwei", &second);
+    const bool swapped = track.inserts.size() == 2 && track.inserts[0] == second && track.inserts[1] == effect;
+    kept.replaceInstrument (track.id, bass, "808");
+    check (inFront && swapped && track.inserts.size() == 1 && track.inserts[0] == effect && track.name == "Hook", "Instrument wechseln: Plugins kommen und gehen, Effekte und eigener Name bleiben");
+
+    // Longer with room, or with what is in it
+    auto pattern = beatSong (synth, 4.0, 4.0);
+    auto& clip = pattern.tracks[0].noteClips[0];
+    clip.notes = { makeNote (pattern, 0.0, 1.0, 60), makeNote (pattern, 3.0, 1.0, 62) };
+    pattern.setPatternLength (clip.id, 12.0, false);
+    check (clip.notes.size() == 2 && juce::exactlyEqual (clip.patternLength, 12.0) && juce::exactlyEqual (clip.end - clip.start, 12.0), "Pattern verlaengern: leerer Platz, der Clip waechst mit");
+    clip.notes.push_back (makeNote (pattern, 9.0, 1.0, 64));
+    pattern.setPatternLength (clip.id, 4.0, false);
+    pattern.setPatternLength (clip.id, 12.0, true);
+    check (clip.notes.size() == 3, "Pattern verlaengern: Verdecktes kommt zurueck und wird nicht verdoppelt");
+    clip.notes.pop_back();
+    pattern.setPatternLength (clip.id, 4.0, false);
+    pattern.setPatternLength (clip.id, 12.0, true);
+    check (clip.notes.size() == 6, "Pattern verlaengern: Inhalt wiederholen");
+}
+
 static void checkNoteTools (const juce::File& folder)
 {
     Song song;
@@ -5388,6 +5465,7 @@ int main (int argc, char** argv)
     if (mine()) checkGlide (folder);
     if (mine()) checkBrowser (folder);
     if (mine()) checkNoteTools (folder);
+    if (mine()) checkRoll (folder);
     if (mine()) checkLivePlaying (folder);
     if (mine()) checkPlugins (folder);
     if (mine()) checkMixes (folder);

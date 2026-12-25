@@ -21,6 +21,8 @@ public:
 
     /** Onto the selected pad or into the sampler. */
     void loadSample (const juce::File& file)    { loadSample (file, pad); }
+    void loadSample (const juce::File&, int pad);
+    bool canLoad (const juce::File&) const;     // says so if not
     void refresh();
 
     void paint (juce::Graphics&) override;
@@ -54,7 +56,6 @@ private:
     void showSoundMenu();   // a whole kit or a synth preset
     void showPadMenu();     // one sound for the selected pad
     void chooseSample();
-    void loadSample (const juce::File&, int pad);
     int getSlot (int pad) const;
     juce::Rectangle<int> getPadBounds (int pad) const;
     int getPadAt (juce::Point<int>) const;
@@ -74,6 +75,7 @@ private:
     juce::Rectangle<int> padArea, padBox, waveArea;
 
     juce::File waveFile;
+    int waveSound = -1;         // or a factory sound
     double waveLength = 0.0;
     std::vector<float> wave;    // one peak per column
 

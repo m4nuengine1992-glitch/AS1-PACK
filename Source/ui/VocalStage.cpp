@@ -24,7 +24,7 @@ struct VocalStage::Sheet final : public juce::Component
         addChildComponent (editor);
     }
 
-    juce::Rectangle<int> getLineArea (int line) const       { return { 0, line * lineHeight, getWidth(), lineHeight - 8 }; }
+    juce::Rectangle<int> getLineArea (int line) const       { return { 0, line * stage.lineHeight, getWidth(), stage.lineHeight - 8 }; }
     juce::Rectangle<int> getSoundArea (int line) const      { return getLineArea (line).withTrimmedLeft (numberWidth).withTrimmedRight (takeWidth); }
 
     double getScale (const Line& line) const                { return getSoundArea (0).getWidth() / juce::jmax (0.01, line.end - line.start); }
@@ -68,7 +68,7 @@ struct VocalStage::Sheet final : public juce::Component
         const auto visible = g.getClipBounds();
         const double now = stage.engine.getPositionSeconds();
 
-        for (int i = juce::jmax (0, visible.getY() / lineHeight); i < (int) stage.lines.size() && i * lineHeight < visible.getBottom(); ++i)
+        for (int i = juce::jmax (0, visible.getY() / stage.lineHeight); i < (int) stage.lines.size() && i * stage.lineHeight < visible.getBottom(); ++i)
         {
             const auto& line = stage.lines[(size_t) i];
             const auto area = getSoundArea (i);
@@ -190,11 +190,30 @@ struct VocalStage::Sheet final : public juce::Component
         }
     }
 
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
+    {
+        if (e.mods.isCtrlDown() || e.mods.isAltDown())
+        {
+            // The line under the mouse stays there.
+            const double line = (double) e.y / stage.lineHeight;
+            const int above = e.y - stage.viewport.getViewPositionY();
+            stage.setLineHeight (juce::roundToInt (stage.lineHeight * std::exp (wheel.deltaY * 0.8)));
+            stage.viewport.setViewPosition (0, juce::jmax (0, juce::roundToInt (line * stage.lineHeight) - above));
+
+            if (stage.onLineHeight)
+                stage.onLineHeight (stage.lineHeight);
+        }
+        else
+        {
+            Component::mouseWheelMove (e, wheel);
+        }
+    }
+
     void mouseDown (const juce::MouseEvent& e) override
     {
         stage.session.finishGesture();
         dragged = {};
-        const int index = e.y / lineHeight;
+        const int index = e.y / stage.lineHeight;
 
         if (! juce::isPositiveAndBelow (index, (int) stage.lines.size()) || stage.session.isRecording())
             return;
@@ -256,13 +275,13 @@ struct VocalStage::Sheet final : public juce::Component
 
     void mouseDoubleClick (const juce::MouseEvent& e) override
     {
-        if (const int index = e.y / lineHeight; juce::isPositiveAndBelow (index, (int) stage.lines.size()) && getSoundArea (index).contains (e.getPosition()))
+        if (const int index = e.y / stage.lineHeight; juce::isPositiveAndBelow (index, (int) stage.lines.size()) && getSoundArea (index).contains (e.getPosition()))
             edit (index);
     }
 
     void mouseMove (const juce::MouseEvent& e) override
     {
-        const int line = e.y / lineHeight;
+        const int line = e.y / stage.lineHeight;
 
         if (std::exchange (hoveredLine, line) != line)
             repaint();
@@ -299,7 +318,7 @@ struct VocalStage::Sheet final : public juce::Component
         editor.grabKeyboardFocus();
         editor.moveCaretToEnd();
 
-        if (const int y = index * lineHeight; y < stage.viewport.getViewPositionY() || y + lineHeight > stage.viewport.getViewPositionY() + stage.viewport.getHeight())
+        if (const int y = index * stage.lineHeight; y < stage.viewport.getViewPositionY() || y + stage.lineHeight > stage.viewport.getViewPositionY() + stage.viewport.getHeight())
             stage.viewport.setViewPosition (0, y);
     }
 
@@ -691,4 +710,11 @@ void VocalStage::resized()
 
     viewport.setBounds (area);
     sheet->setSize (viewport.getWidth() - viewport.getScrollBarThickness(), (int) lines.size() * lineHeight);
+}
+
+void VocalStage::setLineHeight (int height)
+{
+    lineHeight = juce::jlimit (60, 360, height);
+    sheet->setSize (sheet->getWidth(), (int) lines.size() * lineHeight);
+    sheet->repaint();
 }

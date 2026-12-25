@@ -219,6 +219,7 @@ struct Track
     bool mute = false, solo = false, armed = false;
     int inputLeft = 0, inputRight = -1; // -1: mono input
     int colour = 0;                     // 0: none, then one of Colours::tracks
+    int height = 0;                     // of its lane in the song view. 0: as usual for its kind
     bool folded = false;                // groups and drum tracks with pad channels: what is in them is out of sight
     std::vector<Clip> clips;            // audio tracks
     std::vector<Take> takes;            // what the clips can be put together from, oldest first
@@ -459,6 +460,14 @@ struct Song : BeatMap // the tempo and its changes
     void followVariants (const Song& before);
 
     NoteClip* findNoteClip (juce::int64 clipID, Track** owner = nullptr) noexcept;
+
+    /** Makes a pattern so many beats long. What is in it is repeated to fill it, or the new part stays empty.
+        A clip that plays it once grows along, up to the next one. */
+    void setPatternLength (juce::int64 clipID, double beats, bool repeat);
+
+    /** Other sound, same notes. A plugin that played them goes, and the one given comes first in the chain.
+        The track is renamed if its name was that of the old sound. */
+    void replaceInstrument (juce::int64 trackID, Instrument, const juce::String& name, const Insert* plugin = nullptr);
 
     /** An empty pattern from one beat to another, made smaller where neighbours are in the way.
         inside is a beat it has to contain. */

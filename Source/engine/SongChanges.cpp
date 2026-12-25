@@ -164,7 +164,7 @@ juce::String describe (const Instrument& a, const Instrument& b)
 
 juce::String describe (const Track& a, const Track& b)
 {
-    if (a.name != b.name)                                   return "umbenannt, vorher " + a.name;
+    if (a.name != b.name && a.instrument == b.instrument)   return "umbenannt, vorher " + a.name;
     if (a.takes.size() < b.takes.size())                    return "Aufnahme";
     if (a.clips != b.clips)                                 return describe (a.clips, b.clips, "Clip");
     if (a.takes != b.takes)                                 return "Takes";
@@ -210,6 +210,7 @@ juce::String describe (const Track& a, const Track& b)
     if (a.inputLeft != b.inputLeft || a.inputRight != b.inputRight) return "Eingang";
     if (a.armed != b.armed)                                 return onOff ("Aufnahmebereit", b.armed);
     if (a.colour != b.colour)                               return "Farbe";
+    if (a.height != b.height)                               return utf8 ("Spurhöhe");
     if (a.folded != b.folded)                               return b.folded ? "eingeklappt" : "ausgeklappt";
     if (a.frozen != b.frozen)                               return b.isFrozen() ? "eingefroren" : "aufgetaut";
 

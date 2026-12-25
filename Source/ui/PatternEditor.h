@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Browser.h"
 #include "TrackHeader.h"
 #include "engine/NoteTools.h"
 
@@ -14,8 +15,10 @@ juce::Colour getPadColour (int slot);
 
 juce::String getNoteName (int pitch);
 
-/** Makes a pattern so many bars long. What is in it is repeated to fill it. */
-void setPatternLength (Session&, juce::int64 clipID, int bars);
+inline constexpr int maxPatternBars = 64;
+
+/** Makes a pattern so many bars long. What is in it is repeated to fill it, or the new bars stay empty. */
+void setPatternLength (Session&, juce::int64 clipID, int bars, bool repeat = true);
 
 /** What the step sequencer and the piano roll have in common: one pattern on one track. */
 class NoteGrid : public juce::Component
@@ -40,6 +43,7 @@ protected:
     void playNotes (const std::vector<int>& pitches, float velocity);  // 0: off
     virtual int getPlayheadX (double beat) const = 0;
     virtual void targetChanged() {}
+    virtual void playheadMoved (double /*beat*/) {}     // in the pattern. Only while it plays
     void mouseUp (const juce::MouseEvent&) override;
 
     /** Velocity, roll and chance of what begins on a 16th. */
@@ -80,7 +84,9 @@ private:
     int lastRow = -1, lastStep = -1, pad = 0;
 };
 
+/** Has more room than the pattern needs: the end can be dragged there, and a click behind it makes the pattern longer. */
 class PianoGrid final : public NoteGrid,
+                        public juce::TooltipClient,
                         private juce::ScrollBar::Listener
 {
 public:
@@ -107,9 +113,28 @@ public:
     void mouseMove (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
+    /** factor above 1: closer. x stays where it is. */
+    void zoom (double factor, int x);
+    void showAll();
+    void mouseExit (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    juce::String getTooltip() override;
+
 private:
-    static constexpr int keyWidth = 58, rowHeight = 13, velocityHeight = 44, barSize = 12;
-    enum class Drag { none, move, resize, erase, select, velocity, keys };
+    static constexpr int keyWidth = 58, rowHeight = 13, velocityHeight = 44, barSize = 12, rulerHeight = 18;
+    enum class Drag { none, move, resize, erase, select, velocity, keys, length, seek };
+
+    juce::Rectangle<int> getVelocityArea() const;
+    juce::Rectangle<int> getRuler() const;
+    void paintRuler (juce::Graphics&);
+    bool gripHovered = false;
+    double getShownLength() const;              // of the pattern, or what it is being dragged to
+    bool isOnGrip (juce::Point<int>) const;
+    void setView (double start, double length);
+    void scrollAtEdge (int x);
+    void seekTo (int x);
+    void finishLength (bool repeat);
+    void playheadMoved (double beat) override;
 
     juce::Rectangle<int> getNoteArea() const;
     int toX (double beat) const;
@@ -121,13 +146,15 @@ private:
     bool isSelected (juce::int64 noteID) const;
     int getScale() const;                       // 0 if it does not apply here
     void eraseAt (juce::Point<int>);
-    void addNotes (std::vector<Note>, double start);
+    void addNotes (std::vector<Note>, double start, bool makeRoom);
     void setVelocityAt (juce::Point<int>);
     void scrollBarMoved (juce::ScrollBar*, double) override;
     int getPlayheadX (double beat) const override;
     void targetChanged() override;
 
-    juce::ScrollBar scrollBar { true };
+    juce::ScrollBar scrollBar { true }, timeBar { false };
+    double viewStart = 0.0, viewLength = 0.0;   // beats
+    double newLength = 0.0, dragStartBeat = 0.0, lastBeat = 0.0;
     int scrollY = 0, middlePitch = -1, chord = 0;
     double grid = 0.25, lastLength = 0.25;
     std::vector<juce::int64> selection;
@@ -141,7 +168,9 @@ private:
 };
 
 /** Step sequencer or piano roll with the settings of the pattern above. */
-class PatternEditor final : public juce::Component
+class PatternEditor final : public juce::Component,
+                            public juce::FileDragAndDropTarget,
+                            public juce::DragAndDropTarget
 {
 public:
     PatternEditor (Session&, PlaybackEngine&);
@@ -150,6 +179,9 @@ public:
     std::function<void (int pitch)> onPitchTouched;
     std::function<void()> onLoadMidi;
     std::function<void (bool wholeSong)> onSaveMidi;
+    std::function<void (juce::Component& button)> onInstrument;     // a menu with the sounds for this track
+    std::function<void (const juce::File&)> onFileDropped;
+    std::function<void (const NamedSound&)> onSoundDropped;
 
     /** clipID 0: nothing selected yet, the first click makes a pattern. */
     void setTarget (juce::int64 trackID, juce::int64 clipID);
@@ -170,9 +202,19 @@ public:
     bool pasteNotes();
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragEnter (const juce::StringArray&, int, int) override    { showDrop (true); }
+    void fileDragExit (const juce::StringArray&) override               { showDrop (false); }
+    void filesDropped (const juce::StringArray&, int x, int y) override;
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDragEnter (const SourceDetails&) override                  { showDrop (true); }
+    void itemDragExit (const SourceDetails&) override                   { showDrop (false); }
+    void itemDropped (const SourceDetails&) override;
 
 private:
+    void showDrop (bool shows)                                          { dropping = shows; repaint(); }
     juce::int64 createClip();
     void setPatternBars (int bars);
     void showGrid (bool steps);
@@ -187,9 +229,9 @@ private:
     Session& session;
     PlaybackEngine& engine;
     juce::int64 trackID = 0, clipID = 0;
-    bool stepsForDrums = true;
+    bool stepsForDrums = true, dropping = false;
 
-    juce::TextButton stepsButton { "Steps" }, rollButton { "Piano Roll" }, quantiseButton { "Quantisieren" }, recordGridButton;
+    juce::TextButton instrumentButton, stepsButton { "Steps" }, rollButton { "Piano Roll" }, quantiseButton { "Quantisieren" }, recordGridButton;
     juce::ComboBox length, grid;
     juce::TextButton fitButton { "Anpassen" }, arpeggioButton { "Arpeggio" }, humaniseButton { "Humanize" }, midiButton { "MIDI" };
     juce::ComboBox scaleRoot, scale, chord, rolls, chance;

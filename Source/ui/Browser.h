@@ -31,6 +31,8 @@ public:
     void resized() override;
     void visibilityChanged() override;
 
+    const SoundLibrary& getSoundLibrary() const noexcept    { return library; }
+
 private:
     struct Item
     {

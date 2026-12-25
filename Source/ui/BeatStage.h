@@ -12,6 +12,8 @@ public:
     void setBar (int newBar);
     void selectPad (int pad);
     int getSelectedPad() const                              { return pad; }
+    int getPadAt (juce::Point<int> point) const             { const int row = getPlaceAt (point).row; return row >= 0 ? getPad (row) : -1; }
+    juce::Rectangle<int> getAreaOf (juce::Point<int> point) const   { const int row = getPlaceAt (point).row; return row >= 0 ? getRowArea (row) : juce::Rectangle<int>(); }
     void update();
 
     std::function<void()> onTouched;
@@ -58,6 +60,8 @@ class ScaleGrid final : public NoteGrid
 public:
     ScaleGrid (Session& s, PlaybackEngine& e) : NoteGrid (s, e) {}
 
+    using juce::Component::getBounds;
+
     void setBar (int newBar);
     void moveOctave (int direction);
     void update();
@@ -97,6 +101,8 @@ private:
 
 /** Making a beat: drums on the left, melodies on the right. */
 class BeatStage final : public juce::Component,
+                        public juce::FileDragAndDropTarget,
+                        public juce::DragAndDropTarget,
                         private juce::ChangeListener
 {
 public:
@@ -106,15 +112,34 @@ public:
     /** A click on something of this track, or a new pattern on it. */
     std::function<void (juce::int64 trackID, juce::int64 clipID)> onSelect;
     std::function<void (juce::Component& button)> onAddDrums, onAddMelody;
+    std::function<void (juce::int64 trackID, juce::Component& button)> onInstrument;    // the sounds to choose from
+    std::function<void (juce::int64 trackID, const juce::File&)> onFileDropped;
+    std::function<void (juce::int64 trackID, int pad, const juce::File&)> onPadDropped;
+    std::function<void (juce::int64 trackID, const NamedSound&)> onSoundDropped;
+    std::function<void (double)> onSplit;                   // the part of the width the drums have
     std::function<void()> onEditor;                         // the sound and all details of the selected track
     std::function<void (int pad)> onPadTouched;
 
     void setSelected (juce::int64 trackID, juce::int64 clipID);
     void selectPad (int pad)            { steps.selectPad (pad); refreshPad(); }
+    void setSplit (double newSplit)     { split = juce::jlimit (0.3, 0.7, newSplit); resized(); }
     void update();
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragMove (const juce::StringArray&, int x, int y) override     { showDrop ({ x, y }); }
+    void fileDragExit (const juce::StringArray&) override                   { showDrop ({ -1, -1 }); }
+    void filesDropped (const juce::StringArray&, int x, int y) override;
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDragMove (const SourceDetails& details) override               { showDrop (details.localPosition); }
+    void itemDragExit (const SourceDetails&) override                       { showDrop ({ -1, -1 }); }
+    void itemDropped (const SourceDetails&) override;
 
 private:
     /** One of the two halves. */
@@ -125,6 +150,7 @@ private:
         juce::ComboBox length;
         std::vector<std::unique_ptr<juce::TextButton>> bars;
         juce::Rectangle<int> barArea;
+        juce::TextButton addBar;
         std::array<Stage::MenuButton, Track::numVariants> variants;
     };
 
@@ -152,6 +178,12 @@ private:
     std::vector<std::unique_ptr<juce::TextButton>> voices;  // drum tracks first, then the others
     std::vector<juce::int64> voiceIDs;
     size_t numDrumTracks = 0;
+    double split = 0.5;
+    bool dragsDivider = false;
+    juce::Rectangle<int> divider;
+
+    void showDrop (juce::Point<int>);
+    juce::Rectangle<int> dropArea;                          // where a sound would go to
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BeatStage)
 };
