@@ -302,6 +302,14 @@ public:
             row.onMenu = [this, &row]
             {
                 juce::PopupMenu menu;
+                const auto* owner = session.getSong().findTrack (trackID);
+                const bool isBefore = owner != nullptr && std::any_of (owner->sends.begin(), owner->sends.end(), [&row] (const auto& s) { return s.target == row.target && s.preFader; });
+                menu.addItem (utf8 ("Pre-Fader (unabhängig von Pegel und Pan)"), true, isBefore, [this, isBefore, target = row.target]
+                {
+                    session.finishGesture();
+                    edit ([=] (Track& t) { if (auto* send = t.findSend (target)) send->preFader = ! isBefore; }, "preFader");
+                    session.finishGesture();
+                });
                 menu.addItem ("Send entfernen", ! session.isRecording(), false, [this, target = row.target]
                 {
                     edit ([target] (Track& t) { std::erase_if (t.sends, [target] (const auto& s) { return s.target == target; }); }, {});
@@ -316,11 +324,11 @@ public:
             const auto& send = track->sends[i];
             const auto* target = song.findTrack (send.target);
             sends[i]->target = send.target;
-            sends[i]->name = target != nullptr ? target->name : juce::String();
+            sends[i]->name = (send.preFader ? "Pre: " : "") + (target != nullptr ? target->name : juce::String());
             sends[i]->setEnabled (send.automation.isEmpty());
             sends[i]->setValue (send.level, juce::dontSendNotification);
             sends[i]->updateText();
-            sends[i]->setTooltip (send.automation.isEmpty() ? utf8 ("Ziehen: Send-Pegel, Rechtsklick: entfernen") : juce::String ("Automatisiert"));
+            sends[i]->setTooltip (send.automation.isEmpty() ? utf8 ("Ziehen: Send-Pegel, Rechtsklick: Pre-Fader, entfernen") : juce::String ("Automatisiert"));
         }
 
         resized();

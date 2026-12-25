@@ -130,6 +130,14 @@ public:
     /** Writes the current settings of all plugins into the song. */
     void storeStates (Song&) const;
 
+    using States = std::map<juce::int64, juce::MemoryBlock>;    // by insert
+
+    /** The settings of every plugin in the song, also of those that do not run right now or were removed. */
+    States getStates (const Song&) const;
+
+    /** Gives plugins these settings, now or when they get loaded again. Those that have them already are left alone. */
+    void setStates (const States&);
+
     /** True if a plugin has a new latency since the last call. The mixer has to be rebuilt then. */
     bool updateLatencies();
 
@@ -152,7 +160,7 @@ private:
     bool offline = false;
     std::map<juce::int64, std::shared_ptr<Slot>> slots;
     std::vector<std::shared_ptr<Slot>> unused;
-    std::map<juce::int64, juce::MemoryBlock> keptStates;
+    States keptStates;
     std::pair<juce::int64, juce::String> lastTouched;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginHost)

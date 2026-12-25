@@ -367,6 +367,53 @@ void PluginHost::storeStates (Song& song) const
     });
 }
 
+PluginHost::States PluginHost::getStates (const Song& song) const
+{
+    auto states = keptStates; // an undo may bring back what is gone at the moment
+    song.forEachChannel ([&] (const Track& track)
+    {
+        for (const auto& insert : track.inserts)
+        {
+            if (const auto slot = find (insert.id); slot != nullptr && slot->processor != nullptr)
+            {
+                auto& state = states[insert.id];
+                state.reset();
+                slot->processor->getStateInformation (state);
+            }
+            else
+            {
+                states.try_emplace (insert.id, insert.state);
+            }
+        }
+    });
+    return states;
+}
+
+void PluginHost::setStates (const States& states)
+{
+    for (const auto& [id, state] : states)
+    {
+        if (state.isEmpty())
+            continue;
+
+        if (const auto slot = find (id); slot != nullptr && slot->processor != nullptr)
+        {
+            juce::MemoryBlock now;
+            slot->processor->getStateInformation (now);
+
+            if (now == state)
+                continue;
+
+            slot->processor->setStateInformation (state.getData(), (int) state.getSize());
+            slot->touched = false; // that was nobody turning a knob
+        }
+        else
+        {
+            keptStates[id] = state;
+        }
+    }
+}
+
 bool PluginHost::updateLatencies()
 {
     bool changed = false;

@@ -33,6 +33,10 @@ public:
     void undo();
     void redo();
 
+    /** Switches to one of the mixes of the song, plugins included. */
+    void useMix (int index);
+    void copyMixTo (int index);
+
     /** One change, as it is shown in the list. */
     struct HistoryStep
     {
@@ -223,6 +227,16 @@ private:
         Song song;
         HistoryStep step;       // the text of the newest one in the past is still open, since more may be merged into it
     };
+
+    /** Gives the plugins the settings of the mix that is in use now, after keeping those of the last one. Settings are no part
+        of the undo history, so this has to follow every way there is from one mix to another. Returns what was changed. */
+    std::set<juce::int64> followMix (const Song& before);
+
+    /** Takes the settings for the other mixes out of a song from a file. */
+    void takeMixStates();
+
+    std::map<juce::int64, PluginHost::States> mixStates;    // by the id of the mix
+    juce::int64 mixInUse = 0;
 
     void stepBack();
     void stepForward();

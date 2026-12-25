@@ -71,6 +71,7 @@ private:
     void editTrack (const std::function<void (Track&)>&, const juce::String& mergeKey = {});
     float getRoom (const Track&) const;
     void setRoom (juce::int64 trackID, float percent);
+    void showMixMenu (int index);
     juce::int64 findReverb() const;                         // the effect track with the reverb, 0: none
 
     Session& session;
@@ -78,8 +79,9 @@ private:
     PluginRack& rack;
     juce::int64 trackID = 0;                                // or Song::masterID
     MixField field;
+    std::array<Stage::MenuButton, Song::numMixes> mixes;    // A to D
     ReferencePanel reference { session, engine };
-    juce::Label name, volumeLabel, panLabel, roomLabel, pluginLabel;
+    juce::Label mixLabel, name, volumeLabel, panLabel, roomLabel, pluginLabel;
     juce::TextButton mute, solo, automation, master, addPlugin;
     juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight }, pan { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight },
                  room { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };

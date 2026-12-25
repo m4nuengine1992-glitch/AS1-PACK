@@ -1249,6 +1249,10 @@ void writeChannel (juce::XmlElement& t, const Track& track, const std::vector<Tr
         auto* s = t.createNewChildElement ("SEND");
         s->setAttribute ("target", indexOf (send.target));
         s->setAttribute ("level", exact (send.level));
+
+        if (send.preFader)
+            s->setAttribute ("preFader", 1);
+
         writeCurve (*s, "LEVEL", send.automation);
     }
 
@@ -1275,6 +1279,83 @@ void writeChannel (juce::XmlElement& t, const Track& track, const std::vector<Tr
             p->setAttribute ("name", parameter.name);
             writeCurve (*p, "VALUE", parameter.curve);
         }
+    }
+}
+
+/** Tracks and plugins go by their place here too, -1 is the master. */
+void writeMix (juce::XmlElement& m, const Song& song, const Mix& mix)
+{
+    for (const auto& channel : mix.channels)
+    {
+        const auto* track = song.findTrack (channel.trackID);
+
+        if (track == nullptr)
+            continue;
+
+        auto* c = m.createNewChildElement ("CHANNEL");
+        const auto indexOf = [&] (juce::int64 id) { return (int) (std::find_if (song.tracks.begin(), song.tracks.end(), [=] (const auto& t) { return t.id == id; }) - song.tracks.begin()); };
+        c->setAttribute ("track", channel.trackID == Song::masterID ? -1 : indexOf (channel.trackID));
+        c->setAttribute ("volume", exact (channel.volume));
+        c->setAttribute ("pan", exact (channel.pan));
+        c->setAttribute ("mute", channel.mute ? 1 : 0);
+
+        for (const auto& send : channel.sends)
+            if (song.findTrack (send.target) != nullptr)
+            {
+                auto* s = c->createNewChildElement ("SEND");
+                s->setAttribute ("target", indexOf (send.target));
+                s->setAttribute ("level", exact (send.level));
+                s->setAttribute ("preFader", send.preFader ? 1 : 0);
+            }
+
+        for (const auto& insert : channel.inserts)
+            if (const auto place = std::find_if (track->inserts.begin(), track->inserts.end(), [&] (const auto& i) { return i.id == insert.insertID; }); place != track->inserts.end())
+            {
+                auto* i = c->createNewChildElement ("INSERT");
+                i->setAttribute ("index", (int) (place - track->inserts.begin()));
+                i->setAttribute ("bypass", insert.bypass ? 1 : 0);
+
+                if (! insert.state.isEmpty())
+                    i->createNewChildElement ("STATE")->addTextElement (insert.state.toBase64Encoding());
+            }
+    }
+}
+
+/** Every track has to be there already. */
+void readMix (const juce::XmlElement& m, Song& song, Mix& mix)
+{
+    mix = {};
+    mix.used = true;
+    mix.id = song.nextID++;
+
+    for (const auto* c : m.getChildWithTagNameIterator ("CHANNEL"))
+    {
+        const int index = c->getIntAttribute ("track", -2);
+
+        if (index < -1 || index >= (int) song.tracks.size())
+            continue;
+
+        const auto& track = index < 0 ? song.master : song.tracks[(size_t) index];
+        auto& channel = mix.channels.emplace_back();
+        channel.trackID = index < 0 ? Song::masterID : track.id;
+        channel.volume = (float) number (*c, "volume", 0.0, Song::silentDb, 6.0);
+        channel.pan = (float) number (*c, "pan", 0.0, -1.0, 1.0);
+        channel.mute = c->getBoolAttribute ("mute");
+
+        for (const auto* s : c->getChildWithTagNameIterator ("SEND"))
+            if (const int target = s->getIntAttribute ("target", -1); juce::isPositiveAndBelow (target, (int) song.tracks.size()))
+                channel.sends.push_back ({ song.tracks[(size_t) target].id, (float) number (*s, "level", -12.0, Song::silentDb, 6.0), s->getBoolAttribute ("preFader") });
+
+        for (const auto* i : c->getChildWithTagNameIterator ("INSERT"))
+            if (const int place = i->getIntAttribute ("index", -1); juce::isPositiveAndBelow (place, (int) track.inserts.size()))
+            {
+                auto& insert = channel.inserts.emplace_back();
+                insert.insertID = track.inserts[(size_t) place].id;
+                insert.bypass = i->getBoolAttribute ("bypass");
+
+                if (const auto* state = i->getChildByName ("STATE"))
+                    insert.state.fromBase64Encoding (state->getAllSubText().trim());
+            }
     }
 }
 
@@ -1471,6 +1552,17 @@ std::unique_ptr<juce::XmlElement> Song::toXml (const juce::File& projectFolder) 
     }
 
     writeChannel (*xml->createNewChildElement ("MASTER"), master, tracks);
+
+    if (mix != 0)
+        xml->setAttribute ("mix", mix);
+
+    for (size_t i = 0; i < mixes.size(); ++i)
+        if (mixes[i].used)
+        {
+            auto* m = xml->createNewChildElement ("MIX");
+            m->setAttribute ("index", (int) i);
+            writeMix (*m, *this, mixes[i]);
+        }
 
     for (const auto& track : tracks)
     {
@@ -1699,8 +1791,14 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
 
         for (const auto* s : t->getChildWithTagNameIterator ("SEND"))
             if (const auto target = find (s->getIntAttribute ("target", -1), Track::Role::effect); target != 0 && track.findSend (target) == nullptr)
-                track.sends.push_back ({ target, (float) number (*s, "level", -12.0, silentDb, 6.0), readCurve (s->getChildByName ("LEVEL"), silentDb, 6.0) });
+                track.sends.push_back ({ target, (float) number (*s, "level", -12.0, silentDb, 6.0), readCurve (s->getChildByName ("LEVEL"), silentDb, 6.0), s->getBoolAttribute ("preFader") });
     }
+
+    song.mix = juce::jlimit (0, numMixes - 1, xml.getIntAttribute ("mix"));
+
+    for (const auto* m : xml.getChildWithTagNameIterator ("MIX"))
+        if (const int place = m->getIntAttribute ("index", -1); juce::isPositiveAndBelow (place, numMixes))
+            readMix (*m, song, song.mixes[(size_t) place]);
 
     song.removeLostChannels();
     result = std::move (song);

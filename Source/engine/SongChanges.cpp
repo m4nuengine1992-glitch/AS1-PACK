@@ -198,7 +198,8 @@ juce::String describe (const Track& a, const Track& b)
     if (a.sends != b.sends)
     {
         const bool sameLevels = std::equal (a.sends.begin(), a.sends.end(), b.sends.begin(), b.sends.end(), [] (const Send& x, const Send& y) { return x.target == y.target && ! differ (x.level, y.level); });
-        return sameLevels ? "Automation Send" : "Send";
+        const bool sameKinds = std::equal (a.sends.begin(), a.sends.end(), b.sends.begin(), b.sends.end(), [] (const Send& x, const Send& y) { return x.target == y.target && x.preFader == y.preFader; });
+        return ! sameKinds && sameLevels ? "Send Pre/Post-Fader" : sameLevels ? "Automation Send" : "Send";
     }
 
     if (a.volumeCurve != b.volumeCurve)                     return "Automation Pegel";
@@ -245,6 +246,16 @@ juce::String describeChange (const Song& before, const Song& after)
 
         return after.tempos.empty() ? "Tempo " + juce::String (after.bpm, 2).trimCharactersAtEnd ("0").trimCharactersAtEnd (".").replaceCharacter ('.', ',') + " BPM" : juce::String ("Tempoverlauf");
     }
+
+    const auto getMixName = [] (size_t index) { return "Mix " + juce::String::charToString ((juce::juce_wchar) ('A' + (int) index)); };
+
+    if (before.mix != after.mix)
+        return getMixName ((size_t) after.mix);
+
+    for (size_t i = 0; i < after.mixes.size(); ++i)
+        if (before.mixes[i].id != after.mixes[i].id || before.mixes[i].used != after.mixes[i].used)
+            if ((int) i != after.mix)
+                return getMixName (i) + (after.mixes[i].used ? utf8 (" überschrieben") : utf8 (" gelöscht"));
 
     std::vector<const Track*> added, removed;
 

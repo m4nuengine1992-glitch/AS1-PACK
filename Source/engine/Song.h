@@ -162,12 +162,13 @@ struct Insert
     bool operator== (const Insert&) const = default;
 };
 
-/** A copy of a track's signal, after its fader, for an effect track. */
+/** A copy of a track's signal for an effect track. */
 struct Send
 {
     juce::int64 target = 0;
     float level = -12.0f;           // dB
     Curve automation;
+    bool preFader = false;          // before volume and pan. Mute and solo count for both
 
     bool operator== (const Send&) const = default;
 };
@@ -279,6 +280,45 @@ struct Track
     void addRecording (const std::vector<Clip>& passes, size_t passToPlay, juce::int64& nextID);
 };
 
+/** One of several mixes of the same song. Automation, tracks and the order of plugins are the same in all of them. */
+struct Mix
+{
+    struct Channel
+    {
+        struct SendLevel
+        {
+            juce::int64 target = 0;
+            float level = 0.0f;
+            bool preFader = false;
+
+            bool operator== (const SendLevel&) const = default;
+        };
+
+        struct InsertState
+        {
+            juce::int64 insertID = 0;
+            bool bypass = false;
+            juce::MemoryBlock state;    // only in files. The session keeps them while the project is open
+
+            bool operator== (const InsertState&) const = default;
+        };
+
+        juce::int64 trackID = 0;
+        float volume = 0.0f, pan = 0.0f;
+        bool mute = false;
+        std::vector<SendLevel> sends;
+        std::vector<InsertState> inserts;
+
+        bool operator== (const Channel&) const = default;
+    };
+
+    bool used = false;
+    juce::int64 id = 0;                 // new whenever another mix gets copied over it
+    std::vector<Channel> channels;      // empty for the one in use
+
+    bool operator== (const Mix&) const = default;
+};
+
 /** The whole project as plain data. Copying it is how undo works. */
 struct Song : BeatMap // the tempo and its changes
 {
@@ -299,7 +339,17 @@ struct Song : BeatMap // the tempo and its changes
     juce::File reference;                   // a finished song to compare the mix with. Never part of an export, stays where it is on the disk
     double referenceStart = 0.0;            // seconds in the file it plays from
     bool referenceMatched = true;           // as loud as the mix
+    static constexpr int numMixes = 4;      // A to D
+    std::array<Mix, numMixes> mixes;
+    int mix = 0;                            // the one in use. Its values are those on the tracks
     juce::int64 nextID = 1;
+
+    /** Switches to another mix. An unused one begins as a copy of what is there. */
+    void useMix (int index);
+
+    /** Overwrites another one with what is there. */
+    void copyMixTo (int index);
+    void clearMix (int index);
 
     Track& addTrack (const juce::String& name, Track::Role = Track::Role::track);
 

@@ -43,6 +43,16 @@ void Session::edit (const std::function<void (Song&)>& change, const juce::Strin
             freed = followLinks();
 
         thawed = thawChanged (before);
+
+        // What was frozen with other settings does not sound right any more.
+        if (const auto changed = followMix (before); ! changed.empty())
+            for (auto& track : song.tracks)
+                if (const auto sources = song.getSources (track.id); track.isFrozen() && (changed.count (track.id) > 0
+                     || std::any_of (sources.begin(), sources.end(), [&] (juce::int64 id) { return changed.count (id) > 0; })))
+                {
+                    track.thaw();
+                    thawed.add (track.name);
+                }
     }
 
     // While recording only the mixer may move. Keep the engine's own version of the clips.
@@ -165,6 +175,68 @@ void Session::redo()
     goToHistory (past.size() + 1);
 }
 
+void Session::useMix (int index)
+{
+    if (isRecording() || index == song.mix)
+        return;
+
+    finishGesture();
+    edit ([index] (Song& s) { s.useMix (index); });
+}
+
+void Session::copyMixTo (int index)
+{
+    if (isRecording() || index == song.mix)
+        return;
+
+    finishGesture();
+    edit ([index] (Song& s) { s.copyMixTo (index); });
+    mixStates[song.mixes[(size_t) index].id] = engine.getPlugins().getStates (song);
+}
+
+std::set<juce::int64> Session::followMix (const Song& before)
+{
+    std::set<juce::int64> changed;
+    const auto id = song.mixes[(size_t) song.mix].id;
+
+    if (id == mixInUse)
+        return changed;
+
+    auto& plugins = engine.getPlugins();
+    const auto& last = mixStates[mixInUse] = plugins.getStates (before);
+    mixInUse = id;
+
+    if (const auto wanted = mixStates.find (id); wanted != mixStates.end())
+    {
+        plugins.setStates (wanted->second);
+        song.forEachChannel ([&] (Track& track)
+        {
+            for (auto& insert : track.inserts)
+                if (const auto state = wanted->second.find (insert.id); state != wanted->second.end())
+                {
+                    if (const auto old = last.find (insert.id); old != last.end() && old->second != state->second)
+                        changed.insert (track.id);
+
+                    insert.state = state->second;
+                }
+        });
+    }
+
+    return changed;
+}
+
+void Session::takeMixStates()
+{
+    for (auto& mix : song.mixes)
+        for (auto& channel : mix.channels)
+            for (auto& insert : channel.inserts)
+                if (! insert.state.isEmpty())
+                {
+                    mixStates[mix.id][insert.insertID] = insert.state;
+                    insert.state.reset();
+                }
+}
+
 void Session::stepBack()
 {
     auto last = std::move (past.back());
@@ -192,13 +264,16 @@ void Session::goToHistory (size_t position)
     if (position == past.size() || isRecording())
         return;
 
+    auto before = song;
+
     while (past.size() > position)
         stepBack();
 
     while (past.size() < position)
         stepForward();
 
-    replaceSong (Song (song), false);
+    auto next = std::exchange (song, std::move (before));
+    replaceSong (std::move (next), false);
 }
 
 std::vector<Session::HistoryStep> Session::getHistory() const
@@ -219,7 +294,7 @@ std::vector<Session::HistoryStep> Session::getHistory() const
 
 void Session::replaceSong (Song next, bool resetHistory)
 {
-    song = std::move (next);
+    std::swap (song, next);
     beforeLinks.reset();
     lastMergeKey.clear();
     dirty = ! resetHistory;
@@ -233,6 +308,13 @@ void Session::replaceSong (Song next, bool resetHistory)
         // Ids start over in every project. No plugin of the old one may be taken for one of the new.
         engine.setSong (Song());
         engine.getPlugins().forget();
+        mixStates.clear();
+        takeMixStates();
+        mixInUse = song.mixes[(size_t) song.mix].id;
+    }
+    else
+    {
+        followMix (next);
     }
 
     engine.setSong (song);
@@ -1062,6 +1144,7 @@ juce::Result Session::save (const juce::File& projectFile)
 
     file = projectFile;
     song = std::move (next);
+    takeMixStates();
     dirty = false;
     engine.setSong (song);
     sendChangeMessage();

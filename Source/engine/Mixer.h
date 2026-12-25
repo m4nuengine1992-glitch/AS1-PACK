@@ -134,7 +134,8 @@ private:
     struct SendLevel
     {
         std::atomic<float> gain { 0.0f };
-        ChannelStrip::Ramp ramp;    // audio thread
+        std::atomic<bool> preFader { false };
+        ChannelStrip::Ramp before, after;   // of the fader. One of them is on its way to 0. Audio thread
     };
 
     static size_t getNumNodes (const Graph&) noexcept;

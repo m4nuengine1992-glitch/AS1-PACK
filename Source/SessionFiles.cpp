@@ -59,6 +59,14 @@ Song Session::getSongWithPlugins() const
 {
     auto copy = song;
     engine.getPlugins().storeStates (copy);
+
+    for (auto& mix : copy.mixes)
+        if (const auto states = mixStates.find (mix.id); states != mixStates.end())
+            for (auto& channel : mix.channels)
+                for (auto& insert : channel.inserts)
+                    if (const auto state = states->second.find (insert.insertID); state != states->second.end())
+                        insert.state = state->second;
+
     return copy;
 }
 

@@ -4136,6 +4136,132 @@ static void checkPlugins (const juce::File& folder)
     check (session.getSong().findTrack (first)->output == 0 && session.getSong().findTrack (second)->sends.empty(), "Geloeschte Gruppe und Effektspur hinterlassen keine losen Enden");
 }
 
+/** Sends before the fader, and several mixes of one song. */
+static void checkMixes (const juce::File& folder)
+{
+    const double rate = 44100.0;
+    const int length = 44100;
+    const auto noise = makeNoise (2, length * 2, 901);
+    const auto file = writeWav (folder, "mixe.wav", noise, rate);
+    PlaybackEngine engine (makeTestPlugin);
+    Session session (engine, folder.getChildFile ("Mixe"));
+    session.importAudio (file, session.getSong().tracks[0].id, 0.0);
+    const auto voice = session.getSong().tracks[0].id;
+    juce::int64 effect = 0;
+    const auto times = [&] (float left, float right)
+    {
+        auto wanted = noise;
+        wanted.applyGain (0, 0, length, left);
+        wanted.applyGain (1, 0, length, right);
+        return wanted;
+    };
+    const auto sounds = [&] (float left, float right) { const auto out = play (engine, 0.0, length); return maxDifference (out, 0, times (left, right), 0, length) < 1.0e-5f; };
+    const auto set = [&] (const std::function<void (Track&)>& change) { session.edit ([&] (Song& s) { change (*s.findTrack (voice)); }); };
+    session.edit ([&] (Song& s)
+    {
+        effect = s.addTrack ("Hall", Track::Role::effect).id;
+        auto& t = *s.findTrack (voice);
+        t.sends.push_back ({ effect, 0.0f, {} });
+        t.volume = Song::silentDb;
+        t.pan = -1.0f;
+    });
+    check (sounds (0.0f, 0.0f), "Post-Fader: ohne Pegel kommt auch im Effekt nichts an");
+    set ([] (Track& t) { t.sends[0].preFader = true; });
+    check (sounds (1.0f, 1.0f), "Pre-Fader: der Effekt bekommt alles, egal wo Pegel und Pan stehen");
+    set ([] (Track& t) { t.mute = true; });
+    check (sounds (0.0f, 0.0f), "Pre-Fader: Stumm gilt trotzdem");
+    set ([] (Track& t) { t.mute = false; t.volume = 0.0f; t.pan = 0.0f; t.inserts.clear(); });
+    check (sounds (2.0f, 2.0f), "Pre-Fader: der direkte Weg bleibt daneben");
+    session.edit ([&] (Song& s) { s.findTrack (effect)->inserts.push_back (makeInsert (s, "late:77")); s.findTrack (voice)->volume = juce::Decibels::gainToDecibels (0.5f); });
+    auto out = play (engine, 0.0, length);
+    check (maxDifference (out, 77, times (1.5f, 1.5f), 0, length - 77) < 1.0e-5f, "Pre-Fader: bleibt auch mit traegem Plugin samplegenau");
+
+    // Plugins on both, one of them added later
+    juce::int64 plugin = 0, later = 0;
+    session.edit ([&] (Song& s)
+    {
+        s.findTrack (effect)->inserts.clear();
+        auto& t = *s.findTrack (voice);
+        t.volume = 0.0f;
+        t.inserts = { makeInsert (s, "late:0") };
+        plugin = t.inserts[0].id;
+    });
+    const auto gain = [&] (juce::int64 id) -> juce::AudioParameterFloat& { return *static_cast<TestPlugin*> (engine.getPlugins().find (id)->getProcessor())->gain; };
+    gain (plugin) = 0.5f;
+    check (sounds (1.0f, 1.0f), "Mix A mit seinem Plugin");
+    session.useMix (1);
+    check (session.getSong().mix == 1 && sounds (1.0f, 1.0f), "Mix B beginnt als Kopie");
+    gain (plugin) = 0.25f;
+    session.edit ([&] (Song& s)
+    {
+        auto& t = *s.findTrack (voice);
+        t.sends[0].level = Song::silentDb;
+        t.pan = 1.0f;
+        t.inserts.push_back (makeInsert (s, "late:0"));
+        later = t.inserts[1].id;
+    });
+    gain (later) = 0.5f;
+    check (sounds (0.0f, 0.125f), "Mix B klingt anders");
+    session.useMix (0);
+    check (sounds (1.0f, 1.0f) && session.getSong().findTrack (voice)->inserts[1].bypass, "Zurueck auf A: Pegel, Sends und Plugins wie vorher, das neue Plugin schweigt");
+    gain (plugin) = 1.0f;
+    session.useMix (1);
+    check (sounds (0.0f, 0.125f) && ! session.getSong().findTrack (voice)->inserts[1].bypass, "Wieder B: auch dort ist alles noch da");
+    session.undo();
+    check (session.getSong().mix == 0 && sounds (2.0f, 2.0f), "Rueckgaengig wechselt samt Plugin-Einstellungen");
+    session.goToHistory (session.getHistoryPosition() - 3);
+    check (session.getSong().mix == 0 && ! session.getSong().mixes[1].used && sounds (2.0f, 2.0f), "Rueckgaengig bis vor den zweiten Mix");
+    session.undo();     // now the plugin itself is gone
+    session.goToHistory (10000);
+    check (session.getSong().mix == 1 && sounds (0.0f, 0.125f), "Und wieder ganz nach vorn");
+
+    // On disk
+    const auto saved = folder.getChildFile ("mixe.m4nu");
+    check (session.save (saved).wasOk() && sounds (0.0f, 0.125f), "Speichern mit mehreren Mixen");
+    {
+        PlaybackEngine other (makeTestPlugin);
+        Session second (other, folder.getChildFile ("Mixe 2"));
+        check (second.open (saved).wasOk() && second.getSong().mix == 1, "Oeffnen mit mehreren Mixen");
+        const auto heard = [&] (float left, float right) { const auto o = play (other, 0.0, length); return maxDifference (o, 0, times (left, right), 0, length) < 1.0e-5f; };
+        const bool b = heard (0.0f, 0.125f);
+        second.useMix (0);
+        const bool a = heard (2.0f, 2.0f);
+        second.useMix (1);
+        check (a && b && heard (0.0f, 0.125f), "Nach dem Oeffnen klingen beide wie vorher");
+    }
+
+    // Copy, clear, undo
+    session.copyMixTo (0);
+    session.useMix (0);
+    check (sounds (0.0f, 0.125f), "B auf A kopiert");
+    session.undo();
+    session.undo();
+    session.useMix (0);
+    check (sounds (2.0f, 2.0f), "Kopieren rueckgaengig: A ist wieder da");
+    session.edit ([] (Song& s) { s.clearMix (1); });
+    check (! session.getSong().mixes[1].used && sounds (2.0f, 2.0f), "Mix geloescht, der andere bleibt");
+
+    // Frozen with the settings of one mix
+    session.useMix (1);
+    gain (plugin) = 0.5f;
+    session.useMix (0);
+    {
+        auto copy = session.getSongWithPlugins();
+        PluginHost host (makeTestPlugin);
+        host.prepare (rate, true);
+        host.update (copy);
+        juce::File target;
+        check (session.makeFreezeFile (*copy.findTrack (voice), target).wasOk() && exportTrack (copy, voice, target, rate, host, [] (double) { return true; }).result.wasOk()
+                 && session.freeze ({ { voice, target } }).wasOk() && sounds (2.0f, 2.0f), "Eingefroren klingt Mix A gleich");
+    }
+    session.useMix (1);
+    check (! session.getSong().findTrack (voice)->isFrozen() && sounds (1.0f, 1.0f), "Ein Mix mit anderen Plugin-Einstellungen taut auf");
+    session.undo();
+    check (session.getSong().findTrack (voice)->isFrozen() && sounds (2.0f, 2.0f), "Und zurueck ist wieder eingefroren");
+    session.thaw ({ voice });
+    check (sounds (2.0f, 2.0f), "Aufgetaut mit den Einstellungen von Mix A");
+}
+
 static void checkAutomation (const juce::File& folder)
 {
     const double rate = 44100.0;
@@ -5079,6 +5205,7 @@ int main (int argc, char** argv)
     if (mine()) checkNoteTools (folder);
     if (mine()) checkLivePlaying (folder);
     if (mine()) checkPlugins (folder);
+    if (mine()) checkMixes (folder);
     if (mine()) checkAutomation (folder);
     if (mine()) checkPluginInstrument (folder);
     if (mine()) checkFreeze (folder);

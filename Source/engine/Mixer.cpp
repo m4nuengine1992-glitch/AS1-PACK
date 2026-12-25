@@ -187,7 +187,11 @@ void Mixer::updateStrips (const Song& song, bool monitoring)
         strip.monitor = monitoring && track.armed;
 
         for (const auto& send : track.sends)
-            sendLevels[{ track.id, send.target }]->gain = toGain (send.level);
+        {
+            auto& level = *sendLevels[{ track.id, send.target }];
+            level.gain = toGain (send.level);
+            level.preFader = send.preFader;
+        }
     });
 }
 
@@ -297,7 +301,7 @@ void Mixer::rebuild (const Song& song, const PluginHost& plugins, double rate)
 
         node.arrival = arrivals[node.id];
         node.departure = node.arrival;
-        node.tapped = node.id == tapped || std::any_of (sidechains.begin(), sidechains.end(), [&] (const auto& s) { return s.source == node.id; });
+        node.tapped = node.id == tapped || std::any_of (sidechains.begin(), sidechains.end(), [&] (const auto& s) { return s.source == node.id; }) || ! song.findTrack (node.id)->sends.empty();
 
         for (auto& plugin : node.plugins)
         {
@@ -527,6 +531,25 @@ void Mixer::processNode (Graph& g, size_t index, juce::int64 arrivalFrame, juce:
         const float* source[] { channels[0], channels[1] };
         float* const scratch[] { output[0].data(), output[1].data() };
 
+        if (route.level != nullptr)
+        {
+            auto& level = *route.level;
+            const bool isAutomated = ! route.automation.isEmpty(), isBefore = level.preFader.load (std::memory_order_relaxed);
+            const float sendGain = isAutomated ? toGain (route.automation.getValue (departureFrame)) : level.gain.load (std::memory_order_relaxed);
+            level.before.moveTo (isBefore ? sendGain * open : 0.0f, isAutomated ? numFrames : gainRampFrames);
+            level.after.moveTo (isBefore ? 0.0f : sendGain, isAutomated ? numFrames : gainRampFrames);
+
+            for (int i = 0; i < numFrames; ++i)
+            {
+                const float before = level.before.next(), after = level.after.next();
+                scratch[0][i] = strip.tap[0][(size_t) i] * before + channels[0][i] * after;
+                scratch[1][i] = strip.tap[1][(size_t) i] * before + channels[1][i] * after;
+            }
+
+            source[0] = scratch[0];
+            source[1] = scratch[1];
+        }
+
         if (route.line != nullptr)
         {
             route.line->process (source, scratch, numFrames, route.delay);
@@ -534,29 +557,8 @@ void Mixer::processNode (Graph& g, size_t index, juce::int64 arrivalFrame, juce:
             source[1] = scratch[1];
         }
 
-        auto& target = route.target->input;
-
-        if (route.level == nullptr)
-        {
-            for (size_t channel = 0; channel < 2; ++channel)
-                juce::FloatVectorOperations::add (target[channel].data(), source[channel], numFrames);
-
-            continue;
-        }
-
-        auto& ramp = route.level->ramp;
-
-        if (route.automation.isEmpty())
-            ramp.moveTo (route.level->gain.load (std::memory_order_relaxed), gainRampFrames);
-        else
-            ramp.moveTo (toGain (route.automation.getValue (departureFrame)), numFrames);
-
-        for (int i = 0; i < numFrames; ++i)
-        {
-            const float level = ramp.next();
-            target[0][(size_t) i] += source[0][i] * level;
-            target[1][(size_t) i] += source[1][i] * level;
-        }
+        for (size_t channel = 0; channel < 2; ++channel)
+            juce::FloatVectorOperations::add (route.target->input[channel].data(), source[channel], numFrames);
     }
 
     if (index + 1 == g.nodes.size())
