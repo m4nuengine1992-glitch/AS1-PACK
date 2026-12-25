@@ -93,7 +93,7 @@ void PluginRack::tellCrashed()
 
     if (! names.isEmpty() && onProblem)
         onProblem (utf8 ("Plugin abgestürzt und abgeschaltet: ") + names.joinIntoString (", ")
-                   + utf8 (".\n\nDie Spur läuft ohne das Plugin weiter. Projekt speichern und AS1 neu starten. Danach wird das Plugin mit den letzten bekannten Einstellungen geladen."));
+                   + utf8 (".\n\nDie Spur läuft ohne das Plugin weiter. Projekt speichern und AS1 PACK neu starten. Danach wird das Plugin mit den letzten bekannten Einstellungen geladen."));
 }
 
 juce::String PluginRack::getTitle (juce::int64 insertID) const

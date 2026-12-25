@@ -5,7 +5,6 @@
 #include "HistoryPanel.h"
 #include "LyricsPanel.h"
 #include "PocketPanel.h"
-#include "StartPanel.h"
 #include "../engine/Loudness.h"
 
 namespace
@@ -243,7 +242,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     : settings (s), library (getDataFolder().getChildFile (sizeof (void*) == 8 ? "Plugins 64 Bit.xml" : "Plugins 32 Bit.xml"),
                                 getDefaultFolder().getChildFile ("Plugins").getChildFile (sizeof (void*) == 8 ? "64 Bit" : "32 Bit")),
       engine ([this] (const Insert& insert, double rate, int blockSize, juce::String& error) { return library.create (insert, rate, blockSize, error); }),
-      session (engine, getDefaultFolder().getChildFile ("Aufnahmen")),
+      session (engine, getDefaultFolder().getChildFile ("Aufnahmen"), Session::Start::empty),
       instrumentPanel (session, engine, getFolder ("audioFolder")),
       browser (session, engine, settings, getDefaultFolder().getChildFile ("Sounds")),
       backups (session, getDataFolder().getChildFile ("Sicherungen"))
@@ -347,12 +346,6 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     mixerButton.setToggleState (settings.getBoolValue ("mixer") && ! dockButton.getToggleState(), juce::dontSendNotification);
     setUpToggle (browserButton, "Browser", "Samples, Kits und Sounds durchsuchen", "browserOpen", false, [this] (bool on)
     {
-        if (! classic && ! layouts[0].isEmpty())
-        {
-            showPanel ("browser", on);
-            return;
-        }
-
         browser.setVisible (on);
         resized();
     });
@@ -458,24 +451,9 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     addChildComponent (mixer);
     addChildComponent (spectrum);
 
-    for (auto* component : std::initializer_list<juce::Component*> { &overview, &beatStage, &vocalStage, &mixStage })
+    for (auto* component : std::initializer_list<juce::Component*> { &overview, &mixStage })
         addChildComponent (component);
 
-    for (const auto& [index, name, action] : std::initializer_list<std::tuple<size_t, const char*, Action>> {
-             { 0, "Song", Action::stepSong }, { 1, "Beat", Action::stepBeat }, { 2, "Vocals", Action::stepVocals }, { 3, "Mix", Action::stepMix } })
-    {
-        auto& button = stepButtons[index];
-        button.setButtonText (name);
-        button.setWantsKeyboardFocus (false);
-        button.onClick = [this, i = index] { goTo ((Step) i); };
-        Shortcuts::get().setTip (button, juce::String ("Arbeitsschritt ") + name, action);
-        addChildComponent (button);
-    }
-
-    Stage::setUp (detailButton, "Editor", {}, [this] { showEditor (detailButton.getToggleState()); });
-    detailButton.setClickingTogglesState (true);
-    Shortcuts::get().setTip (detailButton, utf8 ("Step-Sequencer, Piano Roll und Klangeditor der ausgewählten Spur"), Action::editor);
-    addChildComponent (detailButton);
     addChildComponent (flow);
     addChildComponent (browser);
 
@@ -506,7 +484,8 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     {
         tell (names + utf8 (": abweichende Länge, Verknüpfung aufgehoben."));
     };
-    arrange.onSpectrum = spectrum.onClose = [this] { showSpectrum (! showsSpectrum); };
+    arrange.onSpectrum = [this] { showSpectrum (! spectrum.isVisible()); };
+    spectrum.onClose = [this] { showSpectrum (false); };
     arrange.onFlow = flow.onClose = [this] { showFlow (! flow.isVisible()); };
     flow.onTapping = [this] (bool taps) { engine.setMetronome (! taps && metronomeButton.getToggleState()); };
     spectrum.onProblem = [this] (const juce::String& message) { showProblem (message); };
@@ -530,7 +509,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     patternEditor.onFileDropped = [this] (const juce::File& file) { loadIntoRoll (patternEditor.getTrackID(), file); };
     patternEditor.onSoundDropped = [this] (const NamedSound& sound) { loadIntoRoll (patternEditor.getTrackID(), sound); };
     patternEditor.onPitchTouched = [this] (int pitch) { instrumentPanel.selectPad (pitch); };
-    instrumentPanel.onPadSelected = [this] (int pad) { patternEditor.selectPad (pad); beatStage.selectPad (pad); };
+    instrumentPanel.onPadSelected = [this] (int pad) { patternEditor.selectPad (pad); };
     instrumentPanel.onProblem = rack.onProblem = [this] (const juce::String& message) { showProblem (message); };
     instrumentPanel.onOpenPlugin = [this] (juce::int64 insertID) { rack.open (insertID); };
     rack.setShowsInstalled (settings.getBoolValue ("showInstalledPlugins"));
@@ -548,32 +527,17 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     addChildComponent (busyNotice);
     rack.onKey = [this] (const juce::KeyPress& key) { return keyPressed (key); };
     rack.onKeyState = [this] { updateTypedNotes(); };
-    overview.getThumbnail = vocalStage.getThumbnail = [this] (const juce::File& file) -> juce::AudioThumbnail& { return arrange.getThumbnail (file); };
-    vocalStage.findOnsets = [this] (const juce::File& file) { return arrange.findOnsets (file); };
+    overview.getThumbnail = [this] (const juce::File& file) -> juce::AudioThumbnail& { return arrange.getThumbnail (file); };
     arrange.onSounds = [this]
     {
         if (overview.isVisible())
             overview.refresh();
-
-        if (vocalStage.isVisible())
-            vocalStage.soundsFound();
     };
-    arrange.onOpenClip = [this] (juce::int64 trackID, juce::int64 clipID)
-    {
-        const auto* track = session.getSong().findTrack (trackID);
-
-        if (classic)
-            return;
-
-        // Notes open where the piano roll is, or in the mix step.
-        if ((step == Step::mix || workspace.shows ("roll")) && track != nullptr && track->isInstrument())
-        {
-            arrange.select (trackID, clipID);
-            showPanel ("roll", true);
-        }
-        else
-            openFromSong (trackID, clipID);
-    };
+    arrange.onOpenClip = [this] (juce::int64 trackID, juce::int64 clipID) { if (! classic) openFromSong (trackID, clipID); };
+    arrange.onInstrument = [this] (juce::int64 trackID) { openInstrument (trackID); };
+    arrange.addInstrumentsTo = [this] (juce::PopupMenu& menu, juce::int64 trackID) { addInstrumentItems (menu, trackID); };
+    arrange.onTrackDeleted = [this] (const juce::String& name) { tell ("\"" + name + utf8 ("\" gelöscht. Undo holt die Spur zurück.")); };
+    instrumentPanel.onChoose = [this] (juce::Component& button) { showInstrumentMenu (button); };
     overview.onSeek = [this] (double seconds) { engine.seek (seconds); arrange.select (arrange.getSelectedTrack(), 0); };
     overview.onOpen = [this] (juce::int64 trackID, juce::int64 clipID, double seconds)
     {
@@ -582,29 +546,12 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
 
         openFromSong (trackID, clipID);
     };
-    beatStage.onSelect = [this] (juce::int64 trackID, juce::int64 clipID) { arrange.select (trackID, clipID); };
-    beatStage.onPadTouched = [this] (int pitch) { instrumentPanel.selectPad (pitch); };
-    beatStage.onEditor = [this] { if (! detailButton.getToggleState()) detailButton.triggerClick(); };
-    beatStage.onAddDrums = [this] (juce::Component& button) { showDrumMenu (button); };
-    beatStage.onAddMelody = [this] (juce::Component& button) { showInstrumentMenu (button); };
-    beatStage.onInstrument = [this] (juce::int64 trackID, juce::Component& button) { showSoundMenu (trackID, button); };
-    beatStage.onFileDropped = [this] (juce::int64 trackID, const juce::File& file) { loadIntoRoll (trackID, file); };
-    beatStage.onPadDropped = [this] (juce::int64 trackID, int pad, const juce::File& file)
-    {
-        instrumentPanel.setTrack (trackID);
-        instrumentPanel.loadSample (file, pad);
-    };
-    beatStage.onSoundDropped = [this] (juce::int64 trackID, const NamedSound& sound) { loadIntoRoll (trackID, sound); };
-    beatStage.setSplit (settings.getDoubleValue ("beatSplit", 0.5));
-    beatStage.onSplit = [this] (double split) { settings.setValue ("beatSplit", split); };
-    vocalStage.onSelect = [this] (juce::int64 trackID) { arrange.select (trackID, 0); };
-    vocalStage.onAddTrack = [this] { addAudioTrack(); };
-    vocalStage.onLyrics = [this] { showLyrics (0); };
-    vocalStage.onRetake = [this] (juce::int64 trackID, double seconds) { retakeFrom (trackID, seconds); };
     mixStage.onHeight = [this] { resized(); };
-    beatStage.onSound = [this] (juce::int64 trackID) { playOn (trackID); };
     setUpWorkspace();
-    classic = settings.getBoolValue ("classicLayout");
+
+    if (classic = settings.getBoolValue ("classicLayout"); classic)
+        workspace.release (*this);
+
     dockHeight = settings.getIntValue ("dockHeight");
     dockDivider.onStart = [this] { heightBefore = patternEditor.getHeight(); };
     dockDivider.onMove = [this] (int distance)
@@ -620,11 +567,8 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         resized();
     };
     addChildComponent (dockDivider);
-    vocalStage.setLineHeight (settings.getIntValue ("vocalLineHeight", 100));
-    vocalStage.onLineHeight = [this] (int height) { settings.setValue ("vocalLineHeight", height); };
-    step = (Step) juce::jlimit (0, 3, settings.getIntValue ("step"));
     mixer.onSelect = [this] (juce::int64 trackID) { arrange.select (trackID, 0); };
-    mixer.onAutomation = [this] (juce::int64 trackID, juce::Component& button) { if (! classic && ! arrange.isVisible()) goTo (Step::song); arrange.chooseAutomation (trackID, button); };
+    mixer.onAutomation = [this] (juce::int64 trackID, juce::Component& button) { showPanel ("tracks", true); arrange.chooseAutomation (trackID, button); };
 
     setWantsKeyboardFocus (true);
     engine.setExtraLatency (settings.getDoubleValue ("extraLatencyMs") / 1000.0);
@@ -729,7 +673,7 @@ void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
 
     if (auto* window = findParentComponentOfClass<juce::DocumentWindow>())
         window->setName ((session.getFile() == juce::File() ? juce::String ("Unbenannt") : session.getFile().getFileNameWithoutExtension())
-                         + (session.hasUnsavedChanges() ? "*" : "") + " - AS1 " + (sizeof (void*) == 8 ? "(64 Bit)" : "(32 Bit)"));
+                         + (session.hasUnsavedChanges() ? "*" : "") + " - AS1 PACK " + (sizeof (void*) == 8 ? "(64 Bit)" : "(32 Bit)"));
 }
 
 juce::File MainComponent::getFolder (const char* key) const
@@ -755,7 +699,7 @@ void MainComponent::showProblem (const juce::String& message)
 {
     ask (juce::MessageBoxOptions()
         .withIconType (juce::MessageBoxIconType::NoIcon)
-        .withTitle ("AS1")
+        .withTitle ("AS1 PACK")
         .withMessage (message)
         .withButton ("OK", 1)
         .withAssociatedComponent (this),
@@ -793,7 +737,6 @@ void MainComponent::showFileMenu()
     if (! session.getMissingFiles().isEmpty())
         menu.addItem ("Fehlende Dateien suchen...", [this] { chooseMissingFiles(); });
 
-    menu.addItem ("Startfenster und Pegeltest...", [this] { showStart(); });
     menu.addSeparator();
     menu.addItem (keys.label ("Speichern", Action::save), [this] { save (false); });
     menu.addItem (keys.label ("Speichern unter...", Action::saveAs), [this] { save (true); });
@@ -829,12 +772,12 @@ void MainComponent::showFileMenu()
 
     menu.addSubMenu (utf8 ("Ansichtsgröße"), sizes);
     juce::PopupMenu kinds;
-    kinds.addItem ("Arbeitsschritte", true, ! classic, [this] { setClassic (false); });
+    kinds.addItem ("Freie Fenster", true, ! classic, [this] { setClassic (false); });
     kinds.addItem ("Klassisch", true, classic, [this] { setClassic (true); });
     menu.addSubMenu ("Aufbau", kinds);
 
     if (! classic)
-        menu.addSubMenu ("Ansicht und Vorlagen", makeLayoutMenu());
+        menu.addSubMenu ("Ansicht", makeLayoutMenu());
 
     menu.addItem (keys.label (utf8 ("Tastenkürzel..."), Action::shortcuts), [this] { showShortcuts(); });
     juce::PopupMenu help;
@@ -842,7 +785,7 @@ void MainComponent::showFileMenu()
     help.addItem ("Anleitung", [tell] { tell (Manual::open (getDataFolder())); });
     help.addItem ("Lizenzen", [tell] { tell (Manual::openLicences (getDataFolder())); });
     help.addSeparator();
-    help.addItem (juce::String ("AS1 ") + JUCE_APPLICATION_VERSION_STRING + (sizeof (void*) == 8 ? ", 64 Bit" : ", 32 Bit"), false, false, [] {});
+    help.addItem (juce::String ("AS1 PACK ") + JUCE_APPLICATION_VERSION_STRING + (sizeof (void*) == 8 ? ", 64 Bit" : ", 32 Bit"), false, false, [] {});
     menu.addSubMenu ("Hilfe", help);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (fileButton).withDeletionCheck (*this));
 }
@@ -1109,6 +1052,9 @@ void MainComponent::importFiles (const juce::StringArray& files, juce::int64 tra
 
     double found = 0.0;
 
+    if (wasEmpty && trackID == 0 && ! session.getSong().tracks.empty())
+        trackID = session.getSong().tracks.back().id; // made for it
+
     // The first beat sets the pace, unless somebody has already done so.
     if (const auto& song = session.getSong(); wasEmpty && audio.size() == 1 && trackID != 0 && problems.isEmpty() && song.tempos.empty() && juce::exactlyEqual (song.bpm, 120.0))
         found = session.takeTempoFrom (trackID);
@@ -1252,94 +1198,6 @@ void MainComponent::showLyrics (int bar)
 
     if (bar >= 0)
         panel.edit (bar);
-}
-
-void MainComponent::welcome()
-{
-    if (settings.getBoolValue ("showStart", true))
-        showStart();
-}
-
-void MainComponent::showStart()
-{
-    if (session.isRecording())
-        return;
-
-    auto panel = std::make_unique<StartPanel> (devices, getRecentProjects(), settings.getBoolValue ("showStart", true));
-    panel->onWay = [this] (StartPanel::Way way) { startWindow->setVisible (false); startWith ((int) way); };
-    panel->onOpen = [this] (const juce::File& file) { startWindow->setVisible (false); openFile (file); };
-    panel->onDevice = [this] { startWindow->setVisible (false); showDeviceSettings(); };
-    panel->onShowsAtStart = [this] (bool shows) { settings.setValue ("showStart", shows); };
-    juce::DialogWindow::LaunchOptions options;
-    options.dialogTitle = "AS1";
-    options.dialogBackgroundColour = Colours::background;
-    options.content.setOwned (panel.release());
-    options.componentToCentreAround = this;
-    options.useNativeTitleBar = true;
-    options.resizable = false;
-    startWindow.reset (options.create());
-    startWindow->setAlwaysOnTop (true);
-    startWindow->setVisible (true);
-}
-
-void MainComponent::startWith (int way)
-{
-    switch ((StartPanel::Way) way)
-    {
-        case StartPanel::Way::beat:
-            whenSafeToLeave ([this]
-            {
-                engine.stop();
-                session.newProject();
-                juce::AudioFormatManager formats;
-                formats.registerBasicFormats();
-                chooser = std::make_unique<juce::FileChooser> ("Beat importieren", getFolder ("audioFolder"), formats.getWildcardForAllFormats());
-                launchChooser (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& c)
-                {
-                    if (c.getResult() == juce::File())
-                        return;
-
-                    importFiles ({ c.getResult().getFullPathName() }, 0, 0.0);
-
-                    for (const auto& track : session.getSong().tracks)
-                        if (track.armed)
-                        {
-                            arrange.select (track.id, 0);
-
-                            if (! classic)
-                                goTo (Step::vocals);
-
-                            break;
-                        }
-                });
-            });
-            break;
-
-        case StartPanel::Way::voice:
-            whenSafeToLeave ([this] { startWithVocals(); });
-            break;
-
-        case StartPanel::Way::ownBeat:
-            whenSafeToLeave ([this]
-            {
-                engine.stop();
-                session.newProject();
-                addInstrumentTrack ("Drums", Instrument::makeDrums (0));
-
-                if (! classic)
-                    goTo (Step::beat);
-                else if (! dockButton.getToggleState())
-                    dockButton.triggerClick();
-            });
-            break;
-
-        case StartPanel::Way::open:
-            chooseProject();
-            break;
-
-        default:
-            break;
-    }
 }
 
 void MainComponent::rememberProject (const juce::File& file)
@@ -1568,7 +1426,7 @@ bool MainComponent::hasMicrophone()
         return true;
 
     tell (utf8 ("Kein Eingang aktiv. Bitte ein Mikrofon auswählen."));
-    showStart();
+    showDeviceSettings();
     return false;
 }
 
@@ -1690,7 +1548,7 @@ juce::String MainComponent::describeDevice() const
     if (! deviceWasOpened)
         return utf8 ("Audiogerät wird geöffnet...");
 
-    return utf8 ("Kein Audiogerät aktiv. Bitte unter Audiogerät auswählen.");
+    return utf8 ("Kein Audiogerät aktiv. Auswahl unter Optionen, Audiogerät.");
 }
 
 void MainComponent::timerCallback()
@@ -1717,9 +1575,6 @@ void MainComponent::timerCallback()
         releaseTypedNotes();
 
     const float inputPeak = output.readInputPeak();
-
-    if (startWindow != nullptr && startWindow->isVisible())
-        static_cast<StartPanel*> (startWindow->getContentComponent())->update (inputPeak);
 
     if (engine.isRecording())
     {
@@ -1781,16 +1636,12 @@ void MainComponent::timerCallback()
     if (overview.isVisible())
         overview.update();
 
-    if (beatStage.isVisible())
-        beatStage.update();
-
-    if (vocalStage.isVisible())
-        vocalStage.update();
-
     if (mixStage.isVisible())
         mixStage.update();
 
     flow.update();
+
+    optionsButton.setToggleState (monitorButton.getToggleState() || punchButton.getToggleState(), juce::dontSendNotification);
 
     const float left = engine.readPeak (0), right = engine.readPeak (1);
     meter.update (left, right);
@@ -1917,41 +1768,59 @@ void MainComponent::resized()
 }
 
 //==============================================================================
-juce::PopupMenu MainComponent::makeDrumMenu()
+/** Every built-in drum on its own: first which one, then from which kit. */
+static void addDrumItems (juce::PopupMenu& menu, int ticked, std::function<void (const Pad&)> onPick)
 {
-    juce::PopupMenu drums;
+    const auto order = Instrument::makeDrums (0).getPadOrder();
 
-    for (int kit = 0; kit < Instrument::numKits; ++kit)
-        drums.addItem (Instrument::getKitName (kit), [this, kit] { addInstrumentTrack ("Drums", Instrument::makeDrums (kit)); });
+    for (int slot = 0; slot < Instrument::numPads; ++slot)
+    {
+        juce::PopupMenu kits;
+        juce::String name;
+        bool isTicked = false;
 
-    return drums;
+        for (int kit = 0; kit < Instrument::numKits; ++kit)
+        {
+            const auto pad = Instrument::makeDrums (kit).pads[(size_t) order[(size_t) slot]];
+            name = pad.name;
+            isTicked = isTicked || pad.builtIn == ticked;
+            kits.addItem (juce::String ("Kit ") + Instrument::getKitName (kit), true, pad.builtIn == ticked, [onPick, pad] { onPick (pad); });
+        }
+
+        if (slot > 0 && slot % 4 == 0)
+            menu.addSeparator();
+
+        menu.addSubMenu (name, kits, true, nullptr, isTicked);
+    }
 }
 
-juce::PopupMenu MainComponent::makeSynthMenu()
+void MainComponent::addInstrumentItems (juce::PopupMenu& menu, juce::int64 trackID)
 {
-    juce::PopupMenu synths;
+    const auto put = [this, trackID] (const juce::String& name, Instrument instrument) { addInstrumentTrack (name, std::move (instrument), trackID); };
+    juce::PopupMenu synths, drums;
+    menu.addItem ("Drumpad", [put] { put ("Drumpad", Instrument::makeDrums (0)); });
+    addDrumItems (drums, -1, [put] (const Pad& pad) { put (pad.name, Instrument::makeSampler (pad)); });
+    menu.addSubMenu ("Drums einzeln", drums);
 
     for (const auto& preset : SynthPatch::getPresets())
-        synths.addItem (utf8 (preset.first), [this, name = utf8 (preset.first), patch = preset.second]
+        synths.addItem (utf8 (preset.first), [put, name = utf8 (preset.first), patch = preset.second]
         {
             Instrument instrument;
             instrument.type = Instrument::Type::synth;
             instrument.synth = patch;
-            addInstrumentTrack (name, instrument);
+            put (name, instrument);
         });
 
-    return synths;
-}
-
-void MainComponent::addInstrumentItems (juce::PopupMenu& menu)
-{
-    menu.addSubMenu ("Synth", makeSynthMenu());
-    menu.addItem ("Sampler", [this]
+    menu.addSubMenu ("Synth", synths);
+    menu.addItem ("Sampler", [put]
     {
         Instrument instrument;
         instrument.type = Instrument::Type::sampler;
-        addInstrumentTrack ("Sampler", instrument);
+        put ("Sampler", instrument);
     });
+
+    if (trackID != 0)
+        return;
 
     juce::PopupMenu plugins;
     rack.addToMenu (plugins, true, [this] (const auto& entry)
@@ -1959,11 +1828,6 @@ void MainComponent::addInstrumentItems (juce::PopupMenu& menu)
         rack.addInstrumentTrack (entry, [this] (juce::int64 made) { arrange.select (made, 0); });
     });
     menu.addSubMenu ("Weitere Instrumente", plugins);
-}
-
-void MainComponent::showDrumMenu (juce::Component& target)
-{
-    makeDrumMenu().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withDeletionCheck (*this));
 }
 
 void MainComponent::showInstrumentMenu (juce::Component& target)
@@ -2028,6 +1892,9 @@ void MainComponent::showSoundMenu (juce::int64 trackID, juce::Component& target)
 {
     const auto* track = session.getSong().findTrack (trackID);
 
+    if (track == nullptr && ! session.isRecording())
+        showInstrumentMenu (target);
+
     if (track == nullptr || ! track->isInstrument() || session.isRecording())
         return;
 
@@ -2037,7 +1904,7 @@ void MainComponent::showSoundMenu (juce::int64 trackID, juce::Component& target)
     if (now.type == Instrument::Type::drums)
     {
         for (int kit = 0; kit < Instrument::numKits; ++kit)
-            menu.addItem (juce::String ("Kit ") + Instrument::getKitName (kit), true, now.getKit() == kit, [this, trackID, kit] { replaceInstrument (trackID, "Drums", Instrument::makeDrums (kit)); });
+            menu.addItem (juce::String ("Kit ") + Instrument::getKitName (kit), true, now.getKit() == kit, [this, trackID, kit] { replaceInstrument (trackID, "Drumpad", Instrument::makeDrums (kit)); });
 
         // A pad plays one pitch. For a melody its sound gets a track of its own.
         juce::PopupMenu single;
@@ -2073,24 +1940,7 @@ void MainComponent::showSoundMenu (juce::int64 trackID, juce::Component& target)
                 replaceInstrument (trackID, name, instrument);
             });
 
-        for (int kit = 0; kit < Instrument::numKits; ++kit)
-        {
-            juce::PopupMenu pads;
-            const auto source = Instrument::makeDrums (kit);
-            const auto order = source.getPadOrder();
-
-            for (int slot = 0; slot < Instrument::numPads; ++slot)
-            {
-                const auto& pad = source.pads[(size_t) order[(size_t) slot]];
-
-                if (slot > 0 && slot % 4 == 0)
-                    pads.addSeparator();
-
-                pads.addItem (pad.name, true, now.type == Instrument::Type::sampler && now.sampler.builtIn == pad.builtIn, [this, trackID, pad] { replaceInstrument (trackID, pad.name, Instrument::makeSampler (pad)); });
-            }
-
-            sounds.addSubMenu (juce::String ("Kit ") + Instrument::getKitName (kit), pads);
-        }
+        addDrumItems (sounds, now.type == Instrument::Type::sampler ? now.sampler.builtIn : -1, [this, trackID] (const Pad& pad) { replaceInstrument (trackID, pad.name, Instrument::makeSampler (pad)); });
 
         for (const auto& sound : browser.getSoundLibrary().getSounds())
             if (sound.file != juce::File() && sound.instrument.type != Instrument::Type::drums)
@@ -2098,7 +1948,7 @@ void MainComponent::showSoundMenu (juce::int64 trackID, juce::Component& target)
 
         rack.addToMenu (plugins, true, [this, trackID] (const auto& entry) { rack.replaceInstrument (trackID, entry); });
         menu.addSubMenu ("Synth", synths);
-        menu.addSubMenu ("Einzelner Drum-Sound", sounds);
+        menu.addSubMenu ("Drums einzeln", sounds);
         menu.addItem ("Sample laden...", [this, trackID]
         {
             juce::AudioFormatManager formats;
@@ -2123,8 +1973,17 @@ void MainComponent::showSoundMenu (juce::int64 trackID, juce::Component& target)
 void MainComponent::addAudioTrack()
 {
     juce::int64 made = 0;
-    session.edit ([&] (Song& song) { made = song.addTrack ("Spur " + juce::String ((int) song.tracks.size() + 1)).id; });
+    session.edit ([&] (Song& song)
+    {
+        for (auto& track : song.tracks)
+            track.armed = false;
+
+        auto& track = song.addTrack ("Spur " + juce::String ((int) song.tracks.size() + 1));
+        track.armed = true; // ready to record right away
+        made = track.id;
+    });
     arrange.select (made, 0);
+    showPanel ("tracks", true);
 }
 
 void MainComponent::showTrackMenu()
@@ -2132,7 +1991,6 @@ void MainComponent::showTrackMenu()
     juce::PopupMenu menu, effects;
     menu.addItem ("Audio", [this] { addAudioTrack(); });
     menu.addSeparator();
-    menu.addSubMenu ("Drums", makeDrumMenu());
     addInstrumentItems (menu);
     addPresetsTo (menu, 0);
     menu.addSeparator();
@@ -2149,11 +2007,21 @@ void MainComponent::showTrackMenu()
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (addTrackButton).withDeletionCheck (*this));
 }
 
-void MainComponent::addInstrumentTrack (const juce::String& name, Instrument instrument)
+void MainComponent::addInstrumentTrack (const juce::String& name, Instrument instrument, juce::int64 emptyTrack)
 {
+    if (session.isRecording())
+        return;
+
     juce::int64 made = 0;
+    session.finishGesture();
     session.edit ([&] (Song& song)
     {
+        if (song.giveInstrument (emptyTrack, instrument, name))
+        {
+            made = emptyTrack;
+            return;
+        }
+
         for (auto& track : song.tracks)
             track.armed = false;
 
@@ -2163,7 +2031,7 @@ void MainComponent::addInstrumentTrack (const juce::String& name, Instrument ins
         track.volume = -6.0f; // room for the other tracks, so the master does not clip
         made = track.id;
     });
-    arrange.select (made, 0);
+    openInstrument (made);
 }
 
 void MainComponent::useSound (const NamedSound& sound, juce::int64 trackID)
@@ -2171,15 +2039,19 @@ void MainComponent::useSound (const NamedSound& sound, juce::int64 trackID)
     if (session.isRecording())
         return;
 
+    // On a track a drum has its plain name, the kit is only for telling them apart in the browser.
+    const bool isDrum = sound.file == juce::File() && sound.instrument.type == Instrument::Type::sampler;
+    const auto name = sound.instrument.type == Instrument::Type::drums ? juce::String ("Drumpad") : isDrum ? sound.instrument.getSoundName() : sound.name;
+
     // The same kind of track gets the new sound and keeps its notes. Everything else gets a track of its own.
     if (const auto* track = session.getSong().findTrack (trackID); track != nullptr && track->instrument.type == sound.instrument.type)
     {
-        session.edit ([&] (Song& song) { song.findTrack (trackID)->instrument = sound.instrument; });
+        replaceInstrument (trackID, name, sound.instrument);
         arrange.select (trackID, 0);
         return;
     }
 
-    addInstrumentTrack (sound.instrument.type == Instrument::Type::drums ? juce::String ("Drums") : sound.name, sound.instrument);
+    addInstrumentTrack (name, sound.instrument, trackID);
 }
 
 void MainComponent::useFile (const juce::File& file, juce::int64 trackID, double seconds)
@@ -2202,7 +2074,7 @@ void MainComponent::showBusTrack (juce::int64 trackID)
     arrange.select (trackID, 0);
 
     if (! classic)
-        goTo (Step::mix);
+        showPanel ("channels", true);
     else if (! mixerButton.getToggleState())
         mixerButton.triggerClick();
 }
@@ -2219,14 +2091,14 @@ bool MainComponent::offerBackup()
         if (culprit.isEmpty())
             return false;
 
-        showProblem (utf8 ("AS1 wurde durch einen Absturz des Plugins ") + name + utf8 (" beendet.\n\nDas Plugin wird vorerst nicht geladen. Ein Klick auf den Plugin-Eintrag in der Spur lädt es wieder."));
+        showProblem (utf8 ("AS1 PACK wurde durch einen Absturz des Plugins ") + name + utf8 (" beendet.\n\nDas Plugin wird vorerst nicht geladen. Ein Klick auf den Plugin-Eintrag in der Spur lädt es wieder."));
         return true;
     }
 
     ask (juce::MessageBoxOptions()
         .withIconType (juce::MessageBoxIconType::NoIcon)
         .withTitle ("Sicherung gefunden")
-        .withMessage ((culprit.isEmpty() ? utf8 ("AS1 wurde nicht ordnungsgemäß beendet.") : utf8 ("AS1 wurde durch einen Absturz des Plugins ") + name + " beendet.") + utf8 (" Verfügbare Sicherung: ")
+        .withMessage ((culprit.isEmpty() ? utf8 ("AS1 PACK wurde nicht ordnungsgemäß beendet.") : utf8 ("AS1 PACK wurde durch einen Absturz des Plugins ") + name + " beendet.") + utf8 (" Verfügbare Sicherung: ")
                           + file.getLastModificationTime().formatted ("%d.%m.%Y, %H:%M") + " Uhr.\n\n"
                           + (culprit.isEmpty() ? utf8 ("Bei erneuten Problemen \"Ohne VST3\" wählen. Plugins können anschließend einzeln geladen werden.")
                                                : utf8 ("\"Ohne Plugin\" stellt das Projekt ohne ") + name + utf8 (" her. Ein Klick auf den Plugin-Eintrag in der Spur lädt es wieder.")))
@@ -2293,8 +2165,8 @@ void MainComponent::toggleLoop()
 
 void MainComponent::showFlow (bool shouldShow)
 {
-    if (shouldShow && ! classic)
-        goTo (Step::song);
+    if (shouldShow)
+        showPanel ("tracks", true);
 
     flow.setVisible (shouldShow);
 
@@ -2318,7 +2190,6 @@ void MainComponent::startWithVocals()
             button->triggerClick();
 
     showFlow (true);
-    lastTracks = {};
     arrange.select (session.getSong().tracks.front().id, 0);
 }
 
@@ -2336,12 +2207,15 @@ void MainComponent::showTempo()
 
 void MainComponent::showSpectrum (bool shouldShow)
 {
+    if (! classic)
+    {
+        workspace.show ("spectrum", shouldShow);
+        return;
+    }
+
     showsSpectrum = shouldShow;
 
-    if (shouldShow && ! classic)
-        goTo (Step::song);
-
-    if (shouldShow && classic && mixerButton.getToggleState())
+    if (shouldShow && mixerButton.getToggleState())
     {
         mixerButton.setToggleState (false, juce::dontSendNotification);
         settings.setValue ("mixer", false);
@@ -2528,7 +2402,7 @@ bool MainComponent::perform (Action action)
             return true;
 
         if (action == Action::tempo)
-            goTo (Step::song);
+            showPanel ("tracks", true);
     }
 
     switch (action)
@@ -2597,36 +2471,24 @@ bool MainComponent::perform (Action action)
         case Action::snap:              click (snapButton); break;
         case Action::gainLines:         arrange.showGainLines (! arrange.showsGainLines()); break;
         case Action::timing:            arrange.showTiming (! arrange.showsTiming()); break;
-        case Action::spectrum:          showSpectrum (! showsSpectrum); break;
+        case Action::spectrum:          showSpectrum (! spectrum.isVisible()); break;
         case Action::tempo:             arrange.showTempo (! arrange.showsTempo()); break;
         case Action::flow:              showFlow (! flow.isVisible()); break;
         case Action::lyrics:            showLyrics(); break;
         case Action::history:           showHistory(); break;
         case Action::pocket:            showPocket(); break;
         case Action::editor:
-            if (! classic && step == Step::mix)
-                showPanel ("roll", ! workspace.shows ("roll"));
-            else if (! classic && step != Step::beat)
-            {
-                goTo (Step::beat);
-                showEditor (true);
-            }
-            else
-                click (classic ? dockButton : detailButton);
-
-            break;
         case Action::mixer:
-            if (! classic)
-                goTo (Step::mix);
+        case Action::browser:
+            if (classic)
+                click (action == Action::editor ? dockButton : action == Action::mixer ? mixerButton : browserButton);
             else
-                click (mixerButton);
+                workspace.toggle (action == Action::editor ? "roll" : action == Action::mixer ? "channels" : "browser");
 
             break;
-        case Action::stepSong:          if (! classic) goTo (Step::song); break;
-        case Action::stepBeat:          if (! classic) goTo (Step::beat); break;
-        case Action::stepVocals:        if (! classic) goTo (Step::vocals); break;
-        case Action::stepMix:           if (! classic) goTo (Step::mix); break;
-        case Action::browser:           click (browserButton); break;
+        case Action::tracks:            if (! classic) workspace.toggle ("tracks"); break;
+        case Action::plugins:           if (! classic) workspace.toggle ("slots"); break;
+        case Action::instrument:        if (! classic) workspace.toggle ("pads"); break;
         case Action::typing:            click (typingButton); break;
 
         case Action::newProject:        whenSafeToLeave ([this] { startNewProject(); }); break;

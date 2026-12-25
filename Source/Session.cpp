@@ -15,10 +15,10 @@ constexpr size_t maxUndoSteps = 500;
 juce::String utf8 (const char* text)    { return juce::String::fromUTF8 (text); }
 }
 
-Session::Session (PlaybackEngine& e, const juce::File& scratch)  : engine (e), scratchFolder (scratch)
+Session::Session (PlaybackEngine& e, const juce::File& scratch, Start start)  : engine (e), scratchFolder (scratch)
 {
     formats.registerBasicFormats();
-    newProject();
+    newProject (start);
 }
 
 //==============================================================================
@@ -1093,7 +1093,9 @@ void Session::newProject (Start start)
     if (start == Start::beat)
         empty.addTrack ("Beat");
 
-    empty.addTrack ("Vocals").armed = true;
+    if (start != Start::empty)
+        empty.addTrack ("Vocals").armed = true;
+
     empty.scale = 1; // minor
 
     if (start == Start::vocals)

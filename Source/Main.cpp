@@ -33,8 +33,8 @@ public:
             window->getMain().openFile (juce::File (path));
             window->getMain().offerBackup();
         }
-        else if (! window->getMain().offerBackup())
-            window->getMain().welcome();
+        else
+            window->getMain().offerBackup();
     }
 
     void systemRequestedQuit() override
@@ -59,7 +59,7 @@ private:
     struct Window final : public juce::DocumentWindow
     {
         explicit Window (juce::PropertiesFile& s)
-            : DocumentWindow (juce::String ("AS1 ") + (sizeof (void*) == 8 ? "(64 Bit)" : "(32 Bit)"),
+            : DocumentWindow (juce::String ("AS1 PACK ") + (sizeof (void*) == 8 ? "(64 Bit)" : "(32 Bit)"),
                               juce::Desktop::getInstance().getDefaultLookAndFeel().findColour (ResizableWindow::backgroundColourId),
                               allButtons)
         {

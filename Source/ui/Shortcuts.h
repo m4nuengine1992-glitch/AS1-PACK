@@ -13,7 +13,7 @@ enum class Action
     earlier, later, muchEarlier, muchLater, sampleEarlier, sampleLater,
     trackUp, trackDown, addTrack, trackMute, trackSolo, trackArm, duplicateTrack, freezeTrack,
     zoomIn, zoomOut, zoomToFit, snap, gainLines, timing, spectrum, tempo, flow, pocket, lyrics, editor, mixer, browser, typing,
-    stepSong, stepBeat, stepVocals, stepMix,
+    tracks, instrument, plugins,
     newProject, open, save, saveAs, keepVersion, import, exportAudio, shortcuts
 };
 

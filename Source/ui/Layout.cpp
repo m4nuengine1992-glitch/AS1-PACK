@@ -1,226 +1,304 @@
 #include "Layout.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace
 {
-using Node = Layout::Node;
-using Owner = std::unique_ptr<Node>;
+using Area = juce::Rectangle<double>;
 
-Owner makePanel (const juce::String& panel)
+const Area whole01 { 0.0, 0.0, 1.0, 1.0 };
+
+/** Where a window opens the first time. */
+Area getUsualArea (const juce::String& id)
 {
-    auto node = std::make_unique<Node>();
-    node->panel = panel;
-    return node;
+    if (id == "tracks")     return { 0.0, 0.0, 1.0, 0.5 };
+    if (id == "channels")   return { 0.0, 0.5, 0.26, 0.5 };
+    if (id == "pads")       return { 0.0, 0.5, 0.26, 0.5 };
+    if (id == "roll")       return { 0.26, 0.5, 0.58, 0.5 };
+    if (id == "slots")      return { 0.84, 0.5, 0.16, 0.5 };
+    if (id == "browser")    return { 0.8, 0.0, 0.2, 0.5 };
+    if (id == "overview")   return { 0.0, 0.82, 1.0, 0.18 };
+
+    return { 0.2, 0.4, 0.6, 0.6 };
 }
 
-Owner copy (const Owner& node)
+Area placeOf (const Layout::Window& window)     { return window.filled ? whole01 : window.area; }
+double sizeOf (Area area)                       { return area.getWidth() * area.getHeight(); }
+
+/** Splits as version 0.50 kept them. */
+void readSplits (const juce::XmlElement* xml, Area area, juce::StringArray& left, std::vector<Layout::Window>& result, int depth)
 {
-    if (node == nullptr)
-        return {};
-
-    auto made = std::make_unique<Node>();
-    made->panel = node->panel;
-    made->sideBySide = node->sideBySide;
-    made->share = node->share;
-    made->first = copy (node->first);
-    made->second = copy (node->second);
-    return made;
-}
-
-/** Where a panel hangs. nullptr: nowhere. */
-Owner* find (Owner& node, const juce::String& panel)
-{
-    if (node == nullptr)
-        return nullptr;
-
-    if (node->first == nullptr)
-        return node->panel == panel ? &node : nullptr;
-
-    auto* found = find (node->first, panel);
-    return found != nullptr ? found : find (node->second, panel);
-}
-
-bool take (Owner& node, const juce::String& panel)
-{
-    if (node == nullptr || node->first == nullptr)
-        return false;
-
-    for (auto [one, other] : { std::pair { &node->first, &node->second }, std::pair { &node->second, &node->first } })
-        if ((*one)->first == nullptr && (*one)->panel == panel)
-        {
-            auto rest = std::move (*other);
-            node = std::move (rest);
-            return true;
-        }
-
-    return take (node->first, panel) || take (node->second, panel);
-}
-
-void collect (const Owner& node, juce::StringArray& panels)
-{
-    if (node == nullptr)
+    if (xml == nullptr || depth > 12)
         return;
-
-    if (node->first == nullptr)
-        panels.add (node->panel);
-
-    collect (node->first, panels);
-    collect (node->second, panels);
-}
-
-juce::Point<int> getMinimum (const Node& node, int gap, const Layout::GetMinimum& get)
-{
-    if (node.first == nullptr)
-        return get (node.panel);
-
-    const auto a = getMinimum (*node.first, gap, get), b = getMinimum (*node.second, gap, get);
-    return node.sideBySide ? juce::Point<int> (a.x + gap + b.x, juce::jmax (a.y, b.y)) : juce::Point<int> (juce::jmax (a.x, b.x), a.y + gap + b.y);
-}
-
-void place (Node& node, juce::Rectangle<int> area, int gap, const Layout::GetMinimum& get, Layout::Arrangement& result)
-{
-    if (node.first == nullptr)
-    {
-        result.places.push_back ({ node.panel, area });
-        return;
-    }
-
-    const auto a = getMinimum (*node.first, gap, get), b = getMinimum (*node.second, gap, get);
-    const int least = node.sideBySide ? a.x : a.y, other = node.sideBySide ? b.x : b.y;
-    const int room = juce::jmax (0, (node.sideBySide ? area.getWidth() : area.getHeight()) - gap);
-
-    // Too small for both: each gets less in the same proportion.
-    const int size = room >= least + other ? juce::jlimit (least, room - other, juce::roundToInt (room * node.share))
-                                           : juce::roundToInt (room * (double) least / juce::jmax (1, least + other));
-    const auto whole = area;
-    const auto one = node.sideBySide ? area.removeFromLeft (size) : area.removeFromTop (size);
-    result.lines.push_back ({ &node, node.sideBySide ? area.removeFromLeft (gap) : area.removeFromTop (gap), whole });
-    place (*node.first, one, gap, get, result);
-    place (*node.second, area, gap, get, result);
-}
-
-std::unique_ptr<juce::XmlElement> toXml (const Node& node)
-{
-    if (node.first == nullptr)
-    {
-        auto xml = std::make_unique<juce::XmlElement> ("PANEL");
-        xml->setAttribute ("id", node.panel);
-        return xml;
-    }
-
-    auto xml = std::make_unique<juce::XmlElement> ("SPLIT");
-    xml->setAttribute ("sideBySide", node.sideBySide ? 1 : 0);
-    xml->setAttribute ("share", juce::String (node.share, 4));
-    xml->addChildElement (toXml (*node.first).release());
-    xml->addChildElement (toXml (*node.second).release());
-    return xml;
-}
-
-Owner fromXml (const juce::XmlElement* xml, juce::StringArray& left, int depth)
-{
-    if (xml == nullptr || depth > 20)
-        return {};
 
     if (xml->hasTagName ("PANEL"))
     {
-        const auto panel = xml->getStringAttribute ("id");
+        if (const auto id = xml->getStringAttribute ("id"); left.contains (id))
+        {
+            left.removeString (id);
+            result.push_back ({ id, area });
+        }
 
-        if (! left.contains (panel))
-            return {};
-
-        left.removeString (panel);
-        return makePanel (panel);
+        return;
     }
 
     if (! xml->hasTagName ("SPLIT"))
-        return {};
-
-    auto first = fromXml (xml->getChildElement (0), left, depth + 1), second = fromXml (xml->getChildElement (1), left, depth + 1);
-
-    if (first == nullptr || second == nullptr)
-        return first != nullptr ? std::move (first) : std::move (second);
-
-    auto node = std::make_unique<Node>();
-    const double share = xml->getDoubleAttribute ("share", 0.5);
-    node->sideBySide = xml->getBoolAttribute ("sideBySide");
-    node->share = std::isfinite (share) ? juce::jlimit (0.02, 0.98, share) : 0.5;
-    node->first = std::move (first);
-    node->second = std::move (second);
-    return node;
-}
-}
-
-Layout::Layout (const juce::String& panel)  : root (makePanel (panel)) {}
-Layout::Layout (const Layout& other)        : root (copy (other.root)) {}
-
-Layout& Layout::operator= (const Layout& other)
-{
-    root = copy (other.root);
-    return *this;
-}
-
-juce::StringArray Layout::getPanels() const
-{
-    juce::StringArray panels;
-    collect (root, panels);
-    return panels;
-}
-
-bool Layout::contains (const juce::String& panel) const     { return getPanels().contains (panel); }
-
-void Layout::dock (const juce::String& panel, const juce::String& target, Side side, double share)
-{
-    if (panel == target || (target.isNotEmpty() && ! contains (target)))
         return;
 
-    if (root == nullptr)
+    const double wanted = xml->getDoubleAttribute ("share", 0.5), share = std::isfinite (wanted) ? juce::jlimit (0.02, 0.98, wanted) : 0.5;
+    auto rest = area;
+    const auto first = xml->getBoolAttribute ("sideBySide") ? rest.removeFromLeft (area.getWidth() * share) : rest.removeFromTop (area.getHeight() * share);
+    readSplits (xml->getChildElement (0), first, left, result, depth + 1);
+    readSplits (xml->getChildElement (1), rest, left, result, depth + 1);
+}
+
+/** How far to go to the nearest of the lines, 0 if none is near. */
+int findStep (std::initializer_list<int> edges, const std::vector<int>& lines)
+{
+    int best = Layout::snapDistance + 1;
+
+    for (const int edge : edges)
+        for (const int line : lines)
+            if (std::abs (line - edge) < std::abs (best))
+                best = line - edge;
+
+    return std::abs (best) <= Layout::snapDistance ? best : 0;
+}
+
+std::pair<std::vector<int>, std::vector<int>> getLines (const std::vector<juce::Rectangle<int>>& others)
+{
+    std::vector<int> upright, level;
+
+    for (const auto& other : others)
     {
-        root = makePanel (panel);
-        return;
+        upright.insert (upright.end(), { other.getX(), other.getRight() });
+        level.insert (level.end(), { other.getY(), other.getBottom() });
     }
 
-    if (contains (panel) && ! remove (panel))
-        return; // the only one
-
-    auto& place = target.isEmpty() ? root : *find (root, target);
-    const bool before = side == Side::left || side == Side::top;
-    auto split = std::make_unique<Node>();
-    split->sideBySide = side == Side::left || side == Side::right;
-    split->share = juce::jlimit (0.02, 0.98, before ? share : 1.0 - share);
-    split->first = before ? makePanel (panel) : std::move (place);
-    split->second = before ? std::move (place) : makePanel (panel);
-    place = std::move (split);
+    return { upright, level };
+}
 }
 
-bool Layout::remove (const juce::String& panel)     { return take (root, panel); }
-
-void Layout::swap (const juce::String& a, const juce::String& b)
+Layout::Window* Layout::find (const juce::String& id)
 {
-    if (auto *one = find (root, a), *other = find (root, b); one != nullptr && other != nullptr)
-        std::swap ((*one)->panel, (*other)->panel);
+    const auto it = std::find_if (windows.begin(), windows.end(), [&] (const auto& w) { return w.id == id; });
+    return it != windows.end() ? &*it : nullptr;
 }
 
-void Layout::replace (const juce::String& panel, const juce::String& by)
+bool Layout::shows (const juce::String& id) const
 {
-    if (contains (by))
-        return;
-
-    if (auto* place = find (root, panel))
-        (*place)->panel = by;
+    const auto* window = find (id);
+    return window != nullptr && window->open;
 }
 
-Layout::Arrangement Layout::arrange (juce::Rectangle<int> area, int gap, const GetMinimum& get)
+bool Layout::isFilled (const juce::String& id) const
 {
-    Arrangement result;
+    const auto* window = find (id);
+    return window != nullptr && window->filled;
+}
 
-    if (root != nullptr)
-        place (*root, area, gap, get, result);
+bool Layout::isCovered (const juce::String& id) const
+{
+    const auto it = std::find_if (windows.begin(), windows.end(), [&] (const auto& w) { return w.id == id; });
 
-    return result;
+    if (it == windows.end() || ! it->open)
+        return false;
+
+    const auto area = placeOf (*it);
+    return std::any_of (it + 1, windows.end(), [&] (const auto& w) { return w.open && sizeOf (placeOf (w).getIntersection (area)) > 0.4 * sizeOf (area); });
+}
+
+Area Layout::findRoom (const juce::String& id) const
+{
+    const auto usual = getUsualArea (id);
+    auto best = usual;
+    double least = 1.0e9;
+
+    // The usual place, or the nearest one with less in the way. What fills everything is the background.
+    for (const double y : { usual.getY(), 1.0 - usual.getHeight(), 0.0 })
+        for (int i = 0; i <= 50; ++i)
+        {
+            const auto area = usual.withPosition ((1.0 - usual.getWidth()) * i / 50.0, y);
+            double cost = 0.02 * std::abs (area.getX() - usual.getX()) + (juce::approximatelyEqual (y, usual.getY()) ? 0.0 : 0.05);
+
+            // The heads of the tracks stay in sight if there is another place.
+            if (isFilled ("tracks") && shows ("tracks"))
+                cost += 0.25 * sizeOf (area.getIntersection ({ 0.0, 0.0, 0.13, 0.5 })) / sizeOf (area);
+
+            for (const auto& window : windows)
+                if (window.open && ! window.filled && window.id != id)
+                    cost += sizeOf (window.area.getIntersection (area)) / sizeOf (area);
+
+            if (cost < least - 1.0e-9)
+            {
+                least = cost;
+                best = area;
+            }
+        }
+
+    return least < 0.3 ? best : usual;
+}
+
+void Layout::open (const juce::String& id)
+{
+    if (auto* window = find (id))
+        window->open = true;
+    else
+        windows.push_back ({ id, findRoom (id) });
+
+    toFront (id);
+}
+
+void Layout::close (const juce::String& id)
+{
+    if (auto* window = find (id))
+        window->open = false;
+}
+
+bool Layout::toFront (const juce::String& id)
+{
+    const auto it = std::find_if (windows.begin(), windows.end(), [&] (const auto& w) { return w.id == id; });
+
+    if (it == windows.end() || std::none_of (it + 1, windows.end(), [] (const auto& w) { return w.open; }))
+        return false;
+
+    std::rotate (it, it + 1, windows.end());
+    return true;
+}
+
+void Layout::setFilled (const juce::String& id, bool shouldFill)
+{
+    if (auto* window = find (id))
+        window->filled = shouldFill;
+}
+
+void Layout::setArea (const juce::String& id, juce::Rectangle<int> area, juce::Rectangle<int> whole)
+{
+    if (auto* window = find (id); window != nullptr && ! whole.isEmpty())
+    {
+        const double width = whole.getWidth(), height = whole.getHeight();
+        window->area = { (area.getX() - whole.getX()) / width, (area.getY() - whole.getY()) / height, area.getWidth() / width, area.getHeight() / height };
+    }
+}
+
+juce::Rectangle<int> Layout::getArea (const juce::String& id, juce::Rectangle<int> whole, juce::Point<int> smallest) const
+{
+    const auto* window = find (id);
+
+    if (window == nullptr)
+        return {};
+
+    if (window->filled)
+        return whole;
+
+    // Edges are rounded, not sizes: what touches goes on touching.
+    const auto toX = [&] (double x) { return whole.getX() + juce::roundToInt (x * whole.getWidth()); };
+    const auto toY = [&] (double y) { return whole.getY() + juce::roundToInt (y * whole.getHeight()); };
+    const auto& area = window->area;
+    const int width = juce::jmin (whole.getWidth(), juce::jmax (smallest.x, toX (area.getRight()) - toX (area.getX())));
+    const int height = juce::jmin (whole.getHeight(), juce::jmax (smallest.y, toY (area.getBottom()) - toY (area.getY())));
+    constexpr int reach = 80;
+    return { juce::jlimit (juce::jmin (whole.getX(), whole.getX() - width + reach), juce::jmax (whole.getX(), whole.getRight() - reach), toX (area.getX())),
+             juce::jlimit (whole.getY(), juce::jmax (whole.getY(), whole.getBottom() - titleHeight), toY (area.getY())), width, height };
+}
+
+void Layout::tidy()
+{
+    auto rest = whole01;
+
+    if (shows ("browser"))
+        find ("browser")->area = rest.removeFromRight (0.18);
+
+    if (shows ("overview"))
+        find ("overview")->area = rest.removeFromBottom (0.16);
+
+    std::vector<std::pair<Window*, double>> row;
+    double sum = 0.0;
+
+    for (const auto& [id, share] : std::initializer_list<std::pair<const char*, double>> { { "channels", 0.24 }, { "pads", 0.24 }, { "roll", 0.42 }, { "spectrum", 0.42 }, { "slots", 0.17 } })
+        if (shows (id))
+        {
+            row.push_back ({ find (id), share });
+            sum += share;
+        }
+
+    if (shows ("tracks"))
+        find ("tracks")->area = row.empty() ? rest : rest.removeFromTop (rest.getHeight() * 0.48);
+
+    const double width = rest.getWidth();
+
+    for (auto& [window, share] : row)
+        window->area = rest.removeFromLeft (width * share / sum);
+
+    for (auto& window : windows)
+        if (window.open)
+            window.filled = false;
+}
+
+Layout Layout::getUsual()
+{
+    Layout layout;
+    layout.open ("tracks");
+    layout.setFilled ("tracks", true);
+    return layout;
+}
+
+juce::Rectangle<int> Layout::snapMoved (juce::Rectangle<int> area, const std::vector<juce::Rectangle<int>>& others)
+{
+    const auto [upright, level] = getLines (others);
+    return area.translated (findStep ({ area.getX(), area.getRight() }, upright), findStep ({ area.getY(), area.getBottom() }, level));
+}
+
+juce::Rectangle<int> Layout::snapResized (juce::Rectangle<int> before, Edges edges, juce::Point<int> distance, juce::Point<int> smallest, const std::vector<juce::Rectangle<int>>& others)
+{
+    const auto [upright, level] = getLines (others);
+    auto area = before;
+
+    if (edges.left)
+    {
+        const int x = before.getX() + distance.x;
+        area.setLeft (juce::jmin (before.getRight() - smallest.x, x + findStep ({ x }, upright)));
+    }
+
+    if (edges.right)
+    {
+        const int x = before.getRight() + distance.x;
+        area.setRight (juce::jmax (before.getX() + smallest.x, x + findStep ({ x }, upright)));
+    }
+
+    if (edges.top)
+    {
+        const int y = before.getY() + distance.y;
+        area.setTop (juce::jmin (before.getBottom() - smallest.y, y + findStep ({ y }, level)));
+    }
+
+    if (edges.bottom)
+    {
+        const int y = before.getBottom() + distance.y;
+        area.setBottom (juce::jmax (before.getY() + smallest.y, y + findStep ({ y }, level)));
+    }
+
+    return area;
 }
 
 juce::String Layout::toString() const
 {
-    return root != nullptr ? toXml (*root)->toString (juce::XmlElement::TextFormat().singleLine().withoutHeader()) : juce::String();
+    juce::XmlElement xml ("WINDOWS");
+
+    for (const auto& window : windows)
+    {
+        auto* child = xml.createNewChildElement ("WINDOW");
+        child->setAttribute ("id", window.id);
+        child->setAttribute ("x", window.area.getX());
+        child->setAttribute ("y", window.area.getY());
+        child->setAttribute ("width", window.area.getWidth());
+        child->setAttribute ("height", window.area.getHeight());
+        child->setAttribute ("open", window.open);
+        child->setAttribute ("filled", window.filled);
+    }
+
+    return xml.toString (juce::XmlElement::TextFormat().singleLine().withoutHeader());
 }
 
 Layout Layout::fromString (const juce::String& text, const juce::StringArray& known)
@@ -228,6 +306,28 @@ Layout Layout::fromString (const juce::String& text, const juce::StringArray& kn
     Layout layout;
     auto left = known;
     const auto xml = juce::parseXML (text);
-    layout.root = fromXml (xml.get(), left, 0);
+
+    if (xml == nullptr)
+        return layout;
+
+    if (! xml->hasTagName ("WINDOWS"))
+    {
+        readSplits (xml.get(), whole01, left, layout.windows, 0);
+        return layout;
+    }
+
+    for (const auto* child : xml->getChildWithTagNameIterator ("WINDOW"))
+    {
+        const auto id = child->getStringAttribute ("id");
+        const Area area (child->getDoubleAttribute ("x"), child->getDoubleAttribute ("y"), child->getDoubleAttribute ("width"), child->getDoubleAttribute ("height"));
+        const auto fits = [] (double value, double low, double high) { return std::isfinite (value) && value >= low && value <= high; };
+
+        if (! left.contains (id) || ! fits (area.getX(), -1.0, 1.0) || ! fits (area.getY(), -1.0, 1.0) || ! fits (area.getWidth(), 0.001, 1.0) || ! fits (area.getHeight(), 0.001, 1.0))
+            continue;
+
+        left.removeString (id);
+        layout.windows.push_back ({ id, area, child->getBoolAttribute ("open", true), child->getBoolAttribute ("filled") });
+    }
+
     return layout;
 }

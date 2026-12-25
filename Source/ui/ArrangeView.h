@@ -23,6 +23,9 @@ public:
     std::function<void (juce::PopupMenu&, juce::int64 trackID)> addPresetsTo;
     std::function<void()> onSpectrum, onFlow;
     std::function<void (const std::set<juce::int64>&)> onFreeze;
+    std::function<void (juce::int64 trackID)> onInstrument;                     // to be shown
+    std::function<void (juce::PopupMenu&, juce::int64 trackID)> addInstrumentsTo;
+    std::function<void (const juce::String& name)> onTrackDeleted;
     std::function<void (const juce::MessageBoxOptions&, std::function<void (int)> answered)> onQuestion;
 
     /** Another track or clip is selected. */
@@ -55,7 +58,8 @@ public:
     void selectAllClips();
 
     void splitAtPlayhead();
-    void deleteSelection();
+    void deleteSelection();                        // the clips, or the track if its header was clicked last
+    void deleteTrack (juce::int64 trackID);
     void duplicateSelection();
     void muteSelection();
     void nudge (double milliseconds);
@@ -117,7 +121,7 @@ private:
         Drag action = Drag::none;
     };
 
-    static constexpr int fullHeader = 250, plainHeader = 160, sectionHeight = 22, rulerEnd = sectionHeight + 30, tempoHeight = 62, lyricsHeight = 22, // the ruler is below the sections, then the tempo, then the lyrics
+    static constexpr int fullHeader = 280, plainHeader = 184, sectionHeight = 22, rulerEnd = sectionHeight + 30, tempoHeight = 62, lyricsHeight = 22, // the ruler is below the sections, then the tempo, then the lyrics
                           takeHeight = TrackHeader::takeHeight, barSize = 12;
 
     int rulerHeight = rulerEnd;                              // with all lanes that are there
@@ -274,7 +278,7 @@ private:
     juce::Rectangle<int> marquee;                            // on screen
     std::pair<double, int> marqueeStart;                     // time and height in the whole song
     std::set<juce::int64> marqueeKept;                       // was selected before
-    bool clickedInSelection = false;
+    bool clickedInSelection = false, headerPicked = false;
 
     Drag drag = Drag::none;
     Clip dragOriginal;

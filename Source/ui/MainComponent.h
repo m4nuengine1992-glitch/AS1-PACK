@@ -2,10 +2,8 @@
 
 #include "ArrangeView.h"
 #include "BackupKeeper.h"
-#include "BeatStage.h"
 #include "MixStage.h"
 #include "Workspace.h"
-#include "VocalStage.h"
 #include "Browser.h"
 #include "InstrumentPanel.h"
 #include "MixerView.h"
@@ -39,7 +37,6 @@ public:
 
     /** After a crash: asks what to do with the backup. */
     bool offerBackup();     // false: there is none
-    void welcome();         // the start window, unless it was switched off
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -53,7 +50,7 @@ private:
     void openMidiInputs();
 
     void showTrackMenu();
-    void addInstrumentTrack (const juce::String& name, Instrument);
+    void addInstrumentTrack (const juce::String& name, Instrument, juce::int64 emptyTrack = 0);
     void showBusTrack (juce::int64 trackID);
     void useFile (const juce::File&, juce::int64 trackID, double seconds);
     void useSound (const NamedSound&, juce::int64 trackID);
@@ -61,38 +58,27 @@ private:
     void updateDock();
     void showSpectrum (bool);
 
-    /** The steps of the work. Each one has the whole window, with the song on a strip below. */
-    enum class Step { song, beat, vocals, mix };
-
-    void goTo (Step);
-    juce::int64 findTrackFor (Step) const;
     void openFromSong (juce::int64 trackID, juce::int64 clipID);
     void setClassic (bool);         // everything in one window, as before 0.38
     void updateStage();
     void hideDoubles (bool showsMixer);
     void updateNotes();             // which tracks piano roll and pads show
 
-    /** The panels of a step and where they are. */
-    static Layout getUsualLayout (Step);
     void setUpWorkspace();
-    void layoutChanged();
-    void showPanel (const juce::String& id, bool);
-    void showEditor (bool);         // piano roll and sound in place of the beat grid
+    void showPanel (const juce::String& id, bool);     // to the front if others hide it
+    void openInstrument (juce::int64 trackID);
+    void showOptions();
     juce::PopupMenu makeLayoutMenu();
     juce::int64 findPatternOf (juce::int64 trackID) const;     // the selected one or the one at the playhead
     void playOn (juce::int64 trackID);          // the next notes sound on this track
     void placeStage (juce::Rectangle<int>);
-    void showDrumMenu (juce::Component& target);
     void showInstrumentMenu (juce::Component& target);
     void showSoundMenu (juce::int64 trackID, juce::Component& target);      // another instrument for the notes of a track
     void replaceInstrument (juce::int64 trackID, const juce::String& name, Instrument);
     void loadIntoRoll (juce::int64 trackID, const juce::File&);
     void loadIntoRoll (juce::int64 trackID, const NamedSound&);
-    juce::PopupMenu makeDrumMenu();
-    juce::PopupMenu makeSynthMenu();
-    void addInstrumentItems (juce::PopupMenu&);
+    void addInstrumentItems (juce::PopupMenu&, juce::int64 trackID = 0);    // for a new track, or an empty one
     void addAudioTrack();
-    void retakeFrom (juce::int64 trackID, double seconds);
 
     /** Letter keys as a small keyboard, if the selected track has an instrument. */
     bool canTypeNotes() const;
@@ -129,10 +115,8 @@ private:
     void showPocket();
     void showHistory();
     void showLyrics (int bar = -1);                          // -1: opens or closes the window
-    void showStart();
     void showMissingFiles();
     void chooseMissingFiles();
-    void startWith (int way);
     void rememberProject (const juce::File&);
     juce::Array<juce::File> getRecentProjects() const;
     void showShortcuts();
@@ -202,25 +186,29 @@ private:
     };
 
     Divider dockDivider;
-    juce::int64 rollTrack = 0, padsTrack = 0;       // that piano roll and pads show
+    juce::int64 notesTrack = 0;                     // that piano roll and instrument show
     int dockHeight = 0, heightBefore = 0;           // of the editor below the song. 0: as it fits
 
-    struct StepButton final : public juce::Button
+    /** The windows with a button in the bar below. An instrument opens from its track. */
+    struct Element
     {
-        StepButton() : Button ({}) {}
-        void paintButton (juce::Graphics&, bool isOver, bool isDown) override;
+        const char* id;
+        const char* name;
+        Action action;
+        const char* tip;
     };
 
-    std::array<StepButton, 4> stepButtons;
-    juce::TextButton layoutButton { utf8 ("Ansicht") };
-    juce::TextButton detailButton;                  // the full editor in the beat step
-    Step step = Step::song;
+    static constexpr std::array<Element, 5> elements { {
+        { "tracks", "Spuren", Action::tracks, "Spuren und Clips" },
+        { "roll", "Piano Roll", Action::editor, "Piano Roll und Step-Sequencer der ausgewählten Spur" },
+        { "channels", "Mixer", Action::mixer, "Mixerkanäle, Mix A bis D und Referenztrack" },
+        { "slots", "Plugins", Action::plugins, "Plugins, Sends und Ausgang der ausgewählten Spur" },
+        { "browser", "Browser", Action::browser, "Samples, Kits und Sounds durchsuchen" } } };
+
+    std::array<juce::TextButton, elements.size()> elementButtons;
+    juce::TextButton layoutButton, optionsButton;
     bool classic = false;
-    std::array<Layout, 4> layouts;                  // of each step
-    std::array<juce::int64, 4> lastTracks {};       // that were worked on in each step
     SongOverview overview { session, engine };
-    BeatStage beatStage { session, engine };
-    VocalStage vocalStage { session, engine };
     MixStage mixStage { session, engine };
     Browser browser;
     Workspace workspace;
@@ -239,7 +227,7 @@ private:
     juce::TooltipWindow tooltips { this };
 
     juce::Component::SafePointer<juce::DialogWindow> shortcutWindow;
-    std::unique_ptr<juce::DialogWindow> pocketWindow, historyWindow, lyricsWindow, startWindow;
+    std::unique_ptr<juce::DialogWindow> pocketWindow, historyWindow, lyricsWindow;
     InputCheck recordCheck;         // while recording
     float recordPeak = 0.0f;
     double recordingRate = 0.0;

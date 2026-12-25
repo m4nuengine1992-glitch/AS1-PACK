@@ -14,7 +14,7 @@ const char* NamedSound::getKind() const
     switch (instrument.type)
     {
         case Instrument::Type::drums:   return "Kit";
-        case Instrument::Type::sampler: return "Sampler";
+        case Instrument::Type::sampler: return instrument.sampler.builtIn >= 0 ? "Drum" : "Sampler";
         case Instrument::Type::synth:   return "Synth";
         case Instrument::Type::none:
         case Instrument::Type::plugin:  break;
@@ -44,6 +44,13 @@ std::vector<NamedSound> SoundLibrary::getSounds() const
         instrument.synth = patch;
         sounds.push_back ({ juce::String::fromUTF8 (name), instrument, {} });
     }
+
+    for (const int pad : Instrument::makeDrums (0).getPadOrder())
+        for (int kit = 0; kit < Instrument::numKits; ++kit)
+        {
+            const auto sound = Instrument::makeDrums (kit).pads[(size_t) pad];
+            sounds.push_back ({ sound.name + " " + Instrument::getKitName (kit), Instrument::makeSampler (sound), {} });
+        }
 
     return sounds;
 }

@@ -183,6 +183,12 @@ int StepGrid::getPad (int row) const
     return track != nullptr ? track->instrument.getPadOrder()[(size_t) row] : row;
 }
 
+juce::Rectangle<int> StepGrid::getButton (int row, bool isSolo) const
+{
+    const auto cell = getCell (row, 0);
+    return { nameWidth - 4 - (isSolo ? 1 : 2) * (buttonWidth + 2), cell.getY(), buttonWidth, cell.getHeight() - 2 };
+}
+
 int StepGrid::getPlayheadX (double beat) const
 {
     return getCell (0, juce::jmin ((int) (beat * 4.0), getNumSteps() - 1)).getCentreX();
@@ -223,16 +229,16 @@ void StepGrid::paint (juce::Graphics& g)
         const int index = getPad (row);
         const auto first = getCell (row, 0);
         const auto colour = getPadColour (row).withMultipliedAlpha (track->instrument.isPadHeard (index) ? 1.0f : 0.4f);
-        const juce::Rectangle<int> name (0, first.getY(), nameWidth - 4, first.getHeight() - 2);
+        const juce::Rectangle<int> name (0, first.getY(), nameWidth - 6 - 2 * (buttonWidth + 2), first.getHeight() - 2);
         const bool selected = index == pad, sounding = soundingPitch == Instrument::firstPadNote + index;
         const bool used = clip != nullptr && std::any_of (clip->notes.begin(), clip->notes.end(), [&] (const auto& n) { return n.pitch == Instrument::firstPadNote + index && toStep (n) < numSteps; });
 
         g.setColour (sounding ? colour.darker (0.3f) : selected ? Colours::clip : Colours::panel);
-        g.fillRect (name);
+        g.fillRoundedRectangle (name.toFloat(), 3.0f);
         g.setColour (colour);
         g.fillRect (name.withWidth (3));
         g.setColour (used || selected ? Colours::text : Colours::dim);
-        g.setFont (juce::FontOptions (12.5f, used ? juce::Font::bold : juce::Font::plain));
+        g.setFont (juce::FontOptions (13.5f, used ? juce::Font::bold : juce::Font::plain));
 
         if (index < (int) track->instrument.pads.size())
             g.drawText (track->instrument.pads[(size_t) index].name, name.withTrimmedLeft (10).withTrimmedRight (18), juce::Justification::centredLeft);
@@ -241,11 +247,22 @@ void StepGrid::paint (juce::Graphics& g)
         g.setFont (juce::FontOptions (10.0f));
         g.drawText (padKeys.substring (row, row + 1).toUpperCase(), name.withTrimmedLeft (name.getWidth() - 16), juce::Justification::centredLeft);
 
+        for (const bool isSolo : { false, true })
+        {
+            const auto bounds = getButton (row, isSolo).toFloat();
+            const bool on = index < (int) track->instrument.pads.size() && (isSolo ? track->instrument.pads[(size_t) index].solo : track->instrument.pads[(size_t) index].mute);
+            g.setColour (on ? (isSolo ? Colours::wave : Colours::accent) : Colours::panel);
+            g.fillRoundedRectangle (bounds, 3.0f);
+            g.setColour (on ? Colours::onAccent : Colours::dim);
+            g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+            g.drawText (isSolo ? "S" : "M", bounds, juce::Justification::centred, false);
+        }
+
         for (int step = 0; step < numSteps; ++step)
         {
-            const auto base = step / 4 % 2 == 0 ? Colours::line : Colours::panel;
-            g.setColour (selected ? base.brighter (0.12f) : base);
-            g.fillRect (shape (row, step));
+            const auto base = step / 4 % 2 == 0 ? Colours::key : Colours::panel;
+            g.setColour (selected ? base.brighter (0.08f) : base);
+            g.fillRoundedRectangle (shape (row, step).toFloat(), 3.0f);
         }
 
         if (clip == nullptr)
@@ -260,12 +277,10 @@ void StepGrid::paint (juce::Graphics& g)
 
             // The quieter, the lower the bar
             const auto cell = shape (row, step);
-            g.setColour (colour.withAlpha (0.25f));
-            g.fillRect (cell);
-            g.setColour (colour.brighter (0.2f));
-            g.drawRect (cell);
+            g.setColour (colour.withAlpha (0.3f));
+            g.fillRoundedRectangle (cell.toFloat(), 3.0f);
             g.setColour (colour.withAlpha ((note.velocity > 0.9f ? 1.0f : 0.65f) * (0.4f + 0.6f * note.chance)));
-            g.fillRect (cell.withTrimmedTop (juce::roundToInt ((1.0f - juce::jlimit (0.2f, 1.0f, note.velocity * 1.25f)) * (float) cell.getHeight())));
+            g.fillRoundedRectangle (cell.withTrimmedTop (juce::roundToInt ((1.0f - juce::jlimit (0.2f, 1.0f, note.velocity * 1.25f)) * (float) cell.getHeight())).toFloat(), 3.0f);
 
             paintDetails (g, note, cell);
 
@@ -295,7 +310,24 @@ void StepGrid::mouseDown (const juce::MouseEvent& e)
     if (e.y < headerHeight)
         return;
 
-    const int pitch = Instrument::firstPadNote + getPad (getRowAt (e.y));
+    const int row = getRowAt (e.y);
+
+    for (const bool isSolo : { false, true })
+        if (getButton (row, isSolo).contains (e.getPosition()) && ! session.isRecording())
+        {
+            session.edit ([&] (Song& song)
+            {
+                if (auto* track = song.findTrack (trackID); track != nullptr && getPad (row) < (int) track->instrument.pads.size())
+                {
+                    auto& target = track->instrument.pads[(size_t) getPad (row)];
+                    auto& value = isSolo ? target.solo : target.mute;
+                    value = ! value;
+                }
+            });
+            return;
+        }
+
+    const int pitch = Instrument::firstPadNote + getPad (row);
 
     if (onPitchTouched)
         onPitchTouched (pitch);
@@ -1309,6 +1341,19 @@ PatternEditor::PatternEditor (Session& s, PlaybackEngine& e)  : session (s), eng
             setPatternBars (length.getSelectedId());
     };
 
+    for (int number = 1; number <= Track::numVariants; ++number)
+    {
+        auto& button = variants[(size_t) number - 1];
+        Stage::setUp (button, juce::String::charToString ((juce::juce_wchar) ('A' + number - 1)),
+                      utf8 ("Pattern-Variante für diesen Clip. Eine unbenutzte beginnt als Kopie. Rechtsklick: Kopieren, Leeren, Lösen"), [this, number]
+        {
+            if (clipID != 0 && ! session.isRecording())
+                session.edit ([&] (Song& song) { song.useVariant ({ clipID }, number); });
+        });
+        button.onMenu = [this, number] { showVariantMenu (number); };
+        addAndMakeVisible (button);
+    }
+
     for (const auto& [name, id] : std::initializer_list<std::pair<const char*, int>> { { "1/4", 1 }, { "1/8", 2 }, { "1/8 Triole", 3 }, { "1/16", 4 }, { "1/16 Triole", 6 }, { "1/32", 8 } })
         grid.addItem (name, id);
 
@@ -1553,6 +1598,43 @@ void PatternEditor::showGrid (bool showSteps)
     refresh();
 }
 
+void PatternEditor::showVariantMenu (int number)
+{
+    const auto* track = session.getSong().findTrack (trackID);
+
+    if (track == nullptr || clipID == 0 || session.isRecording())
+        return;
+
+    const auto getName = [] (int n) { return juce::String::charToString ((juce::juce_wchar) ('A' + n - 1)); };
+    const bool used = track->variants[(size_t) number - 1].used;
+    juce::PopupMenu menu, sources;
+
+    for (int other = 1; other <= Track::numVariants; ++other)
+        if (other != number)
+            sources.addItem (getName (other), track->variants[(size_t) other - 1].used, false, [this, id = trackID, other, number]
+            {
+                session.edit ([=] (Song& song) { song.copyVariant (id, other, number); });
+            });
+
+    menu.addSectionHeader ("Variante " + getName (number));
+    menu.addSubMenu ("Inhalt kopieren von", sources);
+    menu.addItem ("Leeren", used, false, [this, id = trackID, number]
+    {
+        session.edit ([=] (Song& song) { song.clearVariant (id, number); });
+    });
+    menu.addItem (utf8 ("Löschen, Clips behalten ihre Noten"), used, false, [this, id = trackID, number]
+    {
+        session.edit ([=] (Song& song) { song.removeVariant (id, number); });
+    });
+    menu.addSeparator();
+    const auto isFree = std::none_of (track->noteClips.begin(), track->noteClips.end(), [&] (const auto& c) { return c.id == clipID && c.variant != 0; });
+    menu.addItem (utf8 ("Diesen Clip von der Variante lösen"), ! isFree, false, [this, id = clipID]
+    {
+        session.edit ([=] (Song& song) { song.freeVariant ({ id }); });
+    });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (variants[(size_t) number - 1]).withDeletionCheck (*this));
+}
+
 void PatternEditor::setTarget (juce::int64 newTrack, juce::int64 newClip)
 {
     trackID = newTrack;
@@ -1576,16 +1658,21 @@ void PatternEditor::refresh()
     const bool drums = track != nullptr && track->instrument.type == Instrument::Type::drums;
     const bool showSteps = drums && stepsForDrums;
     stepsButton.setVisible (drums);
-    instrumentButton.setEnabled (track != nullptr && ! session.isRecording());
-
-    if (track != nullptr)
-        instrumentButton.setButtonText ((track->playsPlugin() ? (track->inserts.empty() ? juce::String ("Plugin") : track->inserts.front().name) : track->instrument.getSoundName()) + " " + juce::String::charToString ((juce::juce_wchar) 0x25be));
+    instrumentButton.setEnabled (! session.isRecording());
+    instrumentButton.setButtonText (track == nullptr ? utf8 ("Instrument wählen \xe2\x96\xbe") : (track->playsPlugin() ? (track->inserts.empty() ? juce::String ("Plugin") : track->inserts.front().name) : track->instrument.getSoundName()) + " " + juce::String::charToString ((juce::juce_wchar) 0x25be));
 
     stepsButton.setToggleState (showSteps, juce::dontSendNotification);
     rollButton.setToggleState (! showSteps, juce::dontSendNotification);
     steps.setVisible (showSteps);
     roll.setVisible (! showSteps);
     quantiseButton.setEnabled (clip != nullptr);
+
+    for (size_t i = 0; i < variants.size(); ++i)
+    {
+        variants[i].setEnabled (clip != nullptr && ! session.isRecording());
+        variants[i].setToggleState (clip != nullptr && clip->variant == (int) i + 1, juce::dontSendNotification);
+        variants[i].setColour (juce::TextButton::textColourOffId, track != nullptr && track->variants[i].used ? Colours::text : Colours::dim.withAlpha (0.6f));
+    }
 
     const auto& song = session.getSong();
     scaleRoot.setSelectedId (song.scaleRoot + 1, juce::dontSendNotification);
@@ -1604,7 +1691,7 @@ void PatternEditor::refresh()
     resized();
     swing.setEnabled (clip != nullptr);
     swing.setValue (clip != nullptr ? clip->swing * 200.0f : 0.0f, juce::dontSendNotification);
-    title.setText (clip != nullptr ? juce::String() : juce::String ("Leeres Pattern"), juce::dontSendNotification);
+    title.setText (clip != nullptr ? juce::String() : track == nullptr ? juce::String ("Kein Instrument im Projekt") : juce::String ("Leeres Pattern"), juce::dontSendNotification);
 
     const double bars = (clip != nullptr ? clip->patternLength : session.getSong().beatsPerBar) / session.getSong().beatsPerBar;
     length.setTextWhenNothingSelected (juce::String (bars, 2).replaceCharacter ('.', ',') + " Takte");
@@ -1714,7 +1801,7 @@ void PatternEditor::resized()
         component.setBounds (row.removeFromLeft (width));
         row.removeFromLeft (gap);
     };
-    const bool narrow = getWidth() < 880;
+    const bool narrow = getWidth() < 1010;
 
     place (instrumentButton, juce::jlimit (110, 170, getWidth() / 7), 10);
 
@@ -1723,6 +1810,10 @@ void PatternEditor::resized()
 
     place (rollButton, 80, 10);
     place (length, 88);
+
+    for (size_t i = 0; i < variants.size(); ++i)
+        place (variants[i], 26, i + 1 < variants.size() ? 2 : 8);
+
     place (grid, 100);
     place (quantiseButton, 96);
     place (recordGridButton, 116, 8);

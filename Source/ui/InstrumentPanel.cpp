@@ -169,7 +169,7 @@ void InstrumentPanel::buildRows()
     }
 
     const bool isSampler = shownType == Type::sampler;
-    loadButton.setVisible (shownType != Type::synth && shownType != Type::plugin);
+    loadButton.setVisible (shownType == Type::drums || isSampler);
     soundButton.setVisible (! isSampler);
     padButton.setVisible (shownType == Type::drums);
     oneShot.setVisible (isSampler);
@@ -198,11 +198,16 @@ void InstrumentPanel::refresh()
 {
     const auto* instrument = getInstrument();
 
-    if (instrument == nullptr)
-        return;
-
-    if (std::exchange (shownType, instrument->type) != instrument->type)
+    if (const auto type = instrument != nullptr ? instrument->type : Type::none; std::exchange (shownType, type) != type || rows.empty())
         buildRows();
+
+    if (instrument == nullptr)
+    {
+        title.setText ({}, juce::dontSendNotification);
+        soundButton.setButtonText (utf8 ("Instrument wählen"));
+        repaint();
+        return;
+    }
 
     for (auto& row : rows)
         row->slider.setValue (row->get (*instrument), juce::dontSendNotification);
@@ -249,6 +254,14 @@ void InstrumentPanel::refresh()
 
 void InstrumentPanel::showSoundMenu()
 {
+    if (shownType == Type::none)
+    {
+        if (onChoose)
+            onChoose (soundButton);
+
+        return;
+    }
+
     if (shownType == Type::plugin)
     {
         const auto& inserts = session.getSong().findTrack (trackID)->inserts;
@@ -398,7 +411,7 @@ void InstrumentPanel::loadSample (const juce::File& file, int targetPad)
     engine.handleMidi (juce::MidiMessage::noteOff (1, shownType == Type::drums ? Instrument::firstPadNote + targetPad : getInstrument()->sampler.root));
 }
 
-bool InstrumentPanel::isInterestedInFileDrag (const juce::StringArray&)     { return shownType != Type::synth && shownType != Type::plugin; }
+bool InstrumentPanel::isInterestedInFileDrag (const juce::StringArray&)     { return shownType == Type::drums || shownType == Type::sampler; }
 
 bool InstrumentPanel::isInterestedInDragSource (const SourceDetails& details)
 {
@@ -644,6 +657,12 @@ void InstrumentPanel::paint (juce::Graphics& g)
 void InstrumentPanel::resized()
 {
     auto area = getLocalBounds().reduced (8, 6);
+
+    if (shownType == Type::none)
+    {
+        soundButton.setBounds (area.withSizeKeepingCentre (180, 28));
+        return;
+    }
 
     if (shownType == Type::drums)
     {

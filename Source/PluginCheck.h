@@ -5,7 +5,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 /** Loads the plugins of one VST3 file the way the DAW does, plays them, opens their windows and writes down what happens.
-    For "AS1.exe" --check-plugin <file.vst3> <report.txt> [picture.png]. Every step is written before it starts,
+    For "AS1 PACK.exe" --check-plugin <file.vst3> <report.txt> [picture.png]. Every step is written before it starts,
     so the report also tells where a plugin crashed or hung. */
 class PluginCheck final  : private juce::Timer
 {

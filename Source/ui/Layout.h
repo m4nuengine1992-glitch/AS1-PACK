@@ -3,63 +3,64 @@
 #include <juce_data_structures/juce_data_structures.h>
 #include <juce_graphics/juce_graphics.h>
 
-/** How panels share an area without gaps: it is split in two again and again, each part with its share. */
+/** Where the windows on the work area are. Each has a place of its own and may lie over others, none ever moves another.
+    Places are kept as parts of the area, so that they suit any screen. */
 class Layout
 {
 public:
-    enum class Side { left, right, top, bottom };
-
-    struct Node
+    struct Window
     {
-        juce::String panel;                     // empty: split in two
-        bool sideBySide = false;                // otherwise one above the other
-        double share = 0.5;                     // of the first one
-        std::unique_ptr<Node> first, second;
+        juce::String id;
+        juce::Rectangle<double> area;
+        bool open = true, filled = false;       // filled: over the whole area. The place is kept for later
     };
 
-    Layout() = default;
-    explicit Layout (const juce::String& panel);
-    Layout (const Layout&);
-    Layout& operator= (const Layout&);
-    Layout (Layout&&) = default;
-    Layout& operator= (Layout&&) = default;
+    /** From the back to the front, with those that are closed. */
+    const std::vector<Window>& getWindows() const noexcept      { return windows; }
+    bool isEmpty() const noexcept               { return windows.empty(); }
 
-    bool contains (const juce::String& panel) const;
-    juce::StringArray getPanels() const;
+    bool shows (const juce::String& id) const;
+    bool isFilled (const juce::String& id) const;
 
-    /** Next to another panel, or next to everything if the target is empty. share is the part of the new one.
-        A panel that is there already moves. */
-    void dock (const juce::String& panel, const juce::String& target, Side, double share);
+    /** True if others hide a good part of it. */
+    bool isCovered (const juce::String& id) const;
 
-    /** The last one stays. */
-    bool remove (const juce::String& panel);
-    void swap (const juce::String&, const juce::String&);
+    /** Brings it to the front, where it was the last time or where there is room. */
+    void open (const juce::String& id);
+    void close (const juce::String& id);
+    bool toFront (const juce::String& id);      // false: it was there already
+    void setFilled (const juce::String& id, bool);
 
-    /** Another panel in the same place. */
-    void replace (const juce::String& panel, const juce::String& by);
+    void setArea (const juce::String& id, juce::Rectangle<int> area, juce::Rectangle<int> whole);
 
-    using GetMinimum = std::function<juce::Point<int> (const juce::String& panel)>;
+    /** In pixels. Its title can always be reached. */
+    juce::Rectangle<int> getArea (const juce::String& id, juce::Rectangle<int> whole, juce::Point<int> smallest) const;
 
-    struct Place { juce::String panel; juce::Rectangle<int> area; };
+    /** All open ones side by side. */
+    void tidy();
 
-    /** A line between two areas. Dragging it changes the share. */
-    struct Line { Node* node; juce::Rectangle<int> area, whole; };
+    /** The tracks over the whole area, everything else closed. */
+    static Layout getUsual();
 
-    struct Arrangement
-    {
-        std::vector<Place> places;
-        std::vector<Line> lines;                // valid until the layout is changed
-    };
+    /** Edges that are near to those of the others or of the area snap to them. */
+    static juce::Rectangle<int> snapMoved (juce::Rectangle<int> area, const std::vector<juce::Rectangle<int>>& others);
 
-    Arrangement arrange (juce::Rectangle<int> area, int gap, const GetMinimum&);
+    struct Edges { bool left = false, right = false, top = false, bottom = false; };
+
+    static juce::Rectangle<int> snapResized (juce::Rectangle<int> before, Edges, juce::Point<int> distance, juce::Point<int> smallest,
+                                             const std::vector<juce::Rectangle<int>>& others);
 
     juce::String toString() const;
 
-    /** Unknown panels and those that come twice are left out. Without any panel left the result is empty. */
+    /** Unknown windows and those that come twice are left out. Also reads what 0.50 has written. */
     static Layout fromString (const juce::String&, const juce::StringArray& known);
 
-    bool isEmpty() const                        { return root == nullptr; }
+    static constexpr int titleHeight = 24, snapDistance = 8;
 
 private:
-    std::unique_ptr<Node> root;
+    Window* find (const juce::String& id);
+    const Window* find (const juce::String& id) const   { return const_cast<Layout*> (this)->find (id); }
+    juce::Rectangle<double> findRoom (const juce::String& id) const;
+
+    std::vector<Window> windows;
 };

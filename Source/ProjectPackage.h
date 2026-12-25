@@ -3,7 +3,7 @@
 #include "engine/Song.h"
 
 /** A project with all its audio in one file, to keep or to pass on. It is a plain zip, so any computer can look inside
-    even without AS1. Safe on any thread, as long as the song is a copy. */
+    even without AS1 PACK. Safe on any thread, as long as the song is a copy. */
 namespace ProjectPackage
 {
 inline juce::String getExtension()      { return ".as1"; }

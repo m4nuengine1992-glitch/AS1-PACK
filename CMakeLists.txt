@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.50.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.51.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -122,7 +122,7 @@ if(M4NU_BUILD_APP)
 
     juce_add_gui_app(M4NUDAW
         COMPANY_NAME "M4NU"
-        PRODUCT_NAME "AS1"
+        PRODUCT_NAME "AS1 PACK"
         ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.png"
         NEEDS_WEB_BROWSER FALSE
         NEEDS_CURL FALSE)
@@ -150,7 +150,7 @@ if(M4NU_BUILD_APP)
         Source/ui/Automation.h
         Source/ui/MainComponent.cpp
         Source/ui/ProjectMenus.cpp
-        Source/ui/Steps.cpp
+        Source/ui/Elements.cpp
         Source/ui/Layout.cpp
         Source/ui/Layout.h
         Source/ui/Workspace.cpp
@@ -176,23 +176,17 @@ if(M4NU_BUILD_APP)
     Source/ui/LyricsPanel.cpp
     Source/ui/LyricsPanel.h
     Source/ui/PocketPanel.cpp
-    Source/ui/StartPanel.cpp
-    Source/ui/StartPanel.h
     Source/ui/PocketPanel.h
     Source/ui/ExportPanel.h
     Source/ui/Shortcuts.cpp
     Source/ui/Shortcuts.h
         Source/ui/SpectrumEditor.h
-        Source/ui/BeatStage.cpp
-        Source/ui/BeatStage.h
         Source/ui/MixStage.cpp
     Source/ui/HistoryPanel.cpp
     Source/ui/ReferencePanel.cpp
         Source/ui/MixStage.h
         Source/ui/SongOverview.cpp
         Source/ui/SongOverview.h
-        Source/ui/VocalStage.cpp
-        Source/ui/VocalStage.h
         Source/ui/PatternEditor.h
         Source/ui/PluginRack.cpp
         Source/ui/PluginRack.h)

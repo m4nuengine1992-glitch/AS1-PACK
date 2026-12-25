@@ -15,6 +15,7 @@ public:
     std::function<void (int pad)> onPadSelected;
     std::function<void (juce::int64 insertID)> onOpenPlugin;
     std::function<void (const NamedSound&)> onSoundDropped;
+    std::function<void (juce::Component& button)> onChoose;    // there is no instrument yet
     std::function<void (juce::int64 trackID)> onSound;      // right before one of its notes is played
 
     void setTrack (juce::int64 trackID);

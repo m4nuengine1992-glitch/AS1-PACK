@@ -1,6 +1,6 @@
 # Laedt jedes VST3 einzeln in einem eigenen Prozess der DAW, spielt es an, oeffnet das Fenster und schreibt auf, was passiert.
 # powershell -ExecutionPolicy Bypass -File tools\check-plugins.ps1 [-Only UVI] [-Seconds 60] [-AtOnce 3]
-param([string] $Exe = "$PSScriptRoot\..\out\AS1 64 Bit.exe", [string] $Folder = "C:\Program Files\Common Files\VST3",
+param([string] $Exe = "$PSScriptRoot\..\out\AS1 PACK 64 Bit.exe", [string] $Folder = "C:\Program Files\Common Files\VST3",
       [string] $Out = "$PSScriptRoot\..\out\plugin-pruefung", [string] $Only = "", [int] $Seconds = 60, [int] $AtOnce = 3)
 
 $Exe = (Resolve-Path $Exe).Path

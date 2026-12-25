@@ -232,7 +232,7 @@ juce::Result ProjectPackage::write (Song song, const juce::File& target, const P
 juce::Result ProjectPackage::unpack (const juce::File& package, const juce::File& parentFolder, const Progress& progress, juce::File& project)
 {
     juce::ZipFile zip (package);
-    const auto broken = juce::Result::fail (utf8 ("Kein gültiges AS1-Paket oder unvollständig: ") + package.getFileName());
+    const auto broken = juce::Result::fail (utf8 ("Kein gültiges AS1-PACK-Paket oder unvollständig: ") + package.getFileName());
     juce::int64 total = 0, done = 0;
     juce::String projectName;
 

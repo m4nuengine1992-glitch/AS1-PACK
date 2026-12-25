@@ -38,6 +38,9 @@ struct LevelMeter
     void paint (juce::Graphics&, juce::Rectangle<int>) const;
 };
 
+/** What a kind of instrument is called on its track and its window. */
+juce::String getKindName (Instrument::Type);
+
 /** Ways to give the pads of a drum track channels of their own in the mixer. */
 juce::PopupMenu getPadChannelMenu (Session&, juce::int64 drumID);
 
@@ -58,6 +61,9 @@ public:
     std::function<void()> onSelect;
     std::function<void (juce::Component& button)> onAutomation;
     std::function<void()> onTakes;
+    std::function<void()> onDelete;                     // the button for it
+    std::function<void()> onInstrument;                 // to be shown
+    std::function<void (juce::PopupMenu&)> addInstrumentsTo;    // for a track that can take one
 
     /** While the header is dragged up or down, and when it is let go. */
     std::function<void (const juce::MouseEvent&)> onDrag;
@@ -100,6 +106,7 @@ private:
     Session& session;
     PlaybackEngine& engine;
     const juce::int64 trackID;
+    static constexpr int grip = 13;                 // to drag it by, in front of the name
     static constexpr int indent = 14;               // of tracks in a group
     int colour = 0;
     bool isGroup = false, folded = false, dragging = false, resizing = false;
@@ -116,13 +123,13 @@ private:
 
     FoldButton fold;
     juce::Label name;
-    juce::TextButton mute { "M" }, solo { "S" }, arm { "R" }, automation { "A" }, takes, input;
+    juce::TextButton mute { "M" }, solo { "S" }, arm { "R" }, automation { "A" }, takes, input, remove;
     juce::Label takeName;   // only there while it is being edited
     int renamedTake = -1;
     juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
     juce::Slider pan { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
     LevelMeter meter;
-    juce::Rectangle<int> meterArea;
+    juce::Rectangle<int> meterArea, gripArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TrackHeader)
 };

@@ -1,301 +1,396 @@
 #include "Workspace.h"
 
-/** Shows where a dragged panel would go. */
-struct Workspace::Preview final : public juce::Component
-{
-    Preview()   { setInterceptsMouseClicks (false, false); }
-
-    void paint (juce::Graphics& g) override
-    {
-        g.setColour (Colours::accent.withAlpha (0.25f));
-        g.fillRect (getLocalBounds());
-        g.setColour (Colours::accent);
-        g.drawRect (getLocalBounds(), 2);
-    }
-};
-
-class Workspace::Title final : public juce::Component,
-                               public juce::SettableTooltipClient
+class Workspace::Frame final : public juce::Component
 {
 public:
-    Title (Workspace& w, juce::String i, juce::String n)  : workspace (w), id (std::move (i)), name (std::move (n))
+    Frame (Workspace& w, juce::String i, juce::String n, std::vector<juce::Component*> c, juce::Point<int> s, Place p)
+        : id (std::move (i)), name (std::move (n)), title (name), contents (std::move (c)),
+          smallest (s.x + 2 * border, s.y + Layout::titleHeight + border), workspace (w), place (std::move (p))
     {
-        setTooltip (utf8 ("Ziehen verschiebt das Element: an einen Rand andocken oder in der Mitte tauschen"));
-        setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+        setOpaque (true);
+        takeContents();
+        addMouseListener (&workspace, true);
     }
+
+    ~Frame() override                           { removeMouseListener (&workspace); }
+
+    void takeContents()
+    {
+        for (auto* component : contents)
+            addChildComponent (component);
+    }
+
+    bool isFilled() const                       { return workspace.layout.isFilled (id); }
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (isMouseOver() ? Colours::key : Colours::panel);
-        g.setColour (isMouseOver() ? Colours::text : Colours::dim);
+        const bool front = isFront;
+        g.fillAll (Colours::background);
+        auto bar = getLocalBounds().removeFromTop (Layout::titleHeight);
+        g.setColour (front ? Colours::key : Colours::panel);
+        g.fillRect (bar);
+        g.setColour (front ? Colours::text : Colours::dim);
+        g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+        g.drawText (title, bar.withTrimmedLeft (10).withTrimmedRight (2 * buttonWidth), juce::Justification::centredLeft);
 
-        for (int column = 0; column < 2; ++column)
-            for (int row = 0; row < 3; ++row)
-                g.fillRect (6 + column * 4, getHeight() / 2 - 5 + row * 4, 2, 2);
+        const auto paintBack = [&] (int index)
+        {
+            const auto area = getButton (index);
 
-        g.setFont (juce::FontOptions (11.5f));
-        g.drawText (name, getLocalBounds().withTrimmedLeft (19).withTrimmedRight (closeWidth), juce::Justification::centredLeft);
+            if (hovered == index)
+            {
+                g.setColour (Colours::outline);
+                g.fillRect (area.reduced (0, 2));
+            }
 
-        const auto cross = getLocalBounds().removeFromRight (closeWidth).withSizeKeepingCentre (7, 7).toFloat();
-        g.drawLine ({ cross.getTopLeft(), cross.getBottomRight() }, 1.3f);
-        g.drawLine ({ cross.getBottomLeft(), cross.getTopRight() }, 1.3f);
+            g.setColour (hovered == index ? Colours::text : Colours::dim);
+            return area.withSizeKeepingCentre (9, 9).toFloat();
+        };
+        const auto box = paintBack (1);
+
+        if (isFilled())
+        {
+            g.drawRect (box.withTrimmedRight (2.0f).withTrimmedTop (2.0f), 1.0f);
+            g.drawRect (box.withTrimmedLeft (2.0f).withTrimmedBottom (2.0f), 1.0f);
+        }
+        else
+            g.drawRect (box, 1.0f);
+
+        const auto cross = paintBack (0);
+        g.drawLine ({ cross.getTopLeft(), cross.getBottomRight() }, 1.4f);
+        g.drawLine ({ cross.getBottomLeft(), cross.getTopRight() }, 1.4f);
+
+        g.setColour (front ? Colours::accent.withAlpha (0.7f) : Colours::outline.withAlpha (0.8f));
+        g.drawRect (getLocalBounds(), 1);
     }
 
-    void mouseEnter (const juce::MouseEvent&) override  { repaint(); }
-    void mouseExit (const juce::MouseEvent&) override   { repaint(); }
+    void resized() override
+    {
+        const auto inside = getLocalBounds().withTrimmedTop (Layout::titleHeight + 2).withTrimmedBottom (border).reduced (border, 0);
+
+        if (place)
+            place (inside);
+        else
+            contents.front()->setBounds (inside);
+    }
+
+    void setFront (bool shouldBeFront)
+    {
+        if (std::exchange (isFront, shouldBeFront) != shouldBeFront)
+            repaint();
+    }
+
+    void setTitle (const juce::String& newTitle)
+    {
+        if (std::exchange (title, newTitle) != newTitle)
+            repaint (0, 0, getWidth(), Layout::titleHeight);
+    }
+
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        setHovered (findButton (e.getPosition()));
+        const auto edges = findEdges (e.getPosition());
+        setMouseCursor (hovered >= 0 ? juce::MouseCursor::NormalCursor
+                      : (edges.left && edges.top) || (edges.right && edges.bottom) ? juce::MouseCursor::TopLeftCornerResizeCursor
+                      : (edges.right && edges.top) || (edges.left && edges.bottom) ? juce::MouseCursor::TopRightCornerResizeCursor
+                      : edges.left || edges.right ? juce::MouseCursor::LeftRightResizeCursor
+                      : edges.top || edges.bottom ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor);
+    }
+
+    void mouseExit (const juce::MouseEvent&) override   { setHovered (-1); }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        pressed = findButton (e.getPosition());
+        dragged = findEdges (e.getPosition());
+        before = getBounds();
+        moved = false;
+    }
 
     void mouseDrag (const juce::MouseEvent& e) override
     {
-        if (e.mouseWasDraggedSinceMouseDown() && ! isOnClose (e.getMouseDownPosition()))
-            workspace.showTarget (workspace.findTarget (id, e.getEventRelativeTo (&workspace).getPosition()));
+        if (pressed >= 0 || ! e.mods.isLeftButtonDown() || (! moved && ! e.mouseWasDraggedSinceMouseDown()))
+            return;
+
+        const auto distance = e.getEventRelativeTo (&workspace).getPosition() - e.getEventRelativeTo (&workspace).getMouseDownPosition();
+        const auto others = workspace.getOthers (*this);
+
+        if (dragged.left || dragged.right || dragged.top || dragged.bottom)
+        {
+            moved = true;
+            setArea (Layout::snapResized (before, dragged, distance, smallest, others));
+            return;
+        }
+
+        if (e.getMouseDownY() >= Layout::titleHeight)
+            return;
+
+        if (! moved && isFilled())
+        {
+            // Out of the full size it hangs at the mouse.
+            workspace.layout.setFilled (id, false);
+            const auto size = workspace.layout.getArea (id, workspace.getLocalBounds(), smallest);
+            const auto mouse = e.getEventRelativeTo (&workspace).getMouseDownPosition();
+            before = size.withPosition (mouse.x - size.getWidth() * mouse.x / juce::jmax (1, workspace.getWidth()), 0);
+        }
+
+        moved = true;
+        setArea (Layout::snapMoved (before + distance, others));
     }
 
     void mouseUp (const juce::MouseEvent& e) override
     {
-        workspace.showTarget ({});
+        const int button = findButton (e.getPosition());
 
-        // Both may hide this title, but do not delete it.
-        if (isOnClose (e.getMouseDownPosition()))
+        if (pressed >= 0 && button == pressed)
         {
-            if (isOnClose (e.getPosition()) && workspace.layout.remove (id))
-                workspace.changed();
+            if (std::exchange (pressed, -1) == 0)
+                workspace.show (id, false);
+            else
+                fill();
         }
-        else if (e.mouseWasDraggedSinceMouseDown())
-            workspace.drop (id, e.getEventRelativeTo (&workspace).getPosition());
+        else if (std::exchange (moved, false))
+            workspace.arranged();
     }
 
-private:
-    static constexpr int closeWidth = 22;
-    bool isOnClose (juce::Point<int> p) const   { return getLocalBounds().contains (p) && p.x >= getWidth() - closeWidth; }
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        if (e.y < Layout::titleHeight && findButton (e.getPosition()) < 0)
+            fill();
+    }
 
-    Workspace& workspace;
     const juce::String id, name;
-};
-
-class Workspace::Line final : public juce::Component
-{
-public:
-    explicit Line (Workspace& w)  : workspace (w) {}
-
-    void set (const Layout::Line& newLine)
-    {
-        line = newLine;
-        setMouseCursor (line.node->sideBySide ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::UpDownResizeCursor);
-        setBounds (line.area);
-    }
-
-    void paint (juce::Graphics& g) override
-    {
-        const bool upright = line.node->sideBySide, active = isMouseOverOrDragging();
-        g.setColour (active ? Colours::text : Colours::outline);
-        g.fillRoundedRectangle (getLocalBounds().withSizeKeepingCentre (upright ? 3 : active ? getWidth() : 60, upright ? (active ? getHeight() : 60) : 3).toFloat(), 1.5f);
-    }
-
-    void mouseEnter (const juce::MouseEvent&) override  { repaint(); }
-    void mouseExit (const juce::MouseEvent&) override   { repaint(); }
-    void mouseDown (const juce::MouseEvent& e) override { grabbed = line.node->sideBySide ? e.x : e.y; }
-    void mouseUp (const juce::MouseEvent&) override     { repaint(); }
-
-    void mouseDrag (const juce::MouseEvent& e) override
-    {
-        const auto point = e.getEventRelativeTo (&workspace).getPosition();
-        const bool upright = line.node->sideBySide;
-        const int room = (upright ? line.whole.getWidth() : line.whole.getHeight()) - gap, position = upright ? point.x - line.whole.getX() : point.y - line.whole.getY();
-        setShare ((position - grabbed) / (double) juce::jmax (1, room));
-    }
-
-    void mouseDoubleClick (const juce::MouseEvent&) override    { setShare (0.5); }
+    juce::String title;
+    const std::vector<juce::Component*> contents;
+    const juce::Point<int> smallest;            // with title and border
 
 private:
-    void setShare (double share)
+    static constexpr int border = 5, buttonWidth = 28;
+
+    void fill()
     {
-        line.node->share = juce::jlimit (0.02, 0.98, share);
-        workspace.changed();
+        workspace.layout.setFilled (id, ! isFilled());
+        workspace.arranged();
+    }
+
+    void setArea (juce::Rectangle<int> area)
+    {
+        workspace.layout.setArea (id, area, workspace.getLocalBounds());
+        setBounds (workspace.layout.getArea (id, workspace.getLocalBounds(), smallest));
+    }
+
+    juce::Rectangle<int> getButton (int index) const    { return { getWidth() - (index + 1) * buttonWidth, 0, buttonWidth, Layout::titleHeight }; }
+
+    int findButton (juce::Point<int> point) const       // 0: close, 1: full size, -1: none
+    {
+        if (point.y < 3 || point.x > getWidth() - 3)
+            return -1;
+
+        return getButton (0).contains (point) ? 0 : getButton (1).contains (point) ? 1 : -1;
+    }
+
+    Layout::Edges findEdges (juce::Point<int> point) const
+    {
+        if (isFilled() || findButton (point) >= 0)
+            return {};
+
+        // At a corner both of its edges
+        constexpr int corner = 16;
+        const auto near = [] (int distance, bool other) { return distance < (other ? corner : border + 1); };
+        const bool top = point.y < 4, bottom = getHeight() - point.y <= border, left = point.x <= border, right = getWidth() - point.x <= border;
+        return { near (point.x, top || bottom), near (getWidth() - point.x, top || bottom), left || right ? point.y < corner : top, near (getHeight() - point.y, left || right) };
+    }
+
+    void setHovered (int button)
+    {
+        if (std::exchange (hovered, button) != button)
+            repaint (0, 0, getWidth(), Layout::titleHeight);
     }
 
     Workspace& workspace;
-    Layout::Line line {};
-    int grabbed = 0;
+    const Place place;
+    Layout::Edges dragged;
+    juce::Rectangle<int> before;
+    int hovered = -1, pressed = -1;
+    bool moved = false, isFront = false;
 };
 
 //==============================================================================
-Workspace::Workspace()      { setInterceptsMouseClicks (false, true); }
+Workspace::Workspace()      { setOpaque (true); }
 Workspace::~Workspace() = default;
 
-void Workspace::add (const juce::String& id, const juce::String& name, juce::Component& component, juce::Point<int> smallest, Place place)
+void Workspace::add (const juce::String& id, const juce::String& name, std::vector<juce::Component*> contents, juce::Point<int> smallest, Place place)
 {
-    auto& panel = *panels.emplace_back (std::make_unique<Panel>());
-    panel.id = id;
-    panel.name = name;
-    panel.component = &component;
-    panel.smallest = smallest;
-    panel.place = std::move (place);
-    panel.title = std::make_unique<Title> (*this, id, name);
-    addChildComponent (*panel.title);
+    addChildComponent (*frames.emplace_back (std::make_unique<Frame> (*this, id, name, std::move (contents), smallest, std::move (place))));
 }
 
-juce::StringArray Workspace::getPanels() const
+juce::StringArray Workspace::getWindows() const
 {
     juce::StringArray ids;
 
-    for (const auto& panel : panels)
-        ids.add (panel->id);
+    for (const auto& frame : frames)
+        ids.add (frame->id);
 
     return ids;
 }
 
-juce::String Workspace::getName (const juce::String& id) const
+Workspace::Frame* Workspace::find (const juce::String& id) const
 {
-    for (const auto& panel : panels)
-        if (panel->id == id)
-            return panel->name;
-
-    return {};
-}
-
-Workspace::Panel* Workspace::find (const juce::String& id)
-{
-    for (auto& panel : panels)
-        if (panel->id == id)
-            return panel.get();
+    for (const auto& frame : frames)
+        if (frame->id == id)
+            return frame.get();
 
     return nullptr;
 }
 
-void Workspace::setLayout (Layout newLayout)
+juce::String Workspace::getName (const juce::String& id) const
 {
-    lines.clear();      // they point into the old one
-    layout = std::move (newLayout);
+    const auto* frame = find (id);
+    return frame != nullptr ? frame->name : juce::String();
 }
 
-void Workspace::setTitlesShown (bool shouldShow)
+void Workspace::setTitle (const juce::String& id, const juce::String& title)
 {
-    titlesShown = shouldShow;
+    if (auto* frame = find (id))
+        frame->setTitle (title);
+}
+
+void Workspace::setLayout (Layout newLayout)
+{
+    layout = std::move (newLayout);
     changed();
+}
+
+void Workspace::show (const juce::String& id, bool shouldShow)
+{
+    if (find (id) == nullptr)
+        return;
+
+    if (shouldShow)
+        layout.open (id);
+    else
+        layout.close (id);
+
+    changed();
+}
+
+void Workspace::toggle (const juce::String& id)     { show (id, ! layout.shows (id) || layout.isCovered (id)); }
+
+void Workspace::tidy()
+{
+    layout.tidy();
+    arranged();
 }
 
 void Workspace::changed()
 {
+    refresh();
+
     if (onChange)
         onChange();
 }
 
-void Workspace::place (juce::Rectangle<int> area)
+void Workspace::arranged()
 {
-    setBounds (area);
+    refresh();
 
-    for (auto& panel : panels)
-        panel->title->setVisible (false);
+    if (onArranged)
+        onArranged();
+}
 
-    auto arrangement = layout.arrange (getLocalBounds(), gap, [this] (const juce::String& id) { return find (id)->smallest; });
-    const bool titles = titlesShown && arrangement.places.size() > 1;
+void Workspace::refresh()
+{
+    if (released)
+        return;
 
-    for (const auto& [id, whole] : arrangement.places)
-    {
-        auto& panel = *find (id);
-        auto inside = whole;
-        panel.area = whole;
+    Frame* front = nullptr;
+    std::vector<Frame*> order;
 
-        if (titles)
+    for (const auto& window : layout.getWindows())
+        if (auto* frame = find (window.id); frame != nullptr && window.open)
         {
-            panel.title->setBounds (inside.removeFromTop (titleHeight));
-            panel.title->setVisible (true);
-            inside.removeFromTop (2);
+            order.push_back (frame);
+            front = frame;
         }
 
-        inside += getPosition();
+    for (const auto& frame : frames)
+    {
+        const bool open = std::find (order.begin(), order.end(), frame.get()) != order.end();
 
-        if (panel.place)
-            panel.place (inside);
-        else
-            panel.component->setBounds (inside);
+        if (open)
+        {
+            frame->setBounds (layout.getArea (frame->id, getLocalBounds(), frame->smallest));
+            frame->resized(); // something inside may have come or gone
+        }
+
+        frame->setVisible (open);
+        frame->setFront (frame.get() == front);
     }
 
-    // The one under the mouse stays, so it can be dragged on.
-    while (lines.size() > arrangement.lines.size())
-        lines.pop_back();
+    std::vector<Frame*> shown;
 
-    while (lines.size() < arrangement.lines.size())
-        addAndMakeVisible (*lines.emplace_back (std::make_unique<Line> (*this)));
+    for (auto* child : getChildren())
+        if (child->isVisible())
+            shown.push_back (static_cast<Frame*> (child));
 
-    for (size_t i = 0; i < lines.size(); ++i)
-        lines[i]->set (arrangement.lines[i]);
+    if (shown != order)
+        for (auto* frame : order)
+            frame->toFront (false);
+
+    repaint();
 }
 
-std::optional<Workspace::Target> Workspace::findTarget (const juce::String& dragged, juce::Point<int> point)
+std::vector<juce::Rectangle<int>> Workspace::getOthers (const Frame& frame) const
 {
-    using Side = Layout::Side;
-    const auto all = getLocalBounds();
+    std::vector<juce::Rectangle<int>> others { getLocalBounds() };
 
-    if (! all.contains (point))
-        return {};
+    for (const auto& other : frames)
+        if (other.get() != &frame && other->isVisible())
+            others.push_back (other->getBounds());
 
-    const auto cut = [] (juce::Rectangle<int> area, Side side, double share)
-    {
-        const int width = juce::roundToInt (area.getWidth() * share), height = juce::roundToInt (area.getHeight() * share);
-        return side == Side::left ? area.removeFromLeft (width) : side == Side::right ? area.removeFromRight (width)
-             : side == Side::top ? area.removeFromTop (height) : area.removeFromBottom (height);
-    };
-
-    // At the very edge: next to everything
-    constexpr int edge = 14;
-
-    for (const auto& [side, distance] : std::initializer_list<std::pair<Side, int>> { { Side::left, point.x }, { Side::right, all.getRight() - point.x }, { Side::top, point.y }, { Side::bottom, all.getBottom() - point.y } })
-        if (distance < edge)
-            return Target { {}, false, side, cut (all, side, newShare) };
-
-    for (const auto& id : layout.getPanels())
-    {
-        const auto area = find (id)->area;
-
-        if (! area.contains (point))
-            continue;
-
-        if (id == dragged)
-            return {};
-
-        const double x = (point.x - area.getX()) / (double) area.getWidth(), y = (point.y - area.getY()) / (double) area.getHeight();
-        const double nearest = juce::jmin (x, 1.0 - x, y, 1.0 - y);
-
-        if (nearest > 0.3)
-            return Target { id, true, Side::left, area };
-
-        const auto side = nearest == x ? Side::left : nearest == 1.0 - x ? Side::right : nearest == y ? Side::top : Side::bottom;
-        return Target { id, false, side, cut (area, side, 0.5) };
-    }
-
-    return {};
+    return others;
 }
 
-void Workspace::showTarget (const std::optional<Target>& target)
+void Workspace::mouseDown (const juce::MouseEvent& e)
 {
-    if (! target)
-    {
-        preview = nullptr;
-        return;
-    }
+    for (const auto& frame : frames)
+        if (frame.get() == e.eventComponent || frame->isParentOf (e.eventComponent))
+        {
+            if ((frame.get() == e.eventComponent || ! layout.isFilled (frame->id)) && layout.toFront (frame->id))
+                arranged();
 
-    if (preview == nullptr)
-    {
-        preview = std::make_unique<Preview>();
-        getParentComponent()->addAndMakeVisible (*preview);
-        preview->toFront (false);
-    }
-
-    preview->setBounds (target->area + getPosition());
+            return;
+        }
 }
 
-void Workspace::drop (const juce::String& dragged, juce::Point<int> point)
+void Workspace::paint (juce::Graphics& g)
 {
-    const auto target = findTarget (dragged, point);
+    g.fillAll (Colours::lane);
 
-    if (! target)
+    if (std::any_of (frames.begin(), frames.end(), [] (const auto& frame) { return frame->isVisible(); }))
         return;
 
-    if (target->swaps)
-        layout.swap (dragged, target->panel);
-    else
-        layout.dock (dragged, target->panel, target->side, target->panel.isEmpty() ? newShare : 0.5);
+    g.setColour (Colours::dim);
+    g.setFont (juce::FontOptions (15.0f));
+    g.drawText (utf8 ("Kein Fenster geöffnet. Die Schaltflächen in der unteren Leiste öffnen Spuren, Piano Roll, Instrument, Mixer, Plugins und Browser."), getLocalBounds(), juce::Justification::centred);
+}
 
-    changed();
+void Workspace::release (juce::Component& to)
+{
+    released = true;
+
+    for (const auto& frame : frames)
+        for (auto* component : frame->contents)
+            to.addChildComponent (component);
+}
+
+void Workspace::takeBack()
+{
+    if (! std::exchange (released, false))
+        return;
+
+    for (const auto& frame : frames)
+        frame->takeContents();
+
+    refresh();
 }

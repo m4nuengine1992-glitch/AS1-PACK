@@ -686,6 +686,31 @@ void Song::replaceInstrument (juce::int64 trackID, Instrument instrument, const 
         track->inserts.insert (track->inserts.begin(), *plugin);
 }
 
+bool Song::canTakeInstrument (juce::int64 trackID) const
+{
+    const auto* track = findTrack (trackID);
+    return track != nullptr && trackID != masterID && track->role == Track::Role::track && ! track->isInstrument() && ! track->isFrozen()
+        && track->clips.empty() && track->noteClips.empty() && track->takes.empty();
+}
+
+bool Song::giveInstrument (juce::int64 trackID, Instrument instrument, const juce::String& name)
+{
+    if (! canTakeInstrument (trackID))
+        return false;
+
+    for (auto& other : tracks)
+        other.armed = other.id == trackID;
+
+    auto& track = *findTrack (trackID);
+    track.instrument = std::move (instrument);
+
+    // A name somebody has chosen stays.
+    if (track.name.isEmpty() || (track.name.startsWith ("Spur ") && track.name.substring (5).containsOnly ("0123456789")))
+        track.name = name;
+
+    return true;
+}
+
 NoteClip* Song::findNoteClip (juce::int64 clipID, Track** owner) noexcept
 {
     for (auto& track : tracks)
@@ -1705,10 +1730,10 @@ std::unique_ptr<juce::XmlElement> Song::toXml (const juce::File& projectFolder) 
 juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& projectFolder, Song& result)
 {
     if (! xml.hasTagName ("M4NUDAW"))
-        return juce::Result::fail ("Die Datei ist kein AS1-Projekt.");
+        return juce::Result::fail ("Die Datei ist kein AS1-PACK-Projekt.");
 
     if (xml.getIntAttribute ("version") > 3)
-        return juce::Result::fail ("Das Projekt wurde mit einer neueren Version von AS1 erstellt.");
+        return juce::Result::fail ("Das Projekt wurde mit einer neueren Version von AS1 PACK erstellt.");
 
     Song song;
     song.bpm = number (xml, "bpm", 120.0, 20.0, 400.0);

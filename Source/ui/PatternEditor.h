@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Browser.h"
+#include "SongOverview.h"
 #include "TrackHeader.h"
 #include "engine/NoteTools.h"
 
@@ -70,13 +71,14 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
 
 private:
-    static constexpr int nameWidth = 118, headerHeight = 16, groupGap = 5;
+    static constexpr int nameWidth = 156, headerHeight = 16, groupGap = 6, buttonWidth = 20;
 
     // Rows are in the order of the pads on screen, see Instrument::getPadOrder().
     int getNumSteps() const;
     juce::Rectangle<int> getCell (int row, int step) const;
     int getRowAt (int y) const;
     int getPad (int row) const;
+    juce::Rectangle<int> getButton (int row, bool isSolo) const;     // next to the name
     void applyAt (juce::Point<int>);
     int getPlayheadX (double beat) const override;
 
@@ -228,6 +230,7 @@ private:
     void showArpeggioMenu();
     void showHumaniseMenu();
     void showMidiMenu();
+    void showVariantMenu (int number);
 
     Session& session;
     PlaybackEngine& engine;
@@ -236,6 +239,7 @@ private:
 
     juce::TextButton instrumentButton, stepsButton { "Steps" }, rollButton { "Piano Roll" }, quantiseButton { "Quantisieren" }, recordGridButton;
     juce::ComboBox length, grid;
+    std::array<Stage::MenuButton, Track::numVariants> variants;     // A to D
     juce::TextButton fitButton { "Anpassen" }, arpeggioButton { "Arpeggio" }, humaniseButton { "Humanize" }, midiButton { "MIDI" };
     juce::ComboBox scaleRoot, scale, chord, rolls, chance;
     juce::Label title, swingLabel, stepHint;

@@ -5,6 +5,8 @@
 #include "engine/TruePeak.h"
 #include "ui/Shortcuts.h"
 
+#include <map>
+
 #include <cmath>
 #include <iostream>
 
@@ -351,85 +353,93 @@ int main()
     }
 
     {
-        using Side = Layout::Side;
-        const juce::StringArray known { "a", "b", "c", "d" };
-        const auto smallest = [] (const juce::String&) { return juce::Point<int> (100, 80); };
-        const juce::Rectangle<int> area (0, 0, 1008, 608);
+        const juce::StringArray known { "tracks", "roll", "pads", "channels", "slots", "browser", "spectrum", "overview" };
+        const juce::Rectangle<int> whole (0, 0, 1600, 900);
+        const juce::Point<int> least (200, 160);
+        const auto areaOf = [&] (const Layout& l, const juce::String& id) { return l.getArea (id, whole, least); };
 
-        // Everything is covered, nothing twice
-        const auto fits = [&] (Layout& l, juce::Rectangle<int> whole, int gap)
+        auto layout = Layout::getUsual();
+        check (layout.shows ("tracks") && ! layout.shows ("roll") && areaOf (layout, "tracks") == whole, "Fenster: am Anfang nur die Spuren");
+        layout.open ("roll");
+        layout.open ("pads");
+        check (! areaOf (layout, "roll").intersects (areaOf (layout, "pads")) && layout.isFilled ("tracks") && ! layout.isCovered ("roll"), "Fenster: neue gehen nebeneinander auf");
+
+        // None moves another
+        const auto rollBefore = areaOf (layout, "roll"), tracksBefore = areaOf (layout, "tracks");
+        layout.setArea ("pads", rollBefore.translated (30, 20), whole);
+        check (areaOf (layout, "pads") == rollBefore.translated (30, 20) && areaOf (layout, "roll") == rollBefore && areaOf (layout, "tracks") == tracksBefore && layout.isCovered ("roll"), "Fenster: ueberlappen, ohne etwas zu verschieben");
+        check (layout.toFront ("roll") && ! layout.toFront ("roll") && ! layout.isCovered ("roll") && layout.isCovered ("pads"), "Fenster: nach vorn holen");
+        layout.close ("roll");
+        check (! layout.shows ("roll") && ! layout.isCovered ("pads") && ! layout.toFront ("pads"), "Fenster: schliessen");
+        layout.open ("roll");
+        check (areaOf (layout, "roll") == rollBefore, "Fenster: geht am alten Platz wieder auf");
+        layout.setArea ("roll", { 5000, -300, 20, 20 }, whole);
+        check (areaOf (layout, "roll") == juce::Rectangle<int> (1520, 0, 200, 160), "Fenster: Titelleiste bleibt erreichbar, kleinste Groesse gilt");
+        layout.setArea ("roll", { 400, 300, 800, 450 }, whole);
+        check (layout.getArea ("roll", { 0, 0, 800, 450 }, least) == juce::Rectangle<int> (200, 150, 400, 225), "Fenster: passt sich einem anderen Bildschirm an");
+
+        using Area = juce::Rectangle<int>;
+        const std::vector<Area> others { whole, { 600, 300, 400, 300 } };
+        check (Layout::snapMoved ({ 393, 294, 200, 200 }, others) == Area (400, 300, 200, 200) && Layout::snapMoved ({ 380, 280, 200, 100 }, others) == Area (380, 280, 200, 100), "Fenster: rastet beim Ziehen an Kanten ein");
+        check (Layout::snapResized ({ 100, 100, 300, 200 }, { false, true, false, true }, { 195, 297 }, least, others) == Area (100, 100, 500, 500)
+                && Layout::snapResized ({ 100, 100, 300, 200 }, { true, false, true, false }, { 250, 250 }, least, others) == Area (200, 140, 200, 160), "Fenster: Groesse an jeder Kante, die andere bleibt");
+
+        for (const auto& id : known)
+            layout.open (id);
+
+        layout.tidy();
+        const auto placeOf = [&] (const juce::String& id) { return layout.getArea (id, whole, { 100, 100 }); };
+        bool apart = true;
+        juce::int64 covered = 0;
+
+        for (const auto& a : known)
         {
-            const auto result = l.arrange (whole, gap, smallest);
-            juce::int64 covered = 0;
-            bool apart = true;
+            covered += (juce::int64) placeOf (a).getWidth() * placeOf (a).getHeight();
 
-            for (size_t i = 0; i < result.places.size(); ++i)
-            {
-                covered += (juce::int64) result.places[i].area.getWidth() * result.places[i].area.getHeight();
-                apart = apart && whole.contains (result.places[i].area);
+            for (const auto& b : known)
+                apart = apart && (a == b || ! placeOf (a).intersects (placeOf (b)));
+        }
 
-                for (size_t j = 0; j < i; ++j)
-                    apart = apart && ! result.places[i].area.intersects (result.places[j].area);
-            }
-
-            for (const auto& line : result.lines)
-                covered += (juce::int64) line.area.getWidth() * line.area.getHeight();
-
-            return apart && covered == (juce::int64) whole.getWidth() * whole.getHeight();
-        };
-        const auto placeOf = [&] (Layout& l, const juce::String& id)
-        {
-            for (const auto& p : l.arrange (area, 8, smallest).places)
-                if (p.panel == id)
-                    return p.area;
-
-            return juce::Rectangle<int>();
-        };
-
-        Layout layout ("a");
-        check (! layout.remove ("a") && placeOf (layout, "a") == area, "Ansicht: das letzte Element bleibt");
-        layout.dock ("b", {}, Side::right, 0.3);
-        layout.dock ("c", "a", Side::bottom, 0.5);
-        check (placeOf (layout, "a") == juce::Rectangle<int> (0, 0, 700, 300) && placeOf (layout, "c") == juce::Rectangle<int> (0, 308, 700, 300) && placeOf (layout, "b") == juce::Rectangle<int> (708, 0, 300, 608), "Ansicht: andocken rechts und darunter");
-        layout.dock ("b", "c", Side::left, 0.5);
-        check (layout.getPanels().size() == 3 && placeOf (layout, "b") == juce::Rectangle<int> (0, 308, 500, 300) && placeOf (layout, "a").getWidth() == 1008, "Ansicht: verschieben schliesst die Luecke");
-        layout.swap ("a", "c");
-        check (placeOf (layout, "c") == juce::Rectangle<int> (0, 0, 1008, 300), "Ansicht: tauschen");
-        layout.replace ("c", "d");
-        layout.replace ("a", "d");
-        check (layout.contains ("d") && ! layout.contains ("c") && layout.contains ("a"), "Ansicht: ersetzen, aber nie doppelt");
-        layout.arrange (area, 8, smallest).lines.front().node->share = 0.98;
-        check (placeOf (layout, "a").getHeight() == 80 && fits (layout, area, 8), "Ansicht: kleinste Groesse bleibt");
-        check (fits (layout, { 5, 5, 150, 90 }, 8) && fits (layout, {}, 8), "Ansicht: auch in zu wenig Platz ohne Ueberlappung");
-        const auto text = layout.toString();
-        auto back = Layout::fromString (text, known);
-        check (text.isNotEmpty() && back.toString() == text && placeOf (back, "a") == placeOf (layout, "a"), "Ansicht: gespeichert und geladen");
-        check (Layout::fromString ("kaputt <", known).isEmpty() && Layout::fromString ({}, known).isEmpty() && Layout::fromString ("<SPLIT share=\"nan\"><PANEL id=\"x\"/><SPLIT/></SPLIT>", known).isEmpty(), "Ansicht: Unsinn wird abgelehnt");
-        check (Layout::fromString ("<SPLIT share=\"9\"><PANEL id=\"a\"/><SPLIT><PANEL id=\"a\"/><PANEL id=\"b\"/></SPLIT></SPLIT>", known).getPanels() == juce::StringArray { "a", "b" }, "Ansicht: doppelte Elemente fallen weg");
+        check (apart && covered == (juce::int64) whole.getWidth() * whole.getHeight(), "Fenster: nebeneinander, ohne Luecke");
+        layout.setFilled ("slots", true);
+        layout.close ("browser");
+        const auto back = Layout::fromString (layout.toString(), known);
+        check (back.toString() == layout.toString() && areaOf (back, "roll") == areaOf (layout, "roll") && back.isFilled ("slots") && ! back.shows ("browser"), "Fenster: gespeichert und geladen");
+        check (Layout::fromString ("kaputt <", known).isEmpty() && Layout::fromString ({}, known).isEmpty()
+                && Layout::fromString ("<WINDOWS><WINDOW id=\"x\" width=\"1\" height=\"1\"/><WINDOW id=\"roll\" x=\"nan\" width=\"1\" height=\"1\"/><WINDOW id=\"roll\" x=\"0\" y=\"0\" width=\"9\" height=\"1\"/></WINDOWS>", known).isEmpty(), "Fenster: Unsinn wird abgelehnt");
+        const auto old = Layout::fromString ("<SPLIT sideBySide=\"0\" share=\"0.4\"><PANEL id=\"tracks\"/><SPLIT sideBySide=\"1\" share=\"0.25\"><PANEL id=\"channels\"/><PANEL id=\"roll\"/></SPLIT></SPLIT>", known);
+        check (areaOf (old, "tracks") == Area (0, 0, 1600, 360) && areaOf (old, "channels") == Area (0, 360, 400, 540) && areaOf (old, "roll") == Area (400, 360, 1200, 540), "Fenster: Vorlagen aus 0.50 gehen weiter");
 
         // Anything the mouse can do
-        juce::Random random (50);
-        bool allFit = true;
+        juce::Random random (51);
+        bool fine = true;
 
         for (int i = 0; i < 3000; ++i)
         {
-            const auto one = known[random.nextInt (4)], other = random.nextInt (5) == 0 ? juce::String() : known[random.nextInt (4)];
+            const auto one = known[random.nextInt (known.size())];
+            std::map<juce::String, Area> before;
 
-            switch (random.nextInt (5))
+            for (const auto& id : known)
+                before[id] = areaOf (layout, id);
+
+            const int what = random.nextInt (5);
+
+            if (what == 0)          layout.close (one);
+            else if (what == 1)     layout.open (one);
+            else if (what == 2)     layout.toFront (one);
+            else if (what == 3)     layout.setFilled (one, random.nextBool());
+            else                    layout.setArea (one, { random.nextInt (4000) - 2000, random.nextInt (2000) - 1000, random.nextInt (1600) + 1, random.nextInt (900) + 1 }, whole);
+
+            for (const auto& id : known)
             {
-                case 0:  layout.remove (one); break;
-                case 1:  layout.swap (one, other); break;
-                case 2:  layout.replace (one, known[random.nextInt (4)]); break;
-                default: layout.dock (one, other, (Side) random.nextInt (4), random.nextDouble()); break;
+                const auto area = areaOf (layout, id);
+                fine = fine && (id == one || area == before[id]) && area.getY() >= 0 && area.getY() <= whole.getBottom() - Layout::titleHeight && area.getRight() >= 80 && area.getX() <= whole.getRight() - 80;
             }
 
-            auto panels = layout.getPanels();
-            const int count = panels.size();
-            panels.removeDuplicates (false);
-            allFit = allFit && count > 0 && panels.size() == count && fits (layout, area, 8) && Layout::fromString (layout.toString(), known).getPanels() == layout.getPanels();
+            fine = fine && layout.getWindows().size() == (size_t) known.size() && Layout::fromString (layout.toString(), known).getWindows().size() <= layout.getWindows().size();
         }
 
-        check (allFit, "Ansicht: 3000 zufaellige Aenderungen");
+        check (fine, "Fenster: 3000 zufaellige Aenderungen, keine bewegt ein anderes");
     }
 
     std::cout << (failures == 0 ? "ALLES OK" : juce::String (failures) + " FEHLER") << std::endl;

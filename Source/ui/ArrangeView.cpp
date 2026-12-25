@@ -120,7 +120,17 @@ void ArrangeView::rebuild()
         {
             auto& header = headers.emplace_back (std::make_unique<TrackHeader> (session, engine, id));
             header->getInputNames = [this] { return getInputNames ? getInputNames() : juce::StringArray(); };
-            header->onSelect = [this, id] { select (id, 0); };
+            header->onSelect = [this, id]
+            {
+                select (id, 0);
+                headerPicked = true;
+            };
+            header->onInstrument = [this, id] { if (onInstrument) onInstrument (id); };
+            header->addInstrumentsTo = [this, id] (juce::PopupMenu& menu) { if (addInstrumentsTo) addInstrumentsTo (menu, id); };
+            header->onDelete = [safe = SafePointer<ArrangeView> (this), id] // later, since the header goes with it
+            {
+                juce::MessageManager::callAsync ([safe, id] { if (safe != nullptr) safe->deleteTrack (id); });
+            };
             header->onAutomation = [this, id] (juce::Component& button) { chooseAutomation (id, button); };
             header->onTakes = [this, id]
             {
@@ -156,6 +166,7 @@ void ArrangeView::select (juce::int64 trackID, juce::int64 clipID)
 {
     selectedTrack = trackID;
     selectedClip = clipID;
+    headerPicked = false;
     selection.clear();
 
     if (clipID != 0)
@@ -1689,6 +1700,9 @@ void ArrangeView::splitAtPlayhead()
 
 void ArrangeView::deleteSelection()
 {
+    if (selection.empty() && headerPicked)
+        deleteTrack (selectedTrack);
+
     if (selection.empty() || session.isRecording())
         return;
 
@@ -1700,6 +1714,28 @@ void ArrangeView::deleteSelection()
         s.updateCrossfades ({});
     });
     select (selectedTrack, 0);
+}
+
+void ArrangeView::deleteTrack (juce::int64 trackID)
+{
+    const auto* track = session.getSong().findTrack (trackID);
+
+    if (track == nullptr || trackID == Song::masterID || session.isRecording())
+        return;
+
+    // Then the one below is selected, or the last one.
+    const auto name = track->name;
+    const auto& tracks = session.getSong().tracks;
+    const auto index = (size_t) (track - tracks.data());
+    const bool wasSelected = selectedTrack == trackID;
+    session.finishGesture();
+    session.edit ([trackID] (Song& s) { s.removeTrack (trackID); });
+
+    if (wasSelected)
+        select (tracks.empty() ? 0 : tracks[juce::jmin (index, tracks.size() - 1)].id, 0);
+
+    if (onTrackDeleted)
+        onTrackDeleted (name);
 }
 
 void ArrangeView::muteSelection()
@@ -2240,6 +2276,13 @@ void ArrangeView::paint (juce::Graphics& g)
         g.fillRect (lane.withTrimmedBottom (1));
     }
 
+    if (song.tracks.empty())
+    {
+        g.setColour (Colours::dim);
+        g.setFont (juce::FontOptions (15.0f));
+        g.drawText (utf8 ("Noch keine Spur. \"+ Spur\" legt eine an, Audiodateien und Sounds lassen sich hierher ziehen."), lanes, juce::Justification::centred);
+    }
+
     const double grid = getGrid();
     const int bars = juce::jmax (1, juce::roundToInt (grid / song.beatsPerBar));
 
@@ -2331,7 +2374,7 @@ void ArrangeView::paint (juce::Graphics& g)
         if (getRowHeight (i) > 0)
             paintCurve (g, i);
 
-    if (juce::approximatelyEqual (song.getLength(), 0.0) && std::none_of (song.tracks.begin(), song.tracks.end(), [] (const auto& t) { return t.isInstrument(); }))
+    if (! song.tracks.empty() && juce::approximatelyEqual (song.getLength(), 0.0) && std::none_of (song.tracks.begin(), song.tracks.end(), [] (const auto& t) { return t.isInstrument(); }))
     {
         g.setColour (Colours::dim);
         g.setFont (juce::FontOptions (16.0f));

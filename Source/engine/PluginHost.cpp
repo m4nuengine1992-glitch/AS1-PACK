@@ -71,7 +71,7 @@ void PluginHost::Slot::setUp (const Insert& insert)
 
 juce::String PluginHost::Slot::getError() const
 {
-    return hasCrashed() ? juce::String::fromUTF8 ("Das Plugin ist abgestürzt und wurde abgeschaltet. Ein Neustart von AS1 lädt es wieder.") : error;
+    return hasCrashed() ? juce::String::fromUTF8 ("Das Plugin ist abgestürzt und wurde abgeschaltet. Ein Neustart von AS1 PACK lädt es wieder.") : error;
 }
 
 bool PluginHost::Slot::getState (juce::MemoryBlock& state)

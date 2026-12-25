@@ -469,6 +469,12 @@ struct Song : BeatMap // the tempo and its changes
         The track is renamed if its name was that of the old sound. */
     void replaceInstrument (juce::int64 trackID, Instrument, const juce::String& name, const Insert* plugin = nullptr);
 
+    /** An audio track without anything on it: an instrument can go there. */
+    bool canTakeInstrument (juce::int64 trackID) const;
+
+    /** Puts one on such a track. It is the only one armed then. */
+    bool giveInstrument (juce::int64 trackID, Instrument, const juce::String& name);
+
     /** An empty pattern from one beat to another, made smaller where neighbours are in the way.
         inside is a beat it has to contain. */
     NoteClip& addPattern (Track&, double from, double to, double inside);

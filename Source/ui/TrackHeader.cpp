@@ -23,6 +23,11 @@ void LevelMeter::paint (juce::Graphics& g, juce::Rectangle<int> area) const
     }
 }
 
+juce::String getKindName (Instrument::Type type)
+{
+    return type == Instrument::Type::drums ? "Drumpad" : type == Instrument::Type::sampler ? "Sampler" : type == Instrument::Type::synth ? "Synth" : "Plugin";
+}
+
 //==============================================================================
 TrackHeader::TrackHeader (Session& s, PlaybackEngine& e, juce::int64 id)  : session (s), engine (e), trackID (id)
 {
@@ -57,7 +62,20 @@ TrackHeader::TrackHeader (Session& s, PlaybackEngine& e, juce::int64 id)  : sess
         if (onSelect)
             onSelect();
     };
-    input.onClick = [this] { showInputMenu(); };
+    input.onClick = [this]
+    {
+        if (const auto* track = session.getSong().findTrack (trackID); track != nullptr && track->isInstrument() && ! track->isFrozen())
+        {
+            if (const auto open = onInstrument)
+                open();
+        }
+        else
+            showInputMenu();
+    };
+    remove.onClick = [this] { if (onDelete) onDelete(); };
+    remove.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
+    remove.setTitle (utf8 ("Spur löschen")); // the cross is painted: as a letter it is too small
+    remove.setColour (juce::ComboBox::outlineColourId, juce::Colours::transparentBlack);
     fold.setTooltip ("Gruppe ein- oder ausklappen");
     fold.onClick = [this]
     {
@@ -118,7 +136,7 @@ TrackHeader::TrackHeader (Session& s, PlaybackEngine& e, juce::int64 id)  : sess
         slider->setPopupDisplayEnabled (true, true, nullptr);
     }
 
-    for (auto* component : std::initializer_list<juce::Component*> { &fold, &name, &mute, &solo, &arm, &automation, &takes, &input, &volume, &pan })
+    for (auto* component : std::initializer_list<juce::Component*> { &fold, &name, &mute, &solo, &arm, &automation, &takes, &input, &remove, &volume, &pan })
     {
         component->setWantsKeyboardFocus (false);
         addAndMakeVisible (component);
@@ -189,17 +207,18 @@ void TrackHeader::refresh (bool isSelected)
 
     solo.setVisible (track->role != Track::Role::master && ! plain);
     arm.setEnabled (! session.isRecording());
-    input.setEnabled (! session.isRecording() && (track->isFrozen() || (! track->isInstrument() && ! track->isBus())));
-    input.setTooltip (utf8 (track->isFrozen() ? "Spur eingefroren, Plugins sind entladen. Klicken zum Reaktivieren" : "Eingang"));
+    input.setEnabled (! session.isRecording() && (track->isFrozen() || ! track->isBus()));
+    remove.setVisible (track->role != Track::Role::master);
+    remove.setEnabled (! session.isRecording());
+    remove.setTooltip (utf8 (isGroup ? "Gruppe auflösen, Spuren bleiben erhalten" : track->role == Track::Role::pads ? "Kanal auflösen, Pads bleiben erhalten" : "Spur löschen. Undo holt sie zurück"));
+    input.setTooltip (utf8 (track->isFrozen() ? "Spur eingefroren, Plugins sind entladen. Klicken zum Reaktivieren"
+                            : track->isInstrument() ? "Instrument öffnen" : "Eingang oder Instrument wählen"));
     input.setButtonText (track->isFrozen() ? juce::String ("Eingefroren")
                        : track->role == Track::Role::group ? juce::String ("Gruppe")
                        : track->role == Track::Role::pads ? juce::String ("Pads")
                        : track->role == Track::Role::effect ? juce::String ("Effekt")
                        : track->role == Track::Role::master ? juce::String ("Master")
-                       : track->playsPlugin() ? juce::String ("Plugin")
-                       : track->instrument.type == Instrument::Type::drums ? juce::String ("Drums")
-                       : track->instrument.type == Instrument::Type::sampler ? juce::String ("Sampler")
-                       : track->instrument.type == Instrument::Type::synth ? juce::String ("Synth")
+                       : track->isInstrument() ? getKindName (track->instrument.type)
                        : track->inputRight >= 0 ? "Ein " + juce::String (track->inputLeft + 1) + "/" + juce::String (track->inputRight + 1)
                                                 : "Ein " + juce::String (track->inputLeft + 1));
     repaint();
@@ -242,8 +261,15 @@ void TrackHeader::showInputMenu()
     const auto names = getInputNames ? getInputNames() : juce::StringArray();
     juce::PopupMenu menu;
 
+    if (addInstrumentsTo && session.getSong().canTakeInstrument (trackID))
+    {
+        menu.addSectionHeader ("Instrument");
+        addInstrumentsTo (menu);
+        menu.addSectionHeader ("Audioeingang");
+    }
+
     if (names.isEmpty())
-        menu.addItem (utf8 ("Kein Eingang aktiv. Bitte unter Audiogerät ein Mikrofon auswählen."), false, false, nullptr);
+        menu.addItem (utf8 ("Kein Eingang aktiv. Bitte unter Optionen, Audiogerät ein Mikrofon auswählen."), false, false, nullptr);
 
     for (int i = 0; i < names.size(); ++i)
         menu.addItem (juce::String (i + 1) + ": " + names[i] + " (Mono)",
@@ -575,7 +601,8 @@ bool TrackHeader::isOnEdge (const juce::MouseEvent& e) const
 
 void TrackHeader::mouseMove (const juce::MouseEvent& e)
 {
-    setMouseCursor (e.eventComponent == this && std::abs (e.y - getMainHeight()) <= 6 ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor);
+    setMouseCursor (e.eventComponent == this && std::abs (e.y - getMainHeight()) <= 6 ? juce::MouseCursor::UpDownResizeCursor
+                  : e.eventComponent == this && gripArea.contains (e.getPosition()) ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
 }
 
 void TrackHeader::mouseDoubleClick (const juce::MouseEvent& e)
@@ -687,9 +714,22 @@ void TrackHeader::paint (juce::Graphics& g)
     g.setColour (Colours::line);
     g.fillRect (0, getHeight() - 1, getWidth(), 1);
 
-    if (! plain)
-        meter.paint (g, meterArea);
+    meter.paint (g, plain ? juce::Rectangle<int>() : meterArea);
 
+    // Under the button, which has no colour of its own
+    if (remove.isVisible())
+    {
+        const auto cross = remove.getBounds().toFloat().withSizeKeepingCentre (8.0f, 8.0f);
+        g.setColour (Colours::text.withAlpha (0.75f));
+        g.drawLine ({ cross.getTopLeft(), cross.getBottomRight() }, 1.4f);
+        g.drawLine ({ cross.getBottomLeft(), cross.getTopRight() }, 1.4f);
+    }
+
+    g.setColour (gripArea.isEmpty() ? juce::Colours::transparentBlack : Colours::outline);
+
+    for (int column = 0; column < 2; ++column)
+        for (int row = 0; row < 3; ++row)
+            g.fillRect (gripArea.getX() + 1 + column * 4, gripArea.getCentreY() - 5 + row * 4, 2, 2);
 
     const auto* track = session.getSong().findTrack (trackID);
 
@@ -736,6 +776,9 @@ void TrackHeader::resized()
     area.removeFromBottom (1);
 
     auto top = area.removeFromTop (22);
+    gripArea = trackID != Song::masterID ? top.removeFromLeft (grip) : juce::Rectangle<int>();
+    remove.setBounds (top.removeFromRight (20));
+    top.removeFromRight (2);
     arm.setBounds (top.removeFromRight (26));
 
     if (! plain)
@@ -771,7 +814,7 @@ void TrackHeader::resized()
     if (height < 72)
         area = {};
 
-    input.setBounds (area.removeFromRight (56).withSizeKeepingCentre (juce::jmin (56, area.getWidth() + 56), area.isEmpty() ? 0 : 20));
+    input.setBounds (area.removeFromRight (64).withSizeKeepingCentre (juce::jmin (64, area.getWidth() + 64), area.isEmpty() ? 0 : 20));
     pan.setBounds (area.removeFromRight (62));
     volume.setBounds (area);
 }

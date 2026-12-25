@@ -3070,6 +3070,30 @@ static void checkBrowser (const juce::File& folder)
     const auto has = [&] (const NamedSound& wanted) { return std::any_of (sounds.begin(), sounds.end(), [&] (const auto& s) { return s.getKey() == wanted.getKey() && s.instrument == wanted.instrument; }); };
     check (sounds.size() == before + 2 && has (first) && has (second), "Eigene Sounds kommen unveraendert zurueck");
 
+    juce::StringArray keys;
+    int drums = 0;
+
+    for (const auto& sound : sounds)
+    {
+        keys.addIfNotAlreadyThere (sound.getKey());
+        drums += juce::String (sound.getKind()) == "Drum" ? 1 : 0;
+    }
+
+    check (drums == Instrument::numKits * Instrument::numPads && (size_t) keys.size() == sounds.size(), "Jeder Drum-Sound steht einzeln zur Wahl");
+
+    {
+        Song song;
+        const auto empty = song.addTrack ("Spur 1").id, named = song.addTrack ("Hook").id, group = song.addTrack ("Gruppe", Track::Role::group).id;
+        const auto kick = Instrument::makeSampler (Instrument::makeDrums (1).pads[0]);
+        check (song.giveInstrument (empty, kick, "Kick") && song.findTrack (empty)->name == "Kick" && song.findTrack (empty)->instrument == kick && song.findTrack (empty)->armed, "Leere Spur nimmt ein Instrument und ist scharf");
+        check (song.giveInstrument (named, Instrument::makeDrums (0), "Drumpad") && song.findTrack (named)->name == "Hook" && song.findTrack (named)->armed && ! song.findTrack (empty)->armed, "Eigener Spurname bleibt, nur eine Spur ist scharf");
+        check (! song.giveInstrument (empty, kick, "Kick") && ! song.giveInstrument (group, kick, "Kick") && ! song.giveInstrument (12345, kick, "Kick"), "Belegte Spuren und Gruppen nehmen kein Instrument");
+        auto& audio = song.addTrack ("Spur 9");
+        const auto audioID = audio.id;
+        audio.clips.push_back ({});
+        check (! song.canTakeInstrument (audioID), "Eine Spur mit Aufnahmen bleibt eine Audiospur");
+    }
+
     bool audible = true;
 
     for (const auto& sound : sounds)

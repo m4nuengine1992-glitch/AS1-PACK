@@ -11,7 +11,15 @@ class Session  : public juce::ChangeBroadcaster
 {
 public:
     /** Audio of projects that were never saved goes into scratchFolder. */
-    Session (PlaybackEngine&, const juce::File& scratchFolder);
+    /** What a new project begins with. */
+    enum class Start
+    {
+        empty,
+        beat,       // a track for a finished beat and one for the voice
+        vocals      // a dry voice first, then the bars bend to it. Drums, bass and synth wait for that
+    };
+
+    Session (PlaybackEngine&, const juce::File& scratchFolder, Start = Start::beat);
 
     const Song& getSong() const noexcept            { return song; }
 
@@ -108,14 +116,6 @@ public:
     double getRecordStart() const noexcept          { return recordFrom; }
     double getRecordEnd() const noexcept            { return recordTo; }
 
-    //==============================================================================
-    /** What a new project begins with. */
-    enum class Start
-    {
-        beat,
-        vocals      // a dry voice first, then the bars bend to it. Drums, bass and synth wait for that
-    };
-
     /** With its plugins as they are right now. Returns the new track. */
     juce::int64 duplicateTrack (juce::int64 trackID);
 
@@ -130,7 +130,7 @@ public:
     /** Called when a change to a frozen track has thawed it. */
     std::function<void (const juce::String& trackName)> onThawed;
 
-    void newProject (Start = Start::beat);
+    void newProject (Start = Start::empty);
     juce::Result open (const juce::File&);
 
     /** Copies all audio the project uses into a folder next to the file, so the project can
