@@ -294,6 +294,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     setUp (lyricsButton, "Lyrics", "", [this] { showLyrics(); });
     arrange.makeStrip = [this] (juce::int64 id) { return makeInsertStrip (session, engine, rack, id); };
     addChildComponent (*masterPlugins);
+    setUp (masterAutomation, "A", "Automation des Masters anzeigen und bearbeiten", [this] { showPanel ("tracks", true); arrange.chooseAutomation (Song::masterID, masterAutomation); });
     arrange.onLyrics = [this] (int bar) { showLyrics (bar); };
     setUp (againButton, "Retake", "", [this] { punchAgain(); });
     againButton.onMenu = [this] { showRunUpMenu(); };
@@ -2282,11 +2283,10 @@ void MainComponent::useFile (const juce::File& file, juce::int64 trackID, double
 
 void MainComponent::showBusTrack (juce::int64 trackID)
 {
-    // It is of no use without the mixer.
     arrange.select (trackID, 0);
 
     if (! classic)
-        showPanel ("channels", true);
+        showPanel ("tracks", true); // its channel is there
     else if (! mixerButton.getToggleState())
         mixerButton.triggerClick();
 }
@@ -2836,7 +2836,7 @@ bool MainComponent::perform (Action action)
             if (classic)
                 click (action == Action::editor ? dockButton : action == Action::mixer ? mixerButton : browserButton);
             else
-                workspace.toggle (action == Action::editor ? "roll" : action == Action::mixer ? "channels" : "browser");
+                workspace.toggle (action == Action::editor ? "roll" : action == Action::mixer ? "mix" : "browser");
 
             break;
         case Action::tracks:            if (! classic) workspace.toggle ("tracks"); break;

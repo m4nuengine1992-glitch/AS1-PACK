@@ -375,7 +375,7 @@ void Workspace::paint (juce::Graphics& g)
 
     g.setColour (Colours::dim);
     g.setFont (juce::FontOptions (15.0f));
-    g.drawText (utf8 ("Kein Fenster geöffnet. Die Schaltflächen in der unteren Leiste öffnen Spuren, Piano Roll, Instrument, Mixer, Plugins und Browser."), getLocalBounds(), juce::Justification::centred);
+    g.drawText (utf8 ("Kein Fenster geöffnet. Die Schaltflächen in der unteren Leiste öffnen Spuren, Piano Roll, Mix, Sends und Browser."), getLocalBounds(), juce::Justification::centred);
 }
 
 void Workspace::release (juce::Component& to)

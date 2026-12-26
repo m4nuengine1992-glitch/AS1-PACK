@@ -48,7 +48,7 @@ juce::String getKindName (Instrument::Type);
 /** Ways to give the pads of a drum track channels of their own in the mixer. */
 juce::PopupMenu getPadChannelMenu (Session&, juce::int64 drumID);
 
-/** Plugins and sends of one channel, each part from left to right as the sound runs through it. In lines, if there is height for them. */
+/** The plugins of one channel of the mixer, turned on its side. */
 class InsertStrip : public juce::Component
 {
 public:
@@ -59,10 +59,10 @@ public:
 class TrackHeader final : public juce::Component, public juce::TooltipClient
 {
 public:
-    static constexpr int usualHeight = 78, audioHeight = 140, smallest = 44, highest = 600, takeHeight = 30;
+    static constexpr int usualHeight = 78, audioHeight = 140, smallest = 44, highest = 600, takeHeight = 30, pluginHeight = 23, plusHeight = 16;
 
     /** Without the takes. Audio gets more room than patterns, unless the user has chosen something else. */
-    static int getMainHeight (const Track&);
+    static int getMainHeight (const Track&, bool withChannel = false);
 
     /** This track, or all of its kind. 0: back to the usual height. */
     void setTrackHeight (int height, bool all);
@@ -84,7 +84,7 @@ public:
     std::function<void (juce::PopupMenu&)> addPresetsTo;
     std::function<juce::StringArray()> getInputNames;
 
-    /** Plugins and sends, on the right of a wide header. */
+    /** The plugins of the track, shown while the header is wide. */
     void setStrip (std::unique_ptr<InsertStrip>);
 
     static constexpr int wideWidth = 540;
@@ -147,6 +147,7 @@ private:
     juce::Label takeName;   // only there while it is being edited
     std::unique_ptr<InsertStrip> strip;
     juce::Label decibels;
+    static constexpr int faderHeight = 40, lowest = 66;     // of the channel, and from where on the plugins are above the fader
     int renamedTake = -1;
     /** On a wide header it has the cap of a mixer, lying on its side. */
     struct Fader final : public juce::Slider

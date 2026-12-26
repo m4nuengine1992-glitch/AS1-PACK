@@ -184,6 +184,7 @@ private:
     PluginRack rack { session, engine, library };
     juce::Label busyNotice;
     MixerView mixer { session, engine, rack };
+    juce::TextButton masterAutomation { "A" };
     std::unique_ptr<InsertStrip> masterPlugins { makeInsertStrip (session, engine, rack, Song::masterID) };
 
     /** Between two areas: dragging it changes their sizes. */
@@ -216,8 +217,8 @@ private:
     static constexpr std::array<Element, 5> elements { {
         { "tracks", "Spuren", Action::tracks, "Spuren und Clips" },
         { "roll", "Piano Roll", Action::editor, "Piano Roll und Step-Sequencer der ausgewählten Spur" },
-        { "channels", "Mixer", Action::mixer, "Mixerkanäle, Mix A bis D und Referenztrack" },
-        { "slots", "Plugins", Action::plugins, "Plugins, Sends und Ausgang der ausgewählten Spur" },
+        { "mix", "Mix", Action::mixer, "Mix A bis D und Referenztrack" },
+        { "slots", "Sends", Action::plugins, "Sends, Ausgang und Automation der ausgewählten Spur" },
         { "browser", "Browser", Action::browser, "Samples, MIDI, Kits und Sounds durchsuchen" } } };
 
     std::array<juce::TextButton, elements.size()> elementButtons;

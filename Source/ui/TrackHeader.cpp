@@ -574,16 +574,20 @@ void TrackHeader::showTrackMenu()
     menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
 }
 
-int TrackHeader::getMainHeight (const Track& track)
+int TrackHeader::getMainHeight (const Track& track, bool withChannel)
 {
-    return track.height > 0 ? juce::jlimit (smallest, highest, track.height)
-         : track.role == Track::Role::track && ! track.isInstrument() ? audioHeight : usualHeight;
+    if (track.height > 0)
+        return juce::jlimit (smallest, highest, track.height);
+
+    // A channel grows with its plugins.
+    const int usual = track.role == Track::Role::track && ! track.isInstrument() ? audioHeight : usualHeight;
+    return withChannel ? juce::jmax (usual, (int) track.inserts.size() * pluginHeight + plusHeight + faderHeight + 14) : usual;
 }
 
 int TrackHeader::getMainHeight() const
 {
     const auto* track = session.getSong().findTrack (trackID);
-    return track != nullptr ? getMainHeight (*track) : usualHeight;
+    return track != nullptr ? getMainHeight (*track, isWide()) : usualHeight;
 }
 
 void TrackHeader::setTrackHeight (int height, bool all)
@@ -807,13 +811,7 @@ void TrackHeader::Fader::paint (juce::Graphics& g)
     g.setColour (Colours::lane);
     g.fillRoundedRectangle (juce::Rectangle<int> (4, middle - 2, getWidth() - 8, 4).toFloat(), 2.0f);
 
-    for (const int dB : { 6, 0, -6, -12, -24, -36, -60 })
-    {
-        g.setColour (dB == 0 ? Colours::text : Colours::outline);
-        g.fillRect ((int) getPositionOfValue (dB), middle + 5, 1, 4);
-    }
-
-    const auto cap = juce::Rectangle<int> (22, 18).withCentre ({ (int) getPositionOfValue (getValue()), middle }).toFloat();
+    const auto cap = juce::Rectangle<int> (20, juce::jmin (28, getHeight())).withCentre ({ (int) getPositionOfValue (getValue()), middle }).toFloat();
     const auto shade = isEnabled() ? Colours::accent : Colours::outline;
     g.setGradientFill (juce::ColourGradient::horizontal (shade.brighter (isMouseOverOrDragging() ? 0.35f : 0.15f), cap.getX(), shade.darker (0.45f), cap.getRight()));
     g.fillRoundedRectangle (cap, 3.0f);
@@ -838,55 +836,62 @@ void TrackHeader::setStrip (std::unique_ptr<InsertStrip> newStrip)
     resized();
 }
 
-/** A channel of a mixer that lies on its side: name and buttons, fader and level, plugins and sends. */
+/** The channel of the mixer turned on its side: the plugins above, below them switches, level, fader with its meter, and pan. */
 void TrackHeader::placeWide()
 {
     const int height = getMainHeight();
-    auto area = getLocalBounds().withHeight (juce::jmin (height, 118)).reduced (8, 5);
+    const bool low = height < lowest;
+    auto area = getLocalBounds().withHeight (height).reduced (8, 5);
     area.removeFromBottom (1);
     area.removeFromLeft (level * (indent - 4));
     gripArea = area.removeFromLeft (grip);
-    remove.setBounds (area.removeFromRight (20).withHeight (22));
-    area.removeFromRight (4);
 
-    const bool low = height < 66;
-    auto left = area.removeFromLeft ((low ? 176 : 148) - level * (indent - 4));
-    area.removeFromLeft (10);
-    auto middle = area.removeFromLeft (low ? 100 : 140);
-    area.removeFromLeft (10);
-    strip->setBounds (area.withHeight (area.getHeight() / 22 * 22));
-
-    auto buttons = low ? left.removeFromRight (86).withHeight (22) : juce::Rectangle<int>();
+    auto left = area.removeFromLeft (132 - level * (indent - 4));
+    area.removeFromLeft (8);
     auto top = left.removeFromTop (22);
+    remove.setBounds (top.removeFromRight (20));
 
     if (fold.isVisible())
         fold.setBounds (top.removeFromLeft (18));
 
     name.setBounds (top);
-    left.removeFromTop (1);
+    left.removeFromTop (2);
+    input.setBounds (left.getHeight() >= 20 ? left.removeFromTop (20) : juce::Rectangle<int>());
+    left.removeFromTop (3);
+    auto more = left.getHeight() >= 20 ? left.removeFromTop (20) : juce::Rectangle<int>();
+    automation.setBounds (more.removeFromLeft (30));
+    more.removeFromLeft (3);
+    takes.setBounds (more.removeFromLeft (30));
 
-    if (! low)
-        buttons = left.removeFromTop (22);
+    // A low one has room for one line only.
+    if (low)
+    {
+        strip->setBounds (area.removeFromRight (120).withHeight (22));
+        area.removeFromRight (6);
+    }
+    else
+    {
+        auto chain = area;
+        area = chain.removeFromBottom (faderHeight);
+        chain.removeFromBottom (3);
+        strip->setBounds (chain);
+    }
+
+    auto buttons = area.removeFromLeft (84).withSizeKeepingCentre (84, 22);
 
     for (auto* button : { &arm, &mute, &solo })
     {
-        button->setBounds (buttons.removeFromLeft (27)); // without one to record its place stays empty
-        buttons.removeFromLeft (2);
+        button->setBounds (buttons.removeFromLeft (26)); // without one to record its place stays empty
+        buttons.removeFromLeft (3);
     }
 
-    automation.setBounds (low ? juce::Rectangle<int>() : buttons.removeFromLeft (27));
-    buttons.removeFromLeft (2);
-    takes.setBounds (low || ! takes.isVisible() ? juce::Rectangle<int>() : buttons.removeFromLeft (30));
-    left.removeFromTop (2);
-    input.setBounds (left.getHeight() >= 18 ? left.removeFromTop (20).withWidth (juce::jmin (114, left.getWidth())) : juce::Rectangle<int>());
-
-    volume.setBounds (middle.removeFromTop (22));
-    middle.removeFromTop (2);
-    meterArea = middle.removeFromTop (9).withTrimmedLeft (5).withTrimmedRight (5);
-    middle.removeFromTop (5);
-    auto last = middle.removeFromTop (18);
-    decibels.setBounds (last.getHeight() < 14 ? juce::Rectangle<int>() : last.removeFromRight (54));
-    pan.setBounds (last.getHeight() < 14 ? juce::Rectangle<int>() : last.withWidth (70));
+    decibels.setBounds (low ? juce::Rectangle<int>() : area.removeFromLeft (50));
+    area.removeFromLeft (4);
+    pan.setBounds (low ? juce::Rectangle<int>() : area.removeFromRight (50));
+    area.removeFromRight (low ? 0 : 4);
+    meterArea = area.removeFromBottom (low ? 7 : 10).withTrimmedLeft (6).withTrimmedRight (6);
+    area.removeFromBottom (2);
+    volume.setBounds (area);
 }
 
 void TrackHeader::resized()
@@ -896,6 +901,7 @@ void TrackHeader::resized()
 
     decibels.setVisible (isWide());
     volume.hasCap = isWide();
+    name.setFont (juce::FontOptions (isWide() ? 13.5f : 15.0f, isWide() ? juce::Font::bold : juce::Font::plain));
 
     if (isWide())
     {
