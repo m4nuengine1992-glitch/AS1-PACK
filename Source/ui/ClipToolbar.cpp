@@ -160,7 +160,7 @@ struct ClipToolbar::IconButton final : public juce::Button
 
 ClipToolbar::ClipToolbar (Session& s, ArrangeView& a)  : session (s), arrange (a)
 {
-    Group mouse { {}, 35, 0 }, clips { {}, 35, 1 }, sound { {}, 35, 6 }, values { {}, 128, 5 }, shown { {}, 35, 4 }, raster { {}, 116, 2 }, zoom { {}, 35, 3 };
+    Group mouse { {}, 35, 0 }, clips { {}, 35, 1 }, sound { {}, 35, 6 }, values { {}, 128, 5 }, vocals { {}, 78, 3 }, shown { {}, 35, 4 }, raster { {}, 116, 2 }, zoom { {}, 35, 7 };
 
     for (const auto& [tool, action, text] : std::initializer_list<std::tuple<Tool, Action, const char*>> {
              { Tool::select, Action::toolSelect, "Auswahl: verschieben, kürzen, Fades" },
@@ -189,6 +189,19 @@ ClipToolbar::ClipToolbar (Session& s, ArrangeView& a)  : session (s), arrange (a
     add (zoom, addLens (0.0f), "Verkleinern", Action::zoomOut, [this] { arrange.zoomAtPlayhead (1.0 / 1.5); });
     add (zoom, addLens (1.0f), "Vergrößern", Action::zoomIn, [this] { arrange.zoomAtPlayhead (1.5); });
     add (zoom, Icons::fit(), "Gesamten Song anzeigen", Action::zoomToFit, [this] { arrange.zoomToFit(); });
+
+    const auto addVocal = [&] (juce::TextButton& button, const char* text, std::function<void()> click)
+    {
+        button.setTooltip (utf8 (text));
+        button.setWantsKeyboardFocus (false);
+        button.onClick = std::move (click);
+        addAndMakeVisible (button);
+        vocals.parts.push_back (&button);
+    };
+    const auto open = [] (juce::Component& button, juce::PopupMenu menu) { menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (button).withDeletionCheck (button)); };
+    addVocal (pauses, "Sprechpausen aus den ausgewählten Aufnahmen entfernen, das Timing bleibt erhalten", [this, open] { open (pauses, arrange.getPauseMenu()); });
+    addVocal (breaths, "Atemgeräusche in den ausgewählten Aufnahmen absenken", [this, open] { open (breaths, arrange.getBreathMenu()); });
+    addVocal (doubles, "Ausgewählte Doubles im Timing an die Lead-Spur angleichen", [this] { arrange.alignDoubles (doubles); });
 
     gain.setRange (-24.0, 24.0, 0.1);
     gain.textFromValueFunction = [] (double v) { return "Pegel " + juce::String (v > 0.04 ? "+" : "") + juce::String (v, 1).replaceCharacter ('.', ',') + " dB"; };
@@ -230,7 +243,7 @@ ClipToolbar::ClipToolbar (Session& s, ArrangeView& a)  : session (s), arrange (a
     addAndMakeVisible (grid);
     raster.parts.push_back (&grid);
 
-    for (auto* group : { &mouse, &clips, &sound, &values, &shown, &raster, &zoom })
+    for (auto* group : { &mouse, &clips, &sound, &values, &vocals, &shown, &raster, &zoom })
         groups.push_back (std::move (*group));
 
     update();
@@ -280,6 +293,9 @@ void ClipToolbar::update()
     for (auto* button : forAudio)
         button->setEnabled (idle && clip != nullptr);
 
+    for (auto* button : { &pauses, &breaths, &doubles })
+        button->setEnabled (idle && clip != nullptr);
+
     pasteButton->setEnabled (idle && arrange.canPaste());
     gainButton->setToggleState (arrange.showsGainLines(), juce::dontSendNotification);
     timingButton->setToggleState (arrange.showsTiming(), juce::dontSendNotification);
@@ -303,7 +319,7 @@ void ClipToolbar::resized()
         needed += group.width * (int) group.parts.size() + gap;
 
     // Everything is in the menu of a clip or has a key too.
-    for (int rank = 6; rank > 0 && needed - gap > getWidth(); --rank)
+    for (int rank = 7; rank > 0 && needed - gap > getWidth(); --rank)
         for (const auto& group : groups)
             if (group.rank == rank)
             {

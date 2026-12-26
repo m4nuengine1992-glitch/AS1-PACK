@@ -82,7 +82,7 @@ void healCut (Track& track, double time)
 }
 
 //==============================================================================
-void Clip::changeGain (double from, double to, float decibels)
+void Clip::changeGain (double from, double to, float decibels, double longest)
 {
     from = juce::jmax (from, start);
     to = juce::jmin (to, end);
@@ -91,7 +91,7 @@ void Clip::changeGain (double from, double to, float decibels)
         return;
 
     // Steep ends, inside the range. At the end of a clip they go where nobody hears them.
-    const double slope = juce::jmin (0.005, (to - from) * 0.25);
+    const double slope = juce::jmin (longest, (to - from) * 0.25);
     const double first = from <= start + 1.0e-9 ? from - slope : from, last = to >= end - 1.0e-9 ? to + slope : to;
     const auto edges = std::minmax ({ toFileTime (first), toFileTime (last) }), tops = std::minmax ({ toFileTime (first + slope), toFileTime (last - slope) });
     const auto raised = [&] (double time) { return juce::jlimit (lowestLineGain, highestLineGain, gainCurve.getValue (time, 0.0f) + decibels); };

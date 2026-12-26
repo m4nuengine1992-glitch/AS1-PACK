@@ -89,6 +89,11 @@ public:
     void nudge (double milliseconds);
     void normaliseSelection();
     void reverseSelection();
+
+    /** For vocals. Each says in a hint what it has done. */
+    juce::PopupMenu getPauseMenu();
+    juce::PopupMenu getBreathMenu();
+    void alignDoubles (juce::Component& button);    // to the lead. Asks at the button if there are several
     void selectNeighbour (int direction);           // the track above (-1) or below (1)
     void zoomAtPlayhead (double factor);
 

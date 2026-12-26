@@ -1,4 +1,5 @@
 #include "AudioEditor.h"
+#include "VocalMenus.h"
 #include "../engine/AudioAnalysis.h"
 
 #include <juce_dsp/juce_dsp.h>
@@ -231,7 +232,8 @@ AudioEditor::AudioEditor (Session& s, PlaybackEngine& e)
     setUp (trim, utf8 ("Clip auf die Auswahl zuschneiden"), [this] { edit ([sel = *selection, id = trackID] (Song& song) { song.trimToRange (id, sel.from, sel.to); }); });
     setUp (fade, utf8 ("Fade-In oder Fade-Out über die Auswahl"), [this, open] { open (fade, getFadeMenu()); });
     setUp (gain, "Pegel der Auswahl, ohne Auswahl des ganzen Clips", [this, open] { open (gain, getGainMenu()); });
-    setUp (repairs, utf8 ("De-Click, De-Hum und Reparatur. Das Ergebnis ist eine neue Datei, das Original bleibt erhalten"), [this, open] { open (repairs, getRepairMenu()); });
+    setUp (repairs, utf8 ("De-Click, De-Hum, Entrauschen und Reparatur. Das Ergebnis ist eine neue Datei, das Original bleibt erhalten"), [this, open] { open (repairs, getRepairMenu()); });
+    setUp (vocals, utf8 ("Pausen entfernen und Atmer absenken, in der Auswahl oder im ganzen Clip"), [this, open] { open (vocals, getVocalMenu()); });
     setUp (marker, {}, [this] { addMarker (engine.getPositionSeconds()); });
     Shortcuts::get().setTip (marker, "Marker am Abspielkopf setzen", Action::marker);
     setUp (close, {}, [this] { if (onClose) onClose(); });
@@ -338,6 +340,7 @@ void AudioEditor::updateButtons()
     marker.setEnabled (idle);
     gain.setEnabled (marked || (idle && getClip() != nullptr));
     repairs.setEnabled (gain.isEnabled() && ! renderer.isBusy());
+    vocals.setEnabled (gain.isEnabled());
     listen.setEnabled (marked);
     listen.setButtonText (engine.isPlayingRange() ? "Stopp" : "Auswahl abspielen");
 }
@@ -714,12 +717,65 @@ juce::PopupMenu AudioEditor::getRepairMenu()
     menu.addSectionHeader (selection ? "In der Auswahl" : "Im ganzen Clip");
     menu.addItem ("De-Click", idle, false, [this] { repair (Kind::clicks); });
     menu.addItem ("Mouth De-Click", idle, false, [this] { repair (Kind::smacks); });
+
+    if (juce::PopupMenu noise; roomFile.existsAsFile())
+    {
+        noise.addSectionHeader (utf8 ("Raumprofil vom ") + roomFile.getLastModificationTime().formatted ("%d.%m.%Y, %H:%M") + " Uhr");
+
+        for (const auto& [name, decibels] : std::initializer_list<std::pair<const char*, int>> { { "Leicht", 6 }, { "Mittel", 12 }, { "Stark", 18 } })
+            noise.addItem (juce::String (name) + ", bis " + juce::String (decibels) + " dB", [this, amount = (float) decibels] { repair (Kind::noise, amount); });
+
+        noise.addSeparator();
+        noise.addItem ("Raum neu aufnehmen...", [this] { if (onRoom) onRoom(); });
+        menu.addSubMenu ("Entrauschen", noise, idle);
+    }
+    else
+    {
+        menu.addItem ("Entrauschen: zuerst Raum aufnehmen...", idle, false, [this] { if (onRoom) onRoom(); });
+    }
+
     menu.addSectionHeader ("In der ganzen Aufnahme");
     menu.addItem ("De-Hum", idle, false, [this] { repair (Kind::hum); });
     menu.addSectionHeader ("Nur Auswahl, auch ein Ausschnitt im Spektrogramm");
     menu.addItem ("Reparieren", idle && selection, false, [this] { repair (Kind::heal); });
     menu.addItem ("Um 6 dB absenken", idle && selection, false, [this] { repair (Kind::gain, -6.0f); });
     menu.addItem ("Frequenzbereich entfernen", idle && selection && ! selection->isWholeBand(), false, [this] { repair (Kind::gain, -200.0f); });
+    return menu;
+}
+
+juce::PopupMenu AudioEditor::getVocalMenu()
+{
+    const auto getRange = [this] { return selection ? juce::Range<double> (selection->from, selection->to) : VocalParts::everywhere; };
+    const auto getClips = [this]
+    {
+        std::set<juce::int64> ids;
+
+        if (const auto* track = getTrack())
+            for (const auto& c : track->clips)
+                if (selection ? c.start < selection->to && c.end > selection->from : c.id == clipID)
+                    ids.insert (c.id);
+
+        return ids;
+    };
+    const auto run = [this] (const std::function<juce::String()>& work)
+    {
+        if (session.isRecording())
+            return;
+
+        juce::MouseCursor::showWaitCursor();
+        session.finishGesture();
+        const auto text = work();
+        session.finishGesture();
+        juce::MouseCursor::hideWaitCursor();
+        info.setText (text, juce::dontSendNotification);
+        updateButtons();
+        repaint();
+    };
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader (selection ? "In der Auswahl" : "Im ganzen Clip");
+    menu.addSubMenu ("Pausen entfernen", makePauseMenu ([=, this] (double shortest) { run ([=, this] { auto ids = getClips(); return describePauses (session.removePauses (ids, shortest, getRange())); }); }));
+    menu.addSubMenu ("Atmer absenken", makeBreathMenu ([=, this] (float decibels) { run ([=, this] { return describeBreaths (session.setBreathLevel (getClips(), decibels, getRange()).first, decibels); }); }));
     return menu;
 }
 
@@ -743,6 +799,7 @@ void AudioEditor::showMenu (double time)
     menu.addSubMenu ("Fade", getFadeMenu(), marked);
     menu.addSubMenu ("Pegel", getGainMenu(), idle);
     menu.addSubMenu ("Reparatur", getRepairMenu(), idle);
+    menu.addSubMenu ("Vocals", getVocalMenu(), idle);
     menu.addSeparator();
     menu.addItem ("Marker hier setzen", idle, false, [this, time] { addMarker (time); });
     menu.addItem ("An Markern teilen", idle && getTrack() != nullptr && ! session.getSong().findMarkers (*getTrack()).empty(), false, [this]
@@ -781,7 +838,7 @@ void AudioEditor::repair (EditRenderer::Kind kind, float decibels)
         return;
 
     const auto range = selection.value_or (Selection { clip != nullptr ? clip->start : 0.0, clip != nullptr ? clip->end : 0.0 });
-    EditRenderer::Job job { kind, decibels, {}, session.getAudioFolder() };
+    EditRenderer::Job job { kind, decibels, {}, session.getAudioFolder(), roomFile };
 
     for (const auto& c : track->clips)
     {
@@ -830,7 +887,7 @@ void AudioEditor::takeRepair()
             onProblem (done->result.getErrorMessage());
     }
     else if (done->files.empty())
-        text = done->kind == Kind::clicks ? utf8 ("Keine Klickgeräusche gefunden") : done->kind == Kind::smacks ? utf8 ("Keine Mundgeräusche gefunden") : utf8 ("Kein Netzbrummen gefunden");
+        text = done->kind == Kind::noise ? utf8 ("Kein Rauschen gefunden") : done->kind == Kind::clicks ? utf8 ("Keine Klickgeräusche gefunden") : done->kind == Kind::smacks ? utf8 ("Keine Mundgeräusche gefunden") : utf8 ("Kein Netzbrummen gefunden");
     else if (! session.replaceRecordings (done->files))
     {
         for (const auto& [before, after] : done->files)
@@ -842,6 +899,7 @@ void AudioEditor::takeRepair()
         text = done->kind == Kind::clicks ? juce::String (done->count) + utf8 (" Klickgeräusche entfernt")
              : done->kind == Kind::smacks ? juce::String (done->count) + utf8 (" Mundgeräusche entfernt")
              : done->kind == Kind::hum ? "Netzbrummen bei " + juce::String (juce::roundToInt (done->frequency)) + " Hz entfernt, " + juce::String (done->count) + " Frequenzen"
+             : done->kind == Kind::noise ? juce::String ("Entrauscht")
              : done->kind == Kind::heal ? juce::String ("Auswahl repariert") : juce::String ("Auswahl bearbeitet");
 
     info.setText (text, juce::dontSendNotification);
@@ -1181,7 +1239,7 @@ void AudioEditor::resized()
         bar.removeFromRight (6);
     }
 
-    for (const auto& [button, width] : std::initializer_list<std::pair<juce::TextButton*, int>> { { &erase, 64 }, { &closeGap, 76 }, { &silence, 54 }, { &trim, 86 }, { &fade, 50 }, { &gain, 54 }, { &repairs, 78 }, { &marker, 58 } })
+    for (const auto& [button, width] : std::initializer_list<std::pair<juce::TextButton*, int>> { { &erase, 64 }, { &closeGap, 76 }, { &silence, 54 }, { &trim, 86 }, { &fade, 50 }, { &gain, 54 }, { &repairs, 78 }, { &vocals, 58 }, { &marker, 58 } })
     {
         button->setBounds (bar.removeFromLeft (width));
         bar.removeFromLeft (3);

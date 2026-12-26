@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/VocalParts.h"
 #include "engine/KeptSong.h"
 #include "engine/PlaybackEngine.h"
 
@@ -72,6 +73,13 @@ public:
 
     /** Makes the loudest moment of each clip reach a level, without touching the file. */
     void normalise (const std::set<juce::int64>& clipIDs, float peakDb = -1.0f);
+
+    /** Cuts the pauses out of recordings, everything else keeps its place. ids become the clips that are left. Returns how many
+        pauses there were. See VocalParts. The first time with a file takes a moment. */
+    int removePauses (std::set<juce::int64>& ids, double shortest, juce::Range<double> within = VocalParts::everywhere);
+
+    /** Sets the level of the breaths in recordings, 0 is as recorded. Returns how many there are, and how many it changed. */
+    std::pair<int, int> setBreathLevel (const std::set<juce::int64>& ids, float decibels, juce::Range<double> within = VocalParts::everywhere);
 
     /** Makes one clip out of several on the same track, for every track that has at least two of them. Audio is written into
         a new file with everything that belongs to the clips. The old files stay. ids become the new clips. */
@@ -248,7 +256,10 @@ private:
 
     PlaybackEngine& engine;
     const juce::File scratchFolder;
+    const VocalParts& getVocalParts (const juce::File&);
+
     mutable juce::AudioFormatManager formats;
+    std::map<juce::String, VocalParts> vocalParts;      // by file. Recordings never change
     Song song;
 
     /** The other side of a change: what was there before for the past, what came of it for the future (the next one last). */

@@ -12,7 +12,7 @@
 class EditRenderer final : private juce::Thread
 {
 public:
-    enum class Kind { clicks, smacks, hum, heal, gain };
+    enum class Kind { clicks, smacks, hum, noise, heal, gain };
 
     struct Part
     {
@@ -23,9 +23,10 @@ public:
     struct Job
     {
         Kind kind = Kind::clicks;
-        float decibels = 0.0f;                          // for gain
+        float decibels = 0.0f;                          // for gain, and how far noise goes down
         std::vector<Part> parts;
         juce::File folder;                              // for the new files
+        juce::File room {};                             // a recording of it, for noise
     };
 
     struct Result
@@ -55,6 +56,7 @@ public:
     std::optional<Result> takeResult();
 
     static constexpr double longestHeal = 30.0, edge = 0.005;
+    static constexpr float furthestOffset = 15.0f;      // dB. If noise is that much louder than the profile, it is another room
 
 private:
     struct Source;
@@ -68,6 +70,7 @@ private:
 
     juce::AudioFormatManager formats;
     Job job;
+    AudioRepair::NoiseProfile profile;
     Result made;
     double partIndex = 0.0;
     bool busy = false;                                  // message thread

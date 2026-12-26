@@ -31,6 +31,13 @@ void quantise (Clip&, const std::vector<Onset>&, const BeatMap&, double grid, do
     Nothing moves further than maxShift seconds. */
 int alignTo (Clip&, const std::vector<Clip>& lead, juce::AudioFormatManager&, double maxShift = 0.35);
 
+/** The same for these clips of a song, wherever they are. Returns the new warp points of those that were aligned. */
+std::map<juce::int64, std::vector<Clip::WarpPoint>> alignTo (const Song&, const std::set<juce::int64>& clipIDs, juce::int64 leadTrackID, juce::AudioFormatManager&);
+
+/** The tracks the clips could be aligned to: audio at the same time, best of all with a name like Lead. If the clips are on every
+    one of them, the lead may be among these. */
+std::vector<juce::int64> findLeads (const Song&, const std::set<juce::int64>& clipIDs);
+
 /** The even tempo of a finished beat. */
 struct Pulse
 {

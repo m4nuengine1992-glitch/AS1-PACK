@@ -14,7 +14,8 @@ public:
     ~AudioEditor() override;
 
     std::function<void (const juce::String&)> onProblem;
-    std::function<void()> onClose;
+    std::function<void()> onClose, onRoom;      // onRoom: the noise of the room has to be recorded first
+    juce::File roomFile;                        // where it is kept
 
     /** Has to be set: the overview of a file. */
     std::function<juce::AudioThumbnail& (const juce::File&)> getThumbnail;
@@ -116,6 +117,7 @@ private:
     juce::PopupMenu getFadeMenu();
     juce::PopupMenu getGainMenu();
     juce::PopupMenu getRepairMenu();
+    juce::PopupMenu getVocalMenu();
     void showMenu (double time);
     void showMarkerMenu (size_t index);
 
@@ -141,7 +143,7 @@ private:
     double rangeStart = 0.0;
     int playhead = -1;
 
-    juce::TextButton erase, closeGap, silence { "Stille" }, trim { "Zuschneiden" }, fade { "Fade" }, gain { "Pegel" }, repairs { "Reparatur" }, marker { "Marker" }, close { "X" };
+    juce::TextButton erase, closeGap, silence { "Stille" }, trim { "Zuschneiden" }, fade { "Fade" }, gain { "Pegel" }, repairs { "Reparatur" }, vocals { "Vocals" }, marker { "Marker" }, close { "X" };
     juce::TextButton listen { "Auswahl abspielen" }, around { "Schleife" }, runUp { "Vorlauf" }, spectrum { "Spektrogramm" }, cancel { "Abbrechen" };
     juce::Label info;
     juce::TextEditor markerName;

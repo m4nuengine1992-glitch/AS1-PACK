@@ -2,6 +2,7 @@
 
 #include "ArrangeView.h"
 #include "Shortcuts.h"
+#include "VocalMenus.h"
 
 namespace
 {
@@ -234,6 +235,8 @@ void ArrangeView::addTimingItems (juce::PopupMenu& menu, const Song::Clips& chos
     }
 
     menu.addSubMenu ("Audio quantisieren", grids);
+    menu.addSubMenu ("Pausen entfernen", getPauseMenu());
+    menu.addSubMenu ("Atmer absenken", getBreathMenu());
 
     // The tracks that play something at the same time
     juce::PopupMenu leads, partners;
@@ -262,6 +265,65 @@ void ArrangeView::addTimingItems (juce::PopupMenu& menu, const Song::Clips& chos
     menu.addItem (utf8 ("Polarität umkehren"), true, any ([] (const Clip& clip) { return clip.inverted; }), [this] { editSelectedAudio ([] (Clip& c) { c.inverted = ! c.inverted; }); });
 }
 
+juce::PopupMenu ArrangeView::getPauseMenu()
+{
+    return makePauseMenu ([this] (double shortest)
+    {
+        auto ids = selection;
+        int count = 0;
+        {
+            const WaitCursor wait;
+            count = session.removePauses (ids, shortest);
+        }
+
+        if (count > 0)
+            selectClips (ids); // all that is left, for the next step
+
+        if (onHint)
+            onHint (describePauses (count));
+    });
+}
+
+juce::PopupMenu ArrangeView::getBreathMenu()
+{
+    return makeBreathMenu ([this] (float decibels)
+    {
+        std::pair<int, int> done;
+        {
+            const WaitCursor wait;
+            done = session.setBreathLevel (selection, decibels);
+        }
+
+        if (onHint)
+            onHint (describeBreaths (done.first, decibels));
+    });
+}
+
+void ArrangeView::alignDoubles (juce::Component& button)
+{
+    const auto leads = AudioAnalysis::findLeads (session.getSong(), selection);
+
+    if (leads.empty())
+    {
+        if (onHint)
+            onHint (utf8 ("Keine Audiospur im selben Zeitraum. Doubles auswählen, die parallel zur Lead-Spur liegen."));
+    }
+    else if (leads.size() == 1)
+    {
+        alignSelection (leads.front());
+    }
+    else
+    {
+        juce::PopupMenu menu;
+        menu.addSectionHeader ("Lead-Spur");
+
+        for (const auto id : leads)
+            menu.addItem (session.getSong().findTrack (id)->name, [this, id] { alignSelection (id); });
+
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (button).withDeletionCheck (*this));
+    }
+}
+
 void ArrangeView::quantiseSelection (double grid, double amount)
 {
     timing = true;
@@ -276,16 +338,10 @@ void ArrangeView::alignSelection (juce::int64 leadID)
     if (found == nullptr)
         return;
 
-    const auto lead = found->clips;
-    auto chosen = session.getSong().copyClips (selection);
     std::map<juce::int64, std::vector<Clip::WarpPoint>> warps;
     {
         const WaitCursor wait;
-
-        for (auto& row : chosen.rows)
-            for (auto& clip : row.clips)
-                if (row.trackID != leadID && AudioAnalysis::alignTo (clip, lead, formats) > 0)
-                    warps[clip.id] = clip.warp;
+        warps = AudioAnalysis::alignTo (session.getSong(), selection, leadID, formats);
     }
 
     if (warps.empty())
@@ -297,6 +353,10 @@ void ArrangeView::alignSelection (juce::int64 leadID)
     }
 
     timing = true;
+
+    if (onHint)
+        onHint (juce::String ((int) warps.size()) + (warps.size() == 1 ? " Clip an " : " Clips an ") + found->name + " angeglichen.");
+
     session.edit ([&] (Song& s)
     {
         for (auto& [id, warp] : warps)

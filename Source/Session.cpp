@@ -427,6 +427,60 @@ juce::Result Session::importAudio (const juce::File& source, juce::int64 trackID
     return juce::Result::ok();
 }
 
+const VocalParts& Session::getVocalParts (const juce::File& audio)
+{
+    const auto path = audio.getFullPathName();
+
+    if (const auto found = vocalParts.find (path); found != vocalParts.end())
+        return found->second;
+
+    const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (audio));
+    return vocalParts[path] = reader != nullptr ? VocalParts::find (*reader) : VocalParts();
+}
+
+int Session::removePauses (std::set<juce::int64>& ids, double shortest, juce::Range<double> within)
+{
+    auto next = song;
+    int count = 0;
+
+    for (const auto id : std::set<juce::int64> (ids))
+        if (const auto* clip = song.findClip (id))
+        {
+            const auto firstNew = next.nextID;
+            count += getVocalParts (clip->file).removePauses (next, id, shortest, within);
+
+            if (next.findClip (id) == nullptr)
+                ids.erase (id);
+
+            for (auto made = firstNew; made < next.nextID; ++made)
+                ids.insert (made);
+        }
+
+    if (count > 0)
+        edit ([&] (Song& s) { s = std::move (next); });
+
+    return count;
+}
+
+std::pair<int, int> Session::setBreathLevel (const std::set<juce::int64>& ids, float decibels, juce::Range<double> within)
+{
+    auto next = song;
+    int all = 0, changed = 0;
+
+    for (const auto id : ids)
+        if (const auto* clip = song.findClip (id))
+        {
+            const auto& parts = getVocalParts (clip->file);
+            all += parts.countBreaths (*clip, within);
+            changed += parts.setBreathLevel (next, id, decibels, within);
+        }
+
+    if (changed > 0)
+        edit ([&] (Song& s) { s = std::move (next); });
+
+    return { all, changed };
+}
+
 void Session::normalise (const std::set<juce::int64>& clipIDs, float peakDb)
 {
     std::map<juce::int64, float> gains;
