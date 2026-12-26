@@ -35,7 +35,7 @@ public:
     static Sample makePreview (const Instrument&, double rate);
 
     /** Plays MIDI at its own tempo, half a minute at most. Without a tempo it takes the given one. */
-    static Sample makePreview (const MidiFiles::Content&, double rate, double usualBpm);
+    static Sample makePreview (const MidiFiles::Content&, double rate, double usualBpm, double longest = 30.0);
 
 private:
     const juce::File folder;
