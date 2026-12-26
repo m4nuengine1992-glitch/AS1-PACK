@@ -373,7 +373,7 @@ void ArrangeView::updateScrollBars()
     {
         const auto* track = session.getSong().findTrack (header->getTrackID());
         const int takes = track != nullptr && shownTakes.count (track->id) > 0 ? (int) track->takes.size() : 0;
-        rowTops.push_back (rowTops.back() + (track != nullptr && session.getSong().isFolded (*track) ? 0 : (track != nullptr ? TrackHeader::getMainHeight (*track) : TrackHeader::usualHeight) + takes * takeHeight));
+        rowTops.push_back (rowTops.back() + (track != nullptr && session.getSong().isFolded (*track) ? 0 : (track != nullptr ? TrackHeader::getMainHeight (*track, showsChannels()) : TrackHeader::usualHeight) + takes * takeHeight));
     }
 
     const int contentHeight = rowTops.back();
@@ -391,17 +391,17 @@ void ArrangeView::updateScrollBars()
 int ArrangeView::getMainHeight (int row) const
 {
     const auto& tracks = session.getSong().tracks;
-    return juce::isPositiveAndBelow (row, (int) tracks.size()) ? TrackHeader::getMainHeight (tracks[(size_t) row]) : TrackHeader::usualHeight;
+    return juce::isPositiveAndBelow (row, (int) tracks.size()) ? TrackHeader::getMainHeight (tracks[(size_t) row], showsChannels()) : TrackHeader::usualHeight;
 }
 
 /** All audio tracks at once. */
 void ArrangeView::zoomTracks (double factor)
 {
-    session.edit ([factor] (Song& song)
+    session.edit ([this, factor] (Song& song)
     {
         for (auto& track : song.tracks)
             if (track.role == Track::Role::track && ! track.isInstrument())
-                track.height = juce::jlimit (TrackHeader::smallest, TrackHeader::highest, juce::roundToInt (TrackHeader::getMainHeight (track) * factor));
+                track.height = juce::jlimit (TrackHeader::smallest, TrackHeader::highest, juce::roundToInt (TrackHeader::getMainHeight (track, showsChannels()) * factor));
     }, "heights");
 }
 

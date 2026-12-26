@@ -203,6 +203,7 @@ void MainComponent::hideDoubles (bool showsMixer)
     masterPlugins->setVisible (! classic);
     masterAutomation.setVisible (! classic);
     volume.metal = ! classic;
+    volume.setLookAndFeel (classic ? nullptr : &*switchLook);
 }
 
 void MainComponent::updateNotes()

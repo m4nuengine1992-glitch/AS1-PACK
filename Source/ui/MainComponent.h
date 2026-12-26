@@ -170,6 +170,7 @@ private:
     juce::TextButton fileButton, startButton, playButton, recordButton,
                      metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, mixerButton, pocketButton, lyricsButton, browserButton, snapButton, monitorButton, addTrackButton, deviceButton;
     juce::Slider tempo { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
+    juce::SharedResourcePointer<SwitchLook> switchLook;     // of the fader and the buttons of the master
     MetalFader volume;
     juce::ComboBox metre;
     juce::String notice;            // shown for a moment instead of the state of the device
@@ -184,7 +185,6 @@ private:
     PluginRack rack { session, engine, library };
     juce::Label busyNotice;
     MixerView mixer { session, engine, rack };
-    juce::SharedResourcePointer<SwitchLook> switchLook;     // of the buttons of the master
     juce::TextButton masterAutomation { "A" };
     std::unique_ptr<InsertStrip> masterPlugins { makeInsertStrip (session, engine, rack, Song::masterID) };
 

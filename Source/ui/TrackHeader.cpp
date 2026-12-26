@@ -52,6 +52,20 @@ SwitchLook::SwitchLook()
 {
     setColour (juce::TextButton::textColourOffId, Colours::text);
     setColour (juce::TextButton::textColourOnId, Colours::text);
+
+    // Everything else as it is elsewhere
+    const auto& usual = juce::Desktop::getInstance().getDefaultLookAndFeel();
+
+    for (const int id : { (int) juce::Slider::textBoxTextColourId, (int) juce::Slider::textBoxBackgroundColourId, (int) juce::Slider::textBoxOutlineColourId, (int) juce::Slider::textBoxHighlightColourId,
+                          (int) juce::BubbleComponent::backgroundColourId, (int) juce::BubbleComponent::outlineColourId, (int) juce::TooltipWindow::textColourId,
+                          (int) juce::TextEditor::backgroundColourId, (int) juce::TextEditor::textColourId, (int) juce::TextEditor::highlightColourId, (int) juce::TextEditor::highlightedTextColourId, (int) juce::TextEditor::focusedOutlineColourId })
+        setColour (id, usual.findColour (id));
+}
+
+int SwitchLook::getSliderThumbRadius (juce::Slider& slider)
+{
+    // Half a cap, so that none is cut off at the end of its way
+    return juce::jmin (slider.getWidth(), slider.getHeight()) < 26 ? 8 : 17;
 }
 
 void SwitchLook::drawButtonBackground (juce::Graphics& g, juce::Button& button, const juce::Colour&, bool isOver, bool isDown)
@@ -272,7 +286,7 @@ void TrackHeader::refresh (bool isSelected)
     remove.setTooltip (utf8 (isGroup ? "Gruppe auflösen, Spuren bleiben erhalten" : track->role == Track::Role::pads ? "Kanal auflösen, Pads bleiben erhalten" : "Spur löschen. Undo holt sie zurück"));
     input.setTooltip (utf8 (track->isFrozen() ? "Spur eingefroren, Plugins sind entladen. Klicken zum Reaktivieren"
                             : track->isInstrument() ? "Instrument öffnen" : "Eingang oder Instrument wählen"));
-    const auto inputText = input.getButtonText();
+    const auto inputBefore = input.getButtonText();
     input.setButtonText (track->isFrozen() ? juce::String ("Eingefroren")
                        : track->role == Track::Role::group ? juce::String ("Gruppe")
                        : track->role == Track::Role::pads ? juce::String ("Pads")
@@ -282,8 +296,9 @@ void TrackHeader::refresh (bool isSelected)
                        : track->inputRight >= 0 ? "Ein " + juce::String (track->inputLeft + 1) + "/" + juce::String (track->inputRight + 1)
                                                 : "Ein " + juce::String (track->inputLeft + 1));
 
-    if (isWide() && input.getButtonText() != inputText)
+    if (input.getButtonText() != inputBefore)
         resized(); // as wide as its text
+
 
     repaint();
 }
@@ -631,16 +646,16 @@ void TrackHeader::showTrackMenu()
     menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
 }
 
-int TrackHeader::getMainHeight (const Track& track)
+int TrackHeader::getMainHeight (const Track& track, bool withChannel)
 {
     return track.height > 0 ? juce::jlimit (smallest, highest, track.height)
-         : track.role == Track::Role::track && ! track.isInstrument() ? audioHeight : usualHeight;
+         : track.role == Track::Role::track && ! track.isInstrument() ? (withChannel ? channelHeight : audioHeight) : usualHeight;
 }
 
 int TrackHeader::getMainHeight() const
 {
     const auto* track = session.getSong().findTrack (trackID);
-    return track != nullptr ? getMainHeight (*track) : usualHeight;
+    return track != nullptr ? getMainHeight (*track, isWide()) : usualHeight;
 }
 
 void TrackHeader::setTrackHeight (int height, bool all)
@@ -919,7 +934,7 @@ void MetalFader::paint (juce::Graphics& g)
     const auto positionOf = [&] (double value) { const auto p = (float) getPositionOfValue (value); return upright ? (float) getHeight() - p : p; };
 
     // The slot is cut into the panel: dark, with light on its lower edge.
-    const auto slot = juce::Rectangle<float>::leftTopRightBottom (positionOf (getMinimum()) - 7.0f, (float) middle - 3.0f, positionOf (getMaximum()) + 7.0f, (float) middle + 3.0f);
+    const auto slot = juce::Rectangle<float>::leftTopRightBottom (positionOf (getMinimum()) - (small ? 6.0f : 13.0f), (float) middle - 3.0f, positionOf (getMaximum()) + (small ? 6.0f : 13.0f), (float) middle + 3.0f);
     g.setColour (juce::Colours::white.withAlpha (0.13f));
     g.fillRoundedRectangle (slot.translated (0.0f, 1.0f), 3.0f);
     g.setGradientFill (juce::ColourGradient::vertical (juce::Colour (0xff030404), slot.getY(), juce::Colour (0xff15181a), slot.getBottom()));
@@ -978,7 +993,7 @@ void TrackHeader::setStrip (std::unique_ptr<InsertStrip> newStrip)
     resized();
 }
 
-/** A channel of the mixer that lies along its track: all buttons in a row at the foot on the left, the pan upright above them,
+/** A channel of the mixer that lies along its track: the buttons at the foot on the left, the pan upright next to them,
     and the fader with its meter over the rest. */
 void TrackHeader::placeWide()
 {
@@ -988,49 +1003,59 @@ void TrackHeader::placeWide()
     auto area = getLocalBounds().withHeight (height - 1).reduced (8, 5);
     area.removeFromLeft (level * (indent - 4));
     gripArea = area.removeFromLeft (grip);
+    area = area.withSizeKeepingCentre (area.getWidth(), juce::jmin (area.getHeight(), channelHeight - 11)); // stays together on a high track
 
-    const juce::Font small (juce::FontOptions (11.0f));
-    const int inputWidth = juce::jlimit (38, 74, 14 + juce::GlyphArrangement::getStringWidthInt (small, input.getButtonText()));
-    auto left = area.removeFromLeft ((low ? 270 : 238) - level * (indent - 4));
+    auto left = area.removeFromLeft ((low ? 270 : 168) - level * (indent - 4));
     area.removeFromLeft (10);
-
-    auto foot = low ? left.removeFromRight (150).withSizeKeepingCentre (150, 22) : left.removeFromBottom (22);
-    const auto place = [&foot] (juce::Component& component, int width)
-    {
-        component.setBounds (foot.removeFromLeft (width));
-        foot.removeFromLeft (3);
-    };
-
-    for (auto* button : { &arm, &mute, &solo })
-        place (*button, 24); // without one to record its place stays empty
 
     if (low)
     {
-        automation.setBounds (hidden);
-        takes.setBounds (hidden);
-        input.setBounds (hidden);
-        pan.setBounds (hidden);
-        decibels.setBounds (hidden);
-        strip->setBounds (foot);
+        auto line = left.removeFromRight (150).withSizeKeepingCentre (150, 22);
+
+        for (auto* button : { &arm, &mute, &solo })
+        {
+            button->setBounds (line.removeFromLeft (24)); // without one to record its place stays empty
+            line.removeFromLeft (3);
+        }
+
+        strip->setBounds (line);
+
+        for (auto* component : std::initializer_list<juce::Component*> { &automation, &takes, &input, &pan, &decibels })
+            component->setBounds (hidden);
     }
     else
     {
-        place (automation, 24);
+        pan.setBounds (left.removeFromRight (22));
+        left.removeFromRight (4);
+
+        // Two rows: R M and S A, next to them the input above the plugins
+        const int rowHeight = 21;
+        auto lower = left.removeFromBottom (rowHeight);
+        left.removeFromBottom (2);
+        auto upper = left.removeFromBottom (rowHeight);
+
+        for (auto [row, first, second] : { std::tuple (&upper, &arm, &mute), std::tuple (&lower, &solo, &automation) })
+        {
+            first->setBounds (row->removeFromLeft (24));
+            row->removeFromLeft (2);
+            second->setBounds (row->removeFromLeft (24));
+            row->removeFromLeft (4);
+        }
+
+        strip->setBounds (lower);
 
         if (takes.isVisible())
-            place (takes, 26);
+        {
+            takes.setBounds (upper.removeFromRight (28));
+            upper.removeFromRight (2);
+        }
 
-        place (input, juce::jmin (inputWidth, takes.isVisible() ? 45 : 74));
-        strip->setBounds (foot.removeFromLeft (70));
-
-        left.removeFromBottom (3);
-        auto upright = left.removeFromRight (22);
-        pan.setBounds (upright.removeFromBottom (juce::jmin (90, upright.getHeight())));
-        left.removeFromRight (4);
+        const int needed = 16 + juce::GlyphArrangement::getStringWidthInt (juce::Font (juce::FontOptions (12.6f)), input.getButtonText());
+        input.setBounds (upper.withWidth (juce::jmin (needed, upper.getWidth())));
     }
 
-    auto top = left.removeFromTop (low ? left.getHeight() : 22);
-    remove.setBounds (top.removeFromRight (20).withSizeKeepingCentre (20, 22));
+    auto top = left.removeFromTop (low ? left.getHeight() : juce::jmin (22, left.getHeight()));
+    remove.setBounds (top.removeFromRight (20).withSizeKeepingCentre (20, juce::jmin (22, top.getHeight())));
 
     if (fold.isVisible())
         fold.setBounds (top.removeFromLeft (18));
@@ -1038,10 +1063,10 @@ void TrackHeader::placeWide()
     name.setBounds (top);
 
     if (! low)
-        decibels.setBounds (left.removeFromTop (16).withTrimmedLeft (5));
+        decibels.setBounds (left.getHeight() >= 14 ? left.removeFromTop (16).withTrimmedLeft (5) : hidden);
 
     area = area.withSizeKeepingCentre (area.getWidth(), juce::jmin (area.getHeight(), 66));
-    meterArea = area.removeFromBottom (low ? 7 : 11).withTrimmedLeft (6).withTrimmedRight (6);
+    meterArea = area.removeFromBottom (low ? 7 : 11).withTrimmedLeft (4).withTrimmedRight (4);
     area.removeFromBottom (low ? 1 : 13); // for the scale
     volume.setBounds (area);
 }
@@ -1054,7 +1079,7 @@ void TrackHeader::resized()
     decibels.setVisible (isWide());
     volume.metal = pan.metal = isWide();
 
-    for (auto* component : std::initializer_list<juce::Component*> { &arm, &mute, &solo, &automation, &takes, &input, strip.get() })
+    for (auto* component : std::initializer_list<juce::Component*> { &arm, &mute, &solo, &automation, &takes, &input, &volume, &pan, strip.get() })
         if (component != nullptr)
             component->setLookAndFeel (isWide() ? &*look : nullptr);
 

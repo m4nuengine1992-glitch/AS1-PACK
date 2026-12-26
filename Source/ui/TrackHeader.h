@@ -58,6 +58,7 @@ struct SwitchLook final : public juce::LookAndFeel_V4
 {
     SwitchLook();
     void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool isOver, bool isDown) override;
+    int getSliderThumbRadius (juce::Slider&) override;
 };
 
 /** What a kind of instrument is called on its track and its window. */
@@ -77,10 +78,11 @@ public:
 class TrackHeader final : public juce::Component, public juce::TooltipClient
 {
 public:
-    static constexpr int usualHeight = 78, audioHeight = 140, smallest = 44, highest = 600, takeHeight = 30;
+    static constexpr int usualHeight = 78, audioHeight = 140, channelHeight = 100, smallest = 44, highest = 600, takeHeight = 30;
 
-    /** Without the takes. Audio gets more room than patterns, unless the user has chosen something else. */
-    static int getMainHeight (const Track&);
+    /** Without the takes. Audio gets more room than patterns, unless the user has chosen something else. With a channel in the
+        header it gets as much as that needs. */
+    static int getMainHeight (const Track&, bool withChannel = false);
 
     /** This track, or all of its kind. 0: back to the usual height. */
     void setTrackHeight (int height, bool all);
