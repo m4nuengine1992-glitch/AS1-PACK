@@ -1,4 +1,5 @@
 #include "InstrumentPanel.h"
+#include "engine/OneShots.h"
 
 #include <algorithm>
 
@@ -297,6 +298,19 @@ void InstrumentPanel::showSoundMenu()
 void InstrumentPanel::showPadMenu()
 {
     juce::PopupMenu menu;
+    const auto use = [this] (const Pad& sound)
+    {
+        edit ([&] (Instrument& i)
+        {
+            auto fresh = sound;
+            fresh.volume = i.pads[(size_t) pad].volume;
+            fresh.pan = i.pads[(size_t) pad].pan;
+            fresh.mute = i.pads[(size_t) pad].mute;
+            fresh.solo = i.pads[(size_t) pad].solo;
+            i.pads[(size_t) pad] = fresh;
+        });
+        play (Instrument::firstPadNote + pad);
+    };
 
     for (int kit = 0; kit < Instrument::numKits; ++kit)
     {
@@ -310,23 +324,27 @@ void InstrumentPanel::showPadMenu()
                 sounds.addSeparator();
 
             const auto sound = source.pads[(size_t) order[(size_t) slot]];
-            sounds.addItem (sound.name, [this, sound]
-            {
-                edit ([&] (Instrument& i)
-                {
-                    auto fresh = sound;
-                    fresh.volume = i.pads[(size_t) pad].volume;
-                    fresh.pan = i.pads[(size_t) pad].pan;
-                    fresh.mute = i.pads[(size_t) pad].mute;
-                    fresh.solo = i.pads[(size_t) pad].solo;
-                    i.pads[(size_t) pad] = fresh;
-                });
-                play (Instrument::firstPadNote + pad);
-            });
+            sounds.addItem (sound.name, [use, sound] { use (sound); });
         }
 
         menu.addSubMenu (juce::String ("Aus Kit ") + Instrument::getKitName (kit), sounds);
     }
+
+    juce::PopupMenu groups;
+    const auto& oneShots = OneShot::getAll();
+
+    for (size_t i = 0; i < oneShots.size();)
+    {
+        juce::PopupMenu sounds;
+        const juce::String group (oneShots[i].group);
+
+        for (; i < oneShots.size() && group == oneShots[i].group; ++i)
+            sounds.addItem (oneShots[i].name, [use, sound = OneShot::makePad ((int) i)] { use (sound); });
+
+        groups.addSubMenu (group, sounds);
+    }
+
+    menu.addSubMenu ("One-Shots", groups);
 
     // Which channel of the mixer it goes through
     const auto& song = session.getSong();

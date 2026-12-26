@@ -105,7 +105,12 @@ Browser::Browser (Session& s, PlaybackEngine& e, juce::PropertiesFile& p, juce::
             if (child->hasTagName ("FOLDER") && juce::File::isAbsolutePath (child->getStringAttribute ("path")))
                 folders.push_back (juce::File (child->getStringAttribute ("path")));
             else if (child->hasTagName ("STAR"))
-                favourites.addIfNotAlreadyThere (child->getStringAttribute ("key"));
+                {
+                // "Kit:Hart", but not files and own sounds
+                const auto key = child->getStringAttribute ("key");
+                const auto kind = key.upToFirstOccurrenceOf (":", true, false);
+                favourites.addIfNotAlreadyThere (kind == "file:" || kind == "own:" ? key : kind + Instrument::getCurrentName (key.substring (kind.length())));
+            }
         }
     }
 
@@ -861,6 +866,7 @@ void Browser::paint (juce::Graphics& g)
     const bool samples = getPage() == Page::samples;
     const char* text = starButton.getToggleState() ? "Keine Favoriten vorhanden. Einträge über das Sternsymbol hinzufügen."
                      : samples && folders.empty() ? "Keine Samples vorhanden. Über + Ordner einen Sample-Ordner hinzufügen."
+                     : getPage() == Page::midi && folders.empty() ? "Keine MIDI-Dateien vorhanden. Über + Ordner einen Ordner hinzufügen."
                      : index.isScanning()          ? "Ordner werden eingelesen ..."
                                                    : "Keine Treffer.";
     g.setColour (Colours::dim);

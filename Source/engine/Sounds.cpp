@@ -1,4 +1,5 @@
 #include "Sounds.h"
+#include "OneShots.h"
 #include "FactoryDrums.h"
 #include "Resampler.h"
 
@@ -65,21 +66,21 @@ const std::vector<std::pair<const char*, SynthPatch>>& SynthPatch::getPresets()
     //                       w1 w2 mix   t2  fm    spr noise cut   res   fenv fdec  att    dec   sus   rel   penv pdec  drive mono vol, glide uni det  rate sync lfo: pitch filter vol, sub velocity
     static const std::vector<std::pair<const char*, SynthPatch>> presets
     {
-        { "808 Bass",      { 0, 0, 0,    0,  0,    0,  0,    2600, 0,    0,   0.3f, 0.001f, 4.0f, 0,    0.15f, 14, 0.05f, 0,     1, -4 } },
-        { "808 verzerrt",  { 0, 0, 0,    0,  0,    0,  0,    1800, 0,    0,   0.3f, 0.001f, 4.5f, 0,    0.15f, 18, 0.05f, 0.9f,  1, -8 } },
-        { "Dreckiger Bass",{ 2, 3, 0.35f,-12,0,    2,  0,    260,  0.3f, 2.4f,0.35f,0.003f, 0.9f, 0.75f,0.12f, 0,  0.05f, 0,     1, -7,  0,     1, 20, 5, 0, 0, 0, 0,       0.7f, 1 } },
-        { "Horror-Glocke", { 0, 0, 0.12f,19, 1.5f, 2,  0,    3200, 0,    0.8f,1.2f, 0.001f, 4.5f, 0,    2.5f,  0,  0.05f, 0,     0, -9,  0,     1, 20, 5, 0, 0, 0, 0,       0.35f,1.5f } },
-        { "Spieluhr",      { 0, 0, 0.1f, 24, 0.8f, 1,  0,    5000, 0,    0.6f,0.5f, 0.001f, 2.2f, 0,    1.4f,  0,  0.05f, 0,     0, -9,  0,     1, 20, 5, 0, 0, 0, 0,       0.15f,1.5f } },
-        { "Düstere Tasten",{ 1, 0, 0.2f, 12, 0.6f, 2,  0,    700,  0.05f,2.2f,0.9f, 0.002f, 3.0f, 0.08f,0.45f, 0,  0.05f, 0,     0, -7,  0,     1, 20, 5, 0, 0, 0, 0,       0.3f, 2 } },
-        { "Streicher",     { 2, 2, 0.4f, 0,  0,    7,  0,    1500, 0,    0.7f,1.8f, 0.3f,   2.5f, 0.85f,0.8f,  0,  0.05f, 0,     0, -12, 0,     1, 20, 5, 0, 0, 0, 0,       0.15f,1 } },
-        { "Kalter Pad",    { 2, 1, 0.5f, -12,0,    6,  0,    600,  0.12f,1.0f,3.5f, 0.9f,   4.0f, 0.85f,2.0f,  0,  0.05f, 0,     0, -10, 0,     1, 20, 5, 0, 0, 0, 0,       0.2f, 1 } },
-        { "Sirenen-Lead",  { 3, 2, 0.4f, 0,  0,    4,  0,    1900, 0.2f, 1.2f,0.3f, 0.01f,  0.6f, 0.85f,0.2f,  0,  0.05f, 0,     1, -12, 0,     1, 20, 5, 0, 0, 0, 0,       0.3f, 1 } },
-        { "Kirchenorgel",  { 1, 0, 0.4f, 12, 0.5f, 1,  0,    4200, 0,    0,   0.3f, 0.03f,  1.0f, 1,    0.35f, 0,  0.05f, 0,     0, -11, 0,     1, 20, 5, 0, 0, 0, 0,       0.35f,0 } },
+        { "808 Clean",     { 0, 0, 0,    0,  0,    0,  0,    2600, 0,    0,   0.3f, 0.001f, 4.0f, 0,    0.15f, 14, 0.05f, 0,     1, -4 } },
+        { "808 Distorted", { 0, 0, 0,    0,  0,    0,  0,    1800, 0,    0,   0.3f, 0.001f, 4.5f, 0,    0.15f, 18, 0.05f, 0.9f,  1, -8 } },
+        { "Analog Bass",   { 2, 3, 0.35f,-12,0,    2,  0,    260,  0.3f, 2.4f,0.35f,0.003f, 0.9f, 0.75f,0.12f, 0,  0.05f, 0,     1, -7,  0,     1, 20, 5, 0, 0, 0, 0,       0.7f, 1 } },
+        { "Dark Bell",     { 0, 0, 0.12f,19, 1.5f, 2,  0,    3200, 0,    0.8f,1.2f, 0.001f, 4.5f, 0,    2.5f,  0,  0.05f, 0,     0, -9,  0,     1, 20, 5, 0, 0, 0, 0,       0.35f,1.5f } },
+        { "Music Box",     { 0, 0, 0.1f, 24, 0.8f, 1,  0,    5000, 0,    0.6f,0.5f, 0.001f, 2.2f, 0,    1.4f,  0,  0.05f, 0,     0, -9,  0,     1, 20, 5, 0, 0, 0, 0,       0.15f,1.5f } },
+        { "Dark Keys",     { 1, 0, 0.2f, 12, 0.6f, 2,  0,    700,  0.05f,2.2f,0.9f, 0.002f, 3.0f, 0.08f,0.45f, 0,  0.05f, 0,     0, -7,  0,     1, 20, 5, 0, 0, 0, 0,       0.3f, 2 } },
+        { "Strings",       { 2, 2, 0.4f, 0,  0,    7,  0,    1500, 0,    0.7f,1.8f, 0.3f,   2.5f, 0.85f,0.8f,  0,  0.05f, 0,     0, -12, 0,     1, 20, 5, 0, 0, 0, 0,       0.15f,1 } },
+        { "Cold Pad",      { 2, 1, 0.5f, -12,0,    6,  0,    600,  0.12f,1.0f,3.5f, 0.9f,   4.0f, 0.85f,2.0f,  0,  0.05f, 0,     0, -10, 0,     1, 20, 5, 0, 0, 0, 0,       0.2f, 1 } },
+        { "Siren Lead",    { 3, 2, 0.4f, 0,  0,    4,  0,    1900, 0.2f, 1.2f,0.3f, 0.01f,  0.6f, 0.85f,0.2f,  0,  0.05f, 0,     1, -12, 0,     1, 20, 5, 0, 0, 0, 0,       0.3f, 1 } },
+        { "Church Organ",  { 1, 0, 0.4f, 12, 0.5f, 1,  0,    4200, 0,    0,   0.3f, 0.03f,  1.0f, 1,    0.35f, 0,  0.05f, 0,     0, -11, 0,     1, 20, 5, 0, 0, 0, 0,       0.35f,0 } },
         { "808 Glide",     { 0, 0, 0,    0,  0,    0,  0,    2600, 0,    0,   0.3f, 0.001f, 5.0f, 0,    0.15f, 14, 0.05f, 0,     1, -5,  0.09f } },
-        { "Wobble-Bass",   { 2, 3, 0.35f,-12,0,    2,  0,    300,  0.5f, 0,   0.3f, 0.003f, 0.8f, 0.9f, 0.1f,  0,  0.05f, 0,     1, -8,  0.06f, 1, 20, 5, 4, 0, 2.4f, 0,    0.7f, 0 } },
-        { "Säge-Wand",     { 2, 2, 0.35f,12, 0,    6,  0,    3600, 0.05f,0.9f,1.0f, 0.01f,  1.0f, 0.85f,0.4f,  0,  0.05f, 0,     0, -12, 0,     5, 24, 5, 0, 0, 0, 0,       0.25f,1 } },
-        { "Geisterstimme", { 0, 1, 0.25f,12, 0,    1,  0.012f,1700,0.15f,0,   0.3f, 0.12f,  1.0f, 0.9f, 0.6f,  0,  0.05f, 0,     1, -9,  0.25f, 1, 20, 5.5f, 0, 0.3f, 0, 0,    0.2f, 1 } },
-        { "Kaputtes Band", { 1, 0, 0.3f, 12, 0.5f, 2,  0.015f,900, 0.05f,1.5f,0.8f, 0.004f, 2.5f, 0.2f, 0.5f,  0,  0.05f, 0,     0, -8,  0,     1, 20, 0.7f, 0, 0.3f, 0, 0,    0.3f, 1.5f } }
+        { "Wobble Bass",   { 2, 3, 0.35f,-12,0,    2,  0,    300,  0.5f, 0,   0.3f, 0.003f, 0.8f, 0.9f, 0.1f,  0,  0.05f, 0,     1, -8,  0.06f, 1, 20, 5, 4, 0, 2.4f, 0,    0.7f, 0 } },
+        { "Supersaw",      { 2, 2, 0.35f,12, 0,    6,  0,    3600, 0.05f,0.9f,1.0f, 0.01f,  1.0f, 0.85f,0.4f,  0,  0.05f, 0,     0, -12, 0,     5, 24, 5, 0, 0, 0, 0,       0.25f,1 } },
+        { "Vox Lead",      { 0, 1, 0.25f,12, 0,    1,  0.012f,1700,0.15f,0,   0.3f, 0.12f,  1.0f, 0.9f, 0.6f,  0,  0.05f, 0,     1, -9,  0.25f, 1, 20, 5.5f, 0, 0.3f, 0, 0,    0.2f, 1 } },
+        { "Tape Keys",     { 1, 0, 0.3f, 12, 0.5f, 2,  0.015f,900, 0.05f,1.5f,0.8f, 0.004f, 2.5f, 0.2f, 0.5f,  0,  0.05f, 0,     0, -8,  0,     1, 20, 0.7f, 0, 0.3f, 0, 0,    0.3f, 1.5f } }
     };
     return presets;
 }
@@ -87,7 +88,7 @@ const std::vector<std::pair<const char*, SynthPatch>>& SynthPatch::getPresets()
 //==============================================================================
 const char* Instrument::getKitName (int kit)
 {
-    static const char* names[] { "Hart", "Dreckig", "808", "ASIS", "Hart (alt)", "Dreckig (alt)", "808 (alt)" };
+    static const char* names[] { "Punch", "Lo-Fi", "808", "ASIS", "Punch (alt)", "Lo-Fi (alt)", "808 (alt)" };
     return names[juce::jlimit (0, numKits + numOldKits - 1, kit)];
 }
 
@@ -101,8 +102,8 @@ constexpr std::array<int, Instrument::numKits + Instrument::numOldKits> kitNumbe
 Instrument Instrument::makeDrums (int kit)
 {
     // In the order of the General MIDI drum map, so every pad controller fits.
-    static const char* names[] { "Kick", "Rim", "Snare", "Clap", "Snare 2", "Tom tief", "Hi-Hat zu", "Tom mittel",
-                                 "Hi-Hat kurz", "Tom hoch", "Hi-Hat offen", "Glocke", "808", "Crash", "Einschlag", "Rauschen" };
+    static const char* names[] { "Kick", "Rim", "Snare", "Clap", "Snare 2", "Low Tom", "Closed Hat", "Mid Tom",
+                                 "Tight Hat", "High Tom", "Open Hat", "Bell", "808", "Crash", "Impact", "Noise" };
     Instrument result;
     result.type = Type::drums;
 
@@ -133,6 +134,14 @@ Instrument Instrument::makeSampler (const Pad& pad)
     if (pad.builtIn < 0)
         return result;
 
+    if (const auto* sound = OneShot::find (pad.builtIn))
+    {
+        s.root = sound->root;
+        s.oneShot = ! sound->isTonal;
+        s.mono = pad.chokeGroup == 2;       // 808
+        return result;
+    }
+
     // An 808 is a bass, and the bell has a pitch as well. Everything else sounds as it is on the middle C.
     const int kit = pad.builtIn / numPads, sound = pad.builtIn % numPads;
     const bool isBass = sound == 12;
@@ -142,13 +151,44 @@ Instrument Instrument::makeSampler (const Pad& pad)
     return result;
 }
 
+juce::String Instrument::getCurrentName (const juce::String& name)
+{
+    static constexpr std::pair<const char*, const char*> sounds[]
+    {
+        { "808 Bass", "808 Clean" }, { "808 verzerrt", "808 Distorted" }, { "Dreckiger Bass", "Analog Bass" }, { "Horror-Glocke", "Dark Bell" },
+        { "Spieluhr", "Music Box" }, { "Düstere Tasten", "Dark Keys" }, { "Streicher", "Strings" }, { "Kalter Pad", "Cold Pad" },
+        { "Sirenen-Lead", "Siren Lead" }, { "Kirchenorgel", "Church Organ" }, { "Wobble-Bass", "Wobble Bass" }, { "Säge-Wand", "Supersaw" },
+        { "Geisterstimme", "Vox Lead" }, { "Kaputtes Band", "Tape Keys" },
+        { "Tom tief", "Low Tom" }, { "Hi-Hat zu", "Closed Hat" }, { "Tom mittel", "Mid Tom" }, { "Hi-Hat kurz", "Tight Hat" },
+        { "Tom hoch", "High Tom" }, { "Hi-Hat offen", "Open Hat" }, { "Glocke", "Bell" }, { "Einschlag", "Impact" }, { "Rauschen", "Noise" }
+    };
+    static constexpr std::pair<const char*, const char*> kits[] { { "Hart", "Punch" }, { "Dreckig", "Lo-Fi" }, { "808", "808" }, { "ASIS", "ASIS" } };
+
+    for (const auto& [before, now] : sounds)
+        if (name == juce::String::fromUTF8 (before))
+            return now;
+
+    for (const auto& [before, now] : kits)
+    {
+        if (name == before)
+            return now;
+
+        // One drum of a kit: "Hi-Hat zu Hart"
+        if (name.endsWith (juce::String (" ") + before))
+            return getCurrentName (name.dropLastCharacters ((int) std::strlen (before) + 1)) + " " + now;
+    }
+
+    return name;
+}
+
 juce::String Instrument::getSoundName() const
 {
     if (type == Type::drums)
         return getKit() >= 0 ? juce::String ("Kit ") + getKitName (getKit()) : juce::String ("Eigenes Kit");
 
     if (type == Type::sampler)
-        return sampler.builtIn >= 0 ? makeDrums (0).pads[(size_t) (sampler.builtIn % numPads)].name
+        return OneShot::find (sampler.builtIn) != nullptr ? juce::String (OneShot::find (sampler.builtIn)->name)
+             : sampler.builtIn >= 0 ? makeDrums (0).pads[(size_t) (sampler.builtIn % numPads)].name
              : sampler.file != juce::File() ? sampler.file.getFileNameWithoutExtension() : juce::String ("Sampler");
 
     if (type == Type::synth)
@@ -457,8 +497,17 @@ Sample SampleStore::getBuiltIn (int index, double rate)
     const std::lock_guard guard (lock);
     auto& entry = builtIns[{ index, rate }];
 
-    if (entry == nullptr)
+    if (entry == nullptr && index >= Instrument::firstOneShot)
+    {
+        juce::WavAudioFormat format;
+
+        if (auto stream = OneShot::open (index - Instrument::firstOneShot))
+            entry = read (std::unique_ptr<juce::AudioFormatReader> (format.createReaderFor (stream.release(), true)), rate, maxSeconds);
+    }
+    else if (entry == nullptr)
+    {
         entry = std::make_shared<const juce::AudioBuffer<float>> (makeBuiltIn (index, rate));
+    }
 
     return entry;
 }
@@ -480,8 +529,11 @@ Sample SampleStore::read (const juce::File& file, double rate, double limit)
 {
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
-    const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+    return read (std::unique_ptr<juce::AudioFormatReader> (formats.createReaderFor (file)), rate, limit);
+}
 
+Sample SampleStore::read (std::unique_ptr<juce::AudioFormatReader> reader, double rate, double limit)
+{
     if (reader == nullptr || reader->sampleRate <= 0.0 || reader->numChannels == 0 || reader->lengthInSamples <= 0)
         return nullptr;
 

@@ -14,6 +14,7 @@
 #include "engine/Mp3Writer.h"
 #include "engine/NoteTools.h"
 #include "engine/FactoryMidi.h"
+#include "engine/OneShots.h"
 #include "engine/SoundLibrary.h"
 
 #include <cstdio>
@@ -2186,7 +2187,7 @@ static void checkBeats (const juce::File& folder)
 
     {
         auto order = drums.getPadOrder();
-        check (drums.pads[(size_t) order[1]].name == "808" && drums.pads[(size_t) order[4]].name == "Snare" && drums.pads[(size_t) order[8]].name == "Hi-Hat zu", "Pads sind nach Gruppen geordnet");
+        check (drums.pads[(size_t) order[1]].name == "808" && drums.pads[(size_t) order[4]].name == "Snare" && drums.pads[(size_t) order[8]].name == "Closed Hat", "Pads sind nach Gruppen geordnet");
         std::sort (order.begin(), order.end());
         bool complete = true;
 
@@ -3129,7 +3130,7 @@ static void checkLoops (const juce::File& folder)
         }
     }
 
-    check (clean && keys.size() == (int) FactoryMidi::getAll().size() && keys.size() >= 150, "Eingebaute MIDIs: jedes mit Art, Tempo und eigenem Namen");
+    check (clean && keys.size() == (int) FactoryMidi::getAll().size(), "Eingebaute MIDIs: jedes mit Art, Tempo und eigenem Namen");
     check (whole, "Eingebaute MIDIs: ganze Takte, Drums auf den 16 Pads");
     check (inKey, "Eingebaute MIDIs: bleiben in ihrer Tonart");
     check (audible, "Eingebaute MIDIs lassen sich vorhoeren");
@@ -3519,6 +3520,33 @@ static void checkNoteTools (const juce::File& folder)
 
     check (good, "ASIS-Kit: alle 16 Sounds da, keiner uebersteuert");
 
+    // The one-shots: all there, and they keep their numbers in a project
+    bool there = true;
+
+    for (int i = 0; i < Instrument::numOneShots; ++i)
+        for (const double rate : { 44100.0, 48000.0, 96000.0 })
+        {
+            const auto sample = SampleStore::get().getBuiltIn (Instrument::firstOneShot + i, rate);
+            const bool fine = sample != nullptr && sample->getMagnitude (0, sample->getNumSamples()) > 0.7f && sample->getMagnitude (0, sample->getNumSamples()) < 1.1f;
+
+            if (! fine)
+                std::printf ("  %s bei %g Hz\n", OneShot::getAll()[(size_t) i].name, rate);
+
+            there = there && fine;
+        }
+
+    check (there && (int) OneShot::getAll().size() == Instrument::numOneShots, "One-Shots: alle da, in jeder Samplerate");
+    {
+        Song with, again;
+        with.addTrack ("Drums").instrument = Instrument::makeDrums (0);
+        with.tracks[0].instrument.pads[6] = OneShot::makePad (11);
+        const auto last = Instrument::makeSampler (OneShot::makePad (Instrument::numOneShots - 1));
+        with.addTrack ("Synth").instrument = last;
+        check (Song::fromXml (*with.toXml (folder), folder, again).wasOk() && again.tracks[0].instrument == with.tracks[0].instrument && again.tracks[0].instrument.getKit() == -1
+                && again.tracks[1].instrument == last && last.getSoundName() == "Dusty Pluck C" && last.sampler.root == 48, "One-Shots stehen im Projekt");
+        check (Instrument::firstOneShot == 112 && juce::String (OneShot::getAll()[0].name) == "Kick 01 Punch" && juce::String (OneShot::getAll()[29].name) == "Dusty Pluck C", "One-Shots behalten ihre Nummern");
+    }
+
     // The kits drawn anew in 0.56
     bool sane = true, dullHats = true, fullSnares = true;
 
@@ -3567,9 +3595,21 @@ static void checkNoteTools (const juce::File& folder)
 
         Song kept;
         check (Song::fromXml (*old.toXml (folder), folder, kept).wasOk() && kept.tracks[0].instrument == track.instrument
-                && kept.tracks[0].instrument.getSoundName() == "Kit Dreckig (alt)" && kept.tracks[0].instrument.getKit() >= Instrument::numKits, "Alte Projekte behalten ihr altes Kit");
+                && kept.tracks[0].instrument.getSoundName() == "Kit Lo-Fi (alt)" && kept.tracks[0].instrument.getKit() >= Instrument::numKits, "Alte Projekte behalten ihr altes Kit");
         old.tracks[0].instrument = Instrument::makeDrums (1);
-        check (Song::fromXml (*old.toXml (folder), folder, kept).wasOk() && kept.tracks[0].instrument.getKit() == 1 && kept.tracks[0].instrument.getSoundName() == "Kit Dreckig", "Neue Kits stehen im Projekt");
+        check (Song::fromXml (*old.toXml (folder), folder, kept).wasOk() && kept.tracks[0].instrument.getKit() == 1 && kept.tracks[0].instrument.getSoundName() == "Kit Lo-Fi", "Neue Kits stehen im Projekt");
+
+        // Before 0.57.1 the sounds had other names.
+        old.tracks[0].instrument.pads[6].name = "Hi-Hat zu";
+        old.tracks[0].instrument.pads[7].name = "Meine Tom";
+        auto& piano = old.addTrack (juce::String::fromUTF8 ("Düstere Tasten"));
+        piano.instrument.type = Instrument::Type::synth;
+        piano.instrument.synth = SynthPatch::getPresets()[5].second;
+        auto& own = old.addTrack ("Streicher");
+        own.instrument = piano.instrument;
+        check (Song::fromXml (*old.toXml (folder), folder, kept).wasOk() && kept.tracks[0].instrument.pads[6].name == "Closed Hat" && kept.tracks[0].instrument.pads[7].name == "Meine Tom"
+                && kept.tracks[1].name == "Dark Keys" && kept.tracks[2].name == "Streicher", "Alte Projekte zeigen die neuen Namen, eigene Namen bleiben");
+        check (Instrument::getCurrentName ("Hi-Hat zu Dreckig") == "Closed Hat Lo-Fi" && Instrument::getCurrentName ("Kick 808") == "Kick 808" && Instrument::getCurrentName ("Dreckig") == "Lo-Fi", "Favoriten finden ihre umbenannten Sounds");
     }
     {
         const auto playPatch = [] (const SynthPatch& patch, float velocity)

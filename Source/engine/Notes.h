@@ -117,7 +117,10 @@ struct Instrument
     static constexpr int numPads = 16, firstPadNote = 36, numKits = 4;
 
     /** Kits up to 0.55, which old projects keep. They come after those to choose from and are in no menu. */
-    static constexpr int numOldKits = 3, numBuiltIns = (numKits + numOldKits) * numPads;
+    static constexpr int numOldKits = 3, firstOneShot = (numKits + numOldKits) * numPads;
+
+    /** OneShots, numbered behind the kits. */
+    static constexpr int numOneShots = 30, numBuiltIns = firstOneShot + numOneShots;
 
     Type type = Type::none;
     std::vector<Pad> pads;
@@ -132,6 +135,9 @@ struct Instrument
 
     /** The preset, the kit, or the sample. Empty for a plugin. */
     juce::String getSoundName() const;
+
+    /** What a built-in sound is called since 0.57.1, for projects and favourites that know it by its old name. */
+    static juce::String getCurrentName (const juce::String& oldName);
 
     /** Which pad sits where on screen, top left first: kicks and effects, snares, hats, toms, four of each.
         Notes and files keep the numbers of the pads. A chopped sample stays in its own order. */

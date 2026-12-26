@@ -1208,7 +1208,7 @@ void Session::newProject (Start start)
         empty.bpm = 90.0;
         empty.addTrack ("Drums").instrument = Instrument::makeDrums (3);
 
-        for (const auto& [name, preset] : { std::pair { "808", "808 Glide" }, std::pair { "Synth", "Düstere Tasten" } })
+        for (const auto& [name, preset] : { std::pair { "808", "808 Glide" }, std::pair { "Synth", "Dark Keys" } })
         {
             auto& instrument = empty.addTrack (name).instrument;
             instrument.type = Instrument::Type::synth;

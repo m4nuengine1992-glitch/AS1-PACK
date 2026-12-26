@@ -1,4 +1,5 @@
 #include "SoundLibrary.h"
+#include "OneShots.h"
 #include "SongStream.h"
 
 #include <algorithm>
@@ -14,7 +15,7 @@ const char* NamedSound::getKind() const
     switch (instrument.type)
     {
         case Instrument::Type::drums:   return "Kit";
-        case Instrument::Type::sampler: return instrument.sampler.builtIn >= 0 ? "Drum" : "Sampler";
+        case Instrument::Type::sampler: return OneShot::find (instrument.sampler.builtIn) != nullptr ? "One-Shot" : instrument.sampler.builtIn >= 0 ? "Drum" : "Sampler";
         case Instrument::Type::synth:   return "Synth";
         case Instrument::Type::none:
         case Instrument::Type::plugin:  break;
@@ -36,6 +37,12 @@ std::vector<NamedSound> SoundLibrary::getSounds() const
 
     for (int kit = 0; kit < Instrument::numKits; ++kit)
         sounds.push_back ({ Instrument::getKitName (kit), Instrument::makeDrums (kit), {} });
+
+    for (int i = 0; i < Instrument::numOneShots; ++i)
+    {
+        const auto sound = OneShot::makePad (i);
+        sounds.push_back ({ sound.name, Instrument::makeSampler (sound), {} });
+    }
 
     for (const auto& [name, patch] : SynthPatch::getPresets())
     {

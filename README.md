@@ -54,7 +54,8 @@ Für Vocals: `+ Spur`, `Audio`, dann `Aufnahme`. Beim ersten Beat, der in ein Pr
 ### Spuren
 
 - **Anlegen:** `+ Spur` unten links: Audio, Drumpad, einzelne Drums, Synth, Sampler, weitere Instrumente, Gruppe oder Effektspur. Eine leere Audiospur nimmt auch nachträglich ein Instrument auf, über ihren Eingang im Spurkopf oder durch Ablegen aus dem Browser.
-- **Drums einzeln:** `Drums einzeln` legt einen Sound allein auf eine Spur, zum Beispiel nur die Kick. Jeder der 16 Sounds steht aus jedem Kit zur Wahl. Zum Vorhören stehen dieselben Sounds im Browser. Projekte aus Versionen vor 0.56 behalten ihre bisherigen Sounds. Die Kits heißen dort `Hart (alt)`, `Dreckig (alt)` und `808 (alt)`, den neuen Klang bringt eine erneute Auswahl des Kits.
+- **One-Shots:** 30 eigene Sounds, unkomprimiert in 24 Bit: Kicks, Snares, Claps, Hi-Hats, 808 und Dusty Synths. Sie stehen im Browser unter `Sounds`, im Instrument-Menü und im Pad-Menü des Drumpads. Tonale Sounds liegen auf C und folgen der Tastatur.
+- **Drums einzeln:** `Drums einzeln` legt einen Sound allein auf eine Spur, zum Beispiel nur die Kick. Jeder der 16 Sounds steht aus jedem Kit zur Wahl. Zum Vorhören stehen dieselben Sounds im Browser. Projekte aus Versionen vor 0.56 behalten ihre bisherigen Sounds. Die Kits heißen dort `Punch (alt)`, `Lo-Fi (alt)` und `808 (alt)`, den neuen Klang bringt eine erneute Auswahl des Kits.
 - **Verschieben:** Am Griff links im Spurkopf ziehen.
 - **Löschen:** `×` im Spurkopf, oder den Spurkopf anklicken und Entf drücken. Rückgängig stellt die Spur wieder her.
 - **Höhe:** An der Unterkante des Spurkopfs ziehen, mit Umschalt für alle Spuren dieser Art, ein Doppelklick dort setzt sie zurück. Alt+Mausrad ändert alle Audiospuren zusammen.
@@ -163,10 +164,9 @@ Regler, Fader und Knöpfe zuweisen:
 
 Datenbank im Browser:
 
-- **Seiten:** `Samples` zeigt Audiodateien, `MIDI` MIDI-Dateien und die mitgelieferten Patterns, `Sounds` Kits und Presets. `+ Ordner` bindet eigene Ordner ein, Unterordner eingeschlossen. Die Dateien bleiben an ihrem Platz.
+- **Seiten:** `Samples` zeigt Audiodateien, `MIDI` MIDI-Dateien, `Sounds` Kits und Presets. `+ Ordner` bindet eigene Ordner ein, Unterordner eingeschlossen. Die Dateien bleiben an ihrem Platz.
 - **Filter:** Art, Tonart und Tempo lassen sich mit der Suche kombinieren. `Passend zum Song` zeigt bei der Tonart auch die Paralleltonart und beim Tempo auch halbes und doppeltes Tempo, jeweils bis 5 % Abweichung. Drums passen zu jeder Tonart.
 - **Dateinamen:** Art, Tonart und Tempo stammen aus dem Dateinamen, sonst aus den beiden Ordnern darüber, zum Beispiel `Piano Dm 140BPM.mid` oder `Drill 142BPM Am\Kick.mid`. Was dort nicht steht, bleibt leer und erscheint bei gesetztem Filter nicht.
-- **Mitgelieferte MIDI-Patterns:** 24 Themen in den Stilen Horrorcore, Trap, Drill, Boom Bap und Memphis, jeweils als Drums, Bass oder 808, Akkorde, Melodie und `Komplett` mit allen vier Spuren. Dazu 24 Drum-Loops und 10 Hi-Hat-Loops. Alle sind eigens für AS1 PACK geschrieben.
 - **Einfügen:** Doppelklick, Eingabetaste oder Ziehen auf die Spuren. In einem leeren Projekt übernimmt der Song Tempo und Tonart. `In Song-Tonart einfügen` im Kontextmenü transponiert.
 - **Passender Sound:** MIDI-Dateien mit einem einzelnen Drum-Sound erhalten diesen Sound als eigene Spur oder landen auf dem passenden Pad der ausgewählten Drumpad-Spur. 808 und Bass werden oktavweise in die Basslage gesetzt.
 
@@ -220,7 +220,7 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
 - `Source/engine/`: der Kern. Kennt weder Fenster noch Audiogerät (Ausnahme: `DeviceIO`).
   - `Song`: das Projekt als reine Daten. Undo ist eine Kopie davon.
   - `Notes`: Noten, Pattern und Instrumente als Daten. `Sounds`: Werksounds, Samples und die Stimmen, die daraus Ton machen.
-  - `LoopInfo`: liest Art, Tonart und Tempo aus Dateinamen und filtert danach. `FactoryMidi`: die mitgelieferten MIDI-Patterns als Text. `SoundLibrary`: Sounds, Index der eigenen Ordner und Vorhören.
+  - `LoopInfo`: liest Art, Tonart und Tempo aus Dateinamen und filtert danach. `FactoryMidi`: Platz für mitgelieferte MIDI-Patterns, zurzeit leer. `SoundLibrary`: Sounds, Index der eigenen Ordner und Vorhören.
   - `SongVariants`: Pattern-Varianten einer Spur.
   - `SongMixes`: Mix A bis D.
   - `SongChanges`: benennt den Unterschied zwischen zwei Ständen für den Verlauf.
