@@ -27,6 +27,8 @@ OutFile "${OUT}"
 RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\Programs\AS1 PAC"
 SetCompressor /SOLID lzma
+; Groesser als ein Programm, damit die Instrumente in 64 und 32 Bit nur einmal zaehlen.
+SetCompressorDictSize 96
 ManifestDPIAware true
 ManifestSupportedOS all
 BrandingText "AS1 PAC ${VERSION}"
