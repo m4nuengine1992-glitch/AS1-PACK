@@ -1,5 +1,6 @@
 #pragma once
 
+#include "InputFilter.h"
 #include "InputTest.h"
 #include "PlaybackEngine.h"
 
@@ -17,7 +18,10 @@ public:
                                            float* const* outputs, int numOutputs, int numFrames,
                                            const juce::AudioIODeviceCallbackContext&) override;
 
-    /** The loudest moment of all inputs since the last call. Message thread. */
+    /** What every input goes through on its way in. Only tests get to hear the bare microphone. */
+    InputFilter& getInputFilter() noexcept      { return filter; }
+
+    /** The loudest moment of all inputs since the last call, filtered unless the bare microphone clips. Message thread. */
     float readInputPeak() noexcept      { return inputPeak.exchange (0.0f); }
 
     /** Runs in place of the song until endTest(). Message thread. */
@@ -29,6 +33,9 @@ private:
     static constexpr int scratchSize = 1024;
 
     PlaybackEngine& engine;
+    InputFilter filter;
+    std::vector<std::vector<float>> filtered;   // by channel
+    std::vector<const float*> filteredInputs;
     std::atomic<float> inputPeak { 0.0f };
     std::unique_ptr<InputTest> currentTest;     // message thread
     std::atomic<InputTest*> test { nullptr };
