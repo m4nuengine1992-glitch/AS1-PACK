@@ -18,7 +18,7 @@ public:
     {
         juce::String name;
         juce::String maker;         // empty for the ones on board
-        juce::String group, description;
+        juce::String description;
         juce::String plugin;        // for Insert::plugin
         bool isInstrument = false;
         bool isOwn = false;         // a VST3 file from the folder of the DAW

@@ -2,7 +2,7 @@
 // The sound code is unchanged, this file puts it into plugins for the DAW.
 
 #include "BuiltInPlugins.h"
-#include "PlainEditor.h"
+#include "PluginFace.h"
 
 #if JUCE_MSVC
  #pragma warning (push, 0)
@@ -87,15 +87,17 @@ template <typename Effect>
 class Airwindow final : public juce::AudioProcessor
 {
 public:
-    Airwindow (juce::String n, juce::String d, int numParameters)
+    Airwindow (juce::String n, int numParameters)
         : AudioProcessor (BusesProperties().withInput ("In", juce::AudioChannelSet::stereo()).withOutput ("Out", juce::AudioChannelSet::stereo())),
-          name (std::move (n)), description (std::move (d)), shown (makeEffect (44100.0))
+          name (std::move (n)), shown (makeEffect (44100.0))
     {
         for (int i = 0; i < numParameters; ++i)
         {
             char text[256] {};
             shown->getParameterName (i, text);
             const float initially = shown->getParameter (i);
+            plain.push_back (isPlain (i));
+            shown->setParameter (i, initially);
             auto parameter = std::make_unique<juce::AudioParameterFloat> (juce::ParameterID ("p" + juce::String (i), 1), toGerman (juce::String (text).trim()),
                 juce::NormalisableRange<float> (0.0f, 1.0f), initially,
                 juce::AudioParameterFloatAttributes().withStringFromValueFunction ([this, i] (float v, int) { return getText (i, v); })
@@ -135,7 +137,7 @@ public:
     const juce::String getName() const override                     { return name; }
     double getTailLengthSeconds() const override                    { return 6.0; }
     void releaseResources() override                                {}
-    juce::AudioProcessorEditor* createEditor() override             { return new PlainEditor (*this, description, "Airwindows"); }
+    juce::AudioProcessorEditor* createEditor() override             { return makePluginFace (*this, "aw-" + name); }
     bool hasEditor() const override                                 { return true; }
     bool acceptsMidi() const override                               { return false; }
     bool producesMidi() const override                              { return false; }
@@ -170,9 +172,29 @@ private:
         return made;
     }
 
+    /** Whether the effect shows nothing but the position of the knob. Then per cent say more. */
+    bool isPlain (int index) const
+    {
+        for (const float value : { 0.25f, 0.75f })
+        {
+            char number[256] {}, unit[256] {};
+            shown->setParameter (index, value);
+            shown->getParameterDisplay (index, number);
+            shown->getParameterLabel (index, unit);
+
+            if (juce::String (unit).trim().isNotEmpty() || std::abs (juce::String (number).getFloatValue() - value) > 0.001f)
+                return false;
+        }
+
+        return true;
+    }
+
     // Message thread: the effect that plays is not touched for its texts.
     juce::String getText (int index, float value) const
     {
+        if (plain[(size_t) index])
+            return juce::String (value * 100.0f, 0) + " %";
+
         char number[256] {}, unit[256] {};
         shown->setParameter (index, value);
         shown->getParameterDisplay (index, number);
@@ -182,66 +204,71 @@ private:
         if (text.containsChar ('.') && text.containsOnly ("-0123456789."))
             text = juce::String (text.getDoubleValue(), 2).replaceCharacter ('.', ',');
 
-        return (text + " " + juce::String (unit).trim()).trim();
+        return (text + " " + juce::String (unit).trim().replace ("hz", "Hz")).trim();
     }
 
     float getValue (int index, const juce::String& entered) const
     {
         const auto text = entered.replaceCharacter (',', '.').retainCharacters ("-0123456789.");
         float value = 0.0f;
+
+        if (plain[(size_t) index])
+            return juce::jlimit (0.0f, 1.0f, text.getFloatValue() * 0.01f);
+
         return shown->parameterTextToValue (index, text.toRawUTF8(), value) ? juce::jlimit (0.0f, 1.0f, value) : juce::jlimit (0.0f, 1.0f, text.getFloatValue());
     }
 
-    const juce::String name, description;
+    const juce::String name;
     std::unique_ptr<Effect> shown, effect;
     std::vector<juce::AudioParameterFloat*> values;
     std::vector<float> used;
+    std::vector<bool> plain;
 };
 }
 
 void addAirwindows (std::vector<BuiltInPlugin>& list)
 {
-    auto add = [&list]<typename Effect> (const char* group, const char* name, const char* description, int numParameters)
+    auto add = [&list]<typename Effect> (const char* name, const char* description, int numParameters)
     {
-        list.push_back ({ "aw-" + juce::String (name), name, utf8 (description), group, false, [name, description, numParameters]
+        list.push_back ({ "aw-" + juce::String (name), name, utf8 (description), false, [name, numParameters]
         {
-            return std::unique_ptr<juce::AudioProcessor> (std::make_unique<Airwindow<Effect>> (name, utf8 (description), numParameters));
-        } });
+            return std::unique_ptr<juce::AudioProcessor> (std::make_unique<Airwindow<Effect>> (name, numParameters));
+        }, false });
     };
 
-    add.operator()<airwinconsolidated::Galactic3::Galactic3> ("Hall und Delay", "Galactic3", "weiträumiger Ambient-Hall", 6);
-    add.operator()<airwinconsolidated::kCathedral5::kCathedral5> ("Hall und Delay", "kCathedral5", "Kathedralenhall", 6);
-    add.operator()<airwinconsolidated::CrunchCoat::CrunchCoat> ("Hall und Delay", "CrunchCoat", "Lo-Fi-Digitalhall", 4);
-    add.operator()<airwinconsolidated::ClearCoat::ClearCoat> ("Hall und Delay", "ClearCoat", "Raumhall", 2);
-    add.operator()<airwinconsolidated::Chamber2::Chamber2> ("Hall und Delay", "Chamber2", "Kammerhall", 4);
-    add.operator()<airwinconsolidated::TapeDelay2::TapeDelay2> ("Hall und Delay", "TapeDelay2", "Tape-Delay", 6);
-    add.operator()<airwinconsolidated::PitchDelay::PitchDelay> ("Hall und Delay", "PitchDelay", "Delay mit Pitch-Modulation", 6);
-    add.operator()<airwinconsolidated::StarChild2::StarChild2> ("Hall und Delay", "StarChild2", "Vintage-Digitalhall", 3);
-    add.operator()<airwinconsolidated::Drive::Drive> ("Distortion", "Drive", "Overdrive", 4);
-    add.operator()<airwinconsolidated::Edge::Edge> ("Distortion", "Edge", "mehrstufige High-Gain-Distortion", 5);
-    add.operator()<airwinconsolidated::GrindAmp::GrindAmp> ("Distortion", "GrindAmp", "High-Gain-Amp-Simulation", 4);
-    add.operator()<airwinconsolidated::Fracture2::Fracture2> ("Distortion", "Fracture2", "Wavefolder", 5);
-    add.operator()<airwinconsolidated::Mackity::Mackity> ("Distortion", "Mackity", "Konsolensättigung", 2);
-    add.operator()<airwinconsolidated::Density3::Density3> ("Distortion", "Density3", "Sättigung", 4);
-    add.operator()<airwinconsolidated::Creature::Creature> ("Distortion", "Creature", "Soft-Saturation", 3);
-    add.operator()<airwinconsolidated::Pockey2::Pockey2> ("Lo-Fi", "Pockey2", "12-Bit-Sampler-Simulation", 3);
-    add.operator()<airwinconsolidated::DeRez3::DeRez3> ("Lo-Fi", "DeRez3", "Bitcrusher", 3);
-    add.operator()<airwinconsolidated::BitGlitter::BitGlitter> ("Lo-Fi", "BitGlitter", "Digital-Sampler-Simulation", 4);
-    add.operator()<airwinconsolidated::Deckwrecka::Deckwrecka> ("Lo-Fi", "Deckwrecka", "Beat-Sättigung", 1);
-    add.operator()<airwinconsolidated::TapeDust::TapeDust> ("Lo-Fi", "TapeDust", "Bandrauschen", 2);
-    add.operator()<airwinconsolidated::Flutter2::Flutter2> ("Lo-Fi", "Flutter2", "Wow und Flutter", 3);
-    add.operator()<airwinconsolidated::Vibrato::Vibrato> ("Lo-Fi", "Vibrato", "Vibrato mit FM", 5);
-    add.operator()<airwinconsolidated::Pressure6::Pressure6> ("Dynamik", "Pressure6", "Kompressor", 2);
-    add.operator()<airwinconsolidated::ButterComp2::ButterComp2> ("Dynamik", "ButterComp2", "Bus-Kompressor", 3);
-    add.operator()<airwinconsolidated::Logical4::Logical4> ("Dynamik", "Logical4", "Summenkompressor", 5);
-    add.operator()<airwinconsolidated::Gatelope::Gatelope> ("Dynamik", "Gatelope", "frequenzabhängiges Gate", 5);
-    add.operator()<airwinconsolidated::DeBess::DeBess> ("Dynamik", "DeBess", "De-Esser", 5);
-    add.operator()<airwinconsolidated::BassKit::BassKit> ("Bass", "BassKit", "Subbass-Generator", 4);
-    add.operator()<airwinconsolidated::DubSub2::DubSub2> ("Bass", "DubSub2", "Bassanhebung mit Tape-Charakter", 3);
-    add.operator()<airwinconsolidated::SubTight::SubTight> ("Bass", "SubTight", "Subbass-Kontrolle", 2);
-    add.operator()<airwinconsolidated::SmoothEQ3::SmoothEQ3> ("Klang und Mastering", "SmoothEQ3", "3-Band-EQ", 3);
-    add.operator()<airwinconsolidated::ToTape9::ToTape9> ("Klang und Mastering", "ToTape9", "Tape-Simulation", 9);
-    add.operator()<airwinconsolidated::Wider::Wider> ("Klang und Mastering", "Wider", "Stereobreite", 3);
-    add.operator()<airwinconsolidated::ClipOnly2::ClipOnly2> ("Klang und Mastering", "ClipOnly2", "Clipper ohne Parameter", 0);
-    add.operator()<airwinconsolidated::ADClip8::ADClip8> ("Klang und Mastering", "ADClip8", "Clipper und Loudness-Maximizer", 3);
+    add.operator()<airwinconsolidated::Galactic3::Galactic3> ("Galactic3", "weiträumiger Ambient-Hall", 6);
+    add.operator()<airwinconsolidated::kCathedral5::kCathedral5> ("kCathedral5", "Kathedralenhall", 6);
+    add.operator()<airwinconsolidated::CrunchCoat::CrunchCoat> ("CrunchCoat", "Lo-Fi-Digitalhall", 4);
+    add.operator()<airwinconsolidated::ClearCoat::ClearCoat> ("ClearCoat", "Raumhall", 2);
+    add.operator()<airwinconsolidated::Chamber2::Chamber2> ("Chamber2", "Kammerhall", 4);
+    add.operator()<airwinconsolidated::TapeDelay2::TapeDelay2> ("TapeDelay2", "Tape-Delay", 6);
+    add.operator()<airwinconsolidated::PitchDelay::PitchDelay> ("PitchDelay", "Delay mit Pitch-Modulation", 6);
+    add.operator()<airwinconsolidated::StarChild2::StarChild2> ("StarChild2", "Vintage-Digitalhall", 3);
+    add.operator()<airwinconsolidated::Drive::Drive> ("Drive", "Overdrive", 4);
+    add.operator()<airwinconsolidated::Edge::Edge> ("Edge", "mehrstufige High-Gain-Distortion", 5);
+    add.operator()<airwinconsolidated::GrindAmp::GrindAmp> ("GrindAmp", "High-Gain-Amp-Simulation", 4);
+    add.operator()<airwinconsolidated::Fracture2::Fracture2> ("Fracture2", "Wavefolder", 5);
+    add.operator()<airwinconsolidated::Mackity::Mackity> ("Mackity", "Konsolensättigung", 2);
+    add.operator()<airwinconsolidated::Density3::Density3> ("Density3", "Sättigung", 4);
+    add.operator()<airwinconsolidated::Creature::Creature> ("Creature", "Soft-Saturation", 3);
+    add.operator()<airwinconsolidated::Pockey2::Pockey2> ("Pockey2", "12-Bit-Sampler-Simulation", 3);
+    add.operator()<airwinconsolidated::DeRez3::DeRez3> ("DeRez3", "Bitcrusher", 3);
+    add.operator()<airwinconsolidated::BitGlitter::BitGlitter> ("BitGlitter", "Digital-Sampler-Simulation", 4);
+    add.operator()<airwinconsolidated::Deckwrecka::Deckwrecka> ("Deckwrecka", "Beat-Sättigung", 1);
+    add.operator()<airwinconsolidated::TapeDust::TapeDust> ("TapeDust", "Bandrauschen", 2);
+    add.operator()<airwinconsolidated::Flutter2::Flutter2> ("Flutter2", "Wow und Flutter", 3);
+    add.operator()<airwinconsolidated::Vibrato::Vibrato> ("Vibrato", "Vibrato mit FM", 5);
+    add.operator()<airwinconsolidated::Pressure6::Pressure6> ("Pressure6", "Kompressor", 2);
+    add.operator()<airwinconsolidated::ButterComp2::ButterComp2> ("ButterComp2", "Bus-Kompressor", 3);
+    add.operator()<airwinconsolidated::Logical4::Logical4> ("Logical4", "Summenkompressor", 5);
+    add.operator()<airwinconsolidated::Gatelope::Gatelope> ("Gatelope", "frequenzabhängiges Gate", 5);
+    add.operator()<airwinconsolidated::DeBess::DeBess> ("DeBess", "De-Esser", 5);
+    add.operator()<airwinconsolidated::BassKit::BassKit> ("BassKit", "Subbass-Generator", 4);
+    add.operator()<airwinconsolidated::DubSub2::DubSub2> ("DubSub2", "Bassanhebung mit Tape-Charakter", 3);
+    add.operator()<airwinconsolidated::SubTight::SubTight> ("SubTight", "Subbass-Kontrolle", 2);
+    add.operator()<airwinconsolidated::SmoothEQ3::SmoothEQ3> ("SmoothEQ3", "3-Band-EQ", 3);
+    add.operator()<airwinconsolidated::ToTape9::ToTape9> ("ToTape9", "Tape-Simulation", 9);
+    add.operator()<airwinconsolidated::Wider::Wider> ("Wider", "Stereobreite", 3);
+    add.operator()<airwinconsolidated::ClipOnly2::ClipOnly2> ("ClipOnly2", "Clipper ohne Parameter", 0);
+    add.operator()<airwinconsolidated::ADClip8::ADClip8> ("ADClip8", "Clipper und Loudness-Maximizer", 3);
 }

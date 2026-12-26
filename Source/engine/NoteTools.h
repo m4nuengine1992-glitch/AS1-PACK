@@ -1,5 +1,6 @@
 #pragma once
 
+#include "LoopInfo.h"
 #include "Song.h"
 
 /** A note as it is heard: repeats, swing, rolls and chance are worked out. Times are beats on the timeline. */
@@ -67,6 +68,8 @@ struct Part
     bool drums = false;             // on channel 10
     std::vector<Note> notes;        // beats from the start of the file, without ids
     double length = 0.0;            // up to the end of the last note
+    int pad = -1;                   // everything is one drum: its place in a kit
+    std::optional<Instrument> instrument;   // what a track of its own gets. None: a kit or keys
 };
 
 struct Content
@@ -80,6 +83,13 @@ struct Content
 
 juce::Result read (const juce::File&, Content&);
 
+/** Picks instruments by what the name of the file says. Single drums, often written on any one key, become
+    playable, and an 808 comes down to where it is a bass. */
+void chooseSounds (Content&, const LoopInfo&);
+
+/** Moves everything but drums. */
+void transpose (Content&, int semitones);
+
 /** One pass of a pattern, as heard. */
 juce::Result writePattern (const juce::File&, const Song&, const Track&, const NoteClip&);
 
@@ -87,6 +97,6 @@ juce::Result writePattern (const juce::File&, const Song&, const Track&, const N
 juce::Result writeSong (const juce::File&, const Song&);
 
 /** Puts the parts into the song, from a bar line on. A single part goes onto the given track if there is
-    room, everything else gets tracks of its own. Returns the first new pattern. */
+    room and its instrument suits the notes, everything else gets tracks of its own. Returns the first new pattern. */
 juce::int64 insert (Song&, const Content&, double atBeat, juce::int64 trackID);
 }

@@ -7,6 +7,23 @@ void DeviceIO::audioDeviceAboutToStart (juce::AudioIODevice* device)
                     device->getOutputLatencyInSamples());
 }
 
+void DeviceIO::startTest (std::unique_ptr<InputTest> next)
+{
+    endTest();
+    currentTest = std::move (next);
+    test = currentTest.get();
+}
+
+std::unique_ptr<InputTest> DeviceIO::endTest()
+{
+    test = nullptr;
+
+    while (busy.load())
+        juce::Thread::yield();
+
+    return std::move (currentTest);
+}
+
 void DeviceIO::audioDeviceIOCallbackWithContext (const float* const* inputs, int numInputs,
                                                  float* const* outputs, int numOutputs,
                                                      int numFrames, const juce::AudioIODeviceCallbackContext&)
@@ -18,10 +35,17 @@ void DeviceIO::audioDeviceIOCallbackWithContext (const float* const* inputs, int
             ChannelStrip::raise (inputPeak, juce::jmax (-range.getStart(), range.getEnd()));
         }
 
+    busy = true;
+    auto* running = test.load();
+
     for (int offset = 0; offset < numFrames; offset += scratchSize)
     {
         const int frames = juce::jmin (scratchSize, numFrames - offset);
-        engine.process (inputs, numInputs, offset, scratch[0].data(), scratch[1].data(), frames);
+
+        if (running != nullptr)
+            running->process (inputs, numInputs, offset, scratch[0].data(), scratch[1].data(), frames);
+        else
+            engine.process (inputs, numInputs, offset, scratch[0].data(), scratch[1].data(), frames);
 
         int used = 0;
 
@@ -53,4 +77,6 @@ void DeviceIO::audioDeviceIOCallbackWithContext (const float* const* inputs, int
             }
         }
     }
+
+    busy = false;
 }

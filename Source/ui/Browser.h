@@ -1,9 +1,10 @@
 #pragma once
 
 #include "TrackHeader.h"
+#include "engine/FactoryMidi.h"
 #include "engine/SoundLibrary.h"
 
-/** Samples and sounds to listen to and to drag into the song. */
+/** Samples, MIDI and sounds to look for, to listen to and to drag into the song. */
 class Browser final : public juce::Component,
                       private juce::ListBoxModel,
                       private juce::Timer
@@ -12,7 +13,8 @@ public:
     /** What is being dragged. Ask the drag source description for it. */
     struct Dragged final : public juce::ReferenceCountedObject
     {
-        juce::File file;                    // a sample, or
+        juce::File file;                    // a sample or a MIDI file, or
+        const FactoryMidi* midi = nullptr;  // a built-in pattern, or
         std::optional<NamedSound> sound;    // a kit or a synth
     };
 
@@ -24,6 +26,8 @@ public:
     /** The user wants to have it in the song: double click or Enter. */
     std::function<void (const juce::File&)> onUseFile;
     std::function<void (const NamedSound&)> onUseSound;
+    /** Already moved to another key if the user asked for that. */
+    std::function<void (const MidiFiles::Content&, const LoopInfo&, const juce::File&)> onUseMidi;
     std::function<void (const juce::String&)> onProblem;
     std::function<const Instrument*()> getCurrentSound;     // of the selected track, or null
 
@@ -31,18 +35,28 @@ public:
     void resized() override;
     void visibilityChanged() override;
 
+    /** Tempo or key of the song may be what the list goes by. */
+    void songChanged();
+
     const SoundLibrary& getSoundLibrary() const noexcept    { return library; }
 
 private:
     struct Item
     {
-        enum class Kind { folder, up, file, sound };
+        enum class Kind { folder, up, file, sound, midi }; // midi: a built-in pattern
 
         Kind kind = Kind::file;
         juce::String name, detail, key;     // the key is what favourites remember
         juce::File file;
         std::optional<NamedSound> sound;
+        const FactoryMidi* midi = nullptr;
+        LoopInfo info;
+
+        bool isMidi() const     { return midi != nullptr || (kind == Kind::file && SampleIndex::isMidi (file)); }
+        bool isUsable() const   { return kind == Kind::file || kind == Kind::sound || kind == Kind::midi; }
     };
+
+    enum class Page { samples, midi, sounds };
 
     class List;
     class PreviewJob;
@@ -59,7 +73,14 @@ private:
 
     void refresh();
     void addFiles();
+    void addMidi();
     void addSounds();
+    void startScan();
+    Page getPage() const;
+    LoopFilter getFilter() const;
+    std::optional<std::pair<int, bool>> getSongKey() const; // root and whether it is minor
+    juce::String getPathInFolders (const juce::File&) const;
+    void useInSongKey (const Item&);
     void open (int row);
     void toggleFavourite (int row);
     void showMenu (int row);
@@ -82,8 +103,10 @@ private:
     std::vector<Item> items;
     bool scanned = false, wasScanning = false, muted = false;
 
-    juce::TextButton filesButton { "Samples" }, soundsButton { "Sounds" }, starButton, folderButton { "+ Ordner" }, saveButton { "Sound speichern" }, listenButton { utf8 ("Vorhören") };
+    juce::TextButton filesButton { "Samples" }, midiButton { "MIDI" }, soundsButton { "Sounds" }, starButton, folderButton { "+ Ordner" }, saveButton { "Sound speichern" }, listenButton { utf8 ("Vorhören") };
     juce::TextEditor search;
+    juce::ComboBox categoryBox, keyBox, tempoBox;
+    std::tuple<int, int, double> shownSong; // key and tempo the list was made for
     std::unique_ptr<juce::ListBox> list;
     juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
     std::unique_ptr<juce::FileChooser> chooser;

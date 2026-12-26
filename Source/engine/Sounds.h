@@ -23,6 +23,7 @@ public:
     Sample load (const juce::File&, double rate);
     /** Reads a file without keeping it. Null if that does not work. */
     static Sample read (const juce::File&, double rate, double maxSeconds);
+    static Sample read (std::unique_ptr<juce::AudioFormatReader>, double rate, double maxSeconds);
 
     Sample getBuiltIn (int index, double rate);
 

@@ -2,6 +2,7 @@
 
 #include "../Source/ui/Layout.h"
 #include "BuiltInPlugins.h"
+#include "PluginMeasurement.h"
 #include "engine/TruePeak.h"
 #include "space/Reverb.h"
 #include "ui/Shortcuts.h"
@@ -80,7 +81,7 @@ Result run (juce::AudioProcessor& plugin, double rate, double seconds)
 }
 }
 
-int main()
+int main (int numArguments, char** arguments)
 {
     const juce::ScopedJuceInitialiser_GUI juce;
     const juce::ScopedNoDenormals noDenormals;
@@ -101,6 +102,17 @@ int main()
         check (inside, "Hall: Pre-Delay liest nicht hinter dem Pufferende");
     }
 
+    {
+        juce::StringArray listed;
+
+        for (const auto& entry : getBuiltInPlugins())
+            if (entry.isListed)
+                listed.add (entry.key);
+
+        check (listed.joinIntoString (" ") == "vok4lz master eq smooth limiter hall delay demon aw-Galactic3 aw-GrindAmp aw-Pockey2", "Plugin-Auswahl: " + listed.joinIntoString (", "));
+    }
+
+    // The ones that left the menu are checked too: older projects still need them.
     for (const auto& entry : getBuiltInPlugins())
     {
         const auto name = entry.name + ": ";
@@ -155,6 +167,55 @@ int main()
         check (wild.valid, name + "wild verstellt ohne Aussetzer (Spitze " + juce::String (wild.peak, 2) + ")");
     }
 
+    // Every window opens, shows its measurement and closes again. With a folder as argument, pictures are saved there.
+    const auto pictures = numArguments > 1 ? juce::File::getCurrentWorkingDirectory().getChildFile (juce::String::fromUTF8 (arguments[1])) : juce::File();
+
+    for (const auto& entry : getBuiltInPlugins())
+    {
+        const auto plugin = createBuiltInPlugin (entry.key);
+        plugin->setRateAndBufferSizeDetails (44100.0, blockSize);
+        plugin->prepareToPlay (44100.0, blockSize);
+        const std::unique_ptr<juce::AudioProcessorEditor> window (plugin->createEditorAndMakeActive());
+
+        if (window == nullptr)
+        {
+            check (false, entry.name + ": Fenster geht auf");
+            continue;
+        }
+
+        juce::Component* display = nullptr;
+
+        for (auto* child : window->getChildren())
+            if (child->getComponentID() == "measurement")
+                display = child;
+
+        for (int i = 0; i < 200 && display != nullptr && ! display->getProperties().contains ("ready"); ++i)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+
+        check (! window->getBounds().isEmpty() && (display == nullptr || display->getProperties().contains ("ready")),
+               entry.name + ": Fenster geht auf (" + juce::String (window->getWidth()) + " x " + juce::String (window->getHeight()) + (display != nullptr ? ", mit Messung)" : ")"));
+
+        if (pictures != juce::File())
+        {
+            pictures.createDirectory();
+            const auto file = pictures.getChildFile (entry.key + ".png");
+            file.deleteFile();
+            juce::FileOutputStream stream (file);
+            juce::PNGImageFormat().writeImageToStream (window->createComponentSnapshot (window->getLocalBounds(), true, 2.0f), stream);
+        }
+    }
+
+    // The displays tell the truth: 24 dB over at 4 to 1 leaves 6, and a clean effect changes no frequency.
+    {
+        const auto compressor = createBuiltInPlugin ("compressor"), equaliser = createBuiltInPlugin ("eq");
+        const auto curve = PluginMeasurement::measure (*compressor, PluginMeasurement::Kind::dynamics, 1000.0, [] { return false; });
+        check (std::abs (curve.out.back() + 18.0f) < 0.7f && std::abs (curve.out.front() + 60.0f) < 0.5f, "Anzeige: Kennlinie des Kompressors (0 dB werden " + juce::String (curve.out.back(), 2) + ")");
+        const auto flat = PluginMeasurement::measure (*equaliser, PluginMeasurement::Kind::response, 1000.0, [] { return false; });
+        const auto range = std::minmax_element (flat.out.begin(), flat.out.end());
+        check (*range.first > -0.5f && *range.second < 0.5f, "Anzeige: gerader Frequenzgang (" + juce::String (*range.first, 2) + " bis " + juce::String (*range.second, 2) + " dB)");
+        check (PluginMeasurement::measure (*compressor, PluginMeasurement::Kind::dynamics, 1000.0, [] { return true; }).out.empty(), "Anzeige: Messung bricht ab");
+    }
+
     // The compressor: 12 dB over at 4 to 1 leaves 3. And its side chain decides alone.
     for (const bool sidechain : { false, true })
     {
@@ -190,6 +251,83 @@ int main()
             check (std::abs (settle (loud, 0.0f)) < 0.05f && std::abs (settle (0.01f, loud) + 9.0f) < 0.1f, "Kompressor: nur die Sidechain drueckt");
         else
             check (std::abs (settle (loud, 0.0f) + 9.0f) < 0.1f && std::abs (settle (0.01f, 0.0f)) < 0.05f, "Kompressor: 12 dB drueber, 4 zu 1, 9 dB weg");
+    }
+
+    // The smooth one: the same ratio far above the threshold, less distortion of a low note, and two speeds back.
+    {
+        constexpr double rate = 44100.0;
+        const auto start = [&] (const char* key, float attackMs, float releaseMs)
+        {
+            auto plugin = createBuiltInPlugin (key);
+            const auto set = [&] (int i, float v) { auto* p = dynamic_cast<juce::RangedAudioParameter*> (plugin->getParameters()[i]); p->setValueNotifyingHost (p->convertTo0to1 (v)); };
+            set (1, 4.0f);
+            set (2, attackMs);
+            set (3, releaseMs);
+            plugin->setRateAndBufferSizeDetails (rate, blockSize);
+            plugin->prepareToPlay (rate, blockSize);
+            return plugin;
+        };
+        const auto distortion = [&] (const char* key) // of a 50 Hz sine, everything but the fundamental, in per cent
+        {
+            const auto plugin = start (key, 5.0f, 60.0f);
+            std::vector<double> late;
+            juce::AudioBuffer<float> block (2, blockSize);
+            juce::MidiBuffer midi;
+
+            for (int position = 0; position < 4 * 44100; position += blockSize)
+            {
+                for (int i = 0; i < blockSize; ++i)
+                    for (int c = 0; c < 2; ++c)
+                        block.setSample (c, i, 0.35f * (float) std::sin (juce::MathConstants<double>::twoPi * 50.0 * (position + i) / rate));
+
+                plugin->processBlock (block, midi);
+
+                for (int i = 0; i < blockSize && position > 2 * 44100; ++i)
+                    if (late.size() < 44100)
+                        late.push_back (block.getSample (0, i));
+            }
+
+            double re = 0.0, im = 0.0, all = 0.0;
+
+            for (size_t i = 0; i < late.size(); ++i)
+            {
+                const double turn = juce::MathConstants<double>::twoPi * 50.0 * (double) i / rate;
+                re += late[i] * std::cos (turn);
+                im += late[i] * std::sin (turn);
+                all += late[i] * late[i];
+            }
+
+            const double wanted = 2.0 * (re * re + im * im) / (double) late.size();
+            return 100.0 * std::sqrt (juce::jmax (0.0, all - wanted) / wanted);
+        };
+        const double plain = distortion ("compressor"), smooth = distortion ("smooth");
+        check (smooth < 0.6 * plain, "Smooth Comp: Verzerrung bei 50 Hz " + juce::String (smooth, 2) + " %, Kompressor " + juce::String (plain, 2) + " %");
+
+        // How much is still held down 200 ms after a loud part of this length, compared with its end
+        const auto held = [&] (double loudSeconds)
+        {
+            const auto plugin = start ("smooth", 5.0f, 60.0f);
+            juce::AudioBuffer<float> block (2, blockSize);
+            juce::MidiBuffer midi;
+            const auto play = [&] (float amplitude, double seconds)
+            {
+                for (int position = 0; position < (int) (seconds * rate); position += blockSize)
+                {
+                    for (int i = 0; i < blockSize; ++i)
+                        for (int c = 0; c < 2; ++c)
+                            block.setSample (c, i, amplitude);
+
+                    plugin->processBlock (block, midi);
+                }
+
+                return -juce::Decibels::gainToDecibels (block.getSample (0, blockSize - 1) / amplitude);
+            };
+            const float down = play (0.5f, loudSeconds), later = play (0.001f, 0.2);
+            return std::pair { down, later };
+        };
+        const auto brief = held (0.06), lengthy = held (3.0);
+        check (brief.first > 6.0f && brief.second < 0.3f * brief.first && lengthy.second > 0.4f * lengthy.first,
+               "Smooth Comp: Release nach 60 ms " + juce::String (brief.first, 1) + " auf " + juce::String (brief.second, 1) + " dB, nach 3 s " + juce::String (lengthy.first, 1) + " auf " + juce::String (lengthy.second, 1) + " dB");
     }
 
     // The limiter: never above the ceiling, not between the samples either, and what fits stays as it was.

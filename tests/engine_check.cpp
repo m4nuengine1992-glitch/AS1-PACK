@@ -1,6 +1,7 @@
 // Checks the core and the project handling without a window or an audio device.
 
 #include "engine/InputCheck.h"
+#include "engine/InputTest.h"
 #include "engine/Loudness.h"
 #include "engine/AudioAnalysis.h"
 #include "engine/VocalWords.h"
@@ -13,6 +14,8 @@
 #include "engine/Exporter.h"
 #include "engine/Mp3Writer.h"
 #include "engine/NoteTools.h"
+#include "engine/FactoryMidi.h"
+#include "engine/OneShots.h"
 #include "engine/SoundLibrary.h"
 
 #include <cstdio>
@@ -525,6 +528,221 @@ static void checkRecording (const juce::File& folder)
 
     session.edit ([] (Song& s) { for (auto& t : s.tracks) t.armed = false; });
     check (session.startRecording (0.0, false).failed(), "Ohne scharfe Spur keine Aufnahme");
+}
+
+/** What a microphone in front of headphones makes of a signal: later, softer, with some of the room and with noise. */
+static std::vector<float> hearThroughRoom (const std::vector<float>& signal, double rate, double delay, float gain, float noise, bool echoes)
+{
+    std::vector<float> out (signal.size(), 0.0f);
+    juce::Random random (5);
+    const auto add = [&] (double seconds, float level)
+    {
+        // Between two samples, with a sinc
+        const double frames = seconds * rate;
+        const int whole = (int) std::floor (frames);
+        const double part = frames - whole;
+
+        for (int tap = -16; tap <= 16; ++tap)
+        {
+            const double x = tap - part, sinc = std::abs (x) < 1.0e-9 ? 1.0 : std::sin (juce::MathConstants<double>::pi * x) / (juce::MathConstants<double>::pi * x);
+            const auto weight = (float) (sinc * (0.5 + 0.5 * std::cos (juce::MathConstants<double>::pi * x / 17.0))) * level;
+
+            for (int i = juce::jmax (0, whole + tap); i < (int) out.size(); ++i)
+                out[(size_t) i] += weight * signal[(size_t) (i - whole - tap)];
+        }
+    };
+    add (delay, gain);
+
+    if (echoes)
+        for (int i = 1; i <= 12; ++i)
+            add (delay + 0.002 + 0.004 * i + 0.001 * random.nextDouble(), gain * 0.4f * std::pow (0.8f, (float) i) * (random.nextBool() ? 1.0f : -1.0f));
+
+    for (auto& sample : out)
+        sample += noise * (random.nextFloat() * 2.0f - 1.0f);
+
+    return out;
+}
+
+static void checkLatencyTest()
+{
+    using State = LatencyTest::Result::State;
+    double worst = 0.0;
+    bool allFound = true;
+
+    for (const double rate : { 44100.0, 48000.0, 96000.0 })
+        for (const double delay : { 0.0031234, 0.0234567, 0.4123456 })
+            for (const float gain : { 0.5f, -0.02f })
+            {
+                const auto result = LatencyTest::evaluate (hearThroughRoom (LatencyTest::makeSignal (rate), rate, delay, gain, std::abs (gain) * 0.1f, true), rate);
+                allFound = allFound && result.state == State::good;
+                worst = juce::jmax (worst, std::abs (result.seconds - delay));
+            }
+
+    std::cout << "      Latenz: groesste Abweichung " << worst * 1000.0 << " ms" << std::endl;
+    check (allFound && worst < 0.0001, "Latenz: bekannte Verzoegerung auf 0,1 ms erkannt, auch leise, verpolt, mit Hall und Rauschen");
+
+    const double rate = 48000.0;
+    const auto signal = LatencyTest::makeSignal (rate);
+    check (LatencyTest::evaluate (std::vector<float> (signal.size(), 0.0f), rate).state == State::silent, "Latenz: stummes Mikrofon wird gemeldet");
+    check (LatencyTest::evaluate (hearThroughRoom (signal, rate, 0.02, 0.0f, 0.1f, false), rate).state == State::notFound, "Latenz: nur Rauschen ergibt keinen Wert");
+
+    auto unsteady = hearThroughRoom (signal, rate, 0.02, 0.5f, 0.001f, false);
+    std::rotate (unsteady.begin() + (int) (1.6 * rate), unsteady.end() - 96, unsteady.end()); // the last pass 2 ms later
+    const auto shaky = LatencyTest::evaluate (unsteady, rate);
+    check (shaky.state == State::unsteady && std::abs (shaky.spread - 0.002) < 0.0001, "Latenz: schwankende Messungen gelten nicht");
+
+    LatencyCorrections corrections, loaded;
+    const auto key = LatencyCorrections::getKey ("Windows Audio", "Mikrofon <iRig> & \"HD\"", "Lautsprecher", 48000.0, 480);
+    corrections.set (key, { 12.3, true });
+    corrections.set (LatencyCorrections::getKey ("Windows Audio", "", "Lautsprecher", 48000.0, 256), { -4.0, false });
+    loaded.fromXml (juce::parseXML (corrections.toXml()->toString()).get());
+    const auto found = loaded.get (key);
+    check (found && found->measured && std::abs (found->ms - 12.3) < 1.0e-9 && ! loaded.get ("anderes"), "Latenz: Wert je Geraet und Puffergroesse gespeichert");
+}
+
+static void checkInputHistory (const juce::File& folder)
+{
+    {
+        // More than fits, in odd blocks, across several jumps
+        const double rate = 8000.0;
+        const int kept = 240000, frames = 290000;
+        InputHistory history ({ 0, 2 }, rate);
+        const auto noise = makeNoise (3, frames, 61);
+        juce::Random random (8);
+
+        for (int done = 0; done < frames;)
+        {
+            const int next = done < 100000 ? 100000 : done < 200000 ? 200000 : frames, block = juce::jmin (next - done, 1 + random.nextInt (700));
+            inAudioCallback = true;
+            history.add (noise.getArrayOfReadPointers(), 3, done, block, done >= 100000, done < 200000 ? done - 90000 : done - 200000);
+            inAudioCallback = false;
+            done += block;
+        }
+
+        const auto runs = history.getRuns();
+        const auto file = folder.getChildFile ("puffer.wav");
+        check (history.write (file, 2, 0), "Rueckwirkend: Datei geschrieben");
+        const auto sound = readWav (file);
+        check (juce::exactlyEqual (history.getSeconds(), 30.0) && sound.getNumSamples() == kept
+                 && std::equal (sound.getReadPointer (0), sound.getReadPointer (0) + kept, noise.getReadPointer (2, frames - kept))
+                 && std::equal (sound.getReadPointer (1), sound.getReadPointer (1) + kept, noise.getReadPointer (0, frames - kept)), "Rueckwirkend: genau die letzten 30 Sekunden, Kanaele richtig");
+        check (runs.size() == 3 && ! runs[0].plays && runs[0].start == 0 && runs[0].length == 50000
+                 && runs[1].plays && runs[1].start == 50000 && runs[1].songFrame == 10000 && runs[1].length == 100000
+                 && runs[2].start == 150000 && runs[2].songFrame == 0 && runs[2].length == 90000, "Rueckwirkend: jeder Sprung im Song beginnt einen Abschnitt");
+    }
+
+    // The driver knows only 700 of 940 frames. The rest is measured first.
+    const int reported = 700, latency = 940, rate = 48000;
+    const auto beat = makeNoise (1, rate * 6, 62);
+    PlaybackEngine engine;
+    Session session (engine, folder.getChildFile ("Rueckwirkend"));
+    engine.prepare (rate, reported);
+    Loopback device (engine, latency);
+
+    {
+        InputTest test (LatencyTest::makeSignal (rate), 0, rate);
+        std::vector<float> line ((size_t) latency, 0.0f), left (256), right (256);
+        size_t at = 0;
+
+        while (! test.isDone())
+        {
+            std::vector<float> in (256);
+
+            for (size_t i = 0; i < in.size(); ++i)
+                in[i] = line[(at + i) % line.size()];
+
+            const float* inputs[] { in.data() };
+            inAudioCallback = true;
+            test.process (inputs, 1, 0, left.data(), right.data(), 256);
+            inAudioCallback = false;
+
+            for (size_t i = 0; i < in.size(); ++i)
+                line[(at + i) % line.size()] = left[i];
+
+            at += in.size();
+        }
+
+        const auto result = LatencyTest::evaluate (test.getRecorded(), rate);
+        check (result.state == LatencyTest::Result::State::good && std::abs (result.seconds * rate - latency) < 0.5, "Latenz: ueber das Geraet auf das Sample genau gemessen");
+        engine.setExtraLatency (result.seconds - engine.getDeviceLatency());
+    }
+
+    check (session.importAudio (writeWav (folder, "beat2.wav", beat, rate), session.getSong().tracks[0].id, 0.0).wasOk(), "Beat importieren");
+    check (session.keepLastInput().failed(), "Rueckwirkend: ohne Material eine Meldung");
+    session.updateInputHistory();
+    const auto waitUntilReady = [&]
+    {
+        while (! engine.isReady())
+        {
+            device.run (64);
+            juce::Thread::sleep (1);
+        }
+
+        juce::Thread::sleep (50);
+    };
+    // How far each clip of the take is from the beat it was sung to
+    const auto isInTime = [&] (const Clip& clip)
+    {
+        const auto take = readWav (clip.file);
+        const int from = (int) std::llround (clip.start * rate) + 2500, count = (int) std::llround (clip.getLength() * rate) - 5000; // playing starts with a short fade
+        const int offset = (int) std::llround ((clip.toFileTime (0.0)) * rate);
+        return count > rate / 2 && offset + from >= 0 && juce::exactlyEqual (maxDifference (take, offset + from, beat, from, count, 0), 0.0f);
+    };
+
+    device.run (rate / 2);
+    engine.seek (1.0);
+    waitUntilReady();
+    engine.play();
+    device.run (rate * 3);
+    engine.stop();
+    device.run (rate / 2);
+    const auto before = session.getSong();
+    check (session.keepLastInput().wasOk(), "Rueckwirkend: gesichert");
+    const auto& voice = session.getSong().tracks[1];
+    check (voice.clips.size() == 1 && std::abs (voice.clips[0].start - (1.0 - latency / (double) rate)) < 1.5 / rate && std::abs (voice.clips[0].getLength() - 3.0) < 1.5 / rate
+             && voice.clips[0].fileLength > 3.9, "Rueckwirkend: der Clip liegt da, wo die Wiedergabe lief, die Datei enthaelt alles");
+    check (voice.clips.size() == 1 && isInTime (voice.clips[0]), "Rueckwirkend: auf das Sample genau an der gesungenen Stelle");
+    session.undo();
+    check (session.getSong().tracks[1] == before.tracks[1], "Rueckwirkend: ein Undo nimmt es zurueck");
+    check (session.keepLastInput().failed(), "Rueckwirkend: nichts wird zweimal gesichert");
+
+    // Around a loop: one take per pass
+    session.edit ([] (Song& s) { s.loop = true; s.punchIn = 1.0; s.punchOut = 2.5; });
+    engine.seek (1.0);
+    waitUntilReady();
+    engine.play();
+    device.run (rate * 5);
+    engine.stop();
+    check (session.keepLastInput().wasOk(), "Rueckwirkend: Loop gesichert");
+    {
+        const auto& track = session.getSong().tracks[1];
+        check (track.takes.size() == 3 && track.clips.size() == 1 && isInTime (track.clips[0]) && track.clips[0].start >= 1.0 - 1.0e-9 && track.clips[0].end <= 2.5 + 1.0e-9,
+               "Rueckwirkend: im Loop ein Take je Durchgang, der letzte ganze spielt");
+    }
+    session.edit ([] (Song& s) { s.loop = false; });
+
+    // Without playback
+    device.wired = false;
+    const auto alone = makeNoise (1, rate * 3, 63);
+    engine.seek (4.0);
+    waitUntilReady();
+    session.updateInputHistory();
+    engine.takeKeptInputs();
+    device.run (rate * 2, &alone, latency); // the last of the song is still on its way in at first
+    check (session.keepLastInput().wasOk(), "Rueckwirkend: ohne Wiedergabe gesichert");
+    const auto& clips = session.getSong().tracks[1].clips;
+    const auto free = std::find_if (clips.begin(), clips.end(), [] (const auto& c) { return std::abs (c.start - 4.0) < 1.0e-6; });
+    check (free != clips.end() && std::abs (free->getLength() - 2.0) < 1.0e-3 && juce::exactlyEqual (maxDifference (readWav (free->file), 1000, alone, 1000, rate, 0), 0.0f), "Rueckwirkend: ohne Wiedergabe liegt alles am Abspielkopf");
+
+    // A normal recording has it all itself
+    check (session.startRecording (0.0, false).wasOk() && session.keepLastInput().failed(), "Rueckwirkend: nicht waehrend einer Aufnahme");
+    session.updateInputHistory();
+    check (juce::exactlyEqual (engine.getKeptInputSeconds(), 0.0), "Rueckwirkend: waehrend einer Aufnahme ruht der Puffer");
+    session.stopRecording();
+    session.edit ([] (Song& s) { for (auto& t : s.tracks) t.armed = false; });
+    session.updateInputHistory();
+    device.run (rate);
+    check (juce::exactlyEqual (engine.getKeptInputSeconds(), 0.0), "Rueckwirkend: ohne scharfe Spur wird nichts gemerkt");
 }
 
 static void checkPocket (const juce::File& folder)
@@ -2185,7 +2403,7 @@ static void checkBeats (const juce::File& folder)
 
     {
         auto order = drums.getPadOrder();
-        check (drums.pads[(size_t) order[1]].name == "808" && drums.pads[(size_t) order[4]].name == "Snare" && drums.pads[(size_t) order[8]].name == "Hi-Hat zu", "Pads sind nach Gruppen geordnet");
+        check (drums.pads[(size_t) order[1]].name == "808" && drums.pads[(size_t) order[4]].name == "Snare" && drums.pads[(size_t) order[8]].name == "Closed Hat", "Pads sind nach Gruppen geordnet");
         std::sort (order.begin(), order.end());
         bool complete = true;
 
@@ -3057,6 +3275,126 @@ static void checkGlide (const juce::File& folder)
     check (Song::fromXml (*song.toXml (folder), folder, loaded).wasOk() && loaded.tracks[0].instrument == sine && loaded.tracks[1].instrument == sampler, "Glide bleibt beim Speichern erhalten");
 }
 
+static void checkLoops (const juce::File& folder)
+{
+    using Category = LoopInfo::Category;
+    const auto is = [] (const char* name, Category category, int pad, const char* key, double bpm)
+    {
+        const auto info = LoopInfo::fromPath (juce::String::fromUTF8 (name));
+        const bool ok = info.category == category && info.pad == pad && info.getKeyName() == key && juce::exactlyEqual (info.bpm, bpm);
+
+        if (! ok)
+            std::printf ("  %s: %s %d %s %g\n", name, LoopInfo::getCategoryName (info.category), info.pad, info.getKeyName().toRawUTF8(), info.bpm);
+
+        return ok;
+    };
+    const bool names[] { is ("Producer_174BPM_Track_Kick_Dm_12.mid", Category::drums, 0, "Dm", 174), is ("P_149BPM_Leaf_Bass_Acoustic_Guitar_D#m_1.wav", Category::bass, -1, "D#m", 149),
+                         is ("808-name-155-dm_92.mid", Category::bass808, -1, "Dm", 155), is ("808 Kick 01.wav", Category::drums, 0, "", 0), is ("Open Hat 3.wav", Category::drums, 10, "", 0),
+                         is ("7_Detuned Piano 150 Amin.mid", Category::keys, -1, "Am", 150), is ("22_Organ 135 bpm FMIN.mid", Category::keys, -1, "Fm", 135), is ("25_RHODES A#Maj 145.mid", Category::keys, -1, "A#", 145),
+                         is ("9_157bpm_Guitar2_MIDI_D.mid", Category::guitar, -1, "D", 157), is ("Lead (A-Minor) 04.mid", Category::synth, -1, "Am", 0), is ("Pad Bb minor 92 BPM.wav", Category::synth, -1, "A#m", 92),
+                         is ("Kit 06 (134BPM Bm)/Drums/HiHats.mid", Category::drums, 6, "Hm", 134), is ("Drill 142/Loop A.wav", Category::unknown, -1, "", 0), is ("Take E.wav", Category::unknown, -1, "", 0),
+                         is ("I Am The End.wav", Category::unknown, -1, "Am", 0), is ("Vocals/Hook 140bpm Ebm.wav", Category::vocals, -1, "D#m", 140), is ("Kick C4.wav", Category::drums, 0, "", 0),
+                         is ("", Category::unknown, -1, "", 0), is ("Dr\xc3\xbc""ber #.wav", Category::unknown, -1, "", 0), is ("Snare 9999999999 BPM.wav", Category::drums, 2, "", 0) };
+    check (std::all_of (std::begin (names), std::end (names), [] (bool ok) { return ok; }), "Art, Tonart und Tempo aus Dateinamen");
+
+    const auto info = [] (Category category, int root, bool minor, double bpm) { LoopInfo i; i.category = category; i.root = root; i.minor = minor; i.bpm = bpm; return i; };
+    LoopFilter fits;
+    fits.root = 2;
+    fits.minor = fits.relatives = fits.halfAndDouble = true;
+    fits.lowestBpm = 133.0;
+    fits.highestBpm = 147.0;
+    check (fits.matches (info (Category::keys, 5, false, 140)) && fits.matches (info (Category::keys, 2, true, 70)) && ! fits.matches (info (Category::keys, 2, false, 140))
+           && ! fits.matches (info (Category::keys, 2, true, 100)) && ! fits.matches (info (Category::keys, -1, false, 140)) && fits.matches (info (Category::drums, -1, false, 140)) && ! fits.matches ({}),
+           "Filter Passend zum Song: Paralleltonart, halbes Tempo, Drums");
+
+    // The built-in patterns
+    juce::StringArray keys;
+    bool clean = true, inKey = true, whole = true, audible = true;
+    int number = 0;
+
+    for (const auto& midi : FactoryMidi::getAll())
+    {
+        keys.addIfNotAlreadyThere (midi.getKey());
+        clean = clean && midi.info.category != Category::unknown && midi.info.bpm > 0.0 && ! midi.content.parts.empty();
+
+        for (const auto& part : midi.content.parts)
+        {
+            const double bars = part.length / 4.0;
+            bool fine = juce::exactlyEqual (bars, 2.0) || juce::exactlyEqual (bars, 4.0);
+
+            for (const auto& note : part.notes)
+            {
+                fine = fine && note.start >= 0.0 && note.start < part.length && note.length > 0.0;
+
+                if (part.drums)
+                    fine = fine && note.pitch >= 36 && note.pitch < 52;
+                else if (const int step = (note.pitch - midi.info.root + 120) % 12; step == 4 || step == 9)
+                    inKey = false, std::printf ("  %s, %s: %d bei %g\n", midi.name.toRawUTF8(), part.name.toRawUTF8(), note.pitch, note.start);
+            }
+
+            if (! fine)
+                std::printf ("  %s, %s: Laenge %g\n", midi.name.toRawUTF8(), part.name.toRawUTF8(), part.length);
+
+            whole = whole && fine;
+        }
+
+        if (number++ % 6 == 0)
+        {
+            const auto preview = SoundLibrary::makePreview (midi.content, 44100.0, 120.0);
+            const float peak = preview->getMagnitude (0, preview->getNumSamples());
+            audible = audible && peak > 0.05f && peak <= 0.91f;
+        }
+    }
+
+    check (clean && keys.size() == (int) FactoryMidi::getAll().size(), "Eingebaute MIDIs: jedes mit Art, Tempo und eigenem Namen");
+    check (whole, "Eingebaute MIDIs: ganze Takte, Drums auf den 16 Pads");
+    check (inKey, "Eingebaute MIDIs: bleiben in ihrer Tonart");
+    check (audible, "Eingebaute MIDIs lassen sich vorhoeren");
+
+    // Single drums and basses from outside
+    const auto oneDrum = [] (int pitch) { MidiFiles::Content c; c.parts.resize (1); for (int i = 0; i < 4; ++i) { Note n; n.start = i; n.pitch = i == 3 ? pitch - 2 : pitch; c.parts[0].notes.push_back (n); } c.parts[0].length = 4.0; return c; };
+    auto hat = oneDrum (60);
+    MidiFiles::chooseSounds (hat, LoopInfo::fromPath ("Hi_Hat 140.mid"));
+    check (hat.parts[0].pad == 6 && hat.parts[0].instrument->type == Instrument::Type::sampler && hat.parts[0].instrument->sampler.root == 60 && hat.parts[0].notes[3].pitch == 58, "MIDI: einzelne Drums bekommen ihren Sound, Tonhoehen bleiben");
+
+    Song song;
+    auto& kit = song.addTrack ("Drums");
+    kit.instrument = Instrument::makeDrums (0);
+    const auto kitID = kit.id;
+    MidiFiles::insert (song, hat, 0.0, kitID);
+    check (song.tracks.size() == 1 && std::all_of (song.tracks[0].noteClips[0].notes.begin(), song.tracks[0].noteClips[0].notes.end(), [] (const auto& n) { return n.pitch == 42; }), "MIDI: einzelne Drums landen auf ihrem Pad");
+
+    auto low = oneDrum (64);
+    MidiFiles::chooseSounds (low, LoopInfo::fromPath ("808 Em 140.mid"));
+    check (low.parts[0].notes[0].pitch == 40 && low.parts[0].notes[3].pitch == 38 && low.parts[0].instrument->synth == synthPreset (0).synth, "MIDI: 808 kommt in die Basslage");
+    MidiFiles::insert (song, low, 4.0, kitID);
+    check (song.tracks.size() == 2 && song.tracks[1].instrument.type == Instrument::Type::synth, "MIDI: Bass landet nicht auf dem Drumpad");
+    MidiFiles::transpose (low, 3);
+    MidiFiles::transpose (hat, 3);
+    check (low.parts[0].notes[0].pitch == 43 && hat.parts[0].notes[0].pitch == 60, "MIDI: Transponieren laesst Drums in Ruhe");
+
+    // All of it in the index
+    const auto files = folder.getChildFile ("Loops"), drums = files.getChildFile ("Drums");
+    drums.createDirectory();
+
+    for (const auto* name : { "Kick Dm 140BPM.mid", "Piano Dm 140BPM.mid", "Piano F 70BPM.mid", "Piano Dm 140BPM.wav" })
+        files.getChildFile (name).replaceWithText ("x");
+
+    drums.getChildFile ("Loop 1.mid").replaceWithText ("x");
+    SampleIndex index;
+    index.scan ({ files });
+
+    while (index.isScanning())
+        juce::Thread::sleep (5);
+
+    LoopFilter onlyDrums, dMinor;
+    onlyDrums.category = Category::drums;
+    dMinor.root = 2;
+    dMinor.minor = true;
+    check (index.search ({}, {}, true, 100).size() == 4 && index.search ({}, {}, false, 100).size() == 1 && index.search ({}, onlyDrums, true, 100).size() == 2
+           && index.search ({}, dMinor, true, 100).size() == 2 && index.search ("piano", dMinor, true, 100).size() == 1 && index.search ({}, {}, true, 2).size() == 2, "Datenbank filtert nach Art und Tonart, Woerter kommen dazu");
+}
+
 static void checkBrowser (const juce::File& folder)
 {
     const auto samples = folder.getChildFile ("Samples"), hats = samples.getChildFile ("Trap Hats");
@@ -3398,6 +3736,33 @@ static void checkNoteTools (const juce::File& folder)
 
     check (good, "ASIS-Kit: alle 16 Sounds da, keiner uebersteuert");
 
+    // The one-shots: all there, and they keep their numbers in a project
+    bool there = true;
+
+    for (int i = 0; i < Instrument::numOneShots; ++i)
+        for (const double rate : { 44100.0, 48000.0, 96000.0 })
+        {
+            const auto sample = SampleStore::get().getBuiltIn (Instrument::firstOneShot + i, rate);
+            const bool fine = sample != nullptr && sample->getMagnitude (0, sample->getNumSamples()) > 0.7f && sample->getMagnitude (0, sample->getNumSamples()) < 1.2f; // peaks between the samples show at other rates
+
+            if (! fine)
+                std::printf ("  %s bei %g Hz\n", OneShot::getAll()[(size_t) i].name, rate);
+
+            there = there && fine;
+        }
+
+    check (there && (int) OneShot::getAll().size() == Instrument::numOneShots, "One-Shots: alle da, in jeder Samplerate");
+    {
+        Song with, reopened;
+        with.addTrack ("Drums").instrument = Instrument::makeDrums (0);
+        with.tracks[0].instrument.pads[6] = OneShot::makePad (11);
+        const auto last = Instrument::makeSampler (OneShot::makePad (Instrument::numOneShots - 1));
+        with.addTrack ("Synth").instrument = last;
+        check (Song::fromXml (*with.toXml (folder), folder, reopened).wasOk() && reopened.tracks[0].instrument == with.tracks[0].instrument && reopened.tracks[0].instrument.getKit() == -1
+                && reopened.tracks[1].instrument == last && last.getSoundName() == "Dusty Pluck C" && last.sampler.root == 48, "One-Shots stehen im Projekt");
+        check (Instrument::firstOneShot == 112 && juce::String (OneShot::getAll()[0].name) == "Kick 01 Punch" && juce::String (OneShot::getAll()[29].name) == "Dusty Pluck C", "One-Shots behalten ihre Nummern");
+    }
+
     // The kits drawn anew in 0.56
     bool sane = true, dullHats = true, fullSnares = true;
 
@@ -3446,9 +3811,21 @@ static void checkNoteTools (const juce::File& folder)
 
         Song kept;
         check (Song::fromXml (*old.toXml (folder), folder, kept).wasOk() && kept.tracks[0].instrument == track.instrument
-                && kept.tracks[0].instrument.getSoundName() == "Kit Dreckig (alt)" && kept.tracks[0].instrument.getKit() >= Instrument::numKits, "Alte Projekte behalten ihr altes Kit");
+                && kept.tracks[0].instrument.getSoundName() == "Kit Lo-Fi (alt)" && kept.tracks[0].instrument.getKit() >= Instrument::numKits, "Alte Projekte behalten ihr altes Kit");
         old.tracks[0].instrument = Instrument::makeDrums (1);
-        check (Song::fromXml (*old.toXml (folder), folder, kept).wasOk() && kept.tracks[0].instrument.getKit() == 1 && kept.tracks[0].instrument.getSoundName() == "Kit Dreckig", "Neue Kits stehen im Projekt");
+        check (Song::fromXml (*old.toXml (folder), folder, kept).wasOk() && kept.tracks[0].instrument.getKit() == 1 && kept.tracks[0].instrument.getSoundName() == "Kit Lo-Fi", "Neue Kits stehen im Projekt");
+
+        // Before 0.57.1 the sounds had other names.
+        old.tracks[0].instrument.pads[6].name = "Hi-Hat zu";
+        old.tracks[0].instrument.pads[7].name = "Meine Tom";
+        auto& piano = old.addTrack (juce::String::fromUTF8 ("Düstere Tasten"));
+        piano.instrument.type = Instrument::Type::synth;
+        piano.instrument.synth = SynthPatch::getPresets()[5].second;
+        auto& own = old.addTrack ("Streicher");
+        own.instrument = piano.instrument;
+        check (Song::fromXml (*old.toXml (folder), folder, kept).wasOk() && kept.tracks[0].instrument.pads[6].name == "Closed Hat" && kept.tracks[0].instrument.pads[7].name == "Meine Tom"
+                && kept.tracks[1].name == "Dark Keys" && kept.tracks[2].name == "Streicher", "Alte Projekte zeigen die neuen Namen, eigene Namen bleiben");
+        check (Instrument::getCurrentName ("Hi-Hat zu Dreckig") == "Closed Hat Lo-Fi" && Instrument::getCurrentName ("Kick 808") == "Kick 808" && Instrument::getCurrentName ("Dreckig") == "Lo-Fi", "Favoriten finden ihre umbenannten Sounds");
     }
     {
         const auto playPatch = [] (const SynthPatch& patch, float velocity)
@@ -6307,6 +6684,7 @@ int main (int argc, char** argv)
     if (mine()) checkBeats (folder);
     if (mine()) checkGlide (folder);
     if (mine()) checkBrowser (folder);
+    if (mine()) checkLoops (folder);
     if (mine()) checkNoteTools (folder);
     if (mine()) checkRoll (folder);
     if (mine()) checkLivePlaying (folder);
@@ -6327,6 +6705,8 @@ int main (int argc, char** argv)
     if (mine()) checkPluginExport (folder);
     if (mine()) checkPluginRecording (folder);
     if (mine()) checkRealtime (folder);
+    if (mine()) checkLatencyTest();
+    if (mine()) checkInputHistory (folder);
     {
         // Plugins from the very first block on, before there is anything to play
         Song song;

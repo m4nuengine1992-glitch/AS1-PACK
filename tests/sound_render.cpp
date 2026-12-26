@@ -1,6 +1,10 @@
 // Not a test: writes every built-in sound as a wave file, to listen to and to measure.
 //   daw_sound_render <folder> [sample rate] [plugins]
+//   daw_sound_render <folder> [sample rate] midi       the built-in MIDI patterns instead, as files and as they sound
+//   daw_sound_render <folder> [sample rate] play <text>    a draft, one file per part. "bpm 82", "part <name> kit|synth|plugin <number or id>",
+//                                                          then a line per note: start and length in beats, pitch, velocity
 #include <juce_events/juce_events.h>
+#include "engine/FactoryMidi.h"
 #include "engine/SoundLibrary.h"
 #include "engine/SongStream.h"
 #include "BuiltInPlugins.h"
@@ -46,6 +50,121 @@ int main (int argc, char** argv)
     {
         good = write (folder.getChildFile (juce::File::createLegalFileName (name) + ".wav"), sound, rate) && good;
     };
+
+    if (argc > 3 && juce::String (argv[3]) == "midi")
+    {
+        for (const auto& midi : FactoryMidi::getAll())
+        {
+            Song song;
+            song.setTempo (midi.info.bpm);
+            MidiFiles::insert (song, midi.content, 0.0, 0);
+            good = MidiFiles::writeSong (folder.getChildFile (midi.name + ".mid"), song).wasOk() && good;
+
+            if (midi.info.category == LoopInfo::Category::sets)
+                save (midi.name, *SoundLibrary::makePreview (midi.content, rate, 120.0));
+        }
+
+        std::printf (good ? "fertig\n" : "Schreiben fehlgeschlagen\n");
+        return good ? 0 : 1;
+    }
+
+    if (argc > 4 && juce::String (argv[3]) == "play")
+    {
+        struct Draft { juce::String name, kind, sound; std::vector<Note> notes; double length = 0.0; };
+        std::vector<Draft> drafts;
+        double bpm = 120.0;
+
+        for (const auto& line : juce::StringArray::fromLines (juce::File::getCurrentWorkingDirectory().getChildFile (argv[4]).loadFileAsString()))
+        {
+            const auto words = juce::StringArray::fromTokens (line, " ", "");
+
+            if (words[0] == "bpm")
+                bpm = words[1].getDoubleValue();
+            else if (words[0] == "part")
+                drafts.push_back ({ words[1], words[2], words[3], {}, 0.0 });
+            else if (words.size() == 4 && ! drafts.empty())
+            {
+                Note note;
+                note.start = words[0].getDoubleValue();
+                note.length = words[1].getDoubleValue();
+                note.pitch = words[2].getIntValue();
+                note.velocity = words[3].getFloatValue();
+                drafts.back().notes.push_back (note);
+                drafts.back().length = juce::jmax (drafts.back().length, note.start + note.length);
+            }
+        }
+
+        for (const auto& draft : drafts)
+        {
+            if (draft.kind != "plugin")
+            {
+                MidiFiles::Content content;
+                content.bpm = bpm;
+                auto& part = content.parts.emplace_back();
+                part.name = draft.name;
+                part.notes = draft.notes;
+                part.length = draft.length + 4.0;
+                part.drums = draft.kind == "kit";
+
+                if (part.drums)
+                    part.instrument = Instrument::makeDrums (draft.sound.getIntValue());
+                else
+                {
+                    part.instrument.emplace().type = Instrument::Type::synth;
+                    const auto values = juce::StringArray::fromTokens (draft.sound, ",", "");
+                    part.instrument->synth = SynthPatch::getPresets()[(size_t) (values.size() > 1 ? 0 : draft.sound.getIntValue())].second;
+
+                    // A patch that is no preset yet: "wave1=2,cutoff=700"
+                    for (const auto& value : values)
+                        for (const auto& parameter : SynthPatch::getParameters())
+                            if (value.upToFirstOccurrenceOf ("=", false, false) == parameter.key)
+                                part.instrument->synth.*parameter.value = value.fromFirstOccurrenceOf ("=", false, false).getFloatValue();
+                }
+
+                save (draft.name, *SoundLibrary::makePreview (content, rate, bpm));
+                continue;
+            }
+
+            for (const auto& plugin : getBuiltInPlugins())
+            {
+                if (plugin.key != draft.sound)
+                    continue;
+
+                const auto processor = plugin.create();
+                constexpr int block = 64;
+                processor->setPlayConfigDetails (0, 2, rate, block);
+                processor->prepareToPlay (rate, block);
+                std::vector<std::pair<int, juce::MidiMessage>> events;
+
+                for (const auto& note : draft.notes)
+                {
+                    events.emplace_back (juce::roundToInt (note.start * 60.0 / bpm * rate), juce::MidiMessage::noteOn (1, note.pitch, note.velocity));
+                    events.emplace_back (juce::roundToInt ((note.start + note.length) * 60.0 / bpm * rate), juce::MidiMessage::noteOff (1, note.pitch));
+                }
+
+                std::stable_sort (events.begin(), events.end(), [] (const auto& a, const auto& b)
+                                  { return a.first != b.first ? a.first < b.first : a.second.isNoteOff() && ! b.second.isNoteOff(); });
+                juce::AudioBuffer<float> out (2, (int) ((draft.length + 4.0) * 60.0 / bpm * rate) / block * block);
+                out.clear();
+
+                for (size_t at = 0, next = 0; (int) at < out.getNumSamples(); at += block)
+                {
+                    juce::MidiBuffer midi;
+
+                    for (; next < events.size() && events[next].first < (int) at + block; ++next)
+                        midi.addEvent (events[next].second, events[next].first - (int) at);
+
+                    juce::AudioBuffer<float> view (out.getArrayOfWritePointers(), 2, (int) at, block);
+                    processor->processBlock (view, midi);
+                }
+
+                save (draft.name, out);
+            }
+        }
+
+        std::printf (good ? "fertig\n" : "Schreiben fehlgeschlagen\n");
+        return good ? 0 : 1;
+    }
 
     for (const auto& [name, patch] : SynthPatch::getPresets())
     {

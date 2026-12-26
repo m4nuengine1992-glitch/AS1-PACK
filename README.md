@@ -54,7 +54,8 @@ Für Vocals: `+ Spur`, `Audio`, dann `Aufnahme`. Beim ersten Beat, der in ein Pr
 ### Spuren
 
 - **Anlegen:** `+ Spur` unten links: Audio, Drumpad, einzelne Drums, Synth, Sampler, weitere Instrumente, Gruppe oder Effektspur. Eine leere Audiospur nimmt auch nachträglich ein Instrument auf, über ihren Eingang im Spurkopf oder durch Ablegen aus dem Browser.
-- **Drums einzeln:** `Drums einzeln` legt einen Sound allein auf eine Spur, zum Beispiel nur die Kick. Jeder der 16 Sounds steht aus jedem Kit zur Wahl. Zum Vorhören stehen dieselben Sounds im Browser. Projekte aus Versionen vor 0.56 behalten ihre bisherigen Sounds. Die Kits heißen dort `Hart (alt)`, `Dreckig (alt)` und `808 (alt)`, den neuen Klang bringt eine erneute Auswahl des Kits.
+- **One-Shots:** 30 eigene Sounds, unkomprimiert in 24 Bit: Kicks, Snares, Claps, Hi-Hats, 808 und Dusty Synths. Sie stehen im Browser unter `Sounds`, im Instrument-Menü und im Pad-Menü des Drumpads. Tonale Sounds liegen auf C und folgen der Tastatur.
+- **Drums einzeln:** `Drums einzeln` legt einen Sound allein auf eine Spur, zum Beispiel nur die Kick. Jeder der 16 Sounds steht aus jedem Kit zur Wahl. Zum Vorhören stehen dieselben Sounds im Browser. Projekte aus Versionen vor 0.56 behalten ihre bisherigen Sounds. Die Kits heißen dort `Punch (alt)`, `Lo-Fi (alt)` und `808 (alt)`, den neuen Klang bringt eine erneute Auswahl des Kits.
 - **Verschieben:** Am Griff links im Spurkopf ziehen.
 - **Löschen:** `×` im Spurkopf, oder den Spurkopf anklicken und Entf drücken. Rückgängig stellt die Spur wieder her.
 - **Höhe:** An der Unterkante des Spurkopfs ziehen, mit Umschalt für alle Spuren dieser Art, ein Doppelklick dort setzt sie zurück. Alt+Mausrad ändert alle Audiospuren zusammen.
@@ -70,7 +71,7 @@ Spuren, Piano Roll, Instrument, Mixer, Plugins und Sends, Browser, Audio-Editor 
 - **Anordnen:** `Ansicht`, `Fenster nebeneinander` verteilt alle offenen Fenster ohne Überlappung. `Zurücksetzen, nur Spuren` schließt alle anderen.
 - **Speichern:** `Ansicht speichern` sichert die Anordnung unter einem Namen, `Gespeicherte Ansichten` lädt oder löscht sie. Die Dateien liegen in `Musik\M4NU DAW\Ansichten`. Die letzte Anordnung ist beim nächsten Start wieder da.
 
-`Optionen` in der oberen Leiste enthält Vorzähler, Punch, Monitoring, Retake, Raster, Tastatur als MIDI, Groove, Lyrics, MIDI-Controller und das Audiogerät.
+`Optionen` in der oberen Leiste enthält Vorzähler, Punch, Monitoring, Retake, Letzte 30 s sichern, Pegel, Latenz und Raum, Raster, Tastatur als MIDI, Groove, Lyrics, MIDI-Controller und das Audiogerät.
 
 `Datei`, `Aufbau`, `Klassisch` schaltet auf die feste Ansicht mit Arrangement, Editor und Mixer um. Neue Projekte beginnen in C-Moll, die Tonart steht in der Piano Roll.
 
@@ -78,6 +79,12 @@ Spuren, Piano Roll, Instrument, Mixer, Plugins und Sends, Browser, Audio-Editor 
 
 - **Takes:** Jede Aufnahme bleibt erhalten. Im Loop entsteht je Durchgang ein Take. `T` im Spurkopf öffnet die Takes: Ziehen über einen Bereich übernimmt ihn in den Comp, ein Doppelklick den ganzen Take, ein Rechtsklick öffnet das Menü.
 - **Retake (P):** Beendet die laufende Aufnahme als Take, springt zum betroffenen Takt zurück und nimmt nach einem Pre-Roll neu auf. Der Einstieg wird in die nächste Sprechpause gelegt. Erneutes Auslösen im Pre-Roll springt einen Takt weiter zurück. Bei gestoppter Wiedergabe beginnt Retake am Abspielkopf. `Optionen` stellt den Pre-Roll auf 1, 2 oder 4 Takte.
+- **Letzte 30 s sichern (Strg+Umschalt+R):** Solange eine Audiospur aufnahmebereit ist, bleiben die letzten 30 Sekunden des Eingangs im Arbeitsspeicher, auch ohne laufende Aufnahme. Die Funktion legt sie als Take auf die Spur. War die Wiedergabe aktiv, liegt der Take genau an der gesungenen Stelle, im Loop mit einem Take je Durchgang, sonst am Abspielkopf. Die Datei enthält immer das gesamte Material, der Clip lässt sich an den Rändern aufziehen. Eine normale Aufnahme leert den Puffer.
+- **Aufnahme-Fenster (Umschalt+R):** Auch über `Optionen`, `Pegel, Latenz und Raum`.
+  - Pegel: Der helle Bereich der Anzeige von −18 bis −6 dB ist der Zielbereich. Darunter steht, ob die Eingangsverstärkung angepasst werden muss. Übersteuerung lässt sich nachträglich nicht beheben.
+  - `Latenz messen`: Kopfhörer direkt an das Mikrofon halten. Drei kurze Testsignale bestimmen die Verzögerung, ab dann liegen Aufnahmen samplegenau. Weichen die Messungen um mehr als 1 ms voneinander ab, wird nichts gespeichert. Der Wert gilt je Audiogerät, Samplerate und Puffergröße und lässt sich von Hand ändern. Manche Treiber ändern ihre Latenz bei jedem Start, dann ist eine neue Messung nötig.
+  - `Raum aufnehmen`: Drei Sekunden Stille als Rauschprofil, mit Anzeige des Grundrauschens.
+  - Monitoring und die freie Aufnahmezeit für die aufnahmebereiten Spuren.
 - **Punch:** Aufnahme nur im markierten Bereich. Der Bereich wird mit der rechten Maustaste im Lineal festgelegt und gilt auch für den Loop.
 - **Lyrics (F7):** Eine Zeile je Takt. Mehrzeiliger Text wird beim Einfügen auf die Takte verteilt. Bei Wiedergabe und Aufnahme werden die aktuelle und die folgende Zeile angezeigt. Die Zeilen sind an ihren Songteil gebunden.
 - **Überwachung:** Fehlendes Eingangssignal, Übersteuerung und fehlender Speicherplatz werden in der Statuszeile gemeldet. Bei vollem Datenträger stoppt die Aufnahme, bereits aufgenommenes Material bleibt erhalten.
@@ -159,7 +166,15 @@ Regler, Fader und Knöpfe zuweisen:
 6. Loop-Aufnahmen ergänzen das Pattern bei jedem Durchgang. `Eingabequantisierung` richtet eingespielte Noten am Raster aus.
 7. `A` bis `D` in der Piano Roll wählen die Pattern-Variante des Clips. Alle Clips einer Spur mit derselben Variante teilen ihren Inhalt, eine unbenutzte Variante beginnt als Kopie. Rechtsklick kopiert, leert oder löst eine Variante.
 8. Patterns werden durch Ziehen am rechten Rand wiederholt. Audio-Clips lassen sich in einen Sampler laden oder auf 16 Pads aufteilen.
-9. Der Browser (F8) durchsucht Samples, Kits und Sounds, mit Vorhören und Favoriten.
+9. Der Browser (F8) durchsucht Samples, MIDI, Kits und Sounds, mit Vorhören und Favoriten.
+
+Datenbank im Browser:
+
+- **Seiten:** `Samples` zeigt Audiodateien, `MIDI` MIDI-Dateien, `Sounds` Kits und Presets. `+ Ordner` bindet eigene Ordner ein, Unterordner eingeschlossen. Die Dateien bleiben an ihrem Platz.
+- **Filter:** Art, Tonart und Tempo lassen sich mit der Suche kombinieren. `Passend zum Song` zeigt bei der Tonart auch die Paralleltonart und beim Tempo auch halbes und doppeltes Tempo, jeweils bis 5 % Abweichung. Drums passen zu jeder Tonart.
+- **Dateinamen:** Art, Tonart und Tempo stammen aus dem Dateinamen, sonst aus den beiden Ordnern darüber, zum Beispiel `Piano Dm 140BPM.mid` oder `Drill 142BPM Am\Kick.mid`. Was dort nicht steht, bleibt leer und erscheint bei gesetztem Filter nicht.
+- **Einfügen:** Doppelklick, Eingabetaste oder Ziehen auf die Spuren. In einem leeren Projekt übernimmt der Song Tempo und Tonart. `In Song-Tonart einfügen` im Kontextmenü transponiert.
+- **Passender Sound:** MIDI-Dateien mit einem einzelnen Drum-Sound erhalten diesen Sound als eigene Spur oder landen auf dem passenden Pad der ausgewählten Drumpad-Spur. 808 und Bass werden oktavweise in die Basslage gesetzt.
 
 Piano Roll im Einzelnen:
 
@@ -172,13 +187,15 @@ Piano Roll im Einzelnen:
 - **Kanäle:** Der Master und ein Kanal je Spur mit Pan, Fader, Pegelanzeige, Stumm und Solo. Solange der Mixer offen ist, zeigen die Spurköpfe diese Regler nicht ein zweites Mal. Plugins, Sends, Ausgang und Automation des ausgewählten Kanals stehen im Fenster `Plugins`.
 - **Mix A bis D:** Vier Mixe desselben Songs, umschaltbar im Mixer, auch während der Wiedergabe. Ein Klick wechselt Pegel, Pan, Stumm, Sends und Plugin-Einstellungen. Ein unbenutzter Mix beginnt als Kopie, Rechtsklick kopiert den aktuellen Mix oder löscht. Automation, Solo und die Reihenfolge der Plugins gelten für alle Mixe. Ein Plugin, das in einem Mix neu dazukommt, steht in den anderen auf Bypass.
 - **Referenztrack:** `Referenztrack laden` im Mixer legt einen fertigen Song zum Vergleich ins Projekt. `Referenz` schaltet bei laufender Wiedergabe zwischen Mix und Referenztrack um, ein Klick in die Wellenform setzt die Startstelle, `Pegelausgleich` stellt ihn auf die Lautheit des Mix ein. Gelesen werden höchstens die ersten 8 Minuten. Der Referenztrack wird nicht exportiert und nicht in den Projektordner kopiert.
-- **Plugins:** Das Menü zeigt eine kurze Auswahl: V0K4LZ (Vocal-Kette), Master Channel (Mastering-Kette), EQ, Kompressor, Limiter, Hall, Delay, Pitch & Formant, Sättigung, De-Esser und die integrierten Instrumente. Alles Weitere liegt unter `Datei`, `Plugins`: `Alle integrierten Plugins anzeigen` blendet rund 30 weitere Effekte ein, `Installierte VST3-Plugins anzeigen` die Plugins des Rechners.
-- **Plugin-Ordner:** VST3-Dateien in `Musik\M4NU DAW\Plugins\64 Bit` oder `32 Bit` erscheinen direkt in der kurzen Auswahl. Der Ordner wird bei jedem Start und über `Plugin-Ordner neu einlesen` geprüft. Projekte mit ausgeblendeten Plugins laden unverändert.
+- **Plugins:** Das Menü zeigt V0K4LZ (Vocal-Kette), Master Channel (Mastering-Kette), EQ, Smooth Comp, Limiter, Hall, Delay, Pitch & Formant, GrindAmp (Amp-Simulation), Galactic3 (Ambient-Hall) und Pockey2 (12-Bit-Sampler). `Datei`, `Plugins`, `Installierte VST3-Plugins anzeigen` ergänzt die Plugins des Rechners. Die früheren Effekte und Instrumente ohne eigene Oberfläche stehen nicht mehr im Menü, Projekte damit laden und klingen unverändert.
+- **Anzeige der integrierten Plugins:** Zeigt die Wirkung der aktuellen Einstellungen als Frequenzgang, Kennlinie, Wellenform mit Obertönen, Ausklang, Tonhöhe, Spektrum oder Klangverlauf. Gemessen wird mit einem Testsignal an einer Kopie des Plugins, das Audiosignal der Spur bleibt unberührt. Doppelklick auf einen Drehregler stellt den Standardwert wieder her, ein Klick auf den Wert erlaubt die Eingabe.
+- **Plugin-Ordner:** VST3-Dateien in `Musik\M4NU DAW\Plugins\64 Bit` oder `32 Bit` erscheinen direkt im Menü. Der Ordner wird bei jedem Start und über `Plugin-Ordner neu einlesen` geprüft. Projekte mit ausgeblendeten Plugins laden unverändert.
 - **Bitbreite:** Die 64-Bit-Version lädt 64-Bit-Plugins, die 32-Bit-Version 32-Bit-Plugins.
 - **EQ:** Punkte ziehen ändert Frequenz und Pegel, das Mausrad die Güte, ein Doppelklick setzt zurück.
+- **Smooth Comp:** Weicher Kompressor für Vocals, Bus und Pads. Er misst den mittleren Pegel statt der Spitzen, setzt über einen Bereich von 18 dB allmählich ein und lässt nach kurzen Spitzen schnell, nach längerer Kompression langsam los. Projekte mit dem früheren Kompressor klingen unverändert.
 - **Limiter:** True-Peak-Limiter mit Gain, Ceiling und Release, vorgesehen als letztes Plugin auf dem Master.
 - **Routing:** `+ Send` sendet an eine Effektspur, wahlweise Pre-Fader (Rechtsklick auf den Send), der Ausgang wählt Master oder Gruppe. `Einzelausgänge für Pads` legt Mixerkanäle für einzelne Pads oder Drum-Gruppen an.
-- **Sidechain:** Rechtsklick auf das Plugin, `Sidechain-Quelle`. Das Signal wird vor dem Fader abgegriffen. `SC-Tiefpass` im Kompressor begrenzt die Auswertung auf tiefe Frequenzen.
+- **Sidechain:** Rechtsklick auf das Plugin, `Sidechain-Quelle`. Das Signal wird vor dem Fader abgegriffen. `SC-Tiefpass` im Smooth Comp begrenzt die Auswertung auf tiefe Frequenzen.
 - **Automation (A):** Lautstärke, Pan, Sends und alle Plugin-Parameter. Klicken setzt Punkte, Rechtsklick löscht sie. Der zuletzt bewegte Parameter steht oben in der Liste.
 - Plugin-Latenzen werden zwischen den Spuren ausgeglichen. Parameteränderungen in Plugin-Fenstern sind nicht Teil der Undo-Historie, werden aber gespeichert.
 
@@ -203,20 +220,21 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
 
 ## Dateien
 
-`Name.m4nu` ist die Projektdatei, `Name Audio` enthält die verwendeten Audiodateien, `Name Stände` die Projektstände. Zum Sichern oder Weitergeben alles gemeinsam kopieren. Aufnahmen aus nicht gespeicherten Projekten liegen in `Musik\M4NU DAW\Aufnahmen`, Vorlagen und Spur-Presets in `Vorlagen` und `Spur-Presets` im selben Ordner.
+`Name.m4nu` ist die Projektdatei, `Name Audio` enthält die verwendeten Audiodateien, `Name Stände` die Projektstände. Zum Sichern oder Weitergeben alles gemeinsam kopieren. Aufnahmen aus nicht gespeicherten Projekten liegen in `Musik\M4NU DAW\Aufnahmen`, Vorlagen und Spur-Presets in `Vorlagen` und `Spur-Presets` im selben Ordner. Das Rauschprofil liegt als `Raumprofil.wav` in `%APPDATA%\M4NU`.
 
 ## Aufbau
 
 - `Source/engine/`: der Kern. Kennt weder Fenster noch Audiogerät (Ausnahme: `DeviceIO`).
   - `Song`: das Projekt als reine Daten. Undo ist eine Kopie davon.
   - `Notes`: Noten, Pattern und Instrumente als Daten. `Sounds`: Werksounds, Samples und die Stimmen, die daraus Ton machen.
+  - `LoopInfo`: liest Art, Tonart und Tempo aus Dateinamen und filtert danach. `FactoryMidi`: Platz für mitgelieferte MIDI-Patterns, zurzeit leer. `SoundLibrary`: Sounds, Index der eigenen Ordner und Vorhören.
   - `SongVariants`: Pattern-Varianten einer Spur.
   - `SongMixes`: Mix A bis D.
   - `SongChanges`: benennt den Unterschied zwischen zwei Ständen für den Verlauf.
   - `SongStream`: ein Durchlauf durch den Song ab einer Stelle, alle Spuren vorausberechnet.
   - `VocalWords`: ordnet die Wörter einer Zeile der Aufnahme zu.
   - `PluginHost`: besitzt die laufenden Plugins. `Mixer`: Plugins, Sends, Gruppen, Automation und Latenzausgleich.
-  - `PlaybackEngine`: tauscht Streams, Metronom, Mithören. `Recording`: schreibt Aufnahmen. `Exporter`: Mix, Stems und eingefrorene Spuren. `Mp3Writer`: MP3 über Windows.
+  - `PlaybackEngine`: tauscht Streams, Metronom, Mithören. `Recording`: schreibt Aufnahmen. `InputHistory`: die letzten 30 Sekunden des Eingangs. `InputTest`: Latenzmessung und Raumaufnahme. `Exporter`: Mix, Stems und eingefrorene Spuren. `Mp3Writer`: MP3 über Windows.
 - `Source/ui/`: die Oberfläche. `Layout`: wo jedes Fenster liegt, als reine Daten. `Workspace`: die Fenster selbst. `Elements`: was in welchem Fenster steckt, dazu die beiden Leisten. `MixStage`, `ReferencePanel`, `SongOverview`: Kanäle, Referenztrack und Songübersicht. `HistoryPanel`: der Verlauf.
 - `Source/Session`: das offene Projekt mit Undo, Import, Aufnahme, Speichern. `SessionFiles`: Projektstände, Vorlagen und Presets. `ProjectPackage`: Projekt samt Audio in einer Datei.
 - `Source/Manual`: Anleitung und Lizenzen unter `Datei`, `Hilfe`. Die Anleitung entsteht aus den Abschnitten Bedienung und Dateien dieser README.

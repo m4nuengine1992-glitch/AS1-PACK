@@ -1,10 +1,12 @@
 #include "MainComponent.h"
+#include "engine/OneShots.h"
 #include "../CrashNote.h"
 #include "../Manual.h"
 #include "../ProjectPackage.h"
 #include "HistoryPanel.h"
 #include "LyricsPanel.h"
 #include "PocketPanel.h"
+#include "RecordPanel.h"
 #include "../engine/Loudness.h"
 
 namespace
@@ -33,36 +35,27 @@ juce::String withComma (double value, int decimals)
     return juce::String (value, decimals).replaceCharacter ('.', ',');
 }
 
-/** Device choice plus the latency correction. */
+/** The choice of the device. */
 struct DeviceSettings final : public juce::Component
 {
-    DeviceSettings (juce::AudioDeviceManager& devices, double extraMs, std::function<void (double)> onChange)
-        : selector (devices, 0, 32, 1, 2, false, false, false, false)
+    explicit DeviceSettings (juce::AudioDeviceManager& devices) : selector (devices, 0, 32, 1, 2, false, false, false, false)
     {
-        label.setText (utf8 ("Latenzkorrektur für Aufnahmen. Bei verspäteten Takes den Wert erhöhen."), juce::dontSendNotification);
-        offset.setRange (-200.0, 500.0, 0.1);
-        offset.setTextValueSuffix (" ms");
-        offset.setValue (extraMs, juce::dontSendNotification);
-        offset.setDoubleClickReturnValue (true, 0.0);
-        offset.onValueChange = [this, onChange] { onChange (offset.getValue()); };
-
-        for (auto* component : std::initializer_list<juce::Component*> { &selector, &label, &offset })
-            addAndMakeVisible (component);
-
-        setSize (560, 520);
+        label.setText (utf8 ("Latenz messen und korrigieren: Optionen, Pegel, Latenz und Raum."), juce::dontSendNotification);
+        label.setColour (juce::Label::textColourId, Colours::dim);
+        addAndMakeVisible (selector);
+        addAndMakeVisible (label);
+        setSize (560, 500);
     }
 
     void resized() override
     {
         auto area = getLocalBounds().reduced (12);
-        offset.setBounds (area.removeFromBottom (28));
         label.setBounds (area.removeFromBottom (24));
         selector.setBounds (area);
     }
 
     juce::AudioDeviceSelectorComponent selector;
     juce::Label label;
-    juce::Slider offset { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
 };
 
 juce::File getDataFolder()
@@ -361,7 +354,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     });
     mixerButton.setClickingTogglesState (true);
     mixerButton.setToggleState (settings.getBoolValue ("mixer") && ! dockButton.getToggleState(), juce::dontSendNotification);
-    setUpToggle (browserButton, "Browser", "Samples, Kits und Sounds durchsuchen", "browserOpen", false, [this] (bool on)
+    setUpToggle (browserButton, "Browser", "Samples, MIDI, Kits und Sounds durchsuchen", "browserOpen", false, [this] (bool on)
     {
         browser.setVisible (on);
         resized();
@@ -514,6 +507,8 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     instrumentPanel.onSound = patternEditor.onSound = [this] (juce::int64 trackID) { playOn (trackID); };
     browser.onUseFile = [this] (const juce::File& file) { useFile (file, arrange.getSelectedTrack(), engine.getPositionSeconds()); };
     browser.onUseSound = [this] (const NamedSound& sound) { useSound (sound, arrange.getSelectedTrack()); };
+    browser.onUseMidi = [this] (const auto& content, const auto& info, const auto&) { insertMidi (content, info, arrange.getSelectedTrack(), engine.getPositionSeconds()); };
+    arrange.onMidiDropped = [this] (const FactoryMidi& midi, juce::int64 trackID, double seconds) { insertMidi (midi.content, midi.info, trackID, seconds); };
     browser.onProblem = [this] (const juce::String& message) { showProblem (message); };
     browser.getCurrentSound = [this]() -> const Instrument*
     {
@@ -531,7 +526,6 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     instrumentPanel.onProblem = rack.onProblem = [this] (const juce::String& message) { showProblem (message); };
     instrumentPanel.onOpenPlugin = [this] (juce::int64 insertID) { rack.open (insertID); };
     rack.setShowsInstalled (settings.getBoolValue ("showInstalledPlugins"));
-    rack.setShowsAll (settings.getBoolValue ("showAllPlugins"));
     rack.onBusy = [this] (const juce::String& text)
     {
         busyNotice.setText (text, juce::dontSendNotification);
@@ -593,6 +587,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
 
     setUpControllers();
     setWantsKeyboardFocus (true);
+    latencies.fromXml (settings.getXmlValue ("latencies").get());
     engine.setExtraLatency (settings.getDoubleValue ("extraLatencyMs") / 1000.0);
 
     session.addChangeListener (this);
@@ -664,6 +659,7 @@ MainComponent::~MainComponent()
     midiConnection.reset();
     devices.removeMidiInputDeviceCallback ({}, this);
     controlWindow.reset();
+    recordWindow.reset();
     exporter.reset();
     session.removeChangeListener (this);
     saveDeviceSettings();
@@ -678,6 +674,7 @@ void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
     const auto& song = session.getSong();
     const bool recording = session.isRecording();
     showTempo();
+    browser.songChanged();
     volume.setEnabled (song.master.volumeCurve.isEmpty());
 
     if (volume.isEnabled())
@@ -771,17 +768,12 @@ void MainComponent::showFileMenu()
     menu.addItem (keys.label ("Exportieren...", Action::exportAudio), [this] { showExport(); });
     menu.addItem ("Noten als MIDI speichern...", [this] { chooseMidiTarget (0); });
     menu.addSeparator();
-    const bool shows = settings.getBoolValue ("showInstalledPlugins"), showsAll = settings.getBoolValue ("showAllPlugins");
+    const bool shows = settings.getBoolValue ("showInstalledPlugins");
     juce::PopupMenu plugins;
     plugins.addItem (utf8 ("Plugin-Ordner öffnen"), [this] { openPluginFolder(); });
     plugins.addItem ("Plugin-Ordner neu einlesen", ! library.isSearching(), false, [this] { library.search (false); });
     rack.addFailedToMenu (plugins, true);
     plugins.addSeparator();
-    plugins.addItem ("Alle integrierten Plugins anzeigen", true, showsAll, [this, showsAll]
-    {
-        settings.setValue ("showAllPlugins", ! showsAll);
-        rack.setShowsAll (! showsAll);
-    });
     plugins.addItem ("Installierte VST3-Plugins anzeigen", true, shows, [this, shows]
     {
         settings.setValue ("showInstalledPlugins", ! shows);
@@ -971,6 +963,20 @@ void MainComponent::importMidi (const juce::File& file, juce::int64 trackID, dou
     }
 
     settings.setValue ("midiFolder", file.getParentDirectory().getFullPathName());
+    const auto info = LoopInfo::fromPath (file.getParentDirectory().getFileName() + "/" + file.getFileName());
+    MidiFiles::chooseSounds (content, info);
+
+    if (info.bpm > 0.0 && content.tempos.empty())
+        content.bpm = info.bpm; // many files just say 120
+
+    insertMidi (content, info, trackID, seconds);
+}
+
+void MainComponent::insertMidi (const MidiFiles::Content& content, const LoopInfo& info, juce::int64 trackID, double seconds)
+{
+    if (session.isRecording())
+        return;
+
     const bool wasEmpty = juce::approximatelyEqual (session.getSong().getLength(), 0.0);
     juce::int64 made = 0, track = 0;
     session.finishGesture();
@@ -985,6 +991,12 @@ void MainComponent::importMidi (const juce::File& file, juce::int64 trackID, dou
 
             if (content.beatsPerBar > 0)
                 song.beatsPerBar = content.beatsPerBar;
+
+            if (info.root >= 0)
+            {
+                song.scaleRoot = info.root;
+                song.scale = info.minor ? 1 : 9; // natural minor, major
+            }
 
             BeatMap map = song;
             map.setTempos (content.tempos);
@@ -1416,7 +1428,10 @@ void MainComponent::togglePlay()
     else if (engine.isPlaying())
         engine.stop();
     else
+    {
+        output.endTest();
         engine.play();
+    }
 }
 
 void MainComponent::toggleRecord()
@@ -1429,6 +1444,8 @@ void MainComponent::toggleRecord()
 
     if (! hasMicrophone())
         return;
+
+    output.endTest();
 
     // Straight from playback there is no time for a count-in.
     const bool countIn = countInButton.getToggleState() && ! engine.isPlaying();
@@ -1459,6 +1476,7 @@ void MainComponent::punchAgain()
     if (! hasMicrophone())
         return;
 
+    output.endTest();
     recordCheck.reset();
     recordPeak = 0.0f;
     const auto result = session.punchAgain (settings.getIntValue ("runUpBars", 2));
@@ -1511,17 +1529,89 @@ void MainComponent::stopRecording()
     recordPeak = 0.0f;
 }
 
+void MainComponent::keepLastInput()
+{
+    if (const auto result = session.keepLastInput(); result.failed())
+        tell (result.getErrorMessage());
+    else
+        tell (utf8 ("Eingang als Take gesichert."));
+}
+
+void MainComponent::showRecordPanel()
+{
+    if (recordWindow != nullptr && recordWindow->isVisible())
+    {
+        recordWindow->setVisible (false);
+        return;
+    }
+
+    if (recordWindow == nullptr)
+    {
+        auto panel = std::make_unique<RecordPanel> (session, engine, output, getDataFolder().getChildFile ("Raumprofil.wav"));
+        panel->onKey = [this] (const juce::KeyPress& key) { return keyPressed (key); };
+        panel->getInputNames = [this] { return getInputNames(); };
+        panel->getInput = [this]
+        {
+            const auto& tracks = session.getSong().tracks;
+            const auto armed = std::find_if (tracks.begin(), tracks.end(), [] (const auto& t) { return t.armed && ! t.isInstrument(); });
+            return armed != tracks.end() ? armed->inputLeft : 0;
+        };
+        panel->getCorrection = [this] { return latencies.get (deviceKey).value_or (LatencyCorrections::Correction { settings.getDoubleValue ("extraLatencyMs"), false }); };
+        panel->onCorrection = [this] (LatencyCorrections::Correction correction)
+        {
+            latencies.set (deviceKey, correction);
+            settings.setValue ("latencies", latencies.toXml().get());
+            updateLatency (true);
+        };
+        panel->onDevice = [this] { showDeviceSettings(); };
+        panel->onKeep = [this] { keepLastInput(); };
+        panel->onMonitoring = [this] { monitorButton.triggerClick(); };
+        panel->isMonitoring = [this] { return monitorButton.getToggleState(); };
+        juce::DialogWindow::LaunchOptions options;
+        options.dialogTitle = "Aufnahme";
+        options.dialogBackgroundColour = Colours::background;
+        options.content.setOwned (panel.release());
+        options.componentToCentreAround = this;
+        options.useNativeTitleBar = true;
+        options.resizable = false;
+        recordWindow.reset (options.create());
+        recordWindow->setAlwaysOnTop (true);
+    }
+
+    recordWindow->setVisible (true);
+    recordWindow->getContentComponent()->grabKeyboardFocus();
+}
+
+juce::String MainComponent::getDeviceKey() const
+{
+    if (auto* device = devices.getCurrentAudioDevice())
+    {
+        const auto setup = devices.getAudioDeviceSetup();
+        return LatencyCorrections::getKey (device->getTypeName(), setup.inputDeviceName, setup.outputDeviceName, device->getCurrentSampleRate(), device->getCurrentBufferSizeSamples());
+    }
+
+    return {};
+}
+
+void MainComponent::updateLatency (bool force)
+{
+    const auto key = getDeviceKey();
+
+    if (std::exchange (deviceKey, key) == key && ! force)
+        return;
+
+    // Before 0.58 there was one value for everything. It counts until this device gets its own.
+    const auto correction = latencies.get (key);
+    engine.setExtraLatency ((correction ? correction->ms : settings.getDoubleValue ("extraLatencyMs")) / 1000.0);
+}
+
 void MainComponent::showDeviceSettings()
 {
     engine.stop();
     juce::DialogWindow::LaunchOptions options;
     options.dialogTitle = utf8 ("Audiogerät");
     options.dialogBackgroundColour = Colours::background;
-    options.content.setOwned (new DeviceSettings (devices, settings.getDoubleValue ("extraLatencyMs"), [this] (double ms)
-    {
-        settings.setValue ("extraLatencyMs", ms);
-        engine.setExtraLatency (ms / 1000.0);
-    }));
+    options.content.setOwned (new DeviceSettings (devices));
     options.componentToCentreAround = this;
     options.useNativeTitleBar = true;
     options.resizable = false;
@@ -1609,6 +1699,14 @@ void MainComponent::timerCallback()
         releaseTypedNotes();
 
     const float inputPeak = output.readInputPeak();
+
+    if (! session.isRecording())
+        updateLatency();
+
+    session.updateInputHistory();
+
+    if (recordWindow != nullptr)
+        static_cast<RecordPanel*> (recordWindow->getContentComponent())->update (inputPeak);
 
     if (engine.isRecording())
     {
@@ -1806,6 +1904,31 @@ void MainComponent::resized()
 }
 
 //==============================================================================
+/** The one-shots, a submenu per group. */
+static void addOneShotItems (juce::PopupMenu& menu, int ticked, std::function<void (const Pad&)> onPick)
+{
+    juce::PopupMenu groups;
+    const auto& all = OneShot::getAll();
+
+    for (size_t i = 0; i < all.size();)
+    {
+        juce::PopupMenu sounds;
+        const juce::String group (all[i].group);
+        bool isTicked = false;
+
+        for (; i < all.size() && group == all[i].group; ++i)
+        {
+            const auto pad = OneShot::makePad ((int) i);
+            isTicked = isTicked || pad.builtIn == ticked;
+            sounds.addItem (pad.name, true, pad.builtIn == ticked, [onPick, pad] { onPick (pad); });
+        }
+
+        groups.addSubMenu (group, sounds, true, nullptr, isTicked);
+    }
+
+    menu.addSubMenu ("One-Shots", groups);
+}
+
 /** Every built-in drum on its own: first which one, then from which kit. */
 static void addDrumItems (juce::PopupMenu& menu, int ticked, std::function<void (const Pad&)> onPick)
 {
@@ -1839,6 +1962,7 @@ void MainComponent::addInstrumentItems (juce::PopupMenu& menu, juce::int64 track
     menu.addItem ("Drumpad", [put] { put ("Drumpad", Instrument::makeDrums (0)); });
     addDrumItems (drums, -1, [put] (const Pad& pad) { put (pad.name, Instrument::makeSampler (pad)); });
     menu.addSubMenu ("Drums einzeln", drums);
+    addOneShotItems (menu, -1, [put] (const Pad& pad) { put (pad.name, Instrument::makeSampler (pad)); });
 
     for (const auto& preset : SynthPatch::getPresets())
         synths.addItem (utf8 (preset.first), [put, name = utf8 (preset.first), patch = preset.second]
@@ -1865,7 +1989,9 @@ void MainComponent::addInstrumentItems (juce::PopupMenu& menu, juce::int64 track
     {
         rack.addInstrumentTrack (entry, [this] (juce::int64 made) { arrange.select (made, 0); });
     });
-    menu.addSubMenu ("Weitere Instrumente", plugins);
+
+    if (plugins.getNumItems() > 0)
+        menu.addSubMenu ("Weitere Instrumente", plugins);
 }
 
 void MainComponent::showInstrumentMenu (juce::Component& target)
@@ -1987,6 +2113,7 @@ void MainComponent::showSoundMenu (juce::int64 trackID, juce::Component& target)
         rack.addToMenu (plugins, true, [this, trackID] (const auto& entry) { rack.replaceInstrument (trackID, entry); });
         menu.addSubMenu ("Synth", synths);
         menu.addSubMenu ("Drums einzeln", sounds);
+        addOneShotItems (menu, now.type == Instrument::Type::sampler ? now.sampler.builtIn : -1, [this, trackID] (const Pad& pad) { replaceInstrument (trackID, pad.name, Instrument::makeSampler (pad)); });
         menu.addItem ("Sample laden...", [this, trackID]
         {
             juce::AudioFormatManager formats;
@@ -2002,7 +2129,9 @@ void MainComponent::showSoundMenu (juce::int64 trackID, juce::Component& target)
             });
         });
         menu.addSubMenu ("Eigene Sounds", own, own.getNumItems() > 0);
-        menu.addSubMenu ("Weitere Instrumente", plugins);
+
+        if (plugins.getNumItems() > 0)
+            menu.addSubMenu ("Weitere Instrumente", plugins);
     }
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withDeletionCheck (*this));
@@ -2574,6 +2703,8 @@ bool MainComponent::perform (Action action)
         case Action::play:              togglePlay(); break;
         case Action::record:            toggleRecord(); break;
         case Action::again:             punchAgain(); break;
+        case Action::keepInput:         keepLastInput(); break;
+        case Action::recordPanel:       showRecordPanel(); break;
         case Action::toStart:           seekToStart(); break;
         case Action::loop:              toggleLoop(); break;
         case Action::punch:             click (punchButton); break;

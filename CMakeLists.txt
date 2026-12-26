@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.56.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.58.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -72,6 +72,10 @@ set(M4NU_ENGINE_SOURCES
     Source/engine/PlaybackEngine.h
     Source/engine/PluginHost.cpp
     Source/engine/PluginHost.h
+    Source/engine/InputHistory.cpp
+    Source/engine/InputHistory.h
+    Source/engine/InputTest.cpp
+    Source/engine/InputTest.h
     Source/engine/Recording.cpp
     Source/engine/Recording.h
     Source/engine/Resampler.cpp
@@ -82,6 +86,10 @@ set(M4NU_ENGINE_SOURCES
     Source/engine/BeatMap.h
     Source/engine/FactoryDrums.cpp
     Source/engine/FactoryDrums.h
+    Source/engine/FactoryMidi.cpp
+    Source/engine/FactoryMidi.h
+    Source/engine/LoopInfo.cpp
+    Source/engine/LoopInfo.h
     Source/engine/FlowGrid.cpp
     Source/engine/FlowGrid.h
     Source/engine/AudioRepair.cpp
@@ -104,11 +112,17 @@ set(M4NU_ENGINE_SOURCES
     Source/engine/Sounds.cpp
     Source/engine/SoundLibrary.cpp
     Source/engine/SoundLibrary.h
+    Source/engine/OneShots.cpp
+    Source/engine/OneShots.h
     Source/engine/Sounds.h
     Source/engine/Stretcher.cpp
     Source/engine/Stretcher.h
     Source/engine/VocalWords.cpp
     Source/engine/VocalWords.h)
+
+# The one-shots, as they are
+file(GLOB M4NU_ONE_SHOTS CONFIGURE_DEPENDS assets/one-shots/*.wav)
+juce_add_binary_data(M4NUOneShots HEADER_NAME OneShotData.h NAMESPACE OneShotData SOURCES ${M4NU_ONE_SHOTS})
 
 if(M4NU_BUILD_APP)
     # V0K4LZ and Master Channel
@@ -143,7 +157,16 @@ if(M4NU_BUILD_APP)
         plugins/MasterChannel.cpp
         plugins/Vok4lz.cpp
         plugins/Mda.cpp
-        plugins/PlainEditor.h
+        plugins/AmpFace.cpp
+        plugins/GalaxyFace.cpp
+        plugins/MeasuredDisplay.cpp
+        plugins/MeasuredDisplay.h
+        plugins/PluginFace.cpp
+        plugins/CompressorFace.cpp
+        plugins/SamplerFace.cpp
+        plugins/PluginFace.h
+        plugins/PluginMeasurement.cpp
+        plugins/PluginMeasurement.h
         plugins/SpaceEffects.cpp)
 
     juce_add_binary_data(M4NUTexts HEADER_NAME TextData.h NAMESPACE TextData SOURCES README.md Lizenzen.txt)
@@ -208,6 +231,8 @@ if(M4NU_BUILD_APP)
     Source/ui/LyricsPanel.cpp
     Source/ui/LyricsPanel.h
     Source/ui/PocketPanel.cpp
+    Source/ui/RecordPanel.cpp
+    Source/ui/RecordPanel.h
     Source/ui/PocketPanel.h
     Source/ui/ExportPanel.h
     Source/ui/Shortcuts.cpp
@@ -233,6 +258,7 @@ if(M4NU_BUILD_APP)
         JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:M4NUDAW,JUCE_VERSION>")
 
     target_link_libraries(M4NUDAW PRIVATE
+        M4NUOneShots
         M4NUAirwindows
         M4NUVok4lzData
         M4NUMasterData
@@ -251,6 +277,7 @@ if(BUILD_TESTING)
     target_compile_definitions(daw_engine_check PRIVATE
         JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
     target_link_libraries(daw_engine_check PRIVATE
+        M4NUOneShots
         juce::juce_audio_formats
         juce::juce_audio_processors_headless
         juce::juce_dsp
@@ -268,7 +295,7 @@ if(BUILD_TESTING)
         target_sources(daw_plugin_check PRIVATE ${M4NU_PLUGIN_SOURCES} Source/ui/Shortcuts.cpp Source/ui/Shortcuts.h Source/ui/Layout.cpp Source/ui/Layout.h tests/plugin_check.cpp)
         target_include_directories(daw_plugin_check PRIVATE Source plugins plugins/shims plugins/signalsmith)
         target_compile_definitions(daw_plugin_check PRIVATE
-            JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
+            JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1 JUCE_MODAL_LOOPS_PERMITTED=1)
         target_link_libraries(daw_plugin_check PRIVATE
             M4NUAirwindows
             M4NUVok4lzData
@@ -285,6 +312,7 @@ if(BUILD_TESTING)
         target_compile_definitions(daw_load_check PRIVATE
             JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
         target_link_libraries(daw_load_check PRIVATE
+            M4NUOneShots
             M4NUAirwindows
             M4NUVok4lzData
             M4NUMasterData
@@ -300,6 +328,7 @@ if(BUILD_TESTING)
         target_compile_definitions(daw_sound_render PRIVATE
             JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
         target_link_libraries(daw_sound_render PRIVATE
+            M4NUOneShots
             M4NUAirwindows
             M4NUVok4lzData
             M4NUMasterData
