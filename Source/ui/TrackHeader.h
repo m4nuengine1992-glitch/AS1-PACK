@@ -78,10 +78,10 @@ public:
 class TrackHeader final : public juce::Component, public juce::TooltipClient
 {
 public:
-    static constexpr int usualHeight = 78, audioHeight = 140, channelHeight = 100, smallest = 44, highest = 600, takeHeight = 30;
+    static constexpr int usualHeight = 78, audioHeight = 140, channelHeight = 64, smallest = 44, highest = 600, takeHeight = 30;
 
     /** Without the takes. Audio gets more room than patterns, unless the user has chosen something else. With a channel in the
-        header it gets as much as that needs. */
+        header all get as much as that needs. */
     static int getMainHeight (const Track&, bool withChannel = false);
 
     /** This track, or all of its kind. 0: back to the usual height. */
@@ -107,7 +107,7 @@ public:
     /** The plugins of the track, shown while the header is wide. */
     void setStrip (std::unique_ptr<InsertStrip>);
 
-    static constexpr int wideWidth = 540;
+    static constexpr int wideWidth = 344;
 
     juce::int64 getTrackID() const noexcept     { return trackID; }
     void refresh (bool isSelected);
@@ -167,7 +167,6 @@ private:
     juce::TextButton mute { "M" }, solo { "S" }, arm { "R" }, automation { "A" }, takes, input, remove;
     juce::Label takeName;   // only there while it is being edited
     std::unique_ptr<InsertStrip> strip;
-    juce::Label decibels;
     int renamedTake = -1;
     MetalFader volume, pan;
     LevelMeter meter;

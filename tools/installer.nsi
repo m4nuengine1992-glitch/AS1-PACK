@@ -145,7 +145,7 @@ Section "AS1 PAC" SecMain
   WriteRegDWORD HKCU "${UNKEY}" "EstimatedSize" $0
 SectionEnd
 
-Section "Projekte (.m4nu, .as1) per Doppelklick öffnen"
+Section "AS1-PAC-Projekte per Doppelklick öffnen"
   WriteRegStr HKCU "Software\Classes\.as1" "" "AS1.Projekt"
   WriteRegStr HKCU "Software\Classes\.m4nu" "" "AS1.Projekt"
   WriteRegStr HKCU "Software\Classes\AS1.Projekt" "" "AS1 PAC Projekt"
