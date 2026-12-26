@@ -160,6 +160,6 @@ private:
     float unisonGain = 1.0f;
     double extraStep1 = 0.0, extraStep2 = 0.0;
 
-    double lfoPhase = 0.0;
+    double lfoPhase = 0.0, subPhase = 0.0, velocityShift = 0.0;
     float lfoGain = 1.0f, lfoGainStep = 0.0f;
 };

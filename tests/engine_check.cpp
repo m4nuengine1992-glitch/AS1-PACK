@@ -540,7 +540,7 @@ static void checkPocket (const juce::File& folder)
     session.edit ([&] (Song& s)
     {
         auto& drums = s.addTrack ("Drums");
-        drums.instrument = Instrument::makeDrums (0);
+        drums.instrument = Instrument::makeDrums (Instrument::numKits); // its kick has ended before the next one
         drumID = drums.id;
         auto& pattern = s.addPattern (drums, 0.0, 16.0, 0.0);
         pattern.patternLength = 1.0;
@@ -679,7 +679,7 @@ static void checkQuickStart (const juce::File& folder)
         Song song;
         song.setTempo (bpm);
         auto& drums = song.addTrack ("Drums");
-        drums.instrument = Instrument::makeDrums (style);
+        drums.instrument = Instrument::makeDrums (Instrument::numKits + style); // the old kits, the limits below were set with them
         auto& pattern = song.addPattern (drums, 0.0, 128.0, 0.0);
         pattern.patternLength = 8.0;
         const auto put = [&] (int pad, std::initializer_list<double> beats) { for (const double beat : beats) pattern.notes.push_back ({ song.nextID++, beat, 0.25, Instrument::firstPadNote + pad, 0.8f }); };
@@ -3397,6 +3397,99 @@ static void checkNoteTools (const juce::File& folder)
         }
 
     check (good, "ASIS-Kit: alle 16 Sounds da, keiner uebersteuert");
+
+    // The kits drawn anew in 0.56
+    bool sane = true, dullHats = true, fullSnares = true;
+
+    for (int kit = 0; kit < 3; ++kit)
+        for (int pad = 0; pad < Instrument::numPads; ++pad)
+            for (const double rate : { 44100.0, 48000.0, 96000.0 })
+            {
+                const auto sample = SampleStore::get().getBuiltIn (Instrument::makeDrums (kit).pads[(size_t) pad].builtIn, rate);
+                const int length = sample->getNumSamples();
+                const float peak = sample->getMagnitude (0, length);
+                sane = sane && peak > 0.3f && peak < 0.9f && sample->getMagnitude (length - 32, 32) < 0.01f;
+
+                // One pole at 500 Hz splits the energy, and the steps from sample to sample tell how bright it is.
+                double low = 0.0, below = 0.0, whole = 0.0, steps = 0.0, last = 0.0;
+
+                for (int i = 0; i < length; ++i)
+                {
+                    const double x = sample->getSample (0, i);
+                    low += (x - low) * (1.0 - std::exp (-2.0 * juce::MathConstants<double>::pi * 500.0 / rate));
+                    below += low * low;
+                    whole += x * x;
+                    steps += (x - last) * (x - last);
+                    last = x;
+                }
+
+                const double brightness = std::asin (juce::jmin (1.0, std::sqrt (steps / whole) * 0.5)) * rate / juce::MathConstants<double>::pi;
+
+                if (pad == 6 || pad == 8 || pad == 10)
+                    dullHats = dullHats && brightness > 5000.0 && brightness < 12000.0;
+
+                if (pad == 2 || pad == 4)
+                    fullSnares = fullSnares && below > whole * 0.2 && below < whole * 0.85;
+            }
+
+    check (sane, "Kits: alle Sounds da, keiner uebersteuert, alle klingen aus");
+    check (dullHats, "Kits: Hi-Hats sind hell, bestehen aber nicht nur aus Zischen");
+    check (fullSnares, "Kits: Snares haben Koerper und Teppich");
+    {
+        // A project keeps the number of its sounds, and with it how they sound.
+        Song old;
+        auto& track = old.addTrack ("Drums");
+        track.instrument = Instrument::makeDrums (0);
+
+        for (int i = 0; i < Instrument::numPads; ++i)
+            track.instrument.pads[(size_t) i].builtIn = Instrument::numPads + i;
+
+        Song kept;
+        check (Song::fromXml (*old.toXml (folder), folder, kept).wasOk() && kept.tracks[0].instrument == track.instrument
+                && kept.tracks[0].instrument.getSoundName() == "Kit Dreckig (alt)" && kept.tracks[0].instrument.getKit() >= Instrument::numKits, "Alte Projekte behalten ihr altes Kit");
+        old.tracks[0].instrument = Instrument::makeDrums (1);
+        check (Song::fromXml (*old.toXml (folder), folder, kept).wasOk() && kept.tracks[0].instrument.getKit() == 1 && kept.tracks[0].instrument.getSoundName() == "Kit Dreckig", "Neue Kits stehen im Projekt");
+    }
+    {
+        const auto playPatch = [] (const SynthPatch& patch, float velocity)
+        {
+            Instrument instrument;
+            instrument.type = Instrument::Type::synth;
+            instrument.synth = patch;
+            const PlayableInstrument playable (instrument, 44100.0);
+            Buffer out (2, 22050);
+            out.clear();
+            Voice voice;
+            voice.start (playable, 60, velocity);
+            voice.render (out.getWritePointer (0), out.getWritePointer (1), 22050);
+            return out;
+        };
+        const auto level = [] (const Buffer& sound, double frequency)
+        {
+            double a = 0.0, b = 0.0;
+
+            for (int i = 4410; i < 22050; ++i)
+            {
+                const double angle = 2.0 * juce::MathConstants<double>::pi * frequency * i / 44100.0;
+                a += sound.getSample (0, i) * std::cos (angle);
+                b += sound.getSample (0, i) * std::sin (angle);
+            }
+
+            return std::sqrt (a * a + b * b);
+        };
+        SynthPatch patch;
+        patch.spread = 0;
+        patch.cutoff = 2000;
+        const auto plain = playPatch (patch, 1.0f);
+        patch.sub = 0.5f;
+        const auto deep = playPatch (patch, 1.0f);
+        check (level (deep, 130.813) > 20.0 * level (plain, 130.813) && std::abs (level (deep, 261.626) / level (plain, 261.626) - 1.0) < 0.05, "Synth: Sub liegt eine Oktave tiefer, der Rest bleibt");
+        patch.sub = 0;
+        patch.filterVelocity = 3;
+        const auto loud = playPatch (patch, 1.0f), quiet = playPatch (patch, 0.3f);
+        const auto tilt = [&] (const Buffer& sound) { return level (sound, 261.626 * 6.0) / level (sound, 261.626); };
+        check (maxDifference (loud, 0, plain, 0, 22050) < 1.0e-6f && tilt (quiet) < 0.5 * tilt (loud), "Synth: leise Noten klingen mit Filter-Velocity dumpfer");
+    }
 }
 
 //==============================================================================

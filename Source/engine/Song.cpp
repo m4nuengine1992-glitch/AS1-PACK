@@ -1247,7 +1247,7 @@ Instrument readInstrument (const juce::XmlElement& parent, const juce::File& fol
 
             auto& pad = instrument.pads.emplace_back();
             pad.name = p->getStringAttribute ("name");
-            pad.builtIn = juce::jlimit (-1, Instrument::numKits * Instrument::numPads - 1, p->getIntAttribute ("builtIn", -1));
+            pad.builtIn = juce::jlimit (-1, Instrument::numBuiltIns - 1, p->getIntAttribute ("builtIn", -1));
             pad.file = fromPath (p->getStringAttribute ("file"), folder);
             pad.start = number (*p, "start", 0.0, 0.0, longest);
             pad.end = number (*p, "end", 0.0, 0.0, longest);
@@ -1266,7 +1266,7 @@ Instrument readInstrument (const juce::XmlElement& parent, const juce::File& fol
         instrument.type = Instrument::Type::sampler;
         auto& s = instrument.sampler;
         s.file = fromPath (sampler->getStringAttribute ("file"), folder);
-        s.builtIn = juce::jlimit (-1, Instrument::numKits * Instrument::numPads - 1, sampler->getIntAttribute ("builtIn", -1));
+        s.builtIn = juce::jlimit (-1, Instrument::numBuiltIns - 1, sampler->getIntAttribute ("builtIn", -1));
         s.start = number (*sampler, "start", 0.0, 0.0, longest);
         s.end = number (*sampler, "end", 0.0, 0.0, longest);
         s.root = juce::jlimit (0, 127, sampler->getIntAttribute ("root", 60));
