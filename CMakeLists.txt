@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.56.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.57.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -82,6 +82,10 @@ set(M4NU_ENGINE_SOURCES
     Source/engine/BeatMap.h
     Source/engine/FactoryDrums.cpp
     Source/engine/FactoryDrums.h
+    Source/engine/FactoryMidi.cpp
+    Source/engine/FactoryMidi.h
+    Source/engine/LoopInfo.cpp
+    Source/engine/LoopInfo.h
     Source/engine/FlowGrid.cpp
     Source/engine/FlowGrid.h
     Source/engine/AudioRepair.cpp

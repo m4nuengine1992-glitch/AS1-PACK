@@ -361,7 +361,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     });
     mixerButton.setClickingTogglesState (true);
     mixerButton.setToggleState (settings.getBoolValue ("mixer") && ! dockButton.getToggleState(), juce::dontSendNotification);
-    setUpToggle (browserButton, "Browser", "Samples, Kits und Sounds durchsuchen", "browserOpen", false, [this] (bool on)
+    setUpToggle (browserButton, "Browser", "Samples, MIDI, Kits und Sounds durchsuchen", "browserOpen", false, [this] (bool on)
     {
         browser.setVisible (on);
         resized();
@@ -514,6 +514,8 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     instrumentPanel.onSound = patternEditor.onSound = [this] (juce::int64 trackID) { playOn (trackID); };
     browser.onUseFile = [this] (const juce::File& file) { useFile (file, arrange.getSelectedTrack(), engine.getPositionSeconds()); };
     browser.onUseSound = [this] (const NamedSound& sound) { useSound (sound, arrange.getSelectedTrack()); };
+    browser.onUseMidi = [this] (const auto& content, const auto& info, const auto&) { insertMidi (content, info, arrange.getSelectedTrack(), engine.getPositionSeconds()); };
+    arrange.onMidiDropped = [this] (const FactoryMidi& midi, juce::int64 trackID, double seconds) { insertMidi (midi.content, midi.info, trackID, seconds); };
     browser.onProblem = [this] (const juce::String& message) { showProblem (message); };
     browser.getCurrentSound = [this]() -> const Instrument*
     {
@@ -678,6 +680,7 @@ void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
     const auto& song = session.getSong();
     const bool recording = session.isRecording();
     showTempo();
+    browser.songChanged();
     volume.setEnabled (song.master.volumeCurve.isEmpty());
 
     if (volume.isEnabled())
@@ -971,6 +974,20 @@ void MainComponent::importMidi (const juce::File& file, juce::int64 trackID, dou
     }
 
     settings.setValue ("midiFolder", file.getParentDirectory().getFullPathName());
+    const auto info = LoopInfo::fromPath (file.getParentDirectory().getFileName() + "/" + file.getFileName());
+    MidiFiles::chooseSounds (content, info);
+
+    if (info.bpm > 0.0 && content.tempos.empty())
+        content.bpm = info.bpm; // many files just say 120
+
+    insertMidi (content, info, trackID, seconds);
+}
+
+void MainComponent::insertMidi (const MidiFiles::Content& content, const LoopInfo& info, juce::int64 trackID, double seconds)
+{
+    if (session.isRecording())
+        return;
+
     const bool wasEmpty = juce::approximatelyEqual (session.getSong().getLength(), 0.0);
     juce::int64 made = 0, track = 0;
     session.finishGesture();
@@ -985,6 +1002,12 @@ void MainComponent::importMidi (const juce::File& file, juce::int64 trackID, dou
 
             if (content.beatsPerBar > 0)
                 song.beatsPerBar = content.beatsPerBar;
+
+            if (info.root >= 0)
+            {
+                song.scaleRoot = info.root;
+                song.scale = info.minor ? 1 : 9; // natural minor, major
+            }
 
             BeatMap map = song;
             map.setTempos (content.tempos);

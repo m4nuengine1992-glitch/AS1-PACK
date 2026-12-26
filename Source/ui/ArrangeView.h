@@ -18,6 +18,7 @@ public:
     std::function<juce::StringArray()> getInputNames;
     std::function<void (const juce::StringArray& files, juce::int64 trackID, double seconds)> onFilesDropped;
     std::function<void (const NamedSound&, juce::int64 trackID)> onSoundDropped;
+    std::function<void (const FactoryMidi&, juce::int64 trackID, double seconds)> onMidiDropped;
 
     std::function<void (const juce::String&)> onProblem;
     std::function<void (juce::PopupMenu&, juce::int64 trackID)> addPresetsTo;
@@ -210,6 +211,7 @@ private:
     void updateSplitLine (const juce::MouseEvent&);
     double getPixelsPerBeat() const;                         // around the middle of the view
     double snap (double seconds, const juce::ModifierKeys&) const;
+    double getDropTime (int x) const;
     Hit hitTestClip (juce::Point<int>) const;
 
     void paintRuler (juce::Graphics&);

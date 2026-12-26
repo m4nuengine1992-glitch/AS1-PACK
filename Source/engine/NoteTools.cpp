@@ -486,6 +486,65 @@ juce::Result read (const juce::File& source, Content& content)
     return content.parts.empty() ? juce::Result::fail (juce::String::fromUTF8 ("MIDI-Datei enthält keine Noten: ") + source.getFileName()) : juce::Result::ok();
 }
 
+void chooseSounds (Content& content, const LoopInfo& info)
+{
+    using Category = LoopInfo::Category;
+
+    for (auto& part : content.parts)
+    {
+        if (part.instrument.has_value() || part.notes.empty())
+            continue;
+
+        const auto [low, high] = std::minmax_element (part.notes.begin(), part.notes.end(), [] (const auto& a, const auto& b) { return a.pitch < b.pitch; });
+        const int lowest = low->pitch, highest = high->pitch;
+
+        if (info.category == Category::drums && ! part.drums)
+        {
+            if (info.pad >= 0)
+            {
+                // The key hit most often is the plain sound. Rolls going up and down stay as they are.
+                std::map<int, int> hits;
+
+                for (const auto& note : part.notes)
+                    ++hits[note.pitch];
+
+                part.pad = info.pad;
+                part.instrument = Instrument::makeSampler (Instrument::makeDrums (0).pads[(size_t) info.pad]);
+                part.instrument->sampler.root = std::max_element (hits.begin(), hits.end(), [] (const auto& a, const auto& b) { return a.second < b.second; })->first;
+            }
+            else if (lowest >= Instrument::firstPadNote && highest < Instrument::firstPadNote + Instrument::numPads)
+            {
+                part.drums = true;
+            }
+        }
+
+        if (part.drums || part.pad >= 0)
+            continue;
+
+        const bool is808 = info.category == Category::bass808, isBass = is808 || info.category == Category::bass;
+
+        if (isBass)
+        {
+            const int down = juce::jmax (0, (lowest - (is808 ? 29 : 32)) / 12) * 12; // F1 and G#1
+
+            for (auto& note : part.notes)
+                note.pitch -= down;
+        }
+
+        part.instrument.emplace();
+        part.instrument->type = Instrument::Type::synth;
+        part.instrument->synth = SynthPatch::getPresets()[is808 ? 0 : isBass ? 2 : info.category == Category::synth ? 7 : 5].second;
+    }
+}
+
+void transpose (Content& content, int semitones)
+{
+    for (auto& part : content.parts)
+        if (! part.drums && part.pad < 0)
+            for (auto& note : part.notes)
+                note.pitch = juce::jlimit (0, 127, note.pitch + semitones);
+}
+
 juce::int64 insert (Song& song, const Content& content, double atBeat, juce::int64 trackID)
 {
     juce::int64 first = 0;
@@ -500,12 +559,28 @@ juce::int64 insert (Song& song, const Content& content, double atBeat, juce::int
                                                                          { return c.start < atBeat + length - 1.0e-6 && c.end > atBeat + 1.0e-6; })))
             track = nullptr;
 
+        // Drums do not belong on a synth, and a melody not on a kit.
+        if (track != nullptr && part.instrument.has_value())
+        {
+            const auto type = track->instrument.type;
+            const bool isKit = type == Instrument::Type::drums;
+
+            if (part.drums ? ! isKit : part.pad >= 0 ? ! isKit && type != Instrument::Type::sampler : isKit)
+                track = nullptr;
+        }
+
+        const bool ontoPad = part.pad >= 0 && track != nullptr && track->instrument.type == Instrument::Type::drums;
+
         if (track == nullptr)
         {
             track = &song.addTrack (part.name);
             track->volume = -6.0f; // room for the other tracks
 
-            if (part.drums)
+            if (part.instrument.has_value())
+            {
+                track->instrument = *part.instrument;
+            }
+            else if (part.drums)
             {
                 track->instrument = Instrument::makeDrums (0);
             }
@@ -520,7 +595,12 @@ juce::int64 insert (Song& song, const Content& content, double atBeat, juce::int
         clip.notes = part.notes;
 
         for (auto& note : clip.notes)
+        {
             note.id = song.nextID++;
+
+            if (ontoPad)
+                note.pitch = Instrument::firstPadNote + part.pad;
+        }
 
         if (first == 0)
             first = clip.id;

@@ -1853,7 +1853,12 @@ void ArrangeView::itemDropped (const SourceDetails& details)
     const auto& tracks = session.getSong().tracks;
     const int index = trackAt (details.localPosition.y);
 
-    if (! dragged->sound.has_value())
+    if (dragged->midi != nullptr)
+    {
+        if (onMidiDropped)
+            onMidiDropped (*dragged->midi, juce::isPositiveAndBelow (index, (int) tracks.size()) ? tracks[(size_t) index].id : 0, getDropTime (details.localPosition.x));
+    }
+    else if (! dragged->sound.has_value())
         filesDropped ({ dragged->file.getFullPathName() }, details.localPosition.x, details.localPosition.y);
     else if (onSoundDropped)
         onSoundDropped (*dragged->sound, juce::isPositiveAndBelow (index, (int) tracks.size()) ? tracks[(size_t) index].id : 0);
@@ -1863,10 +1868,14 @@ void ArrangeView::filesDropped (const juce::StringArray& files, int x, int y)
 {
     const auto& tracks = session.getSong().tracks;
     const int index = trackAt (y);
-    const double time = x < headerWidth ? 0.0 : juce::jmax (0.0, snap (toTime (x), juce::ModifierKeys::currentModifiers));
 
     if (onFilesDropped)
-        onFilesDropped (files, juce::isPositiveAndBelow (index, (int) tracks.size()) ? tracks[(size_t) index].id : 0, time);
+        onFilesDropped (files, juce::isPositiveAndBelow (index, (int) tracks.size()) ? tracks[(size_t) index].id : 0, getDropTime (x));
+}
+
+double ArrangeView::getDropTime (int x) const
+{
+    return x < headerWidth ? 0.0 : juce::jmax (0.0, snap (toTime (x), juce::ModifierKeys::currentModifiers));
 }
 
 //==============================================================================

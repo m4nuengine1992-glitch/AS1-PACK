@@ -112,6 +112,7 @@ private:
     void unpackProject (const juce::File& package);
     void chooseImport (bool onlyMidi);
     void importMidi (const juce::File&, juce::int64 trackID, double seconds);
+    void insertMidi (const MidiFiles::Content&, const LoopInfo&, juce::int64 trackID, double seconds);
     void chooseMidiTarget (juce::int64 clipID);      // 0: the whole song
     void importFiles (const juce::StringArray&, juce::int64 trackID, double seconds);
     void save (bool askForName, std::function<void()> afterwards = {});
@@ -212,7 +213,7 @@ private:
         { "roll", "Piano Roll", Action::editor, "Piano Roll und Step-Sequencer der ausgewählten Spur" },
         { "channels", "Mixer", Action::mixer, "Mixerkanäle, Mix A bis D und Referenztrack" },
         { "slots", "Plugins", Action::plugins, "Plugins, Sends und Ausgang der ausgewählten Spur" },
-        { "browser", "Browser", Action::browser, "Samples, Kits und Sounds durchsuchen" } } };
+        { "browser", "Browser", Action::browser, "Samples, MIDI, Kits und Sounds durchsuchen" } } };
 
     std::array<juce::TextButton, elements.size()> elementButtons;
     juce::TextButton layoutButton, optionsButton;

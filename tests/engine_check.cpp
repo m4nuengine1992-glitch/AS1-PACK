@@ -13,6 +13,7 @@
 #include "engine/Exporter.h"
 #include "engine/Mp3Writer.h"
 #include "engine/NoteTools.h"
+#include "engine/FactoryMidi.h"
 #include "engine/SoundLibrary.h"
 
 #include <cstdio>
@@ -3055,6 +3056,126 @@ static void checkGlide (const juce::File& folder)
     second.instrument = sampler;
     Song loaded;
     check (Song::fromXml (*song.toXml (folder), folder, loaded).wasOk() && loaded.tracks[0].instrument == sine && loaded.tracks[1].instrument == sampler, "Glide bleibt beim Speichern erhalten");
+}
+
+static void checkLoops (const juce::File& folder)
+{
+    using Category = LoopInfo::Category;
+    const auto is = [] (const char* name, Category category, int pad, const char* key, double bpm)
+    {
+        const auto info = LoopInfo::fromPath (juce::String::fromUTF8 (name));
+        const bool ok = info.category == category && info.pad == pad && info.getKeyName() == key && juce::exactlyEqual (info.bpm, bpm);
+
+        if (! ok)
+            std::printf ("  %s: %s %d %s %g\n", name, LoopInfo::getCategoryName (info.category), info.pad, info.getKeyName().toRawUTF8(), info.bpm);
+
+        return ok;
+    };
+    const bool names[] { is ("Producer_174BPM_Track_Kick_Dm_12.mid", Category::drums, 0, "Dm", 174), is ("P_149BPM_Leaf_Bass_Acoustic_Guitar_D#m_1.wav", Category::bass, -1, "D#m", 149),
+                         is ("808-name-155-dm_92.mid", Category::bass808, -1, "Dm", 155), is ("808 Kick 01.wav", Category::drums, 0, "", 0), is ("Open Hat 3.wav", Category::drums, 10, "", 0),
+                         is ("7_Detuned Piano 150 Amin.mid", Category::keys, -1, "Am", 150), is ("22_Organ 135 bpm FMIN.mid", Category::keys, -1, "Fm", 135), is ("25_RHODES A#Maj 145.mid", Category::keys, -1, "A#", 145),
+                         is ("9_157bpm_Guitar2_MIDI_D.mid", Category::guitar, -1, "D", 157), is ("Lead (A-Minor) 04.mid", Category::synth, -1, "Am", 0), is ("Pad Bb minor 92 BPM.wav", Category::synth, -1, "A#m", 92),
+                         is ("Kit 06 (134BPM Bm)/Drums/HiHats.mid", Category::drums, 6, "Hm", 134), is ("Drill 142/Loop A.wav", Category::unknown, -1, "", 0), is ("Take E.wav", Category::unknown, -1, "", 0),
+                         is ("I Am The End.wav", Category::unknown, -1, "Am", 0), is ("Vocals/Hook 140bpm Ebm.wav", Category::vocals, -1, "D#m", 140), is ("Kick C4.wav", Category::drums, 0, "", 0),
+                         is ("", Category::unknown, -1, "", 0), is ("Dr\xc3\xbc""ber #.wav", Category::unknown, -1, "", 0), is ("Snare 9999999999 BPM.wav", Category::drums, 2, "", 0) };
+    check (std::all_of (std::begin (names), std::end (names), [] (bool ok) { return ok; }), "Art, Tonart und Tempo aus Dateinamen");
+
+    const auto info = [] (Category category, int root, bool minor, double bpm) { LoopInfo i; i.category = category; i.root = root; i.minor = minor; i.bpm = bpm; return i; };
+    LoopFilter fits;
+    fits.root = 2;
+    fits.minor = fits.relatives = fits.halfAndDouble = true;
+    fits.lowestBpm = 133.0;
+    fits.highestBpm = 147.0;
+    check (fits.matches (info (Category::keys, 5, false, 140)) && fits.matches (info (Category::keys, 2, true, 70)) && ! fits.matches (info (Category::keys, 2, false, 140))
+           && ! fits.matches (info (Category::keys, 2, true, 100)) && ! fits.matches (info (Category::keys, -1, false, 140)) && fits.matches (info (Category::drums, -1, false, 140)) && ! fits.matches ({}),
+           "Filter Passend zum Song: Paralleltonart, halbes Tempo, Drums");
+
+    // The built-in patterns
+    juce::StringArray keys;
+    bool clean = true, inKey = true, whole = true, audible = true;
+    int number = 0;
+
+    for (const auto& midi : FactoryMidi::getAll())
+    {
+        keys.addIfNotAlreadyThere (midi.getKey());
+        clean = clean && midi.info.category != Category::unknown && midi.info.bpm > 0.0 && ! midi.content.parts.empty();
+
+        for (const auto& part : midi.content.parts)
+        {
+            const double bars = part.length / 4.0;
+            bool fine = juce::exactlyEqual (bars, 2.0) || juce::exactlyEqual (bars, 4.0);
+
+            for (const auto& note : part.notes)
+            {
+                fine = fine && note.start >= 0.0 && note.start < part.length && note.length > 0.0;
+
+                if (part.drums)
+                    fine = fine && note.pitch >= 36 && note.pitch < 52;
+                else if (const int step = (note.pitch - midi.info.root + 120) % 12; step == 4 || step == 9)
+                    inKey = false, std::printf ("  %s, %s: %d bei %g\n", midi.name.toRawUTF8(), part.name.toRawUTF8(), note.pitch, note.start);
+            }
+
+            if (! fine)
+                std::printf ("  %s, %s: Laenge %g\n", midi.name.toRawUTF8(), part.name.toRawUTF8(), part.length);
+
+            whole = whole && fine;
+        }
+
+        if (number++ % 6 == 0)
+        {
+            const auto preview = SoundLibrary::makePreview (midi.content, 44100.0, 120.0);
+            const float peak = preview->getMagnitude (0, preview->getNumSamples());
+            audible = audible && peak > 0.05f && peak <= 0.91f;
+        }
+    }
+
+    check (clean && keys.size() == (int) FactoryMidi::getAll().size() && keys.size() >= 150, "Eingebaute MIDIs: jedes mit Art, Tempo und eigenem Namen");
+    check (whole, "Eingebaute MIDIs: ganze Takte, Drums auf den 16 Pads");
+    check (inKey, "Eingebaute MIDIs: bleiben in ihrer Tonart");
+    check (audible, "Eingebaute MIDIs lassen sich vorhoeren");
+
+    // Single drums and basses from outside
+    const auto oneDrum = [] (int pitch) { MidiFiles::Content c; c.parts.resize (1); for (int i = 0; i < 4; ++i) { Note n; n.start = i; n.pitch = i == 3 ? pitch - 2 : pitch; c.parts[0].notes.push_back (n); } c.parts[0].length = 4.0; return c; };
+    auto hat = oneDrum (60);
+    MidiFiles::chooseSounds (hat, LoopInfo::fromPath ("Hi_Hat 140.mid"));
+    check (hat.parts[0].pad == 6 && hat.parts[0].instrument->type == Instrument::Type::sampler && hat.parts[0].instrument->sampler.root == 60 && hat.parts[0].notes[3].pitch == 58, "MIDI: einzelne Drums bekommen ihren Sound, Tonhoehen bleiben");
+
+    Song song;
+    auto& kit = song.addTrack ("Drums");
+    kit.instrument = Instrument::makeDrums (0);
+    const auto kitID = kit.id;
+    MidiFiles::insert (song, hat, 0.0, kitID);
+    check (song.tracks.size() == 1 && std::all_of (song.tracks[0].noteClips[0].notes.begin(), song.tracks[0].noteClips[0].notes.end(), [] (const auto& n) { return n.pitch == 42; }), "MIDI: einzelne Drums landen auf ihrem Pad");
+
+    auto low = oneDrum (64);
+    MidiFiles::chooseSounds (low, LoopInfo::fromPath ("808 Em 140.mid"));
+    check (low.parts[0].notes[0].pitch == 40 && low.parts[0].notes[3].pitch == 38 && low.parts[0].instrument->synth == synthPreset (0).synth, "MIDI: 808 kommt in die Basslage");
+    MidiFiles::insert (song, low, 4.0, kitID);
+    check (song.tracks.size() == 2 && song.tracks[1].instrument.type == Instrument::Type::synth, "MIDI: Bass landet nicht auf dem Drumpad");
+    MidiFiles::transpose (low, 3);
+    MidiFiles::transpose (hat, 3);
+    check (low.parts[0].notes[0].pitch == 43 && hat.parts[0].notes[0].pitch == 60, "MIDI: Transponieren laesst Drums in Ruhe");
+
+    // All of it in the index
+    const auto files = folder.getChildFile ("Loops"), drums = files.getChildFile ("Drums");
+    drums.createDirectory();
+
+    for (const auto* name : { "Kick Dm 140BPM.mid", "Piano Dm 140BPM.mid", "Piano F 70BPM.mid", "Piano Dm 140BPM.wav" })
+        files.getChildFile (name).replaceWithText ("x");
+
+    drums.getChildFile ("Loop 1.mid").replaceWithText ("x");
+    SampleIndex index;
+    index.scan ({ files });
+
+    while (index.isScanning())
+        juce::Thread::sleep (5);
+
+    LoopFilter onlyDrums, dMinor;
+    onlyDrums.category = Category::drums;
+    dMinor.root = 2;
+    dMinor.minor = true;
+    check (index.search ({}, {}, true, 100).size() == 4 && index.search ({}, {}, false, 100).size() == 1 && index.search ({}, onlyDrums, true, 100).size() == 2
+           && index.search ({}, dMinor, true, 100).size() == 2 && index.search ("piano", dMinor, true, 100).size() == 1 && index.search ({}, {}, true, 2).size() == 2, "Datenbank filtert nach Art und Tonart, Woerter kommen dazu");
 }
 
 static void checkBrowser (const juce::File& folder)
@@ -6307,6 +6428,7 @@ int main (int argc, char** argv)
     if (mine()) checkBeats (folder);
     if (mine()) checkGlide (folder);
     if (mine()) checkBrowser (folder);
+    if (mine()) checkLoops (folder);
     if (mine()) checkNoteTools (folder);
     if (mine()) checkRoll (folder);
     if (mine()) checkLivePlaying (folder);

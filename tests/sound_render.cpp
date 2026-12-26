@@ -1,6 +1,8 @@
 // Not a test: writes every built-in sound as a wave file, to listen to and to measure.
 //   daw_sound_render <folder> [sample rate] [plugins]
+//   daw_sound_render <folder> [sample rate] midi       the built-in MIDI patterns instead, as files and as they sound
 #include <juce_events/juce_events.h>
+#include "engine/FactoryMidi.h"
 #include "engine/SoundLibrary.h"
 #include "engine/SongStream.h"
 #include "BuiltInPlugins.h"
@@ -46,6 +48,23 @@ int main (int argc, char** argv)
     {
         good = write (folder.getChildFile (juce::File::createLegalFileName (name) + ".wav"), sound, rate) && good;
     };
+
+    if (argc > 3 && juce::String (argv[3]) == "midi")
+    {
+        for (const auto& midi : FactoryMidi::getAll())
+        {
+            Song song;
+            song.setTempo (midi.info.bpm);
+            MidiFiles::insert (song, midi.content, 0.0, 0);
+            good = MidiFiles::writeSong (folder.getChildFile (midi.name + ".mid"), song).wasOk() && good;
+
+            if (midi.info.category == LoopInfo::Category::sets)
+                save (midi.name, *SoundLibrary::makePreview (midi.content, rate, 120.0));
+        }
+
+        std::printf (good ? "fertig\n" : "Schreiben fehlgeschlagen\n");
+        return good ? 0 : 1;
+    }
 
     for (const auto& [name, patch] : SynthPatch::getPresets())
     {
