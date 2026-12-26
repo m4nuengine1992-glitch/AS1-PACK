@@ -114,6 +114,7 @@ void ArrangeView::rebuild()
 
     if (! same)
     {
+        endTrackDrag(); // its header is about to go
         headers.clear();
 
         for (const auto id : rows)
@@ -2484,43 +2485,71 @@ void ArrangeView::paintGroup (juce::Graphics& g, const Track& group, int row)
 
 void ArrangeView::dragTrackTo (juce::int64 trackID, juce::Point<int> position)
 {
-    const auto& song = session.getSong();
-    const auto* dragged = song.findTrack (trackID);
+    const auto& tracks = session.getSong().tracks;
+    const auto lanes = getLanes();
 
-    if (dragged == nullptr || dragged->role == Track::Role::pads) // those stay with their drums
-        return;
+    if (draggedTrack != trackID)
+    {
+        endTrackDrag();
+        draggedTrack = trackID;
 
-    // Between which two of the visible rows?
-    int above = -1, below = -1;
+        for (auto& header : headers)
+            if (const auto* track = session.getSong().findTrack (header->getTrackID()); track != nullptr)
+            {
+                if (track->id == trackID)
+                {
+                    draggedHeader = header->createComponentSnapshot (header->getLocalBounds());
+                    draggedOffset = juce::jlimit (0, juce::jmax (0, header->getHeight() - 1), position.y - (header->getY() + headerArea.getY()));
+                }
 
-    for (int row = 0; row < (int) song.tracks.size() && below < 0; ++row)
-        if (const int height = getRowHeight (row); height > 0)
-        {
-            if (position.y < getRowY (row) + height / 2)
-                below = row;
-            else
-                above = row;
-        }
+                if (track->id == trackID || session.getSong().liesIn (*track, trackID))
+                    header->setAlpha (0.35f);
+            }
+    }
 
-    const auto getGroup = [&] (int row) { const auto& t = song.tracks[(size_t) row]; return t.role == Track::Role::group ? t.folded ? 0 : t.id : t.role == Track::Role::track ? t.output : t.role == Track::Role::pads ? song.findTrack (t.output)->output : 0; };
-    draggedTrack = trackID;
-    dropBefore = below >= 0 ? song.tracks[(size_t) below].id : 0;
-    dropY = below >= 0 ? getRowY (below) : above >= 0 ? getRowY (above) + getRowHeight (above) : rulerHeight;
-    dropGroup = dragged->role == Track::Role::track && above >= 0 ? getGroup (above) : 0;
+    // Near the edge the list moves along. The mouse repeats its events for that.
+    constexpr int edge = 24;
+    const int before = scrollY;
 
-    // Below the last one of a group it is the mouse that says whether in or out.
-    if (dropGroup != 0 && (below < 0 || song.tracks[(size_t) below].output != dropGroup) && position.x < 60)
-        dropGroup = 0;
+    if (position.y < lanes.getY() + edge)
+        scrollY -= juce::jmin (edge, lanes.getY() + edge - position.y);
+    else if (position.y > lanes.getBottom() - edge)
+        scrollY += juce::jmin (edge, position.y - lanes.getBottom() + edge);
+
+    if (scrollY != before)
+        updateScrollBars();
+
+    const int y = juce::jlimit (lanes.getY(), juce::jmax (lanes.getY(), lanes.getBottom() - 1), position.y), row = trackAt (y);
+    const bool isTrack = juce::isPositiveAndBelow (row, (int) tracks.size());
+    dropPlace = session.getSong().getPlaceAt (trackID, isTrack ? tracks[(size_t) row].id : 0, isTrack && y >= getRowY (row) + getRowHeight (row) / 2);
+    draggedY = y - draggedOffset;
+    repaint();
+}
+
+void ArrangeView::endTrackDrag()
+{
+    draggedTrack = 0;
+    draggedHeader = {};
+
+    for (auto& header : headers)
+        header->setAlpha (1.0f);
 
     repaint();
 }
 
 void ArrangeView::dropTrack()
 {
-    if (const auto id = std::exchange (draggedTrack, 0); id != 0)
-        session.edit ([this, id] (Song& s) { s.moveTrack (id, dropBefore, dropGroup); });
+    const auto id = draggedTrack;
+    endTrackDrag();
 
-    repaint();
+    if (id != 0 && dropPlace.moves && ! session.isRecording())
+        session.edit ([id, place = dropPlace] (Song& s) { s.moveTrack (id, place.before, place.group); });
+}
+
+void ArrangeView::moveSelectedTrack (int direction)
+{
+    if (selectedTrack != 0 && selectedTrack != Song::masterID && ! session.isRecording())
+        session.edit ([id = selectedTrack, direction] (Song& s) { s.stepTrack (id, direction); });
 }
 
 void ArrangeView::paintOverChildren (juce::Graphics& g)
@@ -2541,9 +2570,27 @@ void ArrangeView::paintOverChildren (juce::Graphics& g)
 
     if (draggedTrack != 0)
     {
-        const int left = dropGroup != 0 ? 14 : 0;
-        g.setColour (Colours::text);
-        g.fillRect (left, dropY - 1, getWidth() - barSize - left, 3);
+        const juce::Graphics::ScopedSaveState state (g);
+        const auto lanes = getLanes();
+        g.reduceClipRegion (0, lanes.getY(), lanes.getRight(), lanes.getHeight());
+
+        if (dropPlace.moves)
+        {
+            int y = lanes.getY() - scrollY;
+
+            for (int row = 0; row < (int) session.getSong().tracks.size(); ++row)
+                if (session.getSong().tracks[(size_t) row].id == dropPlace.above)
+                    y = getRowY (row) + getRowHeight (row);
+
+            const int left = dropPlace.group != 0 ? 14 : 0;
+            g.setColour (Colours::text);
+            g.fillRect (left, juce::jmax (lanes.getY(), y - 1), lanes.getRight() - left, 3);
+        }
+
+        g.setOpacity (0.92f);
+        g.drawImageAt (draggedHeader, 0, draggedY);
+        g.setColour (Colours::accent);
+        g.drawRect (0, draggedY, draggedHeader.getWidth(), draggedHeader.getHeight());
     }
 
     if (playheadX < headerWidth || playheadX >= getWidth() - barSize)

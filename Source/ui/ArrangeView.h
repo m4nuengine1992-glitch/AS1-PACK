@@ -94,7 +94,10 @@ public:
     juce::PopupMenu getPauseMenu();
     juce::PopupMenu getBreathMenu();
     void alignDoubles (juce::Component& button);    // to the lead. Asks at the button if there are several
-    void selectNeighbour (int direction);           // the track above (-1) or below (1)
+    void selectNeighbour (int direction);
+
+    /** The selected track, one place up (-1) or down (1). */
+    void moveSelectedTrack (int direction);           // the track above (-1) or below (1)
     void zoomAtPlayhead (double factor);
 
     /** The volume line inside audio clips, to be bent with the mouse. */
@@ -259,6 +262,7 @@ private:
     void paintGroup (juce::Graphics&, const Track&, int row);
     void dragTrackTo (juce::int64 trackID, juce::Point<int>);
     void dropTrack();
+    void endTrackDrag();
     void paintTakes (juce::Graphics&, const Track&, int row);
     void paintPattern (juce::Graphics&, const Track&, const NoteClip&, juce::Rectangle<int>);
     void dragPattern (const juce::MouseEvent&);
@@ -308,8 +312,10 @@ private:
     juce::int64 selectedTrack = 0, selectedClip = 0;         // the one that was clicked last
     std::set<juce::int64> selection;                         // with selectedClip. May hold clips that are gone
     Song::Clips clipboard, dragClips;
-    juce::int64 draggedTrack = 0, dropBefore = 0, dropGroup = 0;    // while a header is dragged
-    int dropY = 0;
+    juce::int64 draggedTrack = 0;                            // while a header is dragged
+    Song::TrackPlace dropPlace;
+    juce::Image draggedHeader;
+    int draggedY = 0, draggedOffset = 0;                     // of the picture, and where in it the mouse is
 
     struct
     {

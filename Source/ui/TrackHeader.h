@@ -49,7 +49,7 @@ juce::String getKindName (Instrument::Type);
 juce::PopupMenu getPadChannelMenu (Session&, juce::int64 drumID);
 
 /** Name, mixer and input of one track. Below that, a row for each take if they are shown. */
-class TrackHeader final : public juce::Component
+class TrackHeader final : public juce::Component, public juce::TooltipClient
 {
 public:
     static constexpr int usualHeight = 78, audioHeight = 140, smallest = 44, highest = 600, takeHeight = 30;
@@ -96,6 +96,8 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    juce::String getTooltip() override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
 
 private:
@@ -113,7 +115,7 @@ private:
     static constexpr int grip = 13;                 // to drag it by, in front of the name
     static constexpr int indent = 14;               // of tracks in a group
     int colour = 0;
-    bool isGroup = false, folded = false, dragging = false, resizing = false;
+    bool isGroup = false, folded = false, dragging = false, gripLit = false, resizing = false;
     int heightBefore = 0;
     int level = 0;      // how deep it lies in groups and drum tracks
     bool plain = false, selected = false, automatedVolume = false, automatedPan = false;
