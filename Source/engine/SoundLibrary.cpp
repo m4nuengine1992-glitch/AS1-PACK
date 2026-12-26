@@ -185,7 +185,7 @@ Sample SoundLibrary::makePreview (const Instrument& instrument, double rate)
     return buffer;
 }
 
-Sample SoundLibrary::makePreview (const MidiFiles::Content& content, double rate, double usualBpm)
+Sample SoundLibrary::makePreview (const MidiFiles::Content& content, double rate, double usualBpm, double longest)
 {
     BeatMap beats;
     beats.bpm = content.bpm > 0.0 ? content.bpm : usualBpm;
@@ -194,7 +194,7 @@ Sample SoundLibrary::makePreview (const MidiFiles::Content& content, double rate
     for (const auto& part : content.parts)
         length = juce::jmax (length, part.length);
 
-    const double seconds = juce::jlimit (0.5, 30.0, beats.toSeconds (length) + 0.4);
+    const double seconds = juce::jlimit (0.5, longest, beats.toSeconds (length) + 0.4);
     auto buffer = std::make_shared<juce::AudioBuffer<float>> (2, (int) (seconds * rate));
     buffer->clear();
 

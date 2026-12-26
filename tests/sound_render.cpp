@@ -135,7 +135,7 @@ int main (int argc, char** argv)
                                 part.instrument->synth.*parameter.value = value.fromFirstOccurrenceOf ("=", false, false).getFloatValue();
                 }
 
-                save (draft.name, *SoundLibrary::makePreview (content, rate, bpm));
+                save (draft.name, *SoundLibrary::makePreview (content, rate, bpm, 600.0));
                 continue;
             }
 
