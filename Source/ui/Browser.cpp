@@ -130,12 +130,12 @@ Browser::Browser (Session& s, PlaybackEngine& e, juce::PropertiesFile& p, juce::
     const auto page = (Page) settings.getIntValue ("browserPage", (int) (settings.getBoolValue ("browserSounds", true) ? Page::sounds : Page::samples));
     (page == Page::midi ? midiButton : page == Page::samples ? filesButton : soundsButton).setToggleState (true, juce::dontSendNotification);
 
-    categoryBox.addItem ("Alle Arten", 1);
+    categoryBox.addItem ("Art", 1);
 
     for (int i = 1; i < LoopInfo::numCategories; ++i)
         categoryBox.addItem (LoopInfo::getCategoryName ((LoopInfo::Category) i), i + 1);
 
-    keyBox.addItem ("Alle Tonarten", 1);
+    keyBox.addItem ("Tonart", 1);
     keyBox.addItem ("Passend zum Song", 2);
 
     for (const bool minor : { true, false })
@@ -146,7 +146,7 @@ Browser::Browser (Session& s, PlaybackEngine& e, juce::PropertiesFile& p, juce::
             keyBox.addItem (juce::String (LoopInfo::getNoteName (root)) + (minor ? "-Moll" : "-Dur") + (root == 11 ? minor ? " (Bm)" : " (B)" : ""), 3 + root + (minor ? 0 : 12));
     }
 
-    tempoBox.addItem ("Alle Tempi", 1);
+    tempoBox.addItem ("Tempo", 1);
     tempoBox.addItem ("Passend zum Song", 2);
     tempoBox.addSeparator();
 
