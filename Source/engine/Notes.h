@@ -89,6 +89,8 @@ struct SynthPatch
     float glide = 0;            // seconds from one pitch to the next while notes overlap. Above 0 the synth plays one note at a time
     float unison = 1, detune = 20;
     float lfoRate = 5, lfoSync = 0, lfoPitch = 0, lfoFilter = 0, lfoVolume = 0;
+    float sub = 0;              // a sine an octave below, in the middle
+    float filterVelocity = 0;   // octaves the filter closes for soft notes
 
     /** Beats per turn of the LFO for each value of lfoSync. 0: lfoRate counts. */
     static constexpr std::array<double, 9> lfoBeats { 0.0, 4.0, 2.0, 1.0, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125 };
@@ -113,6 +115,9 @@ struct Instrument
     enum class Type { none, drums, sampler, synth, plugin }; // none: an audio track. plugin: the first insert plays the notes
 
     static constexpr int numPads = 16, firstPadNote = 36, numKits = 4;
+
+    /** Kits up to 0.55, which old projects keep. They come after those to choose from and are in no menu. */
+    static constexpr int numOldKits = 3, numBuiltIns = (numKits + numOldKits) * numPads;
 
     Type type = Type::none;
     std::vector<Pad> pads;

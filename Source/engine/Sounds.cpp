@@ -1,6 +1,8 @@
 #include "Sounds.h"
+#include "FactoryDrums.h"
 #include "Resampler.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace
@@ -31,6 +33,7 @@ const std::vector<SynthPatch::Parameter>& SynthPatch::getParameters()
         { "unison",      "Unison",         &P::unison,      1, 7, 4, 1 },
         { "detune",      "Verstimmung",    &P::detune,      0, 100, 25, 0 },
         { "noise",       "Rauschen",       &P::noise,       0, 1, 0.3f, 0 },
+        { "sub",         "Sub",            &P::sub,         0, 1, 0.4f, 0 },
         { "cutoff",      "Filter",         &P::cutoff,      40, 16000, 1000, 0 },
         { "resonance",   "Resonanz",       &P::resonance,   0, 0.95f, 0.45f, 0 },
         { "filterEnv",   "Filter-Hüllk.",  &P::filterEnv,   0, 7, 3.5f, 0 },
@@ -44,6 +47,7 @@ const std::vector<SynthPatch::Parameter>& SynthPatch::getParameters()
         { "release",     "Release",        &P::release,     0.01f, 5, 0.5f, 0 },
         { "pitchEnv",    "Pitch-Hüllk.",   &P::pitchEnv,    0, 36, 12, 0 },
         { "pitchDecay",  "Pitch-Decay",    &P::pitchDecay,  0.01f, 1, 0.1f, 0 },
+        { "filterVelocity", "Filter-Velocity", &P::filterVelocity, 0, 5, 2, 0 },
         { "mono",        "Einstimmig",     &P::mono,        0, 1, 0.5f, 1 },
         { "glide",       "Glide",          &P::glide,       0, 1, 0.15f, 0 },
         { "lfoRate",     "LFO-Rate",      &P::lfoRate,     0.05f, 20, 3, 0 },
@@ -58,24 +62,24 @@ const std::vector<SynthPatch::Parameter>& SynthPatch::getParameters()
 
 const std::vector<std::pair<const char*, SynthPatch>>& SynthPatch::getPresets()
 {
-    //                       w1 w2 mix   t2  fm    spr noise cut   res   fenv fdec  att    dec   sus   rel   penv pdec  drive mono vol, glide uni det  rate sync lfo: pitch filter vol
+    //                       w1 w2 mix   t2  fm    spr noise cut   res   fenv fdec  att    dec   sus   rel   penv pdec  drive mono vol, glide uni det  rate sync lfo: pitch filter vol, sub velocity
     static const std::vector<std::pair<const char*, SynthPatch>> presets
     {
-        { "808 Bass",      { 0, 0, 0,    0,  0,    0,  0,    3000, 0,    0,   0.3f, 0.001f, 4.0f, 0,    0.15f, 14, 0.06f, 0.35f, 1, -4 } },
-        { "808 verzerrt",  { 0, 0, 0,    0,  0,    0,  0,    2200, 0,    0,   0.3f, 0.001f, 4.5f, 0,    0.15f, 18, 0.05f, 0.9f,  1, -8 } },
-        { "Dreckiger Bass",{ 2, 3, 0.5f, -12,0,    6,  0,    300,  0.5f, 2.5f,0.4f, 0.003f, 0.8f, 0.7f, 0.1f,  0,  0.05f, 0.5f,  1, -9 } },
-        { "Horror-Glocke", { 0, 0, 0,    19, 3.2f, 5,  0,    9000, 0,    0,   0.3f, 0.001f, 3.5f, 0,    2.0f,  0,  0.05f, 0,     0, -10 } },
-        { "Spieluhr",      { 0, 0, 0,    24, 1.4f, 3,  0,    12000,0,    0,   0.3f, 0.001f, 1.6f, 0,    1.2f,  0,  0.05f, 0,     0, -10 } },
-        { "Düstere Tasten",{ 1, 0, 0.2f, 12, 0.7f, 4,  0,    900,  0.1f, 2.5f,0.8f, 0.002f, 2.5f, 0.1f, 0.4f,  0,  0.05f, 0.1f,  0, -8 } },
-        { "Streicher",     { 2, 2, 0.5f, 12, 0,    18, 0,    1800, 0.1f, 0.6f,1.5f, 0.35f,  2.0f, 0.8f, 0.7f,  0,  0.05f, 0,     0, -15 } },
-        { "Kalter Pad",    { 2, 1, 0.6f, -12,0,    28, 0.04f,700,  0.3f, 1.2f,3.0f, 0.9f,   4.0f, 0.8f, 1.8f,  0,  0.05f, 0,     0, -13 } },
-        { "Sirenen-Lead",  { 3, 2, 0.4f, 0,  0,    12, 0,    2500, 0.3f, 1.5f,0.3f, 0.01f,  0.6f, 0.8f, 0.2f,  0,  0.05f, 0.3f,  1, -14 } },
-        { "Kirchenorgel",  { 0, 0, 0.45f,12, 0.5f, 6,  0.01f,5000, 0,    0,   0.3f, 0.03f,  1.0f, 1,    0.3f,  0,  0.05f, 0.05f, 0, -13 } },
-        { "808 Glide",     { 0, 0, 0,    0,  0,    0,  0,    3000, 0,    0,   0.3f, 0.001f, 5.0f, 0,    0.15f, 14, 0.06f, 0.5f,  1, -5,  0.09f } },
-        { "Wobble-Bass",   { 2, 3, 0.5f, -12,0,    4,  0,    320,  0.6f, 0,   0.3f, 0.003f, 0.8f, 0.9f, 0.1f,  0,  0.05f, 0.45f, 1, -10, 0.06f, 1, 20, 5, 4, 0, 2.5f, 0 } },
-        { "Säge-Wand",     { 2, 2, 0.5f, 12, 0,    10, 0,    3500, 0.1f, 0.8f,1.0f, 0.01f,  1.0f, 0.8f, 0.35f, 0,  0.05f, 0,     0, -15, 0,     7, 35 } },
-        { "Geisterstimme", { 0, 1, 0.2f, 12, 0,    3,  0.01f,2200, 0.2f, 0,   0.3f, 0.12f,  1.0f, 0.9f, 0.5f,  0,  0.05f, 0,     1, -9,  0.25f, 1, 20, 5.5f, 0, 0.35f, 0, 0.15f } },
-        { "Kaputtes Band", { 1, 0, 0.3f, 12, 0.6f, 6,  0.02f,1100, 0.1f, 1.5f,0.8f, 0.004f, 2.5f, 0.2f, 0.5f,  0,  0.05f, 0.25f, 0, -9,  0,     3, 14, 0.7f, 0, 0.3f, 0.3f, 0.1f } }
+        { "808 Bass",      { 0, 0, 0,    0,  0,    0,  0,    2600, 0,    0,   0.3f, 0.001f, 4.0f, 0,    0.15f, 14, 0.05f, 0,     1, -4 } },
+        { "808 verzerrt",  { 0, 0, 0,    0,  0,    0,  0,    1800, 0,    0,   0.3f, 0.001f, 4.5f, 0,    0.15f, 18, 0.05f, 0.9f,  1, -8 } },
+        { "Dreckiger Bass",{ 2, 3, 0.35f,-12,0,    2,  0,    260,  0.3f, 2.4f,0.35f,0.003f, 0.9f, 0.75f,0.12f, 0,  0.05f, 0,     1, -7,  0,     1, 20, 5, 0, 0, 0, 0,       0.7f, 1 } },
+        { "Horror-Glocke", { 0, 0, 0.12f,19, 1.5f, 2,  0,    3200, 0,    0.8f,1.2f, 0.001f, 4.5f, 0,    2.5f,  0,  0.05f, 0,     0, -9,  0,     1, 20, 5, 0, 0, 0, 0,       0.35f,1.5f } },
+        { "Spieluhr",      { 0, 0, 0.1f, 24, 0.8f, 1,  0,    5000, 0,    0.6f,0.5f, 0.001f, 2.2f, 0,    1.4f,  0,  0.05f, 0,     0, -9,  0,     1, 20, 5, 0, 0, 0, 0,       0.15f,1.5f } },
+        { "Düstere Tasten",{ 1, 0, 0.2f, 12, 0.6f, 2,  0,    700,  0.05f,2.2f,0.9f, 0.002f, 3.0f, 0.08f,0.45f, 0,  0.05f, 0,     0, -7,  0,     1, 20, 5, 0, 0, 0, 0,       0.3f, 2 } },
+        { "Streicher",     { 2, 2, 0.4f, 0,  0,    7,  0,    1500, 0,    0.7f,1.8f, 0.3f,   2.5f, 0.85f,0.8f,  0,  0.05f, 0,     0, -12, 0,     1, 20, 5, 0, 0, 0, 0,       0.15f,1 } },
+        { "Kalter Pad",    { 2, 1, 0.5f, -12,0,    6,  0,    600,  0.12f,1.0f,3.5f, 0.9f,   4.0f, 0.85f,2.0f,  0,  0.05f, 0,     0, -10, 0,     1, 20, 5, 0, 0, 0, 0,       0.2f, 1 } },
+        { "Sirenen-Lead",  { 3, 2, 0.4f, 0,  0,    4,  0,    1900, 0.2f, 1.2f,0.3f, 0.01f,  0.6f, 0.85f,0.2f,  0,  0.05f, 0,     1, -12, 0,     1, 20, 5, 0, 0, 0, 0,       0.3f, 1 } },
+        { "Kirchenorgel",  { 1, 0, 0.4f, 12, 0.5f, 1,  0,    4200, 0,    0,   0.3f, 0.03f,  1.0f, 1,    0.35f, 0,  0.05f, 0,     0, -11, 0,     1, 20, 5, 0, 0, 0, 0,       0.35f,0 } },
+        { "808 Glide",     { 0, 0, 0,    0,  0,    0,  0,    2600, 0,    0,   0.3f, 0.001f, 5.0f, 0,    0.15f, 14, 0.05f, 0,     1, -5,  0.09f } },
+        { "Wobble-Bass",   { 2, 3, 0.35f,-12,0,    2,  0,    300,  0.5f, 0,   0.3f, 0.003f, 0.8f, 0.9f, 0.1f,  0,  0.05f, 0,     1, -8,  0.06f, 1, 20, 5, 4, 0, 2.4f, 0,    0.7f, 0 } },
+        { "Säge-Wand",     { 2, 2, 0.35f,12, 0,    6,  0,    3600, 0.05f,0.9f,1.0f, 0.01f,  1.0f, 0.85f,0.4f,  0,  0.05f, 0,     0, -12, 0,     5, 24, 5, 0, 0, 0, 0,       0.25f,1 } },
+        { "Geisterstimme", { 0, 1, 0.25f,12, 0,    1,  0.012f,1700,0.15f,0,   0.3f, 0.12f,  1.0f, 0.9f, 0.6f,  0,  0.05f, 0,     1, -9,  0.25f, 1, 20, 5.5f, 0, 0.3f, 0, 0,    0.2f, 1 } },
+        { "Kaputtes Band", { 1, 0, 0.3f, 12, 0.5f, 2,  0.015f,900, 0.05f,1.5f,0.8f, 0.004f, 2.5f, 0.2f, 0.5f,  0,  0.05f, 0,     0, -8,  0,     1, 20, 0.7f, 0, 0.3f, 0, 0,    0.3f, 1.5f } }
     };
     return presets;
 }
@@ -83,8 +87,15 @@ const std::vector<std::pair<const char*, SynthPatch>>& SynthPatch::getPresets()
 //==============================================================================
 const char* Instrument::getKitName (int kit)
 {
-    static const char* names[] { "Hart", "Dreckig", "808", "ASIS" };
-    return names[juce::jlimit (0, numKits - 1, kit)];
+    static const char* names[] { "Hart", "Dreckig", "808", "ASIS", "Hart (alt)", "Dreckig (alt)", "808 (alt)" };
+    return names[juce::jlimit (0, numKits + numOldKits - 1, kit)];
+}
+
+namespace
+{
+/** Projects store the number of a sound, so a number always stays the same sound. The kits drawn anew in 0.56
+    got the numbers behind the first ones. */
+constexpr std::array<int, Instrument::numKits + Instrument::numOldKits> kitNumbers { 4, 5, 6, 3, 0, 1, 2 };
 }
 
 Instrument Instrument::makeDrums (int kit)
@@ -99,7 +110,7 @@ Instrument Instrument::makeDrums (int kit)
     {
         Pad pad;
         pad.name = names[i];
-        pad.builtIn = juce::jlimit (0, numKits - 1, kit) * numPads + i;
+        pad.builtIn = kitNumbers[(size_t) juce::jlimit (0, numKits + numOldKits - 1, kit)] * numPads + i;
         pad.chokeGroup = i == 6 || i == 8 || i == 10 ? 1 : i == 12 ? 2 : 0;
         result.pads.push_back (pad);
     }
@@ -137,7 +148,7 @@ juce::String Instrument::getSoundName() const
         return getKit() >= 0 ? juce::String ("Kit ") + getKitName (getKit()) : juce::String ("Eigenes Kit");
 
     if (type == Type::sampler)
-        return sampler.builtIn >= 0 ? makeDrums (sampler.builtIn / numPads).pads[(size_t) (sampler.builtIn % numPads)].name
+        return sampler.builtIn >= 0 ? makeDrums (0).pads[(size_t) (sampler.builtIn % numPads)].name
              : sampler.file != juce::File() ? sampler.file.getFileNameWithoutExtension() : juce::String ("Sampler");
 
     if (type == Type::synth)
@@ -181,13 +192,14 @@ int Instrument::getKit() const
     if ((int) pads.size() != numPads || pads.front().builtIn < 0)
         return -1;
 
-    const int kit = pads.front().builtIn / numPads;
+    const int number = pads.front().builtIn / numPads;
 
     for (int i = 0; i < numPads; ++i)
-        if (pads[(size_t) i].builtIn != kit * numPads + i)
+        if (pads[(size_t) i].builtIn != number * numPads + i)
             return -1;
 
-    return kit;
+    const auto found = std::find (kitNumbers.begin(), kitNumbers.end(), number);
+    return found != kitNumbers.end() ? (int) (found - kitNumbers.begin()) : -1;
 }
 
 //==============================================================================
@@ -293,13 +305,16 @@ juce::AudioBuffer<float> makeAsisDrum (int pad, double rate)
     return result;
 }
 
-/** Draws one factory drum. The first three kits are the same recipe with different ingredients. */
+/** Draws one factory drum. The first three kits are those up to 0.55. */
 juce::AudioBuffer<float> makeBuiltIn (int index, double rate)
 {
     const int kit = index / Instrument::numPads, pad = index % Instrument::numPads;
 
     if (kit == 3)
         return makeAsisDrum (pad, rate);
+
+    if (kit > 3)
+        return makeFactoryDrum (kit == 4 ? DrumStyle::hard : kit == 5 ? DrumStyle::dirty : DrumStyle::soft, pad, rate);
 
     const bool dirty = kit == 1, soft = kit == 2;
     juce::Random random (1000 + index);
@@ -605,6 +620,7 @@ void Voice::start (const PlayableInstrument& newInstrument, int newPitch, float 
     {
         const auto& p = newInstrument.patch;
         gain *= juce::Decibels::decibelsToGain (p.volume);
+        velocityShift = (double) p.filterVelocity * (juce::jlimit (0.0, 1.0, (double) velocity) - 1.0);
         attacking = true;
         attackStep = (float) (1.0 / juce::jmax (1.0, p.attack * rate));
         decayFactor = factorFor (p.decay, rate);
@@ -895,7 +911,7 @@ void Voice::renderSynth (float* left, float* right, int numFrames) noexcept
                 step2[side] = juce::jmin (0.45, base / detune * std::pow (2.0, (double) p.tune2 / 12.0) / rate);
             }
 
-            const double frequency = juce::jlimit (20.0, rate * 0.45, (double) p.cutoff * std::pow (2.0, (double) (p.filterEnv * filterLevel) + lfo * (double) p.lfoFilter));
+            const double frequency = juce::jlimit (20.0, rate * 0.45, (double) p.cutoff * std::pow (2.0, (double) (p.filterEnv * filterLevel) + velocityShift + lfo * (double) p.lfoFilter));
             g = (float) std::tan (pi * frequency / rate);
             pitchLevel *= pitchFactor;
             filterLevel *= filterFactor;
@@ -928,7 +944,14 @@ void Voice::renderSynth (float* left, float* right, int numFrames) noexcept
         const float hiss = p.noise * ((float) (noiseState >> 8) / 8388608.0f - 1.0f);
         const float amount = level * gain * lfoGain * nextChokeGain();
         lfoGain += lfoGainStep;
-        float unison[2] {};
+        float unison[2] {}, deep = 0.0f;
+
+        if (p.sub > 0.0f)
+        {
+            deep = p.sub * (float) std::sin (2.0 * pi * subPhase);
+            subPhase += extraStep1 * 0.5;
+            subPhase -= std::floor (subPhase);
+        }
 
         for (int n = 0; n < numExtras; ++n)
         {
@@ -953,7 +976,7 @@ void Voice::renderSynth (float* left, float* right, int numFrames) noexcept
             // FM fades with the note, that is what makes it sound struck.
             const double modulation = p.fm > 0.0f ? (double) (p.fm * level) * second / (2.0 * pi) : 0.0;
             const double first = oscillator (wave1, s.phase1 + modulation, step1[side]);
-            const float x = ((float) (first * (1.0 - (double) p.mix) + second * (double) p.mix) + unison[side]) * unisonGain + hiss;
+            const float x = ((float) (first * (1.0 - (double) p.mix) + second * (double) p.mix) + unison[side]) * unisonGain + hiss + deep;
 
             s.phase1 += step1[side];
             s.phase2 += step2[side];

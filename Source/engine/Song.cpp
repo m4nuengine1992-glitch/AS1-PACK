@@ -972,14 +972,25 @@ void Song::quantise (NoteClip& clip, double grid, const std::vector<juce::int64>
 
 void Song::forEachFile (const std::function<void (juce::File&)>& visit)
 {
+    // Markers go along with their recording. They alone do not keep a file in use.
+    std::map<juce::String, juce::File> moved;
+    const auto visitClip = [&] (Clip& clip)
+    {
+        const auto before = clip.file;
+        visit (clip.file);
+
+        if (! markers.empty() && clip.file != before)
+            moved[before.getFullPathName()] = clip.file;
+    };
+
     for (auto& track : tracks)
     {
         for (auto& clip : track.clips)
-            visit (clip.file);
+            visitClip (clip);
 
         for (auto& take : track.takes)
             for (auto& clip : take.clips)
-                visit (clip.file);
+                visitClip (clip);
 
         for (auto& pad : track.instrument.pads)
             if (pad.file != juce::File())
@@ -991,6 +1002,10 @@ void Song::forEachFile (const std::function<void (juce::File&)>& visit)
         if (track.isFrozen())
             visit (track.frozen);
     }
+
+    for (auto& marker : markers)
+        if (const auto place = moved.find (marker.file.getFullPathName()); place != moved.end())
+            marker.file = place->second;
 }
 
 double Song::getLength() const noexcept
@@ -1232,7 +1247,7 @@ Instrument readInstrument (const juce::XmlElement& parent, const juce::File& fol
 
             auto& pad = instrument.pads.emplace_back();
             pad.name = p->getStringAttribute ("name");
-            pad.builtIn = juce::jlimit (-1, Instrument::numKits * Instrument::numPads - 1, p->getIntAttribute ("builtIn", -1));
+            pad.builtIn = juce::jlimit (-1, Instrument::numBuiltIns - 1, p->getIntAttribute ("builtIn", -1));
             pad.file = fromPath (p->getStringAttribute ("file"), folder);
             pad.start = number (*p, "start", 0.0, 0.0, longest);
             pad.end = number (*p, "end", 0.0, 0.0, longest);
@@ -1251,7 +1266,7 @@ Instrument readInstrument (const juce::XmlElement& parent, const juce::File& fol
         instrument.type = Instrument::Type::sampler;
         auto& s = instrument.sampler;
         s.file = fromPath (sampler->getStringAttribute ("file"), folder);
-        s.builtIn = juce::jlimit (-1, Instrument::numKits * Instrument::numPads - 1, sampler->getIntAttribute ("builtIn", -1));
+        s.builtIn = juce::jlimit (-1, Instrument::numBuiltIns - 1, sampler->getIntAttribute ("builtIn", -1));
         s.start = number (*sampler, "start", 0.0, 0.0, longest);
         s.end = number (*sampler, "end", 0.0, 0.0, longest);
         s.root = juce::jlimit (0, 127, sampler->getIntAttribute ("root", 60));
@@ -1673,6 +1688,19 @@ std::unique_ptr<juce::XmlElement> Song::toXml (const juce::File& projectFolder) 
         l->setAttribute ("text", line.text);
     }
 
+    for (const auto& marker : markers)
+    {
+        const auto plays = [&] (const std::vector<Clip>& clips) { return std::any_of (clips.begin(), clips.end(), [&] (const auto& c) { return c.file == marker.file; }); };
+
+        if (std::none_of (tracks.begin(), tracks.end(), [&] (const auto& t) { return plays (t.clips) || std::any_of (t.takes.begin(), t.takes.end(), [&] (const auto& take) { return plays (take.clips); }); }))
+            continue; // its recording is gone
+
+        auto* m = xml->createNewChildElement ("MARKER");
+        m->setAttribute ("file", toPath (marker.file, projectFolder));
+        m->setAttribute ("time", exact (marker.time));
+        m->setAttribute ("name", marker.name);
+    }
+
     writeChannel (*xml->createNewChildElement ("MASTER"), master, tracks);
 
     if (mix != 0)
@@ -1808,6 +1836,10 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
     for (const auto* l : xml.getChildWithTagNameIterator ("LYRIC"))
         if (const auto text = l->getStringAttribute ("text"); text.isNotEmpty())
             song.lyrics.push_back ({ number (*l, "beat", 0.0, 0.0, longest), text });
+
+    for (const auto* m : xml.getChildWithTagNameIterator ("MARKER"))
+        if (const auto path = m->getStringAttribute ("file"); path.isNotEmpty())
+            song.addMarker ({ fromPath (path, projectFolder), number (*m, "time", 0.0, 0.0, longest), m->getStringAttribute ("name") });
 
     std::stable_sort (song.lyrics.begin(), song.lyrics.end(), [] (const auto& a, const auto& b) { return a.beat < b.beat; });
 

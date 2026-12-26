@@ -302,6 +302,8 @@ juce::String describeChange (const Song& before, const Song& after)
     if (! std::equal (before.tracks.begin(), before.tracks.end(), after.tracks.begin(), after.tracks.end(), [] (const Track& a, const Track& b) { return a.id == b.id; }))
         return "Spuren sortiert";
 
+    if (before.markers.size() != after.markers.size())                              return after.markers.size() > before.markers.size() ? "Marker gesetzt" : "Marker entfernt";
+    if (before.markers != after.markers)                                            return utf8 ("Marker geändert");
     if (before.lyrics != after.lyrics)                                              return "Lyrics";
     if (before.scaleRoot != after.scaleRoot || before.scale != after.scale)         return "Tonart";
     if (before.loop != after.loop)                                                  return onOff ("Loop", after.loop);

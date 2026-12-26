@@ -77,9 +77,12 @@ public:
         a new file with everything that belongs to the clips. The old files stay. ids become the new clips. */
     juce::Result glue (std::set<juce::int64>& clipIDs);
 
-    /** Changes a recording. The result is a new file that takes the old one's place in every clip and take, the old one stays.
-        change returns false if there was nothing to do. It must not change the length. */
-    juce::Result repair (const juce::File&, const std::function<bool (juce::AudioBuffer<float>&, double rate)>& change);
+    /** Puts new files in the place of recordings, in every clip and take, as one step. For the results of EditRenderer.
+        False if none of the old files is in use any more. */
+    bool replaceRecordings (const std::vector<std::pair<juce::File, juce::File>>& oldAndNew);
+
+    /** Where recordings and everything made from them go. */
+    juce::File getAudioFolder() const;
 
     //==============================================================================
     /** Records on all armed tracks, replacing what is there. With punch on, only between the
@@ -222,7 +225,6 @@ private:
 
     /** From recordFrom to recordTo. */
     juce::Result recordAudio (double playFrom, double countInEnd);
-    juce::File getAudioFolder() const;
     static juce::File getAudioFolderFor (const juce::File& projectFile);
     juce::File getVersionFolder() const;
     juce::Result writeVersion (const juce::String& name, juce::File& kept);

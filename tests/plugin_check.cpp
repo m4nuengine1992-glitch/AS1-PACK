@@ -4,6 +4,7 @@
 #include "BuiltInPlugins.h"
 #include "PluginMeasurement.h"
 #include "engine/TruePeak.h"
+#include "space/Reverb.h"
 #include "ui/Shortcuts.h"
 
 #include <map>
@@ -84,6 +85,22 @@ int main (int numArguments, char** arguments)
 {
     const juce::ScopedJuceInitialiser_GUI juce;
     const juce::ScopedNoDenormals noDenormals;
+
+    // Just below zero, adding the length rounds up to the length itself: one sample past the end.
+    {
+        bool inside = true;
+
+        for (const int length : { 882, 4410, 9600, 19200 })
+        {
+            std::vector<float> line ((size_t) length, 0.25f);
+            line.front() = 0.75f;
+
+            for (const float delay : { 1.0e-9f, 1.0e-6f, 1.0e-5f, 2.0e-5f })
+                inside = inside && std::abs (FdnReverb::readLinear (line, 0, delay) - 0.75f) < 0.01f;
+        }
+
+        check (inside, "Hall: Pre-Delay liest nicht hinter dem Pufferende");
+    }
 
     for (const auto& entry : getBuiltInPlugins())
     {

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.54.2 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.56.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -80,11 +80,16 @@ set(M4NU_ENGINE_SOURCES
     Source/engine/AudioAnalysis.cpp
     Source/engine/BeatMap.cpp
     Source/engine/BeatMap.h
+    Source/engine/FactoryDrums.cpp
+    Source/engine/FactoryDrums.h
     Source/engine/FlowGrid.cpp
     Source/engine/FlowGrid.h
     Source/engine/AudioRepair.cpp
     Source/engine/AudioRepair.h
+    Source/engine/EditRenderer.cpp
+    Source/engine/EditRenderer.h
     Source/engine/SongClips.cpp
+    Source/engine/SongAudioEdit.cpp
     Source/engine/SongParts.cpp
     Source/engine/SongChanges.cpp
     Source/engine/KeptSong.cpp
@@ -202,7 +207,7 @@ if(M4NU_BUILD_APP)
         Source/ui/PatternEditor.cpp
         Source/ui/MixerView.cpp
         Source/ui/MixerView.h
-        Source/ui/SpectrumEditor.cpp
+        Source/ui/AudioEditor.cpp
     Source/ui/TempoLane.cpp
     Source/ui/FlowPanel.cpp
     Source/ui/FlowPanel.h
@@ -214,7 +219,7 @@ if(M4NU_BUILD_APP)
     Source/ui/ExportPanel.h
     Source/ui/Shortcuts.cpp
     Source/ui/Shortcuts.h
-        Source/ui/SpectrumEditor.h
+        Source/ui/AudioEditor.h
         Source/ui/MixStage.cpp
     Source/ui/HistoryPanel.cpp
     Source/ui/ReferencePanel.cpp
@@ -287,6 +292,21 @@ if(BUILD_TESTING)
         target_compile_definitions(daw_load_check PRIVATE
             JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
         target_link_libraries(daw_load_check PRIVATE
+            M4NUAirwindows
+            M4NUVok4lzData
+            M4NUMasterData
+            juce::juce_audio_utils
+            juce::juce_dsp
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags)
+        # Not a test: writes every built-in sound as a wave file.
+        juce_add_console_app(daw_sound_render PRODUCT_NAME "daw_sound_render")
+        set_target_properties(daw_sound_render PROPERTIES EXCLUDE_FROM_ALL TRUE)
+        target_sources(daw_sound_render PRIVATE ${M4NU_ENGINE_SOURCES} ${M4NU_PLUGIN_SOURCES} tests/sound_render.cpp)
+        target_include_directories(daw_sound_render PRIVATE Source plugins plugins/shims plugins/signalsmith)
+        target_compile_definitions(daw_sound_render PRIVATE
+            JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
+        target_link_libraries(daw_sound_render PRIVATE
             M4NUAirwindows
             M4NUVok4lzData
             M4NUMasterData

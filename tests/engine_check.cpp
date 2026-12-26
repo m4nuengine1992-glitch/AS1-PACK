@@ -6,6 +6,7 @@
 #include "engine/VocalWords.h"
 #include "engine/FlowGrid.h"
 #include "engine/AudioRepair.h"
+#include "engine/EditRenderer.h"
 #include "ControlSurface.h"
 #include "Session.h"
 #include "ProjectPackage.h"
@@ -539,7 +540,7 @@ static void checkPocket (const juce::File& folder)
     session.edit ([&] (Song& s)
     {
         auto& drums = s.addTrack ("Drums");
-        drums.instrument = Instrument::makeDrums (0);
+        drums.instrument = Instrument::makeDrums (Instrument::numKits); // its kick has ended before the next one
         drumID = drums.id;
         auto& pattern = s.addPattern (drums, 0.0, 16.0, 0.0);
         pattern.patternLength = 1.0;
@@ -678,7 +679,7 @@ static void checkQuickStart (const juce::File& folder)
         Song song;
         song.setTempo (bpm);
         auto& drums = song.addTrack ("Drums");
-        drums.instrument = Instrument::makeDrums (style);
+        drums.instrument = Instrument::makeDrums (Instrument::numKits + style); // the old kits, the limits below were set with them
         auto& pattern = song.addPattern (drums, 0.0, 128.0, 0.0);
         pattern.patternLength = 8.0;
         const auto put = [&] (int pad, std::initializer_list<double> beats) { for (const double beat : beats) pattern.notes.push_back ({ song.nextID++, beat, 0.25, Instrument::firstPadNote + pad, 0.8f }); };
@@ -2504,14 +2505,29 @@ static void checkClipTools (const juce::File& folder)
     {
         const auto original = session.getSong().tracks[0].clips[0].file;
         const auto wasSize = original.getSize();
-        check (session.repair (original, [] (auto&, double) { return false; }).wasOk() && session.getSong().tracks[0].clips[0].file == original, "Nichts zu reparieren aendert nichts");
-        check (session.repair (original, [] (auto& audio, double) { audio.applyGain (0.5f); return true; }).wasOk(), "Reparieren klappt");
+        const auto halved = original.getSiblingFile ("halb.wav");
+        {
+            Buffer audio (2, rate * 10);
+            juce::AudioFormatManager formats;
+            formats.registerBasicFormats();
+            const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (original));
+            audio.setSize (2, (int) reader->lengthInSamples);
+            reader->read (&audio, 0, audio.getNumSamples(), 0, true, true);
+            audio.applyGain (0.5f);
+            writeWav (halved.getParentDirectory(), halved.getFileName(), audio, reader->sampleRate);
+        }
+        check (! session.replaceRecordings ({ { folder.getChildFile ("fremd.wav"), halved } }) && session.getSong().tracks[0].clips[0].file == original, "Eine Datei, die keiner mehr spielt, aendert nichts");
+        session.edit ([&] (Song& s) { s.addMarker ({ original, 0.5, "Hook" }); });
+        check (session.replaceRecordings ({ { original, halved } }), "Reparieren klappt");
         const auto repaired = session.getSong().tracks[0].clips[0].file;
-        check (repaired != original && repaired.existsAsFile() && original.getSize() == wasSize, "Die alte Aufnahme bleibt liegen");
+        check (repaired == halved && original.getSize() == wasSize, "Die alte Aufnahme bleibt liegen");
+        check (session.getSong().markers[0].file == halved, "Marker ziehen mit um");
         const auto softer = play (rate * 4);
         check (maxDifference (softer, 0, before, 0, rate * 4) > 0.01f && softer.getRMSLevel (0, 0, rate * 4) < before.getRMSLevel (0, 0, rate * 4), "Und die neue ist zu hoeren");
         session.undo();
         check (session.getSong().tracks[0].clips[0].file == original, "Reparieren laesst sich zuruecknehmen");
+        check (session.getSong().markers[0].file == original, "Und die Marker gehen mit zurueck");
+        session.undo();
     }
 
     // The volume line sticks to the sound
@@ -3381,6 +3397,99 @@ static void checkNoteTools (const juce::File& folder)
         }
 
     check (good, "ASIS-Kit: alle 16 Sounds da, keiner uebersteuert");
+
+    // The kits drawn anew in 0.56
+    bool sane = true, dullHats = true, fullSnares = true;
+
+    for (int kit = 0; kit < 3; ++kit)
+        for (int pad = 0; pad < Instrument::numPads; ++pad)
+            for (const double rate : { 44100.0, 48000.0, 96000.0 })
+            {
+                const auto sample = SampleStore::get().getBuiltIn (Instrument::makeDrums (kit).pads[(size_t) pad].builtIn, rate);
+                const int length = sample->getNumSamples();
+                const float peak = sample->getMagnitude (0, length);
+                sane = sane && peak > 0.3f && peak < 0.9f && sample->getMagnitude (length - 32, 32) < 0.01f;
+
+                // One pole at 500 Hz splits the energy, and the steps from sample to sample tell how bright it is.
+                double low = 0.0, below = 0.0, whole = 0.0, steps = 0.0, last = 0.0;
+
+                for (int i = 0; i < length; ++i)
+                {
+                    const double x = sample->getSample (0, i);
+                    low += (x - low) * (1.0 - std::exp (-2.0 * juce::MathConstants<double>::pi * 500.0 / rate));
+                    below += low * low;
+                    whole += x * x;
+                    steps += (x - last) * (x - last);
+                    last = x;
+                }
+
+                const double brightness = std::asin (juce::jmin (1.0, std::sqrt (steps / whole) * 0.5)) * rate / juce::MathConstants<double>::pi;
+
+                if (pad == 6 || pad == 8 || pad == 10)
+                    dullHats = dullHats && brightness > 5000.0 && brightness < 12000.0;
+
+                if (pad == 2 || pad == 4)
+                    fullSnares = fullSnares && below > whole * 0.2 && below < whole * 0.85;
+            }
+
+    check (sane, "Kits: alle Sounds da, keiner uebersteuert, alle klingen aus");
+    check (dullHats, "Kits: Hi-Hats sind hell, bestehen aber nicht nur aus Zischen");
+    check (fullSnares, "Kits: Snares haben Koerper und Teppich");
+    {
+        // A project keeps the number of its sounds, and with it how they sound.
+        Song old;
+        auto& track = old.addTrack ("Drums");
+        track.instrument = Instrument::makeDrums (0);
+
+        for (int i = 0; i < Instrument::numPads; ++i)
+            track.instrument.pads[(size_t) i].builtIn = Instrument::numPads + i;
+
+        Song kept;
+        check (Song::fromXml (*old.toXml (folder), folder, kept).wasOk() && kept.tracks[0].instrument == track.instrument
+                && kept.tracks[0].instrument.getSoundName() == "Kit Dreckig (alt)" && kept.tracks[0].instrument.getKit() >= Instrument::numKits, "Alte Projekte behalten ihr altes Kit");
+        old.tracks[0].instrument = Instrument::makeDrums (1);
+        check (Song::fromXml (*old.toXml (folder), folder, kept).wasOk() && kept.tracks[0].instrument.getKit() == 1 && kept.tracks[0].instrument.getSoundName() == "Kit Dreckig", "Neue Kits stehen im Projekt");
+    }
+    {
+        const auto playPatch = [] (const SynthPatch& patch, float velocity)
+        {
+            Instrument instrument;
+            instrument.type = Instrument::Type::synth;
+            instrument.synth = patch;
+            const PlayableInstrument playable (instrument, 44100.0);
+            Buffer out (2, 22050);
+            out.clear();
+            Voice voice;
+            voice.start (playable, 60, velocity);
+            voice.render (out.getWritePointer (0), out.getWritePointer (1), 22050);
+            return out;
+        };
+        const auto level = [] (const Buffer& sound, double frequency)
+        {
+            double a = 0.0, b = 0.0;
+
+            for (int i = 4410; i < 22050; ++i)
+            {
+                const double angle = 2.0 * juce::MathConstants<double>::pi * frequency * i / 44100.0;
+                a += sound.getSample (0, i) * std::cos (angle);
+                b += sound.getSample (0, i) * std::sin (angle);
+            }
+
+            return std::sqrt (a * a + b * b);
+        };
+        SynthPatch patch;
+        patch.spread = 0;
+        patch.cutoff = 2000;
+        const auto plain = playPatch (patch, 1.0f);
+        patch.sub = 0.5f;
+        const auto deep = playPatch (patch, 1.0f);
+        check (level (deep, 130.813) > 20.0 * level (plain, 130.813) && std::abs (level (deep, 261.626) / level (plain, 261.626) - 1.0) < 0.05, "Synth: Sub liegt eine Oktave tiefer, der Rest bleibt");
+        patch.sub = 0;
+        patch.filterVelocity = 3;
+        const auto loud = playPatch (patch, 1.0f), quiet = playPatch (patch, 0.3f);
+        const auto tilt = [&] (const Buffer& sound) { return level (sound, 261.626 * 6.0) / level (sound, 261.626); };
+        check (maxDifference (loud, 0, plain, 0, 22050) < 1.0e-6f && tilt (quiet) < 0.5 * tilt (loud), "Synth: leise Noten klingen mit Filter-Velocity dumpfer");
+    }
 }
 
 //==============================================================================
@@ -5839,6 +5948,316 @@ static void checkControllers (const juce::File& folder)
     check (true, "Controller: viel Bewegung waehrend der Wiedergabe");
 }
 
+//==============================================================================
+/** The marked range in the audio editor. */
+static void checkAudioEdit (const juce::File& folder)
+{
+    std::printf ("\nAuswahl bearbeiten\n");
+    constexpr int rate = 48000;
+    PlaybackEngine engine;
+    engine.prepare (rate);
+    Session session (engine, folder.getChildFile ("schnitt"), Session::Start::empty);
+    const auto sound = makeNoise (2, rate * 10, 77);
+    const auto file = writeWav (folder, "schnitt.wav", sound, rate);
+    juce::int64 track = 0, first = 0, late = 0;
+    session.edit ([&] (Song& s)
+    {
+        track = s.addTrack ("Vocals").id;
+
+        for (const double start : { 1.0, 20.0 }) // two verses with a pause between them
+        {
+            Clip clip;
+            clip.id = s.nextID++;
+            clip.file = file;
+            clip.fileLength = 10.0;
+            clip.fileStart = clip.start = start;
+            clip.end = start + 10.0;
+            s.findTrack (track)->clips.push_back (clip);
+            (start < 2.0 ? first : late) = clip.id;
+        }
+    });
+    const auto clips = [&] { auto c = session.getSong().findTrack (track)->clips; std::sort (c.begin(), c.end(), [] (const auto& a, const auto& b) { return a.start < b.start; }); return c; };
+    const auto original = clips();
+    const auto near = [] (double a, double b) { return std::abs (a - b) < 1.0e-9; };
+
+    session.edit ([&] (Song& s) { s.closeRange (track, 3.0, 5.0); });
+    {
+        const auto c = clips();
+        check (c.size() == 3 && near (c[1].start, 3.0) && near (c[1].end, 9.0) && near (c[1].toFileTime (3.0), 4.0), "Loeschen und Aufruecken schliesst die Luecke");
+        check (near (c[2].start, 20.0) && near (c[2].end, 30.0), "Was nach einer Pause kommt, bleibt im Takt");
+        check (near (c[0].end, 3.0 + Song::shortFade) && near (c[0].fadeOut, Song::shortFade) && near (c[1].fadeIn, Song::shortFade), "An der Naht liegt ein Crossfade von 5 ms");
+    }
+    session.undo();
+    check (clips() == original, "Zuruecknehmen stellt alles wieder her");
+
+    session.edit ([&] (Song& s) { s.insertSilence (track, 4.0, 1.5); });
+    {
+        const auto c = clips();
+        check (c.size() == 3 && near (c[0].end, 4.0) && near (c[1].start, 5.5) && near (c[1].toFileTime (5.5), 3.0) && near (c[2].start, 20.0), "Stille einfuegen schiebt nur, was zusammenhaengt");
+    }
+    session.edit ([&] (Song& s) { s.insertSilence (track, 4.0, 12.0); });
+    {
+        const auto c = clips();
+        check (near (c[1].start, 17.5) && near (c[2].start, 32.0), "Reicht der Platz nicht, rueckt auch das Spaetere");
+    }
+    session.undo();
+    session.undo();
+    session.edit ([&] (Song& s) { s.insertSilence (track, 19.0, 3.0); });
+    check (near (clips()[1].start, 23.0), "Auch in einer Pause wird Platz gemacht");
+    session.undo();
+
+    session.edit ([&] (Song& s) { s.muteRange (track, 3.0, 5.0); });
+    check (clips().size() == 4 && clips()[1].muted && near (clips()[1].start, 3.0) && near (clips()[1].end, 5.0) && ! clips()[0].muted && ! clips()[2].muted, "Stummschalten trifft nur die Auswahl");
+    session.edit ([&] (Song& s) { s.muteRange (track, 3.0, 5.0); });
+    check (clips().size() == 2 && near (clips()[0].end, 11.0) && ! clips()[0].muted, "Noch einmal, und die Aufnahme ist wieder ganz");
+    session.undo();
+    session.undo();
+
+    session.edit ([&] (Song& s) { s.trimToRange (track, 3.0, 5.0); });
+    check (clips().size() == 2 && near (clips()[0].start, 3.0) && near (clips()[0].end, 5.0) && clips()[1] == original[1], "Zuschneiden laesst andere Clips in Ruhe");
+    session.undo();
+
+    session.edit ([&] (Song& s) { s.fadeRange (track, 1.0, 2.0, true); s.fadeRange (track, 9.0, 11.0, false); });
+    check (clips().size() == 2 && near (clips()[0].fadeIn, 1.0) && near (clips()[0].fadeOut, 2.0), "Fades gehen genau ueber die Auswahl");
+    session.undo();
+    session.edit ([&] (Song& s) { s.fadeRange (track, 4.0, 5.0, true); });
+    check (clips().size() == 3 && near (clips()[1].start, 4.0) && near (clips()[1].fadeIn, 1.0) && near (clips()[1].end, 11.0), "Auch mitten in der Aufnahme");
+    session.undo();
+
+    // Gain on top of a line that is there already
+    session.edit ([&] (Song& s) { s.findClip (first)->gainCurve.points = { { 1.0, -3.0f }, { 6.0, 2.0f } }; });
+    {
+        const auto before = clips()[0];
+        session.edit ([&] (Song& s) { s.changeGain (track, 3.0, 5.0, -6.0f); });
+        const auto after = clips()[0];
+        const auto ratio = [&] (double time) { return juce::Decibels::gainToDecibels (after.getGainAt (time) / before.getGainAt (time)); };
+        check (std::abs (ratio (2.9)) < 0.01f && std::abs (ratio (5.1)) < 0.01f && std::abs (ratio (3.01) + 6.0f) < 0.05f && std::abs (ratio (4.0) + 6.0f) < 0.05f && std::abs (ratio (4.99) + 6.0f) < 0.05f, "Pegel aendert nur die Auswahl, um den vollen Wert");
+        session.edit ([&] (Song& s) { s.changeGain (track, 1.0, 11.0, 2.0f); });
+        const auto whole = clips()[0];
+        check (std::abs (juce::Decibels::gainToDecibels (whole.getGainAt (1.0) / after.getGainAt (1.0)) - 2.0f) < 0.05f && std::abs (juce::Decibels::gainToDecibels (whole.getGainAt (10.999) / after.getGainAt (10.999)) - 2.0f) < 0.05f, "An den Clipgrenzen gilt der Pegel vom ersten Sample an");
+        session.undo();
+        session.undo();
+        session.undo();
+    }
+
+    // Copying keeps the distances, pasting makes room or not
+    {
+        const auto copy = session.getSong().copyClipRange (track, 0.5, 2.0);
+        check (near (copy.length, 1.5) && copy.rows.size() == 1 && near (copy.rows[0].clips[0].start, 0.5), "Die Stille am Rand der Auswahl gehoert dazu");
+        session.edit ([&] (Song& s) { s.pasteClipRange (copy, 4.0, track, false); });
+        auto c = clips();
+        check (c.size() == 4 && near (c[0].end, 4.0) && near (c[1].start, 4.5) && near (c[1].end, 5.5) && near (c[1].toFileTime (4.5), 0.0) && near (c[2].start, 5.5) && near (c[2].toFileTime (5.5), 4.5) && near (c[3].start, 20.0), "Einfuegen ersetzt, was dort war");
+        session.undo();
+        session.edit ([&] (Song& s) { s.pasteClipRange (copy, 4.0, track, true); });
+        c = clips();
+        check (c.size() == 4 && near (c[2].start, 5.5) && near (c[2].toFileTime (5.5), 3.0) && near (c[3].start, 20.0), "Oder schafft sich Platz");
+        session.undo();
+    }
+
+    // Markers
+    {
+        session.edit ([&] (Song& s) { s.addMarker ({ file, 4.0, "Zwei" }); s.addMarker ({ file, 2.0, "Eins" }); });
+        const auto shown = [&] { return session.getSong().findMarkers (*session.getSong().findTrack (track)); };
+        check (shown().size() == 4 && near (shown()[0].first, 3.0) && session.getSong().markers[shown()[0].second].name == "Eins", "Marker stehen ueberall, wo die Stelle spielt");
+        session.edit ([&] (Song& s) { s.findClip (first)->moveBy (0.25); });
+        check (near (shown()[0].first, 3.25), "Sie wandern mit der Aufnahme");
+        session.undo();
+        session.edit ([&] (Song& s) { check (s.splitAtMarkers (track, 0.0, 15.0) == 2, "Teilen an Markern"); });
+        check (clips().size() == 4 && near (clips()[0].end, 3.0) && near (clips()[1].end, 5.0) && shown().size() == 4, "Genau dort, und kein Marker wird doppelt");
+        session.undo();
+        Song loaded;
+        const auto xml = session.getSong().toXml (folder);
+        check (Song::fromXml (*xml, folder, loaded).wasOk() && loaded.markers == session.getSong().markers, "Marker werden mitgespeichert");
+        session.undo();
+    }
+
+    // A hundred random cuts and all the way back
+    {
+        juce::Random random (5);
+        const auto steps = session.getHistoryPosition();
+        const auto before = clips();
+
+        for (int i = 0; i < 100; ++i)
+            session.edit ([&] (Song& s)
+            {
+                const double from = random.nextDouble() * 32.0, to = from + 0.01 + random.nextDouble() * 2.0;
+
+                switch (random.nextInt (8))
+                {
+                    case 0:  s.findTrack (track)->eraseRange (from, to, s.nextID); break;
+                    case 1:  s.closeRange (track, from, to); break;
+                    case 2:  s.insertSilence (track, from, to - from); break;
+                    case 3:  s.muteRange (track, from, to); break;
+                    case 4:  s.trimToRange (track, from, to + 4.0); break;
+                    case 5:  s.fadeRange (track, from, to, random.nextBool()); break;
+                    case 6:  s.changeGain (track, from, to, random.nextFloat() * 12.0f - 6.0f); break;
+                    default: s.pasteClipRange (s.copyClipRange (track, from, to), random.nextDouble() * 30.0, track, random.nextBool()); break;
+                }
+            });
+
+        bool intact = session.getHistoryPosition() == steps + 100;
+        std::set<juce::int64> ids;
+
+        for (const auto& clip : clips())
+        {
+            intact = intact && ids.insert (clip.id).second && clip.start >= clip.fileStart - 1.0e-6 && clip.end <= clip.fileStart + clip.fileLength + 1.0e-6 && clip.fadeIn + clip.fadeOut <= clip.getLength() + 1.0e-6;
+
+            for (size_t i = 1; i < clip.gainCurve.points.size(); ++i)
+                intact = intact && clip.gainCurve.points[i - 1].time <= clip.gainCurve.points[i].time;
+        }
+
+        check (intact, "Hundert Schnitte hintereinander halten den Song heil");
+        session.goToHistory (steps);
+        check (clips() == before, "Hundert Schritte zurueck, und es ist genau wie am Anfang");
+        check (juce::exactlyEqual (maxDifference (readWav (file), 0, sound, 0, rate * 10), 0.0f), "Die Aufnahme selbst wurde nie angefasst");
+    }
+
+    // Hearing only the range
+    {
+        engine.playRange (3.0, 3.5, false);
+        waitUntilReady (engine);
+        Buffer out = capture (engine, rate);
+        check (! engine.isPlaying() && engine.getPositionSeconds() >= 3.5 && engine.getPositionSeconds() < 3.506, "Die Auswahl hoert an ihrem Ende auf");
+        engine.playRange (3.0, 3.2, true, 0.5);
+        waitUntilReady (engine);
+        capture (engine, rate * 2);
+        check (engine.isPlaying() && engine.getPositionSeconds() > 2.99 && engine.getPositionSeconds() < 3.21, "Als Schleife laeuft sie weiter, nach dem Vorlauf");
+        session.edit ([&] (Song& s) { s.findTrack (track)->volume = -3.0f; s.findClip (first)->gain = -1.0f; });
+        waitUntilReady (engine);
+        capture (engine, rate);
+        check (engine.isPlaying() && engine.getPositionSeconds() < 3.21, "Auch wenn sich der Song dabei aendert");
+        engine.stop();
+        check (! engine.isPlayingRange(), "Stopp beendet sie");
+        engine.seek (3.1);
+        engine.play();
+        waitUntilReady (engine);
+        capture (engine, rate);
+        check (engine.getPositionSeconds() > 3.9, "Danach spielt der Song normal");
+        engine.stop();
+        session.undo();
+    }
+}
+
+/** Repairs in the background. */
+static void checkRenderer (const juce::File& folder)
+{
+    std::printf ("\nRenderer\n");
+    constexpr int rate = 48000;
+    const auto target = folder.getChildFile ("gerechnet");
+    EditRenderer renderer;
+    const auto run = [&] (EditRenderer::Job job)
+    {
+        job.folder = target;
+        renderer.start (std::move (job));
+
+        for (int i = 0; i < 60000; ++i)
+        {
+            if (auto result = renderer.takeResult())
+                return *result;
+
+            juce::Thread::sleep (1);
+        }
+
+        return EditRenderer::Result { juce::Result::fail ("Zeit"), {}, 0, 0.0, false, {} };
+    };
+
+    // Longer than one piece, so the seams are in it
+    auto voice = makeNoise (2, rate * 40 + 12345, 9);
+    voice.applyGain (0.02f);
+
+    for (int i = 0; i < voice.getNumSamples(); ++i)
+        for (int c = 0; c < 2; ++c)
+            voice.addSample (c, i, (float) (0.3 * std::sin (juce::MathConstants<double>::twoPi * 440.0 * i / rate) + 0.2 * std::sin (juce::MathConstants<double>::twoPi * 3000.0 * i / rate)));
+
+    const auto file = writeWav (folder, "lang.wav", voice, rate);
+    {
+        const AudioRepair::Region region { 2.0, 38.0, 1000.0, 8000.0 };
+        const auto result = run ({ EditRenderer::Kind::gain, -6.0f, { { file, { region } } }, {} });
+        check (result.result.wasOk() && result.files.size() == 1 && target.getNumberOfChildFiles (juce::File::findFiles) == 1, "Eine neue Datei entsteht, sonst nichts");
+        const auto after = readWav (result.files.front().second);
+        check (after.getNumSamples() == voice.getNumSamples() && after.getNumChannels() == 2, "Sie ist genauso lang");
+        check (juce::exactlyEqual (maxDifference (after, 0, voice, 0, rate * 2), 0.0f) && juce::exactlyEqual (maxDifference (after, rate * 38, voice, rate * 38, rate * 2 + 12345), 0.0f), "Ausserhalb der Auswahl ist jedes Sample gleich");
+
+        auto whole = voice;
+        AudioRepair::change (whole, rate, region, -6.0f);
+        check (maxDifference (after, rate * 2 + 300, whole, rate * 2 + 300, rate * 36 - 600) < 1.0e-5f, "In Stuecken gerechnet klingt es wie am Stueck");
+    }
+    {
+        // Clicks right at a seam and beside it
+        auto clicked = voice;
+        const std::vector<int> places { rate, (1 << 19) - 2, (1 << 19) + 9000, (1 << 20) + 1, rate * 39 };
+
+        for (const int at : places)
+            for (int c = 0; c < 2; ++c)
+                clicked.addSample (c, at, 0.6f);
+
+        const auto result = run ({ EditRenderer::Kind::clicks, 0.0f, { { writeWav (folder, "klick.wav", clicked, rate), { { 0.0, 1.0e6 } } } }, {} });
+        const auto after = readWav (result.files.empty() ? juce::File() : result.files.front().second);
+        check (result.count == (int) places.size() && after.getNumSamples() == voice.getNumSamples() && maxDifference (after, 100, voice, 100, voice.getNumSamples() - 200) < 0.12f, "Klicks verschwinden, auch auf der Naht zwischen zwei Stuecken");
+        const auto none = run ({ EditRenderer::Kind::clicks, 0.0f, { { file, { { 0.0, 1.0e6 } } } }, {} });
+        check (none.result.wasOk() && none.files.empty() && none.count == 0, "Nichts zu tun, keine neue Datei");
+    }
+    {
+        auto humming = voice;
+
+        for (int i = 0; i < humming.getNumSamples(); ++i)
+            for (int c = 0; c < 2; ++c)
+                for (const double f : { 50.0, 100.0, 150.0, 250.0 })
+                    humming.addSample (c, i, (float) (0.03 * std::sin (juce::MathConstants<double>::twoPi * f * i / rate)));
+
+        auto whole = humming;
+        const auto removed = AudioRepair::removeHum (whole, rate);
+        const auto result = run ({ EditRenderer::Kind::hum, 0.0f, { { writeWav (folder, "brumm.wav", humming, rate), {} } }, {} });
+        const auto after = readWav (result.files.empty() ? juce::File() : result.files.front().second);
+        check (removed.size() >= 4 && result.count == (int) removed.size() && std::abs (result.frequency - 50.0) < 0.5 && maxDifference (after, 0, whole, 0, whole.getNumSamples()) < 1.0e-6f, "Netzbrummen: in Stuecken genau dasselbe wie am Stueck");
+    }
+    {
+        const auto number = target.getNumberOfChildFiles (juce::File::findFiles);
+        renderer.start ({ EditRenderer::Kind::hum, 0.0f, { { folder.getChildFile ("brumm.wav"), {} } }, target });
+        check (! renderer.start ({}), "Immer nur eins auf einmal");
+        juce::Thread::sleep (5);
+        renderer.cancel();
+        std::optional<EditRenderer::Result> result;
+
+        for (int i = 0; i < 10000 && ! result; ++i, juce::Thread::sleep (1))
+            result = renderer.takeResult();
+
+        check (result && result->cancelled && result->files.empty() && target.getNumberOfChildFiles (juce::File::findFiles) == number, "Abbrechen laesst nichts liegen");
+        {
+            EditRenderer gone;
+            gone.start ({ EditRenderer::Kind::gain, -6.0f, { { file, { { 0.0, 40.0 } } } }, target });
+            juce::Thread::sleep (20);
+        }
+        check (target.getNumberOfChildFiles (juce::File::findFiles) == number, "Beenden mitten in der Arbeit auch nicht");
+        check (run ({ EditRenderer::Kind::gain, -6.0f, { { folder.getChildFile ("weg.wav"), { { 0.0, 1.0 } } } }, {} }).result.failed(), "Eine fehlende Datei wird gemeldet");
+        check (run ({ EditRenderer::Kind::heal, 0.0f, { { file, { { 1.0, 35.0 } } } }, {} }).result.failed(), "Zu lange Reparaturen auch");
+    }
+    {
+        // Smacks are found by how loud the voice is, which a piece without any does not know. And 44.1 kHz has uneven steps.
+        constexpr int odd = 44100;
+        juce::Random random (3);
+        Buffer take (1, odd * 45);
+
+        for (int i = 0; i < take.getNumSamples(); ++i)
+            take.setSample (0, i, (random.nextFloat() - 0.5f) * 0.0004f + (i < odd * 8 ? (float) (0.3 * std::sin (juce::MathConstants<double>::twoPi * 220.0 * i / odd)) : 0.0f));
+
+        const auto quiet = take;
+
+        for (const double second : { 20.0, 30.0, 44.0 })
+            for (int i = 0; i < odd / 100; ++i)
+                take.addSample (0, (int) (second * odd) + i, (random.nextFloat() - 0.5f) * 0.05f * std::sin (juce::MathConstants<float>::pi * (float) i / (float) (odd / 100)));
+
+        const auto result = run ({ EditRenderer::Kind::smacks, 0.0f, { { writeWav (folder, "schmatz.wav", take, odd), { { 0.0, 45.0 } } } }, {} });
+        const auto after = readWav (result.files.empty() ? juce::File() : result.files.front().second);
+        bool gone = after.getNumSamples() == take.getNumSamples();
+
+        for (const double second : { 20.0, 30.0, 44.0 })
+            gone = gone && after.getMagnitude ((int) (second * odd), odd / 100) < take.getMagnitude ((int) (second * odd), odd / 100) * 0.3f;
+
+        check (result.count == 3 && gone, "Mundgeraeusche werden auch spaet in langen Aufnahmen an der richtigen Stelle entfernt");
+    }
+}
+
 int main (int argc, char** argv)
 {
     const juce::ScopedJuceInitialiser_GUI messageManager; // change messages need one
@@ -5855,6 +6274,8 @@ int main (int argc, char** argv)
     if (mine()) checkSeekAndStop (folder);
     if (mine()) checkMixer (folder);
     if (mine()) checkClips (folder);
+    if (mine()) checkAudioEdit (folder);
+    if (mine()) checkRenderer (folder);
     if (mine()) checkResampling (folder);
     if (mine()) checkRecording (folder);
     if (mine()) checkPunchAgain (folder);
