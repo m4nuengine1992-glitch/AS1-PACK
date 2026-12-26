@@ -2,6 +2,9 @@
 ;   makensis -INPUTCHARSET UTF8 -DVERSION=0.34.0 -DEXE64="AS1 PACK 64 Bit.exe" -DEXE32="AS1 PACK 32 Bit.exe" -DOUT="AS1 PACK Setup.exe" tools/installer.nsi
 ; Songs, settings and backups are never touched, neither by installing nor by removing.
 Unicode true
+; A setup is made to be handed out, so it never contains a program with ASIO.
+!system 'cmake "-DEXE=${EXE64}" -P no-asio.cmake' = 0
+!system 'cmake "-DEXE=${EXE32}" -P no-asio.cmake' = 0
 !include MUI2.nsh
 !include x64.nsh
 !include WinVer.nsh

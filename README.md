@@ -6,7 +6,10 @@ Digital Audio Workstation für Windows 10 (ab Version 1607), 64 und 32 Bit. Aufn
 
 Nötig: Visual Studio 2022 (Desktopentwicklung mit C++) und CMake 3.22 oder neuer. JUCE wird unter `C:\safe\Juce\JUCE` gesucht (oder über `JUCE_DIR`), sonst in Version 9.0.7 geladen.
 
-`tools\build.cmd` baut beide Versionen, lässt die Prüfungen laufen und legt die Programme in `out\` ab.
+- `tools\build.cmd frei` baut beide Versionen **ohne ASIO** zum Weitergeben und legt sie in `out\weitergeben\` ab.
+- `tools\build.cmd` baut beide Versionen mit ASIO und legt sie in `out\` ab. Sie sind nur für den eigenen PC.
+
+Beide Aufrufe lassen die Prüfungen laufen. Programme mit ASIO dürfen erst weitergegeben werden, wenn die von Steinberg gegengezeichnete ASIO-Vereinbarung vorliegt. Deshalb ist ASIO in CMake ausgeschaltet (`M4NU_ENABLE_ASIO`), die Prüfung `DAW.NoAsio` sucht danach, und der Installer bricht ab, wenn ein Programm ASIO enthält.
 
 Den Installer für 64 und 32 Bit macht NSIS aus `tools/installer.nsi` (Aufruf steht oben in der Datei). Er braucht keine Admin-Rechte und lässt Projekte und Einstellungen unverändert.
 

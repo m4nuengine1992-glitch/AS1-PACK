@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.54.1 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.54.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,7 +16,9 @@ if(MSVC)
 endif()
 
 option(M4NU_BUILD_APP "Build the DAW application" ON)
-option(M4NU_ENABLE_ASIO "Use the ASIO headers bundled with JUCE (Windows only)" ON)
+# Off, because handing out a program with ASIO needs a signed agreement with Steinberg. ON is for a build
+# that stays on the own PC. A build folder keeps its value, so always name it with -D there.
+option(M4NU_ENABLE_ASIO "Use the ASIO headers bundled with JUCE (Windows only, not for distribution)" OFF)
 
 # JUCE: a local checkout wins, otherwise the pinned release is downloaded.
 set(M4NU_JUCE_DIR "" CACHE PATH "Path to a JUCE source tree")
@@ -266,7 +268,7 @@ if(BUILD_TESTING)
             M4NUAirwindows
             M4NUVok4lzData
             M4NUMasterData
-                    juce::juce_audio_utils
+            juce::juce_audio_utils
             juce::juce_dsp
             juce::juce_recommended_config_flags
             juce::juce_recommended_warning_flags)
@@ -287,5 +289,8 @@ if(BUILD_TESTING)
             juce::juce_recommended_warning_flags)
         add_test(NAME DAW.Plugins COMMAND daw_plugin_check)
         set_tests_properties(DAW.Plugins PROPERTIES TIMEOUT 1200)
+        if(NOT M4NU_ENABLE_ASIO)
+            add_test(NAME DAW.NoAsio COMMAND ${CMAKE_COMMAND} "-DEXE=$<TARGET_FILE:M4NUDAW>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/no-asio.cmake")
+        endif()
     endif()
 endif()
