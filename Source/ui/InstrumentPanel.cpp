@@ -37,7 +37,7 @@ juce::String describe (const juce::String& key, double v)
     if (key == "cutoff")                                                return format (v, 0, "Hz");
     if (key == "tune2" || key == "pitchEnv")                            return format (v, juce::approximatelyEqual (v, std::round (v)) ? 0 : 1, "HT");
     if (key == "spread" || key == "detune")                                                return format (v, 0, "Cent");
-    if (key == "filterEnv")                                             return format (v, 1, "Okt.");
+    if (key == "filterEnv" || key == "filterVelocity")                                             return format (v, 1, "Okt.");
     if (key == "fm")                                                    return format (v, 2, "");
     if (key == "attack" || key == "release" || key.containsIgnoreCase ("decay")) return toSeconds (v);
 
@@ -165,6 +165,8 @@ void InstrumentPanel::buildRows()
             rows[i]->slider.setTooltip (utf8 (key == "glide"     ? glideTip
                                             : key == "unison"    ? "Anzahl der Unison-Stimmen. Für Bass-Sounds wird eine Stimme empfohlen"
                                             : key == "detune"    ? "Verstimmung der Unison-Stimmen"
+                                            : key == "sub"       ? "Sinus eine Oktave tiefer, immer in der Mitte"
+                                            : key == "filterVelocity" ? "Leise gespielte Noten klingen dumpfer"
                                             : key == "lfoSync"   ? "LFO zum Songtempo synchronisieren. Bei \"frei\" gilt LFO-Rate"
                                             : key == "lfoPitch"  ? "Vibrato"
                                             : key == "lfoFilter" ? "Wobble"
