@@ -76,10 +76,52 @@ inline void drawScreenBase(juce::Graphics& g, juce::Rectangle<float> area)
     g.fillRoundedRectangle(area, 8.0f);
 }
 
-inline void drawPlate(juce::Graphics& g, juce::Rectangle<float> area)
+// Horizontal brushing, one image for the whole plate.
+inline juce::Image makeBrushing(int width, int height)
 {
-    g.setColour(juce::Colour(0xff171c1f));
+    juce::Image image(juce::Image::ARGB, width, height, true);
+    juce::Image::BitmapData data(image, juce::Image::BitmapData::writeOnly);
+    juce::Random random(9);
+    std::vector<float> nodes;
+    std::vector<float> line((size_t) width);
+    for (int y = 0; y < height; ++y)
+    {
+        std::fill(line.begin(), line.end(), 0.0f);
+        float weight = 0.55f;
+        for (int step : { 300, 140, 60 })
+        {
+            nodes.resize((size_t) (width / step + 3));
+            for (auto& node : nodes)
+                node = random.nextFloat() * 2.0f - 1.0f;
+            const float offset = random.nextFloat();
+            for (int x = 0; x < width; ++x)
+            {
+                const float position = (float) x / (float) step + offset;
+                const int left = (int) position;
+                const float t = position - (float) left;
+                const float smooth = t * t * (3.0f - 2.0f * t);
+                line[(size_t) x] += weight * (nodes[(size_t) left] + (nodes[(size_t) left + 1] - nodes[(size_t) left]) * smooth);
+            }
+            weight *= 0.55f;
+        }
+        for (int x = 0; x < width; ++x)
+        {
+            const float value = juce::jlimit(-1.0f, 1.0f, line[(size_t) x]);
+            const auto alpha = (juce::uint8) juce::roundToInt(std::abs(value) * (value > 0.0f ? 22.0f : 34.0f));
+            data.setPixelColour(x, y, (value > 0.0f ? juce::Colours::white : juce::Colours::black).withAlpha(alpha));
+        }
+    }
+    return image;
+}
+
+inline void drawPlate(juce::Graphics& g, juce::Rectangle<float> area, const juce::Image& brushing)
+{
+    juce::ColourGradient body(juce::Colour(0xff4a5056), area.getX(), area.getY(),
+        juce::Colour(0xff26292d), area.getX() + area.getWidth() * 0.03f, area.getBottom(), false);
+    body.addColour(0.45, juce::Colour(0xff363b40));
+    g.setGradientFill(body);
     g.fillRect(area);
+    g.drawImage(brushing, area);
 }
 
 inline juce::Point<float> onCircle(juce::Point<float> centre, float degrees, float radius)
@@ -94,7 +136,7 @@ inline void drawKnob(juce::Graphics& g, juce::Point<float> centre, float size, f
     const float r = size * 0.5f;
     const float body = r * 0.72f;
     const float sweep = 135.0f;
-    g.setColour(juce::Colour(onDark ? 0xff4a5256 : 0xff5b6469));
+    g.setColour(juce::Colour(0xfff47a45));
     for (int i = 0; i <= 10; ++i)
     {
         const bool major = i % 5 == 0;

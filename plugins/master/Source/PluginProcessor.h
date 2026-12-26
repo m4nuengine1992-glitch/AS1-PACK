@@ -85,8 +85,6 @@ public:
     void capturePresetOrigin();
     float presetOriginValue(const juce::String& id) const;
     void restorePresetOrigin(const juce::String& id);
-    static const juce::StringArray& factoryPresetNames();
-    void applyFactoryPreset(int index);
     juce::File userPresetDirectory() const;
     juce::StringArray listUserPresets() const;
     bool saveUserPreset(const juce::String& name);

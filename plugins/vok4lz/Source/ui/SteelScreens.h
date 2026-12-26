@@ -43,14 +43,13 @@ inline float drawReading(juce::Graphics& g, float x, const juce::String& label, 
 }
 
 // The voice over time, drawn from its real highest and lowest samples, the brighter core is its average level.
-// On sibilants the sharp peaks outside the core are tinted.
 class VoiceScreen final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     explicit VoiceScreen(M4NUVOK4LZAudioProcessor& processorToUse) : processor(processorToUse)
     {
         setTooltip("Your voice over the last seconds, after the compressor: peaks dark, average level bright, "
-                   "grey is shut out by the gate. Tinted peaks are sibilants.");
+                   "grey is shut out by the gate.");
         setBufferedToImage(false);
     }
 
@@ -135,7 +134,6 @@ public:
 private:
     using Slice = M4NUVOK4LZAudioProcessor::VoiceSlice;
     static constexpr int count = 1312;
-    static constexpr float hissShare = 0.35f; // Share of power above 5 kHz from which a column counts as sibilant.
     using Curve = std::array<float, count>;
 
     static float height(float gain) { return std::sqrt(juce::jlimit(0.0f, 1.0f, gain)); }
@@ -165,14 +163,13 @@ private:
             if (age > filled)
                 break;
             first = column;
-            float high = 0.0f, low = 0.0f, power = 0.0f, hiss = 0.0f, shut = 0.0f;
+            float high = 0.0f, low = 0.0f, power = 0.0f, shut = 0.0f;
             for (int i = 0; i < group; ++i)
             {
                 const auto& slice = slices[(size_t) ((write - age + i + 2 * count) % count)];
                 high = juce::jmax(high, slice.high);
                 low = juce::jmin(low, slice.low);
                 power += slice.power;
-                hiss += slice.hiss;
                 if (slice.gateGain < 0.5f)
                     shut = juce::jmax(shut, slice.input);
             }
@@ -181,7 +178,6 @@ private:
             lows[at] = height(-low);
             cores[at] = juce::jmin(height(std::sqrt(power / (float) group)), highs[at], lows[at]);
             gated[at] = height(shut);
-            sibilants[at] = hiss > hissShare * power && juce::jmax(high, -low) > 0.01f;
         }
         if (columns - first < 2)
             return;
@@ -212,26 +208,11 @@ private:
         g.fillPath(columnsBetween(highs, lows));
         g.setColour(juce::Colour(0xff5f6a70));
         g.fillPath(columnsBetween(cores, cores));
-
-        // Only the peaks of sibilant columns, above and below the core.
-        juce::RectangleList<float> peaks;
-        for (int column = first; column < columns; ++column)
-        {
-            const auto at = (size_t) column;
-            if (! sibilants[at])
-                continue;
-            const float x = left + (float) column * step;
-            peaks.addWithoutMerging({ x, middle - highs[at] * reach, step * 1.8f, (highs[at] - cores[at]) * reach });
-            peaks.addWithoutMerging({ x, middle + cores[at] * reach, step * 1.8f, (lows[at] - cores[at]) * reach });
-        }
-        g.setColour(juce::Colour(0xff8a4326));
-        g.fillRectList(peaks);
     }
 
     M4NUVOK4LZAudioProcessor& processor;
     std::array<Slice, count> slices {};
     Curve highs {}, lows {}, cores {}, gated {};
-    std::array<bool, count> sibilants {};
     juce::uint32 total = 0;
     int write = 0, filled = 0, idle = 0;
     float compShown = 0.0f, deEssShown = 0.0f, limitShown = 0.0f;

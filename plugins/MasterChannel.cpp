@@ -13,7 +13,7 @@
 #include <vector>
 
 #define JucePlugin_Name "Master Channel"
-#define JucePlugin_VersionString "1.0.0"
+#define JucePlugin_VersionString "1.1.0"
 
 namespace master
 {

@@ -324,13 +324,7 @@ M4NUMasterChannelAudioProcessorEditor::M4NUMasterChannelAudioProcessorEditor(M4N
     presetBox.onChange = [this]
     {
         const int selected = presetBox.getSelectedId();
-        const int factoryCount = M4NUMasterChannelAudioProcessor::factoryPresetNames().size();
-        if (selected >= 1 && selected <= factoryCount)
-        {
-            processor.applyFactoryPreset(selected - 1);
-            deletePresetButton.setEnabled(false);
-        }
-        else if (selected >= 100)
+        if (selected >= 100)
         {
             processor.loadUserPreset(presetBox.getText());
             deletePresetButton.setEnabled(true);
@@ -513,10 +507,7 @@ void M4NUMasterChannelAudioProcessorEditor::syncPresetBox()
 {
     const auto activePreset = processor.parameters.state.getProperty("activePreset").toString();
     int selectedId = 0;
-    const int factoryIndex = M4NUMasterChannelAudioProcessor::factoryPresetNames().indexOf(activePreset);
-    if (factoryIndex >= 0)
-        selectedId = factoryIndex + 1;
-    else if (activePreset.isNotEmpty())
+    if (activePreset.isNotEmpty())
     {
         const int userIndex = processor.listUserPresets().indexOf(activePreset);
         if (userIndex >= 0)
@@ -529,16 +520,11 @@ void M4NUMasterChannelAudioProcessorEditor::syncPresetBox()
 void M4NUMasterChannelAudioProcessorEditor::refreshPresetBox(int selectedId)
 {
     presetBox.clear(juce::dontSendNotification);
-    presetBox.addSectionHeading("MASTERING");
-    int itemId = 1;
-    for (const auto& name : M4NUMasterChannelAudioProcessor::factoryPresetNames())
-        presetBox.addItem(name, itemId++);
     const auto userPresets = processor.listUserPresets();
     if (! userPresets.isEmpty())
     {
-        presetBox.addSeparator();
         presetBox.addSectionHeading("User");
-        itemId = 100;
+        int itemId = 100;
         for (const auto& name : userPresets)
             presetBox.addItem(name, itemId++);
     }

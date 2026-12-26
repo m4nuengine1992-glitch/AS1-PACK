@@ -1,6 +1,5 @@
 #include "PluginProcessor.h"
 #include "EqResponse.h"
-#include "FactoryPresets.h"
 
 #if JUCE_WINDOWS
  #include <float.h>
@@ -70,25 +69,34 @@ float adaaAtan(float x, float& previous) noexcept
     return shaped;
 }
 
+// First-order ADAA averages neighbouring samples, which costs highs and shifts the wet signal by half a sample.
+// This is the part of the input the average drops; adding it back leaves the highs of the voice intact.
+float adaaAir(float sample, float drive, float previousDriven) noexcept
+{
+    return 0.5f * (sample - previousDriven / juce::jmax(1.0e-5f, drive));
+}
+
 float saturateTube(float sample, float drive, float& memory) noexcept
 {
     constexpr float bias = 0.24f;
     const float slope = drive * (1.0f - std::tanh(bias) * std::tanh(bias));
+    const float air = adaaAir(sample, drive, memory);
     const float shaped = adaaTanh(sample * drive, bias, memory) - std::tanh(bias);
-    return shaped / juce::jmax(1.0e-5f, slope);
+    return shaped / juce::jmax(1.0e-5f, slope) + air;
 }
 
 float saturateTapeLow(float sample, float drive, float& memory) noexcept
 {
-    return adaaAtan(sample * drive, memory) / juce::jmax(1.0e-5f, drive);
+    const float air = adaaAir(sample, drive, memory);
+    return adaaAtan(sample * drive, memory) / juce::jmax(1.0e-5f, drive) + air;
 }
 
 float saturateTapeHigh(float sample, float drive, float& memory) noexcept
 {
     const float highDrive = drive * 2.4f;
+    const float air = adaaAir(sample, highDrive, memory);
     const float shaped = adaaTanh(sample * highDrive, 0.0f, memory);
-    const float loss = 1.0f / (1.0f + 0.12f * juce::jmax(0.0f, drive - 0.7f));
-    return shaped * loss / juce::jmax(1.0e-5f, highDrive);
+    return shaped / juce::jmax(1.0e-5f, highDrive) + air;
 }
 
 float saturateTransistor(float sample, float drive) noexcept
@@ -215,8 +223,9 @@ float adaaClip(float x, float knee, float& previous) noexcept
 float saturateSoftClip(float sample, float drive, float& memory) noexcept
 {
     const float driven = sample * drive;
+    const float air = adaaAir(sample, drive, memory);
     const float shaped = adaaTanh(driven, 0.0f, memory);
-    return shaped / juce::jmax(1.0e-5f, drive);
+    return shaped / juce::jmax(1.0e-5f, drive) + air;
 }
 
 float saturateHarmonics(float sample, float drive) noexcept
@@ -239,7 +248,8 @@ float saturateConsole(float sample, float drive) noexcept
 float saturateHardClip(float sample, float drive, float& memory) noexcept
 {
     const float driven = sample * drive;
-    return adaaClip(driven, 0.04f, memory) / juce::jmax(1.0e-5f, drive);
+    const float air = adaaAir(sample, drive, memory);
+    return adaaClip(driven, 0.04f, memory) / juce::jmax(1.0e-5f, drive) + air;
 }
 
 float saturateExciter(float low, float high, float drive) noexcept
@@ -460,13 +470,15 @@ void M4NUVOK4LZAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
     currentSampleRate = sampleRate;
     analyzerWindow.store(juce::jlimit(2048, 8192, analyzerWindow.load(std::memory_order_relaxed)), std::memory_order_relaxed);
 constexpr int oversamplingStages = 2; // 4x oversampling for saturation and inter-sample peak detection.
+    // Linear phase: the voice comes out with the timing it went in with, and MIX blends without comb filtering.
+    // The half sample these filters leave over is padded in the limiter delay, see oversamplingDelaySamples().
     oversampling = std::make_unique<juce::dsp::Oversampling<float>>(2, oversamplingStages,
-        juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true);
+        juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, false);
     preparedMaximumBlock = juce::jmax(samplesPerBlock, 8192);
     oversampling->initProcessing((size_t) preparedMaximumBlock);
     oversampling->reset();
     clipOversampling = std::make_unique<juce::dsp::Oversampling<float>>(2, 1,
-        juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple, true);
+        juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, false);
     clipOversampling->initProcessing((size_t) preparedMaximumBlock * 4);
     clipOversampling->reset();
     truePeakOversampling = std::make_unique<juce::dsp::Oversampling<float>>(2, 2,
@@ -554,8 +566,7 @@ constexpr int oversamplingStages = 2; // 4x oversampling for saturation and inte
     inputMomentarySum = inputShortSum = outputMomentarySum = outputShortSum = 0.0;
     inputHopEnergy = outputHopEnergy = 0.0;
     truePeakDelayWrite = 0;
-    truePeakGain = 1.0f;
-    truePeakSustain = 0.0f;
+    resetTruePeakGain();
     for (auto& channel : truePeakDelay)
         channel.fill(0.0f);
     truePeakWindow.fill(0.0f);
@@ -1028,8 +1039,7 @@ float M4NUVOK4LZAudioProcessor::applyTruePeakLimit(juce::AudioBuffer<float>& buf
             truePeakWindow[(size_t) truePeakDelayWrite] = 0.0f;
             truePeakDelayWrite = (truePeakDelayWrite + 1) % truePeakLookahead;
         }
-        truePeakGain = 1.0f;
-        truePeakSustain = 0.0f;
+        resetTruePeakGain();
         return 1.0f;
     }
     if (samples <= 0 || truePeakOversampling == nullptr || samples > truePeakScratch.getNumSamples())
@@ -1053,7 +1063,7 @@ float M4NUVOK4LZAudioProcessor::applyTruePeakLimit(juce::AudioBuffer<float>& buf
                 samplePeak = juce::jmax(samplePeak, std::abs(up.getSample((size_t) c, i * factor + k)));
         blockPeak = juce::jmax(blockPeak, samplePeak);
 
-        float upcoming = 0.0f;
+        float upcoming = samplePeak;
         for (float peak : truePeakWindow)
             upcoming = juce::jmax(upcoming, peak);
 
@@ -1076,30 +1086,59 @@ float M4NUVOK4LZAudioProcessor::applyTruePeakLimit(juce::AudioBuffer<float>& buf
         if(target<truePeakGain) truePeakGain=target;
         else truePeakGain=release*truePeakGain+(1.0f-release)*target;
         if(truePeakGain>0.9995f) truePeakGain=1.0f;
-        lowestGain=juce::jmin(lowestGain,truePeakGain);
-        for(int c=0;c<channels;++c) buffer.setSample(c,i,delayed[c]*truePeakGain);
+        // The held minimum already covers every sample still in the delay, so averaging it over the lookahead
+        // reaches full depth in time and turns the gain step into a ramp that adds no click.
+        auto& slot = truePeakGainRing[(size_t) truePeakGainWrite];
+        truePeakGainSum += (double) truePeakGain - (double) slot;
+        slot = truePeakGain;
+        truePeakGainWrite = (truePeakGainWrite + 1) % truePeakRamp;
+        const float ramped = juce::jmin(1.0f, (float) (truePeakGainSum / (double) truePeakRamp));
+        lowestGain=juce::jmin(lowestGain,ramped);
+        for(int c=0;c<channels;++c) buffer.setSample(c,i,delayed[c]*ramped);
     }
     truePeakOversampling->processSamplesDown(block);
     juce::ignoreUnused(blockPeak);
     return lowestGain;
 }
 
-float M4NUVOK4LZAudioProcessor::clipLatencyBaseSamples() const noexcept
+void M4NUVOK4LZAudioProcessor::resetTruePeakGain() noexcept
 {
-    if (clipOversampling == nullptr)
-        return 0.0f;
-    return (float) clipOversampling->getLatencyInSamples() * 0.25f;
+    truePeakGain = 1.0f;
+    truePeakSustain = 0.0f;
+    truePeakGainRing.fill(1.0f);
+    truePeakGainSum = (double) truePeakRamp;
+    truePeakGainWrite = 0;
+}
+
+int M4NUVOK4LZAudioProcessor::limiterDelaySamples(float lookaheadMs) const noexcept
+{
+    return juce::jlimit(1, limiterDelayCapacity - 8,
+        (int) std::lround(lookaheadMs * 0.001 * currentSampleRate * 4.0));
+}
+
+int M4NUVOK4LZAudioProcessor::oversamplingDelaySamples() const noexcept
+{
+    if (oversampling == nullptr || clipOversampling == nullptr)
+        return 0;
+    return (int) std::lround(oversampling->getLatencyInSamples() * 4.0f + clipOversampling->getLatencyInSamples());
+}
+
+int M4NUVOK4LZAudioProcessor::limiterAlignmentSamples(int delaySamples) const noexcept
+{
+    // Oversampling, clipper and limiter delays count in 4x samples. The padding lands their sum on a whole
+    // host sample, so the processed voice lines up with the dry one exactly.
+    return (4 - (oversamplingDelaySamples() + delaySamples) % 4) % 4;
 }
 
 int M4NUVOK4LZAudioProcessor::chainLatencySamples(float lookaheadMs) const noexcept
 {
-    if (oversampling == nullptr)
+    if (oversampling == nullptr || clipOversampling == nullptr)
         return 1;
     // The true-peak lookahead stays in the path while the limiter is off, so toggling it never shifts timing.
-    const int formula = (int) std::ceil(oversampling->getLatencyInSamples() + clipLatencyBaseSamples()
-        + lookaheadMs * 0.001 * currentSampleRate) + compressorLookaheadSamples + truePeakLookahead
-        + gate.latencySamples();
-    return juce::jmax(1, formula);
+    const int delaySamples = limiterDelaySamples(lookaheadMs);
+    const int highRate = oversamplingDelaySamples() + delaySamples + limiterAlignmentSamples(delaySamples);
+    return juce::jmax(1, highRate / 4
+        + compressorLookaheadSamples + truePeakLookahead + gate.latencySamples());
 }
 
 void M4NUVOK4LZAudioProcessor::updateImageBassFilter(float frequencyHz, float sampleRate) noexcept
@@ -1135,14 +1174,11 @@ float M4NUVOK4LZAudioProcessor::processImageBass(float input) noexcept
 
 void M4NUVOK4LZAudioProcessor::resetClipState() noexcept
 {
-    clipMemory[0] = clipMemory[1] = 0.0f;
     clipPeakEnv = 0.0f;
     clipHoldSamples = 0;
     clipSustain = 0.0f;
     clipBodyPower = 0.0f;
     clipCeiling = 8.0f;
-    clipDcX[0] = clipDcX[1] = clipDcY[0] = clipDcY[1] = 0.0f;
-    clipDcActive = false;
     clipBlockReduction = 0.0f;
 }
 
@@ -1167,8 +1203,7 @@ void M4NUVOK4LZAudioProcessor::clearProcessingState() noexcept
     for (auto& channel : truePeakDelay)
         channel.fill(0.0f);
     truePeakWindow.fill(0.0f);
-    truePeakGain = 1.0f;
-    truePeakSustain = 0.0f;
+    resetTruePeakGain();
     gate.reset();
     deEsser.reset();
     space.reset();
@@ -1231,7 +1266,6 @@ void M4NUVOK4LZAudioProcessor::processClipper(juce::dsp::AudioBlock<float>& high
     const float bodyCoef = std::exp(-1.0f / (0.050f * clipRate));
     const float sustainAttack = 1.0f - std::exp(-1.0f / (0.040f * clipRate));
     const float sustainRelease = std::exp(-1.0f / (0.080f * clipRate));
-    const float dcCoef = std::exp(-juce::MathConstants<float>::twoPi * 15.0f / clipRate);
     const int holdLength = juce::jmax(1, (int) std::lround(0.002 * (double) clipRate));
     constexpr float knee = clipKnee;
     const float ceilingLin = juce::Decibels::decibelsToGain(ceilingDb);
@@ -1282,55 +1316,23 @@ void M4NUVOK4LZAudioProcessor::processClipper(juce::dsp::AudioBlock<float>& high
         const float targetCeiling = targetReduction > 0.02f
             ? clipPeakEnv / clipDriveForReduction(targetReduction)
             : 8.0f;
-        const float previousCeiling = clipCeiling;
         if (targetCeiling < clipCeiling)
             clipCeiling = targetCeiling;
         else
             clipCeiling += (targetCeiling - clipCeiling) * ceilingRelease;
         clipCeiling = juce::jmax(clipCeiling, clipPeakEnv / clipDriveForReduction(maxReductionDb));
-        if (clipCeiling != previousCeiling && previousCeiling > 1.0e-6f && clipCeiling > 1.0e-6f)
-        {
-            const float rescale = previousCeiling / clipCeiling;
-            clipMemory[0] *= rescale;
-            clipMemory[1] *= rescale;
-        }
 
+        // The curve is the identity below the knee, so clipping starts and ends without a seam. It runs at 8x and
+        // is symmetric: it needs neither ADAA nor a DC filter, whose switching used to tear the waveform.
         float outL = inL;
         float outR = inR;
-        const bool shaping = clipCeiling < 4.0f && linked > clipCeiling * 0.72f;
-        if (shaping)
+        if (linked > clipCeiling * (1.0f - knee))
         {
-            auto clipChannel = [&](float sample, int channel)
-            {
-                const float shaped = adaaClip(sample / clipCeiling, knee, clipMemory[channel]) * clipCeiling;
-                const float blocked = shaped - clipDcX[channel] + dcCoef * clipDcY[channel];
-                clipDcX[channel] = shaped;
-                clipDcY[channel] = blocked;
-                return blocked;
-            };
-            if (! clipDcActive)
-            {
-                clipDcX[0] = inL;
-                clipDcY[0] = inL;
-                clipDcX[1] = inR;
-                clipDcY[1] = inR;
-                clipDcActive = true;
-            }
-            outL = clipChannel(inL, 0);
+            outL = clipCurve(inL / clipCeiling, knee) * clipCeiling;
             if (channels > 1)
-                outR = clipChannel(inR, 1);
-            const float outPeak = juce::jmax(std::abs(outL), std::abs(outR));
+                outR = clipCurve(inR / clipCeiling, knee) * clipCeiling;
             clipInPeak = juce::jmax(clipInPeak, linked);
-            clipOutPeak = juce::jmax(clipOutPeak, outPeak);
-        }
-        else
-        {
-            const float idleCeiling = juce::jmax(0.05f, clipCeiling);
-            clipMemory[0] = inL / idleCeiling;
-            clipMemory[1] = inR / idleCeiling;
-            clipDcX[0] = clipDcY[0] = 0.0f;
-            clipDcX[1] = clipDcY[1] = 0.0f;
-            clipDcActive = false;
+            clipOutPeak = juce::jmax(clipOutPeak, juce::jmax(std::abs(outL), std::abs(outR)));
         }
 
         clipBlock.setSample(0, (int) i, outL);
@@ -1383,9 +1385,6 @@ bool M4NUVOK4LZAudioProcessor::saveUserPreset(const juce::String& name)
     const auto trimmed = name.trim();
     if (trimmed.isEmpty())
         return false;
-    for (const auto& preset : FactoryPresets::all())
-        if (trimmed.equalsIgnoreCase(preset.name))
-            return false;
     const auto fileName = juce::File::createLegalFileName(trimmed);
     auto file = userPresetDirectory().getChildFile(fileName + ".mnupreset");
     auto state = parameters.copyState();
@@ -2048,8 +2047,8 @@ void M4NUVOK4LZAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     float limiterLink = juce::jlimit(0.0f, 1.0f, limiterLinkSmoother.getCurrentValue());
     float outputCeiling = juce::Decibels::decibelsToGain(ceilingDb);
     const float lookaheadMs = juce::jlimit(0.5f, 20.0f, juce::jmax(0.5f, limiterAttackMs));
-    const int delaySamples = juce::jlimit(1, limiterDelayCapacity - 2,
-        (int) std::lround(lookaheadMs * 0.001 * (double) oversampledRate));
+    const int delaySamples = limiterDelaySamples(lookaheadMs);
+    const int alignedDelay = delaySamples + limiterAlignmentSamples(delaySamples);
     if (delaySamples != limiterWindowSamples)
     {
         limiterWindowSamples = delaySamples;
@@ -2058,6 +2057,9 @@ void M4NUVOK4LZAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             limiterMaxHead[c] = limiterMaxTail[c] = limiterMaxCount[c] = 0;
     }
     constexpr int limiterMask = limiterDelayCapacity - 1;
+    // A peak is held for half a period of an 85 Hz note before the gain may recover. Without it the fast release
+    // follows every single swing of a deep voice and bends the waveform instead of turning it down.
+    const int holdSamples = juce::jmin(limiterMask - 1 - delaySamples, (int) std::lround(0.006 * (double) oversampledRate));
     auto windowPeak = [&](int channel, float detector)
     {
         const int index = limiterSampleIndex;
@@ -2077,7 +2079,7 @@ void M4NUVOK4LZAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         limiterMaxIndex[(size_t) channel][(size_t) tail] = index;
         tail = (tail + 1) & limiterMask;
         ++count;
-        const int oldest = index - delaySamples;
+        const int oldest = index - delaySamples - holdSamples;
         while (count > 0 && limiterMaxIndex[(size_t) channel][(size_t) head] < oldest)
         {
             head = (head + 1) & limiterMask;
@@ -2217,7 +2219,7 @@ void M4NUVOK4LZAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     {
         if (limiterSampleIndex > 1000000000)
         {
-            const int shift = limiterSampleIndex - delaySamples - 2;
+            const int shift = limiterSampleIndex - delaySamples - holdSamples - 2;
             limiterSampleIndex -= shift;
             for (int c = 0; c < 2; ++c)
                 for (int n = 0; n < limiterMaxCount[c]; ++n)
@@ -2256,7 +2258,7 @@ void M4NUVOK4LZAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             channelPeak[(size_t)c] = std::abs(shapedFrame[(size_t)c]);
             linkedPeak = juce::jmax(linkedPeak, channelPeak[(size_t)c]);
         }
-        const int readIndex = (limiterDelayWrite + limiterDelayCapacity - delaySamples) & (limiterDelayCapacity - 1);
+        const int readIndex = (limiterDelayWrite + limiterDelayCapacity - alignedDelay) & (limiterDelayCapacity - 1);
         for (int c = 0; c < channels; ++c)
         {
             const float delayed = limiterDelay[(size_t)c][(size_t) readIndex];
@@ -2320,29 +2322,10 @@ void M4NUVOK4LZAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     }
     oversampling->processSamplesDown(baseBlock);
 
-    if (limiterOn)
-    {
-        for (int c = 0; c < channels; ++c)
-        {
-            auto* data = buffer.getWritePointer(c);
-            for (int i = 0; i < samples; ++i)
-            {
-                const float magnitude = std::abs(data[i]);
-                if (magnitude > outputCeiling && magnitude > 1.0e-8f)
-                {
-                    lowestLimiterGain[(size_t) c] = juce::jmin(lowestLimiterGain[(size_t) c], outputCeiling / magnitude);
-                    data[i] *= outputCeiling / magnitude;
-                }
-            }
-        }
-    }
-    else
-    {
+    if (! limiterOn)
         lowestLimiterGain[0] = lowestLimiterGain[1] = 1.0f;
-        truePeakGain = 1.0f;
-        truePeakSustain = 0.0f;
-    }
 
+    // Whatever the limiter lets through is caught by the true-peak stage with a ramp, never by cutting samples.
     const float truePeakGainMin = applyTruePeakLimit(buffer, channels, samples, outputCeiling, limiterOn,
         limiterReleaseSmoother.getCurrentValue());
     if (limiterOn)

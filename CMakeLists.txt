@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.54.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.54.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -232,7 +232,6 @@ if(M4NU_BUILD_APP)
         M4NUTexts
         juce::juce_audio_utils
         juce::juce_dsp
-        juce::juce_opengl
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
 endif()
@@ -269,7 +268,6 @@ if(BUILD_TESTING)
             M4NUMasterData
                     juce::juce_audio_utils
             juce::juce_dsp
-            juce::juce_opengl
             juce::juce_recommended_config_flags
             juce::juce_recommended_warning_flags)
         # Not a test: says how long things take in a huge project.
@@ -285,7 +283,6 @@ if(BUILD_TESTING)
             M4NUMasterData
             juce::juce_audio_utils
             juce::juce_dsp
-            juce::juce_opengl
             juce::juce_recommended_config_flags
             juce::juce_recommended_warning_flags)
         add_test(NAME DAW.Plugins COMMAND daw_plugin_check)

@@ -54,7 +54,6 @@ private:
     void addToPage(Page, juce::Component&);
     juce::String choiceText(const juce::String& id, double value) const;
 
-    void applyPreset(int presetId);
     void refreshPresetBox(int selectedId = 0);
     void saveUserPreset();
     void saveCurrentPreset();
@@ -71,10 +70,9 @@ private:
     void setParameter(const juce::String& id, float value);
 
     M4NUVOK4LZAudioProcessor& processor;
-    juce::OpenGLContext openGLContext;
     Steel::Look look;
     std::unique_ptr<Plate> plate;
-    juce::Image logo;
+    juce::Image brushing, logo;
 
     std::unique_ptr<EqGraph> eqGraph;
     Steel::VoiceScreen voiceScreen;

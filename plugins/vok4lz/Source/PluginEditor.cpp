@@ -1,7 +1,6 @@
 #include "PluginEditor.h"
 #include "EqGraph.h"
 #include "BinaryData.h"
-#include "FactoryPresets.h"
 #include <cmath>
 #include <utility>
 
@@ -52,10 +51,8 @@ M4NUVOK4LZAudioProcessorEditor::M4NUVOK4LZAudioProcessorEditor(M4NUVOK4LZAudioPr
     processor.editorOpen.store(true, std::memory_order_relaxed);
     setLookAndFeel(&look);
     setOpaque(true);
-    openGLContext.setComponentPaintingEnabled(true);
-    openGLContext.setContinuousRepainting(false);
-    openGLContext.attachTo(*this);
 
+    brushing = Steel::makeBrushing(designWidth, designHeight);
     logo = juce::ImageFileFormat::loadFrom(BinaryData::m4nuenginelogosteel_png, BinaryData::m4nuenginelogosteel_pngSize);
     plate = std::make_unique<Plate>(*this);
     addAndMakeVisible(*plate);
@@ -101,7 +98,6 @@ M4NUVOK4LZAudioProcessorEditor::M4NUVOK4LZAudioProcessorEditor(M4NUVOK4LZAudioPr
 M4NUVOK4LZAudioProcessorEditor::~M4NUVOK4LZAudioProcessorEditor()
 {
     stopTimer();
-    openGLContext.detach();
     tooltips->setLookAndFeel(nullptr);
     setLookAndFeel(nullptr);
     processor.editorOpen.store(false, std::memory_order_relaxed);
@@ -195,7 +191,7 @@ void M4NUVOK4LZAudioProcessorEditor::buildHeader()
 
     presetBox.getProperties().set("slot", true);
     presetBox.setTextWhenNothingSelected("No preset");
-    presetBox.setTooltip("Choose a factory or user preset.");
+    presetBox.setTooltip("Choose a user preset.");
     presetBox.setComponentID("presetBox");
     presetBox.setBounds(juce::Rectangle<int>(500, 25, 430, 42).expanded(3));
     plate->addAndMakeVisible(presetBox);
@@ -203,9 +199,7 @@ void M4NUVOK4LZAudioProcessorEditor::buildHeader()
     presetBox.onChange = [this]
     {
         const int selected = presetBox.getSelectedId();
-        if (selected >= 1 && selected <= 10)
-            applyPreset(selected);
-        else if (selected >= 100)
+        if (selected >= 100)
             processor.loadUserPreset(currentPresetName());
         processor.setCurrentPresetKey(currentPresetKey());
         presetDirty = false;
@@ -222,7 +216,7 @@ void M4NUVOK4LZAudioProcessorEditor::buildHeader()
     presetPrev.onClick = [this] { stepPreset(-1); };
     presetNext.onClick = [this] { stepPreset(1); };
 
-    add(savePresetButton, 944, 58, "Save the current user preset. Factory presets open Save As.");
+    add(savePresetButton, 944, 58, "Save the current user preset.");
     add(presetMenuButton, 1010, 40, "Save under a new name, mark as favorite, delete.");
     savePresetButton.onClick = [this] { saveCurrentPreset(); };
     presetMenuButton.onClick = [this] { showPresetMenu(); };
@@ -488,12 +482,12 @@ void M4NUVOK4LZAudioProcessorEditor::timerCallback()
 
 void M4NUVOK4LZAudioProcessorEditor::paint(juce::Graphics& g)
 {
-    g.fillAll(juce::Colour(0xff171c1f));
+    g.fillAll(juce::Colour(0xff26292d));
 }
 
 void M4NUVOK4LZAudioProcessorEditor::paintPlate(juce::Graphics& g) const
 {
-    Steel::drawPlate(g, { 0.0f, 0.0f, (float) designWidth, (float) designHeight });
+    Steel::drawPlate(g, { 0.0f, 0.0f, (float) designWidth, (float) designHeight }, brushing);
     if (logo.isValid())
     {
         g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
@@ -591,24 +585,6 @@ void M4NUVOK4LZAudioProcessorEditor::setParameter(const juce::String& id, float 
         parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
 }
 
-void M4NUVOK4LZAudioProcessorEditor::applyPreset(int presetId)
-{
-    const auto& presets = FactoryPresets::all();
-    const auto& preset = presets[(size_t) juce::jlimit(1, (int) presets.size(), presetId) - 1];
-
-    // Parameters a preset does not name return to their defaults, so nothing from the previous sound stays on.
-    for (auto* parameter : processor.getParameters())
-        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(parameter))
-            if (ranged->getParameterID() != "loudnessTarget")
-                ranged->setValueNotifyingHost(ranged->getDefaultValue());
-
-    for (const auto* values : { &FactoryPresets::common(), &preset.values })
-        for (const auto& entry : *values)
-            setParameter(entry.id, entry.value);
-
-    processor.capturePresetOrigin();
-}
-
 juce::String M4NUVOK4LZAudioProcessorEditor::currentPresetName() const
 {
     auto name = presetBox.getText().trim();
@@ -623,9 +599,6 @@ juce::String M4NUVOK4LZAudioProcessorEditor::currentPresetKey() const
 {
     const int selected = presetBox.getSelectedId();
 
-    if (selected >= 1 && selected <= 10)
-        return "F" + juce::String(selected);
-
     if (selected >= 100)
         return "U:" + currentPresetName();
 
@@ -635,12 +608,6 @@ juce::String M4NUVOK4LZAudioProcessorEditor::currentPresetKey() const
 int M4NUVOK4LZAudioProcessorEditor::presetIdForKey(
     const juce::String& key) const
 {
-    if (key.startsWith("F"))
-    {
-        const int id = key.substring(1).getIntValue();
-        return (id >= 1 && id <= 10) ? id : 0;
-    }
-
     if (key.startsWith("U:"))
     {
         const auto presetName = key.substring(2);
@@ -661,6 +628,10 @@ juce::StringArray M4NUVOK4LZAudioProcessorEditor::loadFavorites() const
         names.addLines(file.loadFileAsString());
     names.trim();
     names.removeEmptyStrings();
+    // A factory preset that no longer exists must not leave an empty favorites section behind.
+    for (int index = names.size(); --index >= 0;)
+        if (names[index].startsWith("F") && presetIdForKey(names[index]) == 0)
+            names.remove(index);
     return names;
 }
 
@@ -687,7 +658,6 @@ void M4NUVOK4LZAudioProcessorEditor::refreshPresetBox(int selectedId)
 {
     const auto favorites = loadFavorites();
     const auto userPresets = processor.listUserPresets();
-    const auto& factory = FactoryPresets::all();
     presetBox.clear(juce::dontSendNotification);
 
     auto labelFor = [&](const juce::String& key, const juce::String& name)
@@ -707,25 +677,12 @@ void M4NUVOK4LZAudioProcessorEditor::refreshPresetBox(int selectedId)
     if (! favorites.isEmpty())
     {
         presetBox.addSectionHeading("Favorites");
-        for (int id = 1; id <= (int) factory.size(); ++id)
-            if (favorites.contains("F" + juce::String(id)))
-                addPresetItem("F" + juce::String(id), factory[(size_t) id - 1].name, id);
         for (int index = 0; index < userPresets.size(); ++index)
             if (favorites.contains("U:" + userPresets[index]))
                 addPresetItem("U:" + userPresets[index], userPresets[index], 100 + index);
         presetBox.addSeparator();
     }
 
-    juce::String category;
-    for (int id = 1; id <= (int) factory.size(); ++id)
-    {
-        if (listed.contains(id))
-            continue;
-        const auto& preset = factory[(size_t) id - 1];
-        if (category != preset.category)
-            presetBox.addSectionHeading(category = preset.category);
-        addPresetItem("F" + juce::String(id), preset.name, id);
-    }
     bool anyUser = false;
     for (int index = 0; index < userPresets.size(); ++index)
         anyUser = anyUser || ! listed.contains(100 + index);
@@ -817,8 +774,10 @@ void M4NUVOK4LZAudioProcessorEditor::deleteUserPreset()
     const auto name = currentPresetName();
     if (processor.deleteUserPreset(name))
     {
-        refreshPresetBox(1);
-        applyPreset(1);
+        processor.setCurrentPresetKey({});
+        refreshPresetBox();
+        presetDirty = false;
+        processor.capturePresetOrigin();
     }
 }
 

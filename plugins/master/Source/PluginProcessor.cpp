@@ -1872,119 +1872,6 @@ float M4NUMasterChannelAudioProcessor::presetOriginValue(const juce::String& id)
     return 0.0f;
 }
 
-const juce::StringArray& M4NUMasterChannelAudioProcessor::factoryPresetNames()
-{
-    static const juce::StringArray names {
-        "Glass Reference", "Sub Anchor", "Punch Contour", "Vocal Forward", "Wide Air",
-        "Warm Tube Glue", "Mud Cleaner", "Hard Clip Density", "Dark Smooth", "Loud Rap Max"
-    };
-    return names;
-}
-
-void M4NUMasterChannelAudioProcessor::applyFactoryPreset(int index)
-{
-    struct MasterPreset
-    {
-        // 80 Hz low shelf, 250 Hz, 1 kHz, 3.5 kHz, 8 kHz, 10 kHz high shelf
-        std::array<float, 6> eqGain;
-        float compThreshold, compRatio, compAttack, compRelease, compScFreq, compParallel, compMakeup;
-        int satType; // 0 Tube Warm, 1 Tape, 2 Transistor
-        float satDrive, satMix; // a mix of zero switches the module off
-        float width, lowWidth, midWidth, highWidth, bassMono;
-        float clipDrive, clipTransient;
-        float limiterAttack, output;
-    };
-
-    // Tuned for mixes peaking around -6 dBFS. The output gain drives the clipper and limiter,
-    // so a hotter mix gets louder and denser; lower the input gain in that case.
-    static constexpr MasterPreset presets[] {
-        // Glass Reference: near-linear with a faint air lift, the starting point for A/B work
-        { { 0.5f, -0.5f, 0.0f, 0.5f, 0.5f, 1.0f }, -12.0f, 1.5f, 50.0f, 150.0f, 250.0f, 100.0f, 0.0f,
-          1, 0.0f, 0.0f, 100.0f, 100.0f, 100.0f, 100.0f, 0.0f, 0.0f, 100.0f, 4.0f, 4.6f },
-        // Sub Anchor: low shelf, mono sub, parallel glue and light tape so the 808 stays solid
-        { { 4.0f, -1.5f, -0.5f, 0.5f, 0.0f, -0.5f }, -16.0f, 2.2f, 45.0f, 140.0f, 250.0f, 75.0f, 0.0f,
-          1, 3.0f, 30.0f, 100.0f, 80.0f, 100.0f, 100.0f, 100.0f, 1.0f, 110.0f, 6.0f, 2.0f },
-        // Punch Contour: slow attack lets the snare and kick through, 3.5 kHz bite, clip transient up
-        { { 1.0f, -2.0f, -1.5f, 2.5f, 1.5f, 0.0f }, -16.0f, 3.5f, 80.0f, 60.0f, 200.0f, 50.0f, 0.0f,
-          1, 1.0f, 15.0f, 100.0f, 100.0f, 100.0f, 105.0f, 60.0f, 0.5f, 170.0f, 8.0f, 4.2f },
-        // Vocal Forward: presence lift, centre kept, fast-ish parallel compression, light transistor edge
-        { { -1.5f, -2.0f, 1.5f, 3.0f, 0.5f, 0.0f }, -16.0f, 2.0f, 30.0f, 110.0f, 250.0f, 85.0f, 0.0f,
-          2, 1.5f, 20.0f, 100.0f, 100.0f, 95.0f, 105.0f, 80.0f, 0.5f, 100.0f, 4.0f, 4.9f },
-        // Wide Air: high shelf, wider highs, bass kept narrower so the width stays mono-safe
-        { { -0.5f, -1.0f, -1.0f, 0.0f, 2.0f, 4.0f }, -14.0f, 1.5f, 40.0f, 180.0f, 250.0f, 100.0f, 0.0f,
-          1, 1.0f, 25.0f, 108.0f, 95.0f, 105.0f, 125.0f, 60.0f, 0.0f, 100.0f, 5.0f, 5.1f },
-        // Warm Tube Glue: low-mid weight, soft top, tube drive for harmonic density
-        { { 2.0f, 1.5f, 0.5f, -1.0f, -1.0f, -1.5f }, -18.0f, 2.5f, 35.0f, 160.0f, 180.0f, 65.0f, 0.0f,
-          0, 6.0f, 80.0f, 100.0f, 100.0f, 100.0f, 100.0f, 60.0f, 1.5f, 100.0f, 5.0f, 1.9f },
-        // Mud Cleaner: 250 Hz cut and a touch of presence, no colouring
-        { { 0.0f, -3.5f, 0.5f, 1.5f, 0.0f, 0.5f }, -15.0f, 2.0f, 40.0f, 120.0f, 250.0f, 100.0f, 0.0f,
-          1, 0.0f, 0.0f, 100.0f, 100.0f, 100.0f, 100.0f, 40.0f, 0.0f, 100.0f, 4.0f, 5.3f },
-        // Hard Clip Density: strong clipper drive, transistor saturation, short limiter attack
-        { { 3.0f, -1.0f, 0.5f, 2.0f, 0.0f, -1.0f }, -22.0f, 3.5f, 25.0f, 90.0f, 250.0f, 60.0f, 1.0f,
-          2, 5.0f, 45.0f, 100.0f, 90.0f, 100.0f, 100.0f, 100.0f, 3.0f, 120.0f, 3.0f, -0.1f },
-        // Dark Smooth: tames a harsh mix, high shelf down, narrower highs, tape
-        { { 1.5f, 0.5f, 0.0f, -1.5f, -3.0f, -4.0f }, -14.0f, 1.8f, 40.0f, 150.0f, 250.0f, 100.0f, 0.0f,
-          1, 3.0f, 40.0f, 95.0f, 100.0f, 100.0f, 85.0f, 60.0f, 0.0f, 100.0f, 5.0f, 4.0f },
-        // Loud Rap Max: loudness first, bass mono, firm clipper, transistor density
-        { { 3.0f, -1.5f, 1.0f, 2.0f, 0.5f, 0.0f }, -24.0f, 4.0f, 20.0f, 100.0f, 250.0f, 60.0f, 2.0f,
-          2, 6.0f, 50.0f, 100.0f, 100.0f, 100.0f, 108.0f, 70.0f, 4.5f, 115.0f, 2.0f, 3.0f }
-    };
-    static_assert(std::size(presets) == 10);
-
-    index = juce::jlimit(0, (int) std::size(presets) - 1, index);
-    const auto& preset = presets[index];
-
-    // Every parameter starts from its default so a preset always yields the same sound;
-    // only the loudness target is a user preference and is kept.
-    std::unordered_map<juce::String, float> targets;
-    for (auto* raw : getParameters())
-        if (auto* parameter = dynamic_cast<juce::RangedAudioParameter*>(raw))
-            if (parameter->getParameterID() != "loudnessTarget")
-                targets[parameter->getParameterID()] = parameter->convertFrom0to1(parameter->getDefaultValue());
-
-    for (int band = 0; band < EqResponse::bandCount; ++band)
-        targets[bandParameterId(band, "Gain")] = preset.eqGain[(size_t) band];
-    targets[bandParameterId(0, "Type")] = 1.0f; // low shelf
-    targets[bandParameterId(0, "Freq")] = 80.0f;
-    targets[bandParameterId(5, "Type")] = 2.0f; // high shelf
-    targets[bandParameterId(5, "Freq")] = 10000.0f;
-    targets["compThreshold"] = preset.compThreshold;
-    targets["compRatio"] = preset.compRatio;
-    targets["compAttack"] = preset.compAttack;
-    targets["compRelease"] = preset.compRelease;
-    targets["compScFreq"] = preset.compScFreq;
-    targets["compParallel"] = preset.compParallel;
-    targets["compMakeup"] = preset.compMakeup;
-    targets["satOn"] = preset.satMix > 0.0f ? 1.0f : 0.0f;
-    targets["satType"] = (float) preset.satType;
-    targets["satDrive"] = preset.satDrive;
-    targets["satMix"] = preset.satMix > 0.0f ? preset.satMix : 100.0f;
-    targets["imageWidth"] = preset.width;
-    targets["imageLowWidth"] = preset.lowWidth;
-    targets["imageMidWidth"] = preset.midWidth;
-    targets["imageHighWidth"] = preset.highWidth;
-    targets["imageBass"] = preset.bassMono;
-    targets["clipDrive"] = preset.clipDrive;
-    targets["clipTransient"] = preset.clipTransient;
-    targets["limiterAttack"] = preset.limiterAttack;
-    // Both channels, so unlinking the output keeps the stereo balance.
-    targets["outputLevel"] = preset.output;
-    targets["outputGainRight"] = preset.output;
-
-    undoManager.beginNewTransaction("Load preset");
-    for (const auto& [id, value] : targets)
-    {
-        if (auto* parameter = parameters.getParameter(id))
-        {
-            const float normalised = parameter->convertTo0to1(value);
-            if (std::abs(parameter->getValue() - normalised) > 1.0e-6f)
-                parameter->setValueNotifyingHost(normalised);
-        }
-    }
-    parameters.state.setProperty("activePreset", factoryPresetNames()[index], nullptr);
-    capturePresetOrigin();
-}
-
 juce::File M4NUMasterChannelAudioProcessor::userPresetDirectory() const
 {
     auto directory = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
@@ -2009,7 +1896,7 @@ bool M4NUMasterChannelAudioProcessor::saveUserPreset(const juce::String& name)
         return false;
     // The file name is the preset's identity in the list, so store it in its legal form.
     const auto presetName = juce::File::createLegalFileName(trimmed);
-    if (presetName.isEmpty() || factoryPresetNames().contains(presetName, true))
+    if (presetName.isEmpty())
         return false;
     auto file = userPresetDirectory().getChildFile(presetName + ".mnupreset");
     auto state = parameters.copyState();

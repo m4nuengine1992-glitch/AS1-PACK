@@ -56,7 +56,7 @@ public:
     bool saveUserPreset(const juce::String& name);
     bool loadUserPreset(const juce::String& name);
     bool deleteUserPreset(const juce::String& name);
-    // "F1".."F10" for factory presets, "U:<file name>" for user presets, empty when none is selected.
+    // "F11".."F20" for factory presets, "U:<file name>" for user presets, empty when none is selected.
     juce::String getCurrentPresetKey() const;
     void setCurrentPresetKey(const juce::String& key);
 
@@ -170,6 +170,11 @@ private:
     double inputMomentarySum = 0.0, inputShortSum = 0.0, outputMomentarySum = 0.0, outputShortSum = 0.0;
     double inputHopEnergy = 0.0, outputHopEnergy = 0.0;
     static constexpr int truePeakLookahead = 128;
+    // Shorter than the lookahead by more than the delay of the true-peak detector.
+    static constexpr int truePeakRamp = 112;
+    std::array<float, truePeakRamp> truePeakGainRing {};
+    double truePeakGainSum = (double) truePeakRamp;
+    int truePeakGainWrite = 0;
     std::array<std::array<float, truePeakLookahead>, 2> truePeakDelay {};
     std::array<float, truePeakLookahead> truePeakWindow {};
     int truePeakDelayWrite = 0;
@@ -196,14 +201,11 @@ private:
     Gate gate;
     DeEsser deEsser;
     Space space;
-    float clipMemory[2] = {};
     float clipPeakEnv = 0.0f;
     int clipHoldSamples = 0;
     float clipSustain = 0.0f;
     float clipBodyPower = 0.0f;
     float clipCeiling = 8.0f;
-    float clipDcX[2] = {}, clipDcY[2] = {};
-    bool clipDcActive = false;
     float clipBlockReduction = 0.0f;
     juce::Random ditherRandom;
     float ditherError[2] {};
@@ -211,7 +213,10 @@ private:
     void applyDither(juce::AudioBuffer<float>& buffer, int channels, int samples) noexcept;
     std::unordered_map<juce::String, float> presetOrigin;
     void applyStateWithDefaults(juce::ValueTree state);
-    float clipLatencyBaseSamples() const noexcept;
+    int limiterDelaySamples(float lookaheadMs) const noexcept;
+    int oversamplingDelaySamples() const noexcept;
+    int limiterAlignmentSamples(int delaySamples) const noexcept;
+    void resetTruePeakGain() noexcept;
     int chainLatencySamples(float lookaheadMs) const noexcept;
     void resetClipState() noexcept;
     void clearProcessingState() noexcept;
