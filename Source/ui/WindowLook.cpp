@@ -8,31 +8,23 @@
  #include <windows.h>
 #endif
 
+#include "SteadyWindow.h"
 #include "WindowLook.h"
 
 void WindowLook::darkenTitleBar (juce::Component& window)
 {
    #if JUCE_WINDOWS
-    auto* const peer = window.getPeer();
-    const auto library = LoadLibraryExW (L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32); // stays loaded, Windows uses it anyway
-    using Set = HRESULT (WINAPI*) (HWND, DWORD, LPCVOID, DWORD);
-    const auto set = library != nullptr ? reinterpret_cast<Set> (reinterpret_cast<void*> (GetProcAddress (library, "DwmSetWindowAttribute"))) : nullptr;
-
-    if (peer == nullptr || set == nullptr)
-        return;
-
-    const auto handle = static_cast<HWND> (peer->getNativeHandle());
     const BOOL dark = TRUE;
 
-    if (FAILED (set (handle, 20, &dark, sizeof (dark)))) // DWMWA_USE_IMMERSIVE_DARK_MODE
-        set (handle, 19, &dark, sizeof (dark));          // its number before Windows 10 20H1
+    if (! SteadyWindow::setAttribute (window, 20, &dark, sizeof (dark))) // DWMWA_USE_IMMERSIVE_DARK_MODE
+        SteadyWindow::setAttribute (window, 19, &dark, sizeof (dark));     // its number before Windows 10 20H1
 
     // Windows 11 takes the colours themselves, older ones refuse this.
     const auto colour = [] (juce::Colour c) { return RGB (c.getRed(), c.getGreen(), c.getBlue()); };
     const COLORREF border = colour (Colours::outline), caption = colour (Colours::panel), text = colour (Colours::text);
-    set (handle, 34, &border, sizeof (border));
-    set (handle, 35, &caption, sizeof (caption));
-    set (handle, 36, &text, sizeof (text));
+    SteadyWindow::setAttribute (window, 34, &border, sizeof (border));
+    SteadyWindow::setAttribute (window, 35, &caption, sizeof (caption));
+    SteadyWindow::setAttribute (window, 36, &text, sizeof (text));
    #else
     juce::ignoreUnused (window);
    #endif
