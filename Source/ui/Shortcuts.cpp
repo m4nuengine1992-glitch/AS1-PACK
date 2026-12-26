@@ -64,6 +64,8 @@ Shortcuts::Shortcuts()
 
         { Action::trackUp, "trackUp", tracks, "Spur darüber wählen", { k (Key::upKey) } },
         { Action::trackDown, "trackDown", tracks, "Spur darunter wählen", { k (Key::downKey) } },
+        { Action::moveTrackUp, "moveTrackUp", tracks, "Spur nach oben verschieben", { k (Key::upKey, alt) } },
+        { Action::moveTrackDown, "moveTrackDown", tracks, "Spur nach unten verschieben", { k (Key::downKey, alt) } },
         { Action::addTrack, "addTrack", tracks, "Neue Spur...", {} },
         { Action::trackMute, "trackMute", tracks, "Spur stumm", {}, true },
         { Action::trackSolo, "trackSolo", tracks, "Spur solo", {}, true },

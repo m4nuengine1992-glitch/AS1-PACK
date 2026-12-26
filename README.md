@@ -34,6 +34,7 @@ Den Installer für 64 und 32 Bit macht NSIS aus `tools/installer.nsi` (Aufruf st
 | Strg+Z / Strg+Y | Rückgängig / Wiederholen |
 | Strg+Alt+Z | Verlauf: alle Bearbeitungsschritte als Liste |
 | Strg+S / Strg+O / Strg+I / Strg+E | Speichern / Öffnen / Importieren / Exportieren |
+| Alt+Pfeil hoch / runter | Ausgewählte Spur verschieben |
 | F1 | Tastenkürzel anzeigen und ändern |
 | F2 / F3 / F4 | Fenster Spuren / Piano Roll / Instrument |
 | F5 / F6 / F8 | Fenster Mixer / Plugins und Sends / Browser |
@@ -57,7 +58,7 @@ Für Vocals: `+ Spur`, `Audio`, dann `Aufnahme`. Beim ersten Beat, der in ein Pr
 - **Instrumente:** Zehn echte Instrumente als Aufnahme, ohne Effekte: Upright Piano, Harp, Harpsichord, Tubular Bells, Cello Section, Cello Short, Viola Section, Violin Tremolo, Double Bass Pizz und Pipe Organ. Sie stehen im Browser unter `Sounds` und im Instrument-Menü unter `Instrumente`. Cello Section, Viola Section, Violin Tremolo und Pipe Organ klingen so lange, wie die Taste gehalten wird, die übrigen aus.
 - **One-Shots:** 30 eigene Sounds, unkomprimiert in 24 Bit: Kicks, Snares, Claps, Hi-Hats, 808 und Dusty Synths. Sie stehen im Browser unter `Sounds`, im Instrument-Menü und im Pad-Menü des Drumpads. Tonale Sounds liegen auf C und folgen der Tastatur.
 - **Drums einzeln:** `Drums einzeln` legt einen Sound allein auf eine Spur, zum Beispiel nur die Kick. Jeder der 16 Sounds steht aus jedem Kit zur Wahl. Zum Vorhören stehen dieselben Sounds im Browser. Projekte aus Versionen vor 0.56 behalten ihre bisherigen Sounds. Die Kits heißen dort `Punch (alt)`, `Lo-Fi (alt)` und `808 (alt)`, den neuen Klang bringt eine erneute Auswahl des Kits.
-- **Verschieben:** Am Griff links im Spurkopf ziehen.
+- **Verschieben:** Den Spurkopf am Griff links, am Namen oder an einer freien Stelle nach oben oder unten ziehen. Eine Linie zeigt die neue Position, am Rand scrollt die Liste mit. Auf eine Gruppe gezogen kommt die Spur in die Gruppe, eine Gruppe nimmt ihre Spuren mit. Die Kanäle im Mixer folgen derselben Reihenfolge. Mit der Tastatur: Alt+Pfeil hoch / runter.
 - **Löschen:** `×` im Spurkopf, oder den Spurkopf anklicken und Entf drücken. Rückgängig stellt die Spur wieder her.
 - **Höhe:** An der Unterkante des Spurkopfs ziehen, mit Umschalt für alle Spuren dieser Art, ein Doppelklick dort setzt sie zurück. Alt+Mausrad ändert alle Audiospuren zusammen.
 - **Instrument öffnen:** Die Schaltfläche mit dem Namen des Instruments im Spurkopf, oder F4. Ein Doppelklick auf ein Pattern öffnet die Piano Roll, auf einer freien Stelle legt er ein neues an.
@@ -194,7 +195,8 @@ Piano Roll im Einzelnen:
 
 ### Mix
 
-- **Kanäle:** Der Master und ein Kanal je Spur mit Pan, Fader, Pegelanzeige, Stumm und Solo. Solange der Mixer offen ist, zeigen die Spurköpfe diese Regler nicht ein zweites Mal. Plugins, Sends, Ausgang und Automation des ausgewählten Kanals stehen im Fenster `Plugins`.
+- **Kanäle:** Der Master und ein Kanal je Spur mit Pan, Fader, Pegelanzeige, Stumm und Solo. Solange der Mixer offen ist, zeigen die Spurköpfe diese Regler nicht ein zweites Mal. Sends, Ausgang und Automation des ausgewählten Kanals stehen im Fenster `Sends`. Ist der Mixer geschlossen, heißt es `Plugins` und zeigt auch die Plugins des Kanals.
+- **Plugins im Kanal:** Die Plugins stehen direkt im Kanal vor dem Fader, das Signal läuft von links nach rechts durch sie. `+` hängt ein Plugin an. Ein Klick auf den Namen öffnet das Plugin-Fenster, der Punkt unten schaltet Bypass, Ziehen nach links oder rechts ändert die Reihenfolge, ein Rechtsklick öffnet das Menü. Bei einer Spur mit Plugin-Instrument steht das Instrument fest an erster Stelle. In der klassischen Ansicht stehen die Plugins im Kanal untereinander.
 - **Mix A bis D:** Vier Mixe desselben Songs, umschaltbar im Mixer, auch während der Wiedergabe. Ein Klick wechselt Pegel, Pan, Stumm, Sends und Plugin-Einstellungen. Ein unbenutzter Mix beginnt als Kopie, Rechtsklick kopiert den aktuellen Mix oder löscht. Automation, Solo und die Reihenfolge der Plugins gelten für alle Mixe. Ein Plugin, das in einem Mix neu dazukommt, steht in den anderen auf Bypass.
 - **Referenztrack:** `Referenztrack laden` im Mixer legt einen fertigen Song zum Vergleich ins Projekt. `Referenz` schaltet bei laufender Wiedergabe zwischen Mix und Referenztrack um, ein Klick in die Wellenform setzt die Startstelle, `Pegelausgleich` stellt ihn auf die Lautheit des Mix ein. Gelesen werden höchstens die ersten 8 Minuten. Der Referenztrack wird nicht exportiert und nicht in den Projektordner kopiert.
 - **Plugins:** Das Menü zeigt V0K4LZ (Vocal-Kette), Master Channel (Mastering-Kette), EQ, Smooth Comp, Bummble-G (FET-Kompressor), Limiter, Hall, Delay, Pitch & Formant, GrindAmp (Amp-Simulation), Galactic3 (Ambient-Hall) und Pockey2 (12-Bit-Sampler). `Datei`, `Plugins`, `Installierte VST3-Plugins anzeigen` ergänzt die Plugins des Rechners. Die früheren Effekte und Instrumente ohne eigene Oberfläche stehen nicht mehr im Menü, Projekte damit laden und klingen unverändert.

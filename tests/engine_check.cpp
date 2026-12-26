@@ -3598,6 +3598,19 @@ static void checkRoll (const juce::File& folder)
     const bool inFront = track.inserts.size() == 2 && track.inserts[0] == first && track.inserts[1] == effect && track.playsPlugin();
     kept.replaceInstrument (track.id, plugin, "Zwei", &second);
     const bool swapped = track.inserts.size() == 2 && track.inserts[0] == second && track.inserts[1] == effect;
+    Insert last;
+    last.id = kept.nextID++;
+    last.name = "Limiter";
+    track.inserts.push_back (last);
+    const auto order = [&] { juce::String names; for (const auto& i : track.inserts) names << i.name << " "; return names; };
+    const bool toFront = track.moveInsert (last.id, 0) && order() == "Zwei Limiter Hall ";
+    const bool toEnd = track.moveInsert (last.id, 9) && order() == "Zwei Hall Limiter ";
+    const bool stays = ! track.moveInsert (last.id, 2) && ! track.moveInsert (second.id, 2) && ! track.moveInsert (-1, 1) && order() == "Zwei Hall Limiter ";
+    track.instrument.type = Instrument::Type::none;
+    const bool anywhere = track.moveInsert (second.id, 1) && order() == "Hall Zwei Limiter " && track.moveInsert (second.id, 0) && order() == "Zwei Hall Limiter ";
+    track.instrument.type = Instrument::Type::plugin;
+    track.inserts.pop_back();
+    check (toFront && toEnd && stays && anywhere, "Plugins umsortieren: Reihenfolge stimmt, das Instrument bleibt vorn");
     kept.replaceInstrument (track.id, bass, "808");
     check (inFront && swapped && track.inserts.size() == 1 && track.inserts[0] == effect && track.name == "Hook", "Instrument wechseln: Plugins kommen und gehen, Effekte und eigener Name bleiben");
 
@@ -4385,6 +4398,50 @@ static void checkTracks (const juce::File& folder)
     song.stepTrack (beat, -1);
     song.stepTrack (left, 1);
     check (order() == "Beat Lead Adlibs Gruppe -Double R -Double L", "In der Gruppe bleibt es unter sich");
+
+    {
+        const auto kept = song;
+        const auto drop = [&] (juce::int64 id, juce::int64 over, bool lower)
+        {
+            song = kept;
+            const auto place = song.getPlaceAt (id, over, lower);
+
+            if (place.moves)
+                song.moveTrack (id, place.before, place.group);
+
+            const auto* above = kept.findTrack (place.above);
+            return order() + (place.moves ? " | " + (above != nullptr ? above->name : juce::String ("oben")) : juce::String());
+        };
+        const juce::String same = "Beat Lead Adlibs Gruppe -Double R -Double L";
+        check (drop (beat, lead, false) == "Lead Beat Adlibs Gruppe -Double R -Double L | Lead" && drop (beat, lead, true) == "Lead Beat Adlibs Gruppe -Double R -Double L | Lead",
+               "Ziehen: Der Nachbar unten reicht, egal welche Haelfte");
+        check (drop (lead, beat, true) == "Lead Beat Adlibs Gruppe -Double R -Double L | oben", "Ziehen: Der Nachbar oben reicht auch");
+        check (drop (beat, adlibs, false) == "Lead Beat Adlibs Gruppe -Double R -Double L | Lead", "Ziehen: Weiter weg zaehlt die Haelfte");
+        check (drop (beat, beat, true) == same && drop (group, left, true) == same, "Ziehen: Ueber sich selbst bleibt alles");
+        check (drop (beat, group, true) == "Lead Adlibs Gruppe -Beat -Double R -Double L | Gruppe", "Ziehen: In die Gruppe");
+        check (drop (beat, left, true) == "Lead Adlibs Gruppe -Double R -Double L -Beat | Double L", "Ziehen: Ans Ende der Gruppe");
+        check (drop (left, 0, false) == "Beat Lead Adlibs Gruppe -Double R Double L | Double R", "Ziehen: Unten aus der Gruppe heraus");
+        check (drop (right, group, true) == "Beat Lead Adlibs Double R Gruppe -Double L | Adlibs", "Ziehen: Oben aus der Gruppe heraus");
+        check (drop (group, adlibs, true) == "Beat Lead Gruppe -Double R -Double L Adlibs | Lead", "Ziehen: Die Gruppe nimmt ihre Spuren mit");
+        check (drop (adlibs, group, false) == "Beat Lead Gruppe -Adlibs -Double R -Double L | Gruppe", "Ziehen: Von oben in die Gruppe");
+
+        auto folded = kept;
+        folded.findTrack (group)->folded = true;
+        const auto place = folded.getPlaceAt (adlibs, group, true);
+        folded.moveTrack (adlibs, place.before, place.group);
+        check (place.moves && place.group == 0 && place.above == group && folded.tracks.back().id == adlibs, "Ziehen: An einer zugeklappten Gruppe vorbei");
+
+        auto pads = kept;
+        pads.findTrack (beat)->instrument.type = Instrument::Type::drums;
+        pads.addPadChannel (beat, 1, "Kick");
+        pads.addPadChannel (beat, 2, "Snare");
+        const auto kick = pads.tracks[1].id, snare = pads.tracks[2].id;
+        const auto down = pads.getPlaceAt (kick, snare, true);
+        check (down.moves && ! pads.getPlaceAt (kick, lead, true).moves && ! pads.getPlaceAt (kick, 0, false).moves, "Ziehen: Pad-Kanaele bleiben bei ihren Drums");
+        pads.moveTrack (kick, down.before, down.group);
+        check (pads.tracks[1].id == snare && pads.tracks[2].id == kick, "Ziehen: Pad-Kanaele untereinander");
+        song = kept;
+    }
 
     auto& track = *song.findTrack (left);
     Clip clip;

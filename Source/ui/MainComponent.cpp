@@ -2789,6 +2789,8 @@ bool MainComponent::perform (Action action)
 
         case Action::trackUp:           arrange.selectNeighbour (-1); break;
         case Action::trackDown:         arrange.selectNeighbour (1); break;
+        case Action::moveTrackUp:       arrange.moveSelectedTrack (-1); break;
+        case Action::moveTrackDown:     arrange.moveSelectedTrack (1); break;
         case Action::addTrack:          showTrackMenu(); break;
         case Action::trackMute:         editTrack ([] (Track& t) { t.mute = ! t.mute; }); break;
         case Action::trackSolo:         editTrack ([] (Track& t) { t.solo = ! t.solo; }); break;

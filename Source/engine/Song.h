@@ -283,6 +283,9 @@ struct Track
     bool isBus() const noexcept             { return role != Role::track; }
     bool playsPlugin() const noexcept       { return instrument.type == Instrument::Type::plugin; }
     Insert* findInsert (juce::int64 insertID) noexcept;
+
+    /** To this place in the chain, counted without it. The plugin that is the instrument stays in front. False: nothing changed. */
+    bool moveInsert (juce::int64 insertID, int place);
     Send* findSend (juce::int64 target) noexcept;
 
     /** Null if there is no such curve (yet). */
@@ -416,6 +419,18 @@ struct Song : BeatMap // the tempo and its changes
 
     /** In front of another one (0: to the end) and into a group (0: none). A group takes its tracks along. */
     void moveTrack (juce::int64 trackID, juce::int64 beforeID, juce::int64 groupID);
+
+    /** Where a dragged track would go. */
+    struct TrackPlace
+    {
+        juce::int64 before = 0, group = 0;      // for moveTrack
+        juce::int64 above = 0;                  // the track in sight it would come below, 0: none
+        bool moves = false;                     // false: everything stays as it is
+    };
+
+    /** For a track that is held over the upper or lower half of another one (0: below all of them).
+        Next to its old place both halves lead past the other one, so that a short way is enough. */
+    TrackPlace getPlaceAt (juce::int64 trackID, juce::int64 overID, bool lowerHalf) const;
 
     /** One place up (-1) or down (1), among its neighbours in the group or outside. */
     void stepTrack (juce::int64 trackID, int direction);
