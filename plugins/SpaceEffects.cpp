@@ -184,7 +184,8 @@ const std::vector<BuiltInPlugin>& getBuiltInPlugins()
             { "vok4lz", "V0K4LZ", "Vocal-Kette", false, createVok4lz },
             { "master", "Master Channel", "Mastering-Kette", false, createMasterChannel },
             { "eq", "EQ", utf8 ("parametrisch, 6 Bänder, mit Analyzer"), false, createEqualiser },
-            { "compressor", "Kompressor", utf8 ("mit Sidechain-Eingang"), false, createCompressor },
+            { "smooth", "Smooth Comp", utf8 ("weicher Kompressor mit Sidechain-Eingang"), false, createSmoothComp },
+            { "compressor", "Kompressor", {}, false, createCompressor, false },
             { "limiter", "Limiter", utf8 ("True Peak, für den Master"), false, createLimiter },
             { "hall", "Hall", utf8 ("algorithmisch"), false, [] { return std::make_unique<Hall>(); } },
             { "delay", "Delay", utf8 ("temposynchron"), false, [] { return std::make_unique<Echo>(); } } };

@@ -26,7 +26,6 @@ struct Layout
 const Layout& getLayout (const juce::String& plugin)
 {
     static const std::map<juce::String, Layout> layouts {
-        { "compressor",      { Kind::dynamics } },
         { "limiter",         { Kind::dynamics } },
         { "hall",            { Kind::decay } },
         { "delay",           { Kind::decay } },

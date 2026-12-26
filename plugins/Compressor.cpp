@@ -1,4 +1,5 @@
 // Turns loud passages down. With a side chain, another track decides when: the kick pushes the 808 out of the way.
+// Two of a kind: the smooth one is in the menu, the plain one stays as it was for older projects.
 
 #include "BuiltInPlugins.h"
 #include "PluginFace.h"
@@ -14,10 +15,10 @@ juce::String utf8 (const char* text)    { return juce::String::fromUTF8 (text); 
 class Compressor final : public juce::AudioProcessor
 {
 public:
-    Compressor()
+    explicit Compressor (bool smooth)
         : AudioProcessor (BusesProperties().withInput ("In", juce::AudioChannelSet::stereo())
                                            .withInput ("Sidechain", juce::AudioChannelSet::stereo(), false)
-                                           .withOutput ("Out", juce::AudioChannelSet::stereo()))
+                                           .withOutput ("Out", juce::AudioChannelSet::stereo())), isSmooth (smooth)
     {
         const auto add = [this] (const char* id, const char* name, float low, float high, float middle, float initially, std::function<juce::String (float)> toText)
         {
@@ -30,8 +31,8 @@ public:
             return parameter;
         };
         threshold = add ("threshold", "Threshold", -60.0f, 0.0f, -24.0f, -24.0f, [] (float v) { return juce::String (v, 1) + " dB"; });
-        ratio     = add ("ratio", "Ratio", 1.0f, 20.0f, 4.0f, 4.0f, [] (float v) { return juce::String (v, 1) + " : 1"; });
-        attack    = add ("attack", "Attack", 0.1f, 100.0f, 8.0f, 3.0f, [] (float v) { return juce::String (v, 1) + " ms"; });
+        ratio     = add ("ratio", "Ratio", 1.0f, 20.0f, 4.0f, isSmooth ? 3.0f : 4.0f, [] (float v) { return juce::String (v, 1) + " : 1"; });
+        attack    = add ("attack", "Attack", isSmooth ? 1.0f : 0.1f, 100.0f, isSmooth ? 15.0f : 8.0f, isSmooth ? 15.0f : 3.0f, [] (float v) { return juce::String (v, 1) + " ms"; });
         release   = add ("release", "Release", 10.0f, 1000.0f, 150.0f, 120.0f, [] (float v) { return juce::String (v, 0) + " ms"; });
         listen    = add ("listen", "SC-Tiefpass", 60.0f, 20000.0f, 1000.0f, 20000.0f, [] (float v) { return v > 19900.0f ? juce::String ("alles") : juce::String (v, 0) + " Hz"; });
         makeup    = add ("makeup", "Make-up", 0.0f, 24.0f, 8.0f, 0.0f, [] (float v) { return juce::String (v, 1) + " dB"; });
@@ -43,7 +44,7 @@ public:
     void prepareToPlay (double, int) override
     {
         filters = {};
-        reduction = 0.0f;
+        reduction = memory = power = 0.0f;
     }
 
     using AudioProcessor::processBlock;
@@ -67,6 +68,10 @@ public:
         const float g = std::tan (pi * juce::jmin (listen->get(), rate * 0.45f) / rate), k = 1.41421356f, a1 = 1.0f / (1.0f + g * (g + k)), a2 = g * a1, a3 = g * a2;
         float most = 0.0f;
 
+        // Smooth: it hears the mean power and bends over 18 dB. What was held down for long comes back slowly, a short peak soon.
+        const float listening = toStep (juce::jlimit (2.0f, 20.0f, attack->get())), knee = isSmooth ? 18.0f : 6.0f;
+        const float remember = toStep (400.0f), forget = toStep (release->get() * 6.0f);
+
         for (int i = 0; i < numFrames; ++i)
         {
             float level = 0.0f;
@@ -85,12 +90,20 @@ public:
                 level = juce::jmax (level, std::abs (sample));
             }
 
-            // How far over, with a soft bend 6 dB wide
+            if (isSmooth)
+            {
+                power += listening * (level * level - power);
+                level = std::sqrt (2.0f * power); // a sine counts with its peak
+            }
+
+            // How far over, with a soft bend
             const float over = juce::Decibels::gainToDecibels (level, -120.0f) - start;
-            const float wanted = slope * (over <= -3.0f ? 0.0f : over >= 3.0f ? over : (over + 3.0f) * (over + 3.0f) / 12.0f);
+            const float wanted = slope * (over <= -0.5f * knee ? 0.0f : over >= 0.5f * knee ? over : juce::square (over + 0.5f * knee) / (2.0f * knee));
             reduction += (wanted > reduction ? down : up) * (wanted - reduction);
-            most = juce::jmax (most, reduction);
-            const float factor = juce::Decibels::decibelsToGain (gain - reduction, -200.0f);
+            memory += (wanted > memory ? remember : forget) * (wanted - memory);
+            const float taken = isSmooth ? juce::jmax (reduction, 0.75f * memory) : reduction;
+            most = juce::jmax (most, taken);
+            const float factor = juce::Decibels::decibelsToGain (gain - taken, -200.0f);
 
             for (int c = 0; c < 2; ++c)
                 audio.getWritePointer (c)[i] *= factor;
@@ -107,7 +120,7 @@ public:
         return layout.getMainInputChannelSet() == stereo && layout.getMainOutputChannelSet() == stereo && (side.isDisabled() || side == stereo || side == juce::AudioChannelSet::mono());
     }
 
-    const juce::String getName() const override                     { return "Kompressor"; }
+    const juce::String getName() const override                     { return isSmooth ? "Smooth Comp" : "Kompressor"; }
     void releaseResources() override                                {}
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override                                 { return true; }
@@ -140,13 +153,15 @@ public:
 private:
     std::array<juce::AudioParameterFloat*, 6> getAll() const        { return { threshold, ratio, attack, release, listen, makeup }; }
 
+    const bool isSmooth;
     juce::AudioParameterFloat *threshold, *ratio, *attack, *release, *listen, *makeup;
     std::array<std::array<float, 2>, 2> filters {};
-    float reduction = 0.0f;
+    float reduction = 0.0f, memory = 0.0f, power = 0.0f;
     std::atomic<float> shown { 0.0f };
 };
 
-juce::AudioProcessorEditor* Compressor::createEditor()      { return makePluginFace (*this, "compressor", [this] { return readReduction(); }); }
+juce::AudioProcessorEditor* Compressor::createEditor()      { return makeCompressorFace (*this, isSmooth ? "smooth" : "compressor", [this] { return readReduction(); }); }
 }
 
-std::unique_ptr<juce::AudioProcessor> createCompressor()    { return std::make_unique<Compressor>(); }
+std::unique_ptr<juce::AudioProcessor> createCompressor()    { return std::make_unique<Compressor> (false); }
+std::unique_ptr<juce::AudioProcessor> createSmoothComp()    { return std::make_unique<Compressor> (true); }
