@@ -51,9 +51,6 @@ M4NUVOK4LZAudioProcessorEditor::M4NUVOK4LZAudioProcessorEditor(M4NUVOK4LZAudioPr
     processor.editorOpen.store(true, std::memory_order_relaxed);
     setLookAndFeel(&look);
     setOpaque(true);
-    openGLContext.setComponentPaintingEnabled(true);
-    openGLContext.setContinuousRepainting(false);
-    openGLContext.attachTo(*this);
 
     brushing = Steel::makeBrushing(designWidth, designHeight);
     logo = juce::ImageFileFormat::loadFrom(BinaryData::m4nuenginelogosteel_png, BinaryData::m4nuenginelogosteel_pngSize);
@@ -101,7 +98,6 @@ M4NUVOK4LZAudioProcessorEditor::M4NUVOK4LZAudioProcessorEditor(M4NUVOK4LZAudioPr
 M4NUVOK4LZAudioProcessorEditor::~M4NUVOK4LZAudioProcessorEditor()
 {
     stopTimer();
-    openGLContext.detach();
     tooltips->setLookAndFeel(nullptr);
     setLookAndFeel(nullptr);
     processor.editorOpen.store(false, std::memory_order_relaxed);

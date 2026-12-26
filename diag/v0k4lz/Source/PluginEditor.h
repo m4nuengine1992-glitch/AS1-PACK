@@ -70,7 +70,6 @@ private:
     void setParameter(const juce::String& id, float value);
 
     M4NUVOK4LZAudioProcessor& processor;
-    juce::OpenGLContext openGLContext;
     Steel::Look look;
     std::unique_ptr<Plate> plate;
     juce::Image brushing, logo;
