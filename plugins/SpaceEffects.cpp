@@ -199,7 +199,7 @@ const std::vector<BuiltInPlugin>& getBuiltInPlugins()
                 plugin.name = utf8 ("Sättigung");
             else if (plugin.key == "aw-DeBess")
                 plugin.name = "De-Esser";
-            else if (juce::StringArray { "aw-Galactic3", "aw-TapeDelay2", "aw-GrindAmp", "aw-ToTape9", "aw-Pockey2" }.contains (plugin.key))
+            else if (plugin.key == "aw-GrindAmp" || plugin.key == "aw-Pockey2")
             {
                 plugin.group = {};
                 continue;
