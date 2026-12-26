@@ -1,5 +1,5 @@
 # Fails when a program contains ASIO. Programs that go to other people must not, as long as there is no
-# signed agreement with Steinberg.   cmake -DEXE="AS1 PACK.exe" -P tools/no-asio.cmake
+# signed agreement with Steinberg.   cmake -DEXE="AS1 PAC.exe" -P tools/no-asio.cmake
 if(NOT EXISTS "${EXE}")
     message(FATAL_ERROR "Nicht gefunden: ${EXE}")
 endif()

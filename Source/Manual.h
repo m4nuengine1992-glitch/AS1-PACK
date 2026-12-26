@@ -5,7 +5,7 @@
 /** Manual and licences, built into the program and shown in the browser of the computer. Both work without a network. */
 namespace Manual
 {
-    /** The page made from the README, only the part about using AS1 PACK. */
+    /** The page made from the README, only the part about using AS1 PAC. */
     juce::String makePage (const juce::String& readme);
 
     /** The licences as a page. */

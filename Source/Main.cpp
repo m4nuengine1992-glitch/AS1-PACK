@@ -59,7 +59,7 @@ private:
     struct Window final : public juce::DocumentWindow
     {
         explicit Window (juce::PropertiesFile& s)
-            : DocumentWindow (juce::String ("AS1 PACK ") + (sizeof (void*) == 8 ? "(64 Bit)" : "(32 Bit)"),
+            : DocumentWindow (juce::String ("AS1 PAC ") + (sizeof (void*) == 8 ? "(64 Bit)" : "(32 Bit)"),
                               juce::Desktop::getInstance().getDefaultLookAndFeel().findColour (ResizableWindow::backgroundColourId),
                               allButtons)
         {
