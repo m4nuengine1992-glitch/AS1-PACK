@@ -60,7 +60,7 @@ public:
         g.drawLine ({ cross.getTopLeft(), cross.getBottomRight() }, 1.4f);
         g.drawLine ({ cross.getBottomLeft(), cross.getTopRight() }, 1.4f);
 
-        g.setColour (front ? Colours::accent.withAlpha (0.7f) : Colours::outline.withAlpha (0.8f));
+        g.setColour (front ? Colours::outline.brighter (0.15f) : Colours::outline.withAlpha (0.7f));
         g.drawRect (getLocalBounds(), 1);
     }
 

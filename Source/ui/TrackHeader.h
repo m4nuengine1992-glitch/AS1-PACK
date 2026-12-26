@@ -20,11 +20,11 @@ inline juce::String utf8 (const char* text)     { return juce::String::fromUTF8 
 // wine red and plum and half transparent. Bright red is for recording and clipping only.
 namespace Colours
 {
-const juce::Colour background { 0xff171c1f }, panel { 0xff20262a }, lane { 0xff0f1213 }, laneSelected { 0xff171b1d },
-                   line { 0xff2c3235 }, text { 0xffd5d9db }, dim { 0xff8b9296 }, key { 0xff2f3539 }, outline { 0xff54595e },
-                   clip { 0xff3d454a }, clipSelected { 0xff5f6a70 }, wave { 0xffc3ced3 },
+const juce::Colour background { 0xff2b3237 }, panel { 0xff384046 }, lane { 0xff20262a }, laneSelected { 0xff2b3237 },
+                   line { 0xff454e54 }, text { 0xffe2e6e8 }, dim { 0xffa6aeb3 }, key { 0xff49535a }, outline { 0xff717c83 },
+                   clip { 0xff566168 }, clipSelected { 0xff778590 }, wave { 0xffc3ced3 },
                    wine { 0xffb03a58 }, berry { 0xff9d3f7c }, violet { 0xff8a50aa }, plum { 0xff6a589c },
-                   accent { 0xffa3adb2 }, onAccent { 0xff14181a }, red { 0xffd92f35 };
+                   accent { 0xffb0babf }, onAccent { 0xff14181a }, red { 0xffd92f35 };
 
 // For narrow stripes only. Track::colour counts from 1.
 const std::array<std::pair<const char*, juce::Colour>, 8> tracks { { { "Weinrot", wine }, { "Beere", berry }, { "Violett", violet }, { "Pflaume", plum },

@@ -5,7 +5,9 @@ struct PluginRack::Window final : public juce::DocumentWindow
     Window (PluginRack& r, juce::int64 id, const juce::String& title, juce::AudioProcessor& processor)
         : DocumentWindow (title, Colours::panel, closeButton), rack (r), insertID (id)
     {
-        setUsingNativeTitleBar (true);
+        // Its own title bar: that of Windows is white and does not know the shape a plugin wants to keep.
+        setTitleBarHeight (26);
+        setTitleBarTextCentred (false);
         juce::AudioProcessorEditor* editor = nullptr;
         PluginGuard::run ([&] { editor = processor.createEditorAndMakeActive(); });
 
@@ -14,6 +16,7 @@ struct PluginRack::Window final : public juce::DocumentWindow
 
         setResizable (editor->isResizable(), false);
         setContentOwned (editor, true);
+        setConstrainer (&constrainer);
 
         const int step = (int) (rack.windows.size() % 6) * 28;
         const auto screen = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
@@ -24,7 +27,17 @@ struct PluginRack::Window final : public juce::DocumentWindow
         toFront (true);
     }
 
-    ~Window() override      { clearContentComponent(); }
+    ~Window() override
+    {
+        setConstrainer (nullptr);
+        clearContentComponent();
+    }
+
+    void childBoundsChanged (juce::Component* child) override
+    {
+        const juce::ScopedValueSetter<juce::Rectangle<int>> wanted (constrainer.wanted, child != nullptr && child == getContentComponent() ? child->getLocalBounds() : juce::Rectangle<int>());
+        DocumentWindow::childBoundsChanged (child);
+    }
 
     void closeButtonPressed() override
     {
@@ -49,8 +62,32 @@ struct PluginRack::Window final : public juce::DocumentWindow
         return DocumentWindow::keyStateChanged (isDown);
     }
 
+    /** Holds the window to the limits and the shape of the plugin in it. */
+    struct Constrainer final : public juce::BorderedComponentBoundsConstrainer
+    {
+        explicit Constrainer (Window& w) : window (w) {}
+
+        juce::AudioProcessorEditor* getEditor() const                           { return dynamic_cast<juce::AudioProcessorEditor*> (window.getContentComponent()); }
+        juce::ComponentBoundsConstrainer* getWrappedConstrainer() const override { auto* e = getEditor(); return e != nullptr ? e->getConstrainer() : nullptr; }
+        juce::BorderSize<int> getAdditionalBorder() const override              { return window.getContentComponentBorder(); }
+
+        void checkBounds (juce::Rectangle<int>& bounds, const juce::Rectangle<int>& previous, const juce::Rectangle<int>& limits, bool top, bool left, bool bottom, bool right) override
+        {
+            if (! wanted.isEmpty()) // the plugin itself asked for this size
+                bounds = getAdditionalBorder().addedTo (wanted).withPosition (previous.getPosition());
+            else if (auto* e = getEditor(); e != nullptr && ! e->isResizable())
+                bounds = previous.withPosition (bounds.getPosition());
+            else
+                BorderedComponentBoundsConstrainer::checkBounds (bounds, previous, limits, top, left, bottom, right);
+        }
+
+        Window& window;
+        juce::Rectangle<int> wanted;
+    };
+
     PluginRack& rack;
     const juce::int64 insertID;
+    Constrainer constrainer { *this };
 };
 
 //==============================================================================

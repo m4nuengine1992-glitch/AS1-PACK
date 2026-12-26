@@ -72,7 +72,7 @@ void SwitchLook::drawButtonBackground (juce::Graphics& g, juce::Button& button, 
 {
     const auto area = button.getLocalBounds().toFloat().reduced (0.5f).withTrimmedBottom (1.0f);
     const bool on = button.getToggleState(), pressed = on || isDown;
-    const auto steel = juce::Colour (0xff4a5157).brighter (isOver ? 0.12f : 0.0f).withMultipliedAlpha (button.isEnabled() ? 1.0f : 0.5f);
+    const auto steel = juce::Colour (0xff616b72).brighter (isOver ? 0.12f : 0.0f).withMultipliedAlpha (button.isEnabled() ? 1.0f : 0.5f);
     const auto top = on ? button.findColour (juce::TextButton::buttonOnColourId).darker (0.15f) : steel.brighter (0.18f), bottom = on ? button.findColour (juce::TextButton::buttonOnColourId).brighter (0.12f) : steel.darker (0.55f);
 
     g.setColour (juce::Colours::black.withAlpha (0.45f));
@@ -814,7 +814,7 @@ void TrackHeader::paint (juce::Graphics& g)
         }();
         const int height = getMainHeight();
         const auto plate = juce::Rectangle<int> (getWidth(), height - 1);
-        const auto steel = selected ? juce::Colour (0xff3d454a) : juce::Colour (0xff2c3338);
+        const auto steel = selected ? juce::Colour (0xff56616a) : juce::Colour (0xff414b51);
         g.setGradientFill (juce::ColourGradient::vertical (steel.brighter (0.10f), 0.0f, steel.darker (0.28f), (float) height));
         g.fillRect (plate);
         g.setTiledImageFill (brushed, 0, 0, 1.0f);
