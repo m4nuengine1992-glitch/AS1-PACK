@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.58.1 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.60.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -76,6 +76,8 @@ set(M4NU_ENGINE_SOURCES
     Source/engine/InputHistory.h
     Source/engine/InputTest.cpp
     Source/engine/InputTest.h
+    Source/engine/VocalParts.cpp
+    Source/engine/VocalParts.h
     Source/engine/Recording.cpp
     Source/engine/Recording.h
     Source/engine/Resampler.cpp
@@ -143,8 +145,10 @@ if(M4NU_BUILD_APP)
         plugins/master/Assets/fonts/Inter-Regular.ttf
         plugins/master/Assets/fonts/Inter-Medium.ttf)
 
+    juce_add_binary_data(M4NUBummbleData HEADER_NAME BummbleData.h NAMESPACE BummbleData SOURCES
+        plugins/bummble/Assets/m4nn4m-logo.png)
     # Their source is the same as in the plugin projects, so our warnings do not apply to it.
-    set_source_files_properties(plugins/Vok4lz.cpp plugins/MasterChannel.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>")
+    set_source_files_properties(plugins/Vok4lz.cpp plugins/MasterChannel.cpp plugins/Bummble.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>")
 
     # Free effects by Airwindows. Built apart, so our warnings do not apply to them.
     file(GLOB M4NU_AIRWINDOWS_SOURCES CONFIGURE_DEPENDS plugins/airwindows/*.cpp plugins/airwindows/effects/*.cpp)
@@ -162,6 +166,7 @@ if(M4NU_BUILD_APP)
         plugins/Limiter.cpp
         plugins/MasterChannel.cpp
         plugins/Vok4lz.cpp
+        plugins/Bummble.cpp
         plugins/Mda.cpp
         plugins/AmpFace.cpp
         plugins/GalaxyFace.cpp
@@ -200,6 +205,8 @@ if(M4NU_BUILD_APP)
         Source/PluginLibrary.h
         Source/engine/DeviceIO.cpp
         Source/engine/DeviceIO.h
+        Source/engine/LatencyTuner.cpp
+        Source/engine/LatencyTuner.h
         Source/engine/InputCheck.h
         Source/ui/Automation.cpp
         Source/ui/Browser.cpp
@@ -239,6 +246,7 @@ if(M4NU_BUILD_APP)
     Source/ui/PocketPanel.cpp
     Source/ui/RecordPanel.cpp
     Source/ui/RecordPanel.h
+    Source/ui/VocalMenus.h
     Source/ui/PocketPanel.h
     Source/ui/ExportPanel.h
     Source/ui/Shortcuts.cpp
@@ -269,6 +277,7 @@ if(M4NU_BUILD_APP)
         M4NUAirwindows
         M4NUVok4lzData
         M4NUMasterData
+        M4NUBummbleData
         M4NUTexts
         juce::juce_audio_utils
         juce::juce_dsp
@@ -279,13 +288,14 @@ endif()
 include(CTest)
 if(BUILD_TESTING)
     juce_add_console_app(daw_engine_check PRODUCT_NAME "daw_engine_check")
-    target_sources(daw_engine_check PRIVATE ${M4NU_ENGINE_SOURCES} tests/engine_check.cpp)
+    target_sources(daw_engine_check PRIVATE ${M4NU_ENGINE_SOURCES} Source/engine/LatencyTuner.cpp Source/engine/LatencyTuner.h tests/engine_check.cpp)
     target_include_directories(daw_engine_check PRIVATE Source plugins plugins/signalsmith)
     target_compile_definitions(daw_engine_check PRIVATE
         JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
     target_link_libraries(daw_engine_check PRIVATE
         M4NUOneShots
         M4NUInstruments
+        juce::juce_audio_devices
         juce::juce_audio_formats
         juce::juce_audio_processors_headless
         juce::juce_dsp
@@ -308,6 +318,7 @@ if(BUILD_TESTING)
             M4NUAirwindows
             M4NUVok4lzData
             M4NUMasterData
+            M4NUBummbleData
             juce::juce_audio_utils
             juce::juce_dsp
             juce::juce_recommended_config_flags
@@ -325,6 +336,7 @@ if(BUILD_TESTING)
             M4NUAirwindows
             M4NUVok4lzData
             M4NUMasterData
+            M4NUBummbleData
             juce::juce_audio_utils
             juce::juce_dsp
             juce::juce_recommended_config_flags
@@ -342,6 +354,7 @@ if(BUILD_TESTING)
             M4NUAirwindows
             M4NUVok4lzData
             M4NUMasterData
+            M4NUBummbleData
             juce::juce_audio_utils
             juce::juce_dsp
             juce::juce_recommended_config_flags

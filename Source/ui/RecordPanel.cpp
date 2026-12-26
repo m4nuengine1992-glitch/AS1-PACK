@@ -14,8 +14,8 @@ juce::String withComma (double value, int decimals)
 }
 }
 
-RecordPanel::RecordPanel (Session& s, PlaybackEngine& e, DeviceIO& d, juce::File roomFile)
-    : session (s), engine (e), output (d), room (std::move (roomFile))
+RecordPanel::RecordPanel (Session& s, PlaybackEngine& e, DeviceIO& d, juce::AudioDeviceManager& m, juce::File roomFile)
+    : session (s), engine (e), output (d), devices (m), room (std::move (roomFile))
 {
     for (auto* title : { &latencyTitle, &roomTitle, &keepTitle })
         title->setFont (juce::FontOptions (15.0f, juce::Font::bold));
@@ -31,7 +31,7 @@ RecordPanel::RecordPanel (Session& s, PlaybackEngine& e, DeviceIO& d, juce::File
     for (auto* label : { &latencyInfo, &roomInfo, &keepInfo })
         label->setJustificationType (juce::Justification::topLeft);
 
-    for (auto* label : { &input, &level, &latencyTitle, &latency, &latencyInfo, &roomTitle, &roomInfo, &keepTitle, &keepInfo, &space })
+    for (auto* label : { &input, &level, &latencyTitle, &delay, &latency, &latencyInfo, &roomTitle, &roomInfo, &keepTitle, &keepInfo, &space })
     {
         label->setMinimumHorizontalScale (1.0f);
         label->setBorderSize ({ 0, 0, 0, 0 });
@@ -44,6 +44,10 @@ RecordPanel::RecordPanel (Session& s, PlaybackEngine& e, DeviceIO& d, juce::File
     keepButton.onClick = [this] { if (onKeep) onKeep(); };
     monitoring.onClick = [this] { if (onMonitoring) onMonitoring(); };
     monitoring.setClickingTogglesState (false);
+    direct.onClick = [this] { if (onDirect) onDirect (direct.getToggleState()); };
+    direct.setTooltip (utf8 ("Führt den Eingang direkt zum Ausgang. Die Latenz der Plugins entfällt, aufgenommen und abgemischt wird unverändert"));
+    tuneButton.onClick = [this] { chooseMode(); };
+    tuneButton.setTooltip (utf8 ("Sucht für das aktive Mikrofon und den aktiven Ausgang den kleinsten Puffer ohne Aussetzer"));
     Shortcuts::get().setTip (monitoring, utf8 ("Eingang der aufnahmebereiten Spuren durch deren Plugins abhören"), Action::monitor);
     Shortcuts::get().setTip (keepButton, utf8 ("Übernimmt den zuletzt empfangenen Eingang als Take auf die aufnahmebereiten Spuren"), Action::keepInput);
     latencyButton.setTooltip (utf8 ("Spielt drei kurze Testsignale über die Kopfhörer und misst ihren Weg durch das Mikrofon"));
@@ -56,7 +60,7 @@ RecordPanel::RecordPanel (Session& s, PlaybackEngine& e, DeviceIO& d, juce::File
     correction.setTooltip (utf8 ("Korrektur zusätzlich zur Latenz des Treibers. Höhere Werte legen Aufnahmen früher."));
     correction.onValueChange = [this] { if (onCorrection) onCorrection ({ correction.getValue(), false }); };
 
-    for (auto* component : std::initializer_list<juce::Component*> { &deviceButton, &latencyButton, &roomButton, &keepButton, &monitoring, &correction })
+    for (auto* component : std::initializer_list<juce::Component*> { &deviceButton, &latencyButton, &tuneButton, &direct, &roomButton, &keepButton, &monitoring, &correction })
     {
         component->setWantsKeyboardFocus (false);
         addAndMakeVisible (component);
@@ -64,13 +68,71 @@ RecordPanel::RecordPanel (Session& s, PlaybackEngine& e, DeviceIO& d, juce::File
 
     setWantsKeyboardFocus (true);
     showRoom();
-    setSize (520, 466);
+    setSize (520, 508);
 }
 
 RecordPanel::~RecordPanel()
 {
     if (test != Test::none)
         output.endTest();
+}
+
+void RecordPanel::chooseMode()
+{
+    if (tuner.isRunning())
+    {
+        tuner.cancel(); // the same button
+        latencyInfo.setText (utf8 ("Abgebrochen, vorherige Einstellung wiederhergestellt."), juce::dontSendNotification);
+
+        if (onSwitched)
+            onSwitched();
+
+        return;
+    }
+
+    juce::PopupMenu menu;
+
+    if (getInputNames && ! getInputNames().isEmpty()) // without a microphone it would keep a stand-in
+        for (const auto& mode : tuner.getModes())
+            menu.addItem ((mode.type.contains ("Low Latency") ? juce::String ("Geteilter Modus (Low Latency)") : mode.isExclusive ? utf8 ("Exklusiver Modus, andere Programme bleiben stumm") : mode.type)
+                            + (mode.isCurrent ? ", aktiv: kleinsten Puffer suchen" : ""), [this, type = mode.type]
+            {
+                if (session.isRecording() || test != Test::none)
+                    return;
+
+                engine.stop();
+                latencyInfo.setText (utf8 ("Puffergrößen werden geprüft..."), juce::dontSendNotification);
+                tuner.start (type, getNow());
+            });
+
+    if (menu.getNumItems() == 0)
+    {
+        latencyInfo.setText (utf8 ("Für dieses Audiogerät ist kein schnellerer Modus verfügbar."), juce::dontSendNotification);
+        return;
+    }
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (tuneButton).withDeletionCheck (*this));
+}
+
+void RecordPanel::showTuned (const LatencyTuner::Result& result)
+{
+    using State = LatencyTuner::Result::State;
+    juce::String text;
+
+    switch (result.state)
+    {
+        case State::faster:     text = "Treiberlatenz von " + withComma (1000.0 * result.before, 1) + " auf " + withComma (1000.0 * result.after, 1) + " ms verringert, Puffer "
+                                         + juce::String (result.buffer) + utf8 (" Samples. Latenz jetzt neu messen. Bei Aussetzern den Puffer unter Audiogerät erhöhen."); break;
+        case State::notFaster:  text = utf8 ("Dieser Modus ist nicht schneller. Vorherige Einstellung wiederhergestellt."); break;
+        case State::unsteady:   text = utf8 ("Keine Puffergröße ohne Aussetzer gefunden. Vorherige Einstellung wiederhergestellt."); break;
+        case State::failed:     text = utf8 ("Das Audiogerät unterstützt diesen Modus nicht oder wird von einem anderen Programm verwendet. Vorherige Einstellung wiederhergestellt."); break;
+        case State::lost:       text = utf8 ("Audiogerät nicht mehr erreichbar. Bitte unter Audiogerät neu auswählen."); break;
+    }
+
+    latencyInfo.setText (text, juce::dontSendNotification);
+
+    if (onSwitched && result.state != State::lost)
+        onSwitched();
 }
 
 void RecordPanel::start (Test wanted)
@@ -248,11 +310,15 @@ void RecordPanel::update (float inputPeak)
                                                                         + juce::String (juce::roundToInt (100.0 * running->getProgress())) + " %", juce::dontSendNotification);
     }
 
+    if (tuner.isRunning())
+        if (const auto result = tuner.update (getNow()))
+            showTuned (*result);
+
     if (! isShowing())
         return;
 
     const auto names = getInputNames ? getInputNames() : juce::StringArray();
-    const bool recording = session.isRecording(), testing = test != Test::none;
+    const bool recording = session.isRecording(), testing = test != Test::none || tuner.isRunning();
     const double now = getNow();
 
     if (test != Test::latency) // the sweeps say nothing about a voice
@@ -271,9 +337,15 @@ void RecordPanel::update (float inputPeak)
     level.setColour (juce::Label::textColourId, state == InputCheck::State::clipping ? Colours::red : Colours::text);
     input.setText (names.isEmpty() ? juce::String ("Kein Eingang") : names[juce::jlimit (0, names.size() - 1, getInput ? getInput() : 0)], juce::dontSendNotification);
     monitoring.setToggleState (isMonitoring && isMonitoring(), juce::dontSendNotification);
+    direct.setToggleState (isDirect && isDirect(), juce::dontSendNotification);
 
     const auto current = getCorrection ? getCorrection() : LatencyCorrections::Correction();
     latency.setText ("Treiber " + withComma (1000.0 * engine.getDeviceLatency(), 1) + " ms, Korrektur" + (current.measured ? " (gemessen):" : ":"), juce::dontSendNotification);
+
+    // What the singer hears of themselves: in, through the program and out again
+    const double plugins = direct.getToggleState() ? 0.0 : engine.getPluginLatency();
+    delay.setText (utf8 ("Mithören: ") + withComma (juce::jmax (0.0, 1000.0 * (engine.getDeviceLatency() + plugins) + current.ms), 1) + " ms"
+                     + (plugins > 0.0 ? ", davon Plugins " + withComma (1000.0 * plugins, 1) + " ms" : juce::String()) + (current.measured ? "" : ", nicht gemessen"), juce::dontSendNotification);
 
     if (! correction.isMouseButtonDown() && ! correction.hasKeyboardFocus (true))
         correction.setValue (current.ms, juce::dontSendNotification);
@@ -284,8 +356,10 @@ void RecordPanel::update (float inputPeak)
 
     deviceButton.setEnabled (! recording && ! testing);
     correction.setEnabled (! recording && ! testing);
-    latencyButton.setEnabled (! recording && test != Test::room);
-    roomButton.setEnabled (! recording && test != Test::latency);
+    latencyButton.setEnabled (! recording && test != Test::room && ! tuner.isRunning());
+    roomButton.setEnabled (! recording && test != Test::latency && ! tuner.isRunning());
+    tuneButton.setEnabled (! recording && test == Test::none);
+    tuneButton.setButtonText (tuner.isRunning() ? "Abbrechen" : "Latenz verringern");
     latencyButton.setButtonText (test == Test::latency ? "Abbrechen" : "Latenz messen");
     roomButton.setButtonText (test == Test::room ? "Abbrechen" : "Raum aufnehmen");
     keepButton.setEnabled (! recording && ! testing && kept >= 1.0);
@@ -348,18 +422,24 @@ void RecordPanel::resized()
     area.removeFromTop (20);
     level.setBounds (area.removeFromTop (22));
     area.removeFromTop (4);
-    monitoring.setBounds (area.removeFromTop (24).withWidth (130));
+    row = area.removeFromTop (24);
+    monitoring.setBounds (row.removeFromLeft (130));
+    direct.setBounds (row.removeFromLeft (240));
     divide();
 
     row = area.removeFromTop (26);
     latencyButton.setBounds (row.removeFromRight (130));
+    row.removeFromRight (6);
+    tuneButton.setBounds (row.removeFromRight (140));
     latencyTitle.setBounds (row);
     area.removeFromTop (6);
+    delay.setBounds (area.removeFromTop (24));
+    area.removeFromTop (2);
     row = area.removeFromTop (24);
     latency.setBounds (row.removeFromLeft (262));
     correction.setBounds (row);
     area.removeFromTop (4);
-    latencyInfo.setBounds (area.removeFromTop (36));
+    latencyInfo.setBounds (area.removeFromTop (44));
     latencyInfo.setText (latencyInfo.getText().isEmpty() ? utf8 ("Zum Messen die Kopfhörer direkt an das Mikrofon halten, nicht aufsetzen.") : latencyInfo.getText(), juce::dontSendNotification);
     divide();
 

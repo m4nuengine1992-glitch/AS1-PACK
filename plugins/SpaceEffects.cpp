@@ -185,6 +185,7 @@ const std::vector<BuiltInPlugin>& getBuiltInPlugins()
             { "master", "Master Channel", "Mastering-Kette", false, createMasterChannel },
             { "eq", "EQ", utf8 ("parametrisch, 6 Bänder, mit Analyzer"), false, createEqualiser },
             { "smooth", "Smooth Comp", utf8 ("weicher Kompressor mit Sidechain-Eingang"), false, createSmoothComp },
+            { "fet", "Bummble-G", utf8 ("FET-Kompressor"), false, createFetCompressor },
             { "compressor", "Kompressor", {}, false, createCompressor, false },
             { "limiter", "Limiter", utf8 ("True Peak, für den Master"), false, createLimiter },
             { "hall", "Hall", utf8 ("algorithmisch"), false, [] { return std::make_unique<Hall>(); } },

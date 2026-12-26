@@ -84,7 +84,10 @@ Spuren, Piano Roll, Instrument, Mixer, Plugins und Sends, Browser, Audio-Editor 
 - **Aufnahme-Fenster (Umschalt+R):** Auch über `Optionen`, `Pegel, Latenz und Raum`.
   - Pegel: Der helle Bereich der Anzeige von −18 bis −6 dB ist der Zielbereich. Darunter steht, ob die Eingangsverstärkung angepasst werden muss. Übersteuerung lässt sich nachträglich nicht beheben.
   - `Latenz messen`: Kopfhörer direkt an das Mikrofon halten. Drei kurze Testsignale bestimmen die Verzögerung, ab dann liegen Aufnahmen samplegenau. Weichen die Messungen um mehr als 1 ms voneinander ab, wird nichts gespeichert. Der Wert gilt je Audiogerät, Samplerate und Puffergröße und lässt sich von Hand ändern. Manche Treiber ändern ihre Latenz bei jedem Start, dann ist eine neue Messung nötig.
-  - `Raum aufnehmen`: Drei Sekunden Stille als Rauschprofil, mit Anzeige des Grundrauschens.
+  - `Mithören` zeigt die Verzögerung zwischen Mikrofon und Kopfhörer, dazu den Anteil der Plugins. Ohne Messung zählt die Angabe des Treibers, dann steht `nicht gemessen` dabei.
+  - `Latenz verringern`: Sucht den kleinsten Puffer, der ohne Aussetzer läuft, mit demselben Mikrofon und Kopfhörer. Unter Windows stehen dafür die Betriebsarten von WASAPI zur Wahl, geteilt mit niedriger Latenz oder exklusiv. Exklusiv ist meist schneller, andere Programme haben dann auf diesem Gerät keinen Ton. Bringt der Wechsel nichts, bleibt die bisherige Einstellung. Danach die Latenz neu messen.
+  - `Monitoring ohne Plugins`: Das Mikrofon geht an den Plugins vorbei auf den Kopfhörer, Lautstärke und Panorama der Spur gelten weiter. Die Aufnahme und ihre Wiedergabe ändern sich nicht.
+  - `Raum aufnehmen`: Drei Sekunden Stille als Rauschprofil, mit Anzeige des Grundrauschens. `Entrauschen` im Audio-Editor verwendet dieses Profil.
   - Monitoring und die freie Aufnahmezeit für die aufnahmebereiten Spuren.
 - **Punch:** Aufnahme nur im markierten Bereich. Der Bereich wird mit der rechten Maustaste im Lineal festgelegt und gilt auch für den Loop.
 - **Lyrics (F7):** Eine Zeile je Takt. Mehrzeiliger Text wird beim Einfügen auf die Takte verteilt. Bei Wiedergabe und Aufnahme werden die aktuelle und die folgende Zeile angezeigt. Die Zeilen sind an ihren Songteil gebunden.
@@ -113,6 +116,9 @@ Die Leiste über den Spuren enthält die Werkzeuge der Maus und die Funktionen f
 - **Time-Stretch (8):** Dehnt oder staucht Audio-Clips am näher gelegenen Ende.
 - **Fade (9):** Fade-In in der linken, Fade-Out in der rechten Clip-Hälfte ziehen. Nach oben oder unten ändert sich die Kurve.
 - **Aktionen:** Ausschneiden, Kopieren, Einfügen, Verdoppeln, Löschen, Normalisieren, Umkehren. `Pegel` und `Tonhöhe` gelten für alle ausgewählten Audio-Clips.
+- **Pausen:** Entfernt in den ausgewählten Clips alle Pausen ab der gewählten Länge. Die Teile bleiben an ihrer Stelle im Song und erhalten kurze Fades. Atmer gehören nicht zur Pause und bleiben erhalten.
+- **Atmer:** Senkt erkannte Atmer um 6, 12 oder 18 dB ab oder schaltet sie stumm. Die Absenkung liegt in der Clip-Automation und lässt sich dort nachbearbeiten, `Zurücksetzen` hebt sie auf.
+- **Doubles:** Gleicht die ausgewählten Doubles Silbe für Silbe an die Lead-Spur an. Als Lead gilt eine Spur mit Lead, Main oder Haupt im Namen, sonst die einzige passende Audiospur im selben Zeitraum. Kommen mehrere infrage, erscheint eine Auswahl. Die Aufnahmen dürfen höchstens 0,3 Sekunden voneinander abweichen.
 - **Anzeige:** Clip-Automation, Timing, Zoom und das Raster. `Auto` richtet sich nach dem Zoom, feste Werte reichen von Takt bis 1/32 einschließlich Triolen. Alt deaktiviert das Raster vorübergehend.
 
 ### Audiobearbeitung
@@ -136,7 +142,9 @@ Der Audio-Editor zeigt die Spur des gewählten Clips. Schnitte sind normale Clip
 - **Aufrücken (Umschalt+Entf):** Entfernt den Bereich und schließt die Lücke mit einem kurzen Crossfade. Mitgeschoben werden nur direkt anschließende Clips, nach einer Pause bleibt das Timing erhalten.
 - **Stille, Zuschneiden, Fade, Pegel:** Pause einfügen, auf die Auswahl kürzen, ein- und ausblenden, Lautstärke des Bereichs ändern.
 - **Marker (M):** Setzt einen Marker in der Aufnahme. Doppelklick benennt ihn um, Rechtsklick öffnet das Menü. `An Markern teilen` im Kontextmenü der Wellenform teilt die Auswahl oder den Clip an allen Markern.
-- **Reparatur:** De-Click und Mouth De-Click in der Auswahl oder im ganzen Clip, De-Hum in der ganzen Aufnahme. Reparieren, Absenken und Entfernen gelten für die Auswahl, auch für einen Ausschnitt im Spektrogramm. Die Berechnung läuft im Hintergrund, `Abbrechen` beendet sie. Jede Bearbeitung erzeugt eine neue Datei.
+- **Reparatur:** De-Click, Mouth De-Click und Entrauschen in der Auswahl oder im ganzen Clip, De-Hum in der ganzen Aufnahme. Reparieren, Absenken und Entfernen gelten für die Auswahl, auch für einen Ausschnitt im Spektrogramm. Die Berechnung läuft im Hintergrund, `Abbrechen` beendet sie. Jede Bearbeitung erzeugt eine neue Datei.
+- **Entrauschen:** Senkt das Grundrauschen um 6, 12 oder 18 dB und verwendet das Raumprofil aus dem Aufnahme-Fenster. Mikrofon und Raum müssen dieselben sein, ein unpassendes Profil wird gemeldet.
+- **Vocals:** Pausen entfernen und Atmer absenken, in der Auswahl oder im ganzen Clip.
 
 ### MIDI-Controller
 
@@ -188,12 +196,13 @@ Piano Roll im Einzelnen:
 - **Kanäle:** Der Master und ein Kanal je Spur mit Pan, Fader, Pegelanzeige, Stumm und Solo. Solange der Mixer offen ist, zeigen die Spurköpfe diese Regler nicht ein zweites Mal. Plugins, Sends, Ausgang und Automation des ausgewählten Kanals stehen im Fenster `Plugins`.
 - **Mix A bis D:** Vier Mixe desselben Songs, umschaltbar im Mixer, auch während der Wiedergabe. Ein Klick wechselt Pegel, Pan, Stumm, Sends und Plugin-Einstellungen. Ein unbenutzter Mix beginnt als Kopie, Rechtsklick kopiert den aktuellen Mix oder löscht. Automation, Solo und die Reihenfolge der Plugins gelten für alle Mixe. Ein Plugin, das in einem Mix neu dazukommt, steht in den anderen auf Bypass.
 - **Referenztrack:** `Referenztrack laden` im Mixer legt einen fertigen Song zum Vergleich ins Projekt. `Referenz` schaltet bei laufender Wiedergabe zwischen Mix und Referenztrack um, ein Klick in die Wellenform setzt die Startstelle, `Pegelausgleich` stellt ihn auf die Lautheit des Mix ein. Gelesen werden höchstens die ersten 8 Minuten. Der Referenztrack wird nicht exportiert und nicht in den Projektordner kopiert.
-- **Plugins:** Das Menü zeigt V0K4LZ (Vocal-Kette), Master Channel (Mastering-Kette), EQ, Smooth Comp, Limiter, Hall, Delay, Pitch & Formant, GrindAmp (Amp-Simulation), Galactic3 (Ambient-Hall) und Pockey2 (12-Bit-Sampler). `Datei`, `Plugins`, `Installierte VST3-Plugins anzeigen` ergänzt die Plugins des Rechners. Die früheren Effekte und Instrumente ohne eigene Oberfläche stehen nicht mehr im Menü, Projekte damit laden und klingen unverändert.
+- **Plugins:** Das Menü zeigt V0K4LZ (Vocal-Kette), Master Channel (Mastering-Kette), EQ, Smooth Comp, Bummble-G (FET-Kompressor), Limiter, Hall, Delay, Pitch & Formant, GrindAmp (Amp-Simulation), Galactic3 (Ambient-Hall) und Pockey2 (12-Bit-Sampler). `Datei`, `Plugins`, `Installierte VST3-Plugins anzeigen` ergänzt die Plugins des Rechners. Die früheren Effekte und Instrumente ohne eigene Oberfläche stehen nicht mehr im Menü, Projekte damit laden und klingen unverändert.
 - **Anzeige der integrierten Plugins:** Zeigt die Wirkung der aktuellen Einstellungen als Frequenzgang, Kennlinie, Wellenform mit Obertönen, Ausklang, Tonhöhe, Spektrum oder Klangverlauf. Gemessen wird mit einem Testsignal an einer Kopie des Plugins, das Audiosignal der Spur bleibt unberührt. Doppelklick auf einen Drehregler stellt den Standardwert wieder her, ein Klick auf den Wert erlaubt die Eingabe.
 - **Plugin-Ordner:** VST3-Dateien in `Musik\M4NU DAW\Plugins\64 Bit` oder `32 Bit` erscheinen direkt im Menü. Der Ordner wird bei jedem Start und über `Plugin-Ordner neu einlesen` geprüft. Projekte mit ausgeblendeten Plugins laden unverändert.
 - **Bitbreite:** Die 64-Bit-Version lädt 64-Bit-Plugins, die 32-Bit-Version 32-Bit-Plugins.
 - **EQ:** Punkte ziehen ändert Frequenz und Pegel, das Mausrad die Güte, ein Doppelklick setzt zurück.
 - **Smooth Comp:** Weicher Kompressor für Vocals, Bus und Pads. Er misst den mittleren Pegel statt der Spitzen, setzt über einen Bereich von 18 dB allmählich ein und lässt nach kurzen Spitzen schnell, nach längerer Kompression langsam los. Projekte mit dem früheren Kompressor klingen unverändert.
+- **Bummble-G:** Eigener FET-Feedback-Kompressor mit den Ratios 4, 8, 12, 20 und ALL, Sidechain-Hochpass, Auto-Release und Mix. Prototyp, nie gegen Hardware gemessen. Er braucht deutlich mehr Rechenleistung als die anderen Effekte.
 - **Limiter:** True-Peak-Limiter mit Gain, Ceiling und Release, vorgesehen als letztes Plugin auf dem Master.
 - **Routing:** `+ Send` sendet an eine Effektspur, wahlweise Pre-Fader (Rechtsklick auf den Send), der Ausgang wählt Master oder Gruppe. `Einzelausgänge für Pads` legt Mixerkanäle für einzelne Pads oder Drum-Gruppen an.
 - **Sidechain:** Rechtsklick auf das Plugin, `Sidechain-Quelle`. Das Signal wird vor dem Fader abgegriffen. `SC-Tiefpass` im Smooth Comp begrenzt die Auswertung auf tiefe Frequenzen.
@@ -225,7 +234,7 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
 
 ## Aufbau
 
-- `Source/engine/`: der Kern. Kennt weder Fenster noch Audiogerät (Ausnahme: `DeviceIO`).
+- `Source/engine/`: der Kern. Kennt weder Fenster noch Audiogerät (Ausnahmen: `DeviceIO`, `LatencyTuner`).
   - `Song`: das Projekt als reine Daten. Undo ist eine Kopie davon.
   - `Notes`: Noten, Pattern und Instrumente als Daten. `Sounds`: Werksounds, Samples und die Stimmen, die daraus Ton machen.
   - `LoopInfo`: liest Art, Tonart und Tempo aus Dateinamen und filtert danach. `FactoryMidi`: Platz für mitgelieferte MIDI-Patterns, zurzeit leer. `SoundLibrary`: Sounds, Index der eigenen Ordner und Vorhören.
@@ -235,7 +244,7 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
   - `SongStream`: ein Durchlauf durch den Song ab einer Stelle, alle Spuren vorausberechnet.
   - `VocalWords`: ordnet die Wörter einer Zeile der Aufnahme zu.
   - `PluginHost`: besitzt die laufenden Plugins. `Mixer`: Plugins, Sends, Gruppen, Automation und Latenzausgleich.
-  - `PlaybackEngine`: tauscht Streams, Metronom, Mithören. `Recording`: schreibt Aufnahmen. `InputHistory`: die letzten 30 Sekunden des Eingangs. `InputTest`: Latenzmessung und Raumaufnahme. `Exporter`: Mix, Stems und eingefrorene Spuren. `Mp3Writer`: MP3 über Windows.
+  - `PlaybackEngine`: tauscht Streams, Metronom, Mithören. `Recording`: schreibt Aufnahmen. `InputHistory`: die letzten 30 Sekunden des Eingangs. `InputTest`: Latenzmessung und Raumaufnahme. `LatencyTuner`: sucht den kleinsten Puffer ohne Aussetzer. `VocalParts`: Sprechpausen und Atmer. `Exporter`: Mix, Stems und eingefrorene Spuren. `Mp3Writer`: MP3 über Windows.
 - `Source/ui/`: die Oberfläche. `Layout`: wo jedes Fenster liegt, als reine Daten. `Workspace`: die Fenster selbst. `Elements`: was in welchem Fenster steckt, dazu die beiden Leisten. `MixStage`, `ReferencePanel`, `SongOverview`: Kanäle, Referenztrack und Songübersicht. `HistoryPanel`: der Verlauf.
 - `Source/Session`: das offene Projekt mit Undo, Import, Aufnahme, Speichern. `SessionFiles`: Projektstände, Vorlagen und Presets. `ProjectPackage`: Projekt samt Audio in einer Datei.
 - `Source/Manual`: Anleitung und Lizenzen unter `Datei`, `Hilfe`. Die Anleitung entsteht aus den Abschnitten Bedienung und Dateien dieser README.

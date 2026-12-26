@@ -48,6 +48,7 @@ private:
     IconButton* gainButton = nullptr;
     IconButton* timingButton = nullptr;
     juce::Slider gain { juce::Slider::LinearBar, juce::Slider::NoTextBox }, pitch { juce::Slider::LinearBar, juce::Slider::NoTextBox };
+    juce::TextButton pauses { "Pausen" }, breaths { "Atmer" }, doubles { "Doubles" };
     juce::ComboBox grid;
     std::vector<Group> groups;
     std::vector<int> lines;     // between the groups

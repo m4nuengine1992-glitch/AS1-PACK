@@ -365,6 +365,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     // Never remembered: through loudspeakers it would howl right at startup.
     setUp (monitorButton, "Monitoring", "Eingangssignal aufnahmebereiter Spuren ausgeben. Zur Vermeidung von Rückkopplungen Kopfhörer verwenden", [this] { engine.setMonitoring (monitorButton.getToggleState()); });
     monitorButton.setClickingTogglesState (true);
+    engine.setMonitoringDirect (settings.getBoolValue ("directMonitoring"));
 
     setUp (punchButton, "Punch", "Nur im markierten Bereich aufnehmen. Bereich mit rechter Maustaste im Lineal festlegen", [this]
     {
@@ -496,6 +497,8 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         tell (names + utf8 (": abweichende Länge, Verknüpfung aufgehoben."));
     };
     arrange.onSpectrum = [this] { showSpectrum (! audioEditor.isVisible()); };
+    audioEditor.roomFile = getDataFolder().getChildFile ("Raumprofil.wav");
+    audioEditor.onRoom = [this] { if (recordWindow == nullptr || ! recordWindow->isVisible()) showRecordPanel(); };
     audioEditor.onClose = [this] { showSpectrum (false); };
     arrange.onFlow = flow.onClose = [this] { showFlow (! flow.isVisible()); };
     flow.onTapping = [this] (bool taps) { engine.setMetronome (! taps && metronomeButton.getToggleState()); };
@@ -1548,7 +1551,7 @@ void MainComponent::showRecordPanel()
 
     if (recordWindow == nullptr)
     {
-        auto panel = std::make_unique<RecordPanel> (session, engine, output, getDataFolder().getChildFile ("Raumprofil.wav"));
+        auto panel = std::make_unique<RecordPanel> (session, engine, output, devices, getDataFolder().getChildFile ("Raumprofil.wav"));
         panel->onKey = [this] (const juce::KeyPress& key) { return keyPressed (key); };
         panel->getInputNames = [this] { return getInputNames(); };
         panel->getInput = [this]
@@ -1568,6 +1571,18 @@ void MainComponent::showRecordPanel()
         panel->onKeep = [this] { keepLastInput(); };
         panel->onMonitoring = [this] { monitorButton.triggerClick(); };
         panel->isMonitoring = [this] { return monitorButton.getToggleState(); };
+        panel->onDirect = [this] (bool isDirect)
+        {
+            settings.setValue ("directMonitoring", isDirect);
+            engine.setMonitoringDirect (isDirect);
+        };
+        panel->isDirect = [this] { return settings.getBoolValue ("directMonitoring"); };
+        panel->onSwitched = [this]
+        {
+            openMidiInputs(); // the manager closes them along with the device
+            saveDeviceSettings();
+            updateLatency();
+        };
         juce::DialogWindow::LaunchOptions options;
         options.dialogTitle = "Aufnahme";
         options.dialogBackgroundColour = Colours::background;

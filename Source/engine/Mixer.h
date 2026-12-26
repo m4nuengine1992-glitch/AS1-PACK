@@ -26,6 +26,7 @@ struct ChannelStrip
 
     // Audio thread only. Streams, live notes and the microphone add to these, the mixer empties them.
     std::array<std::array<float, blockSize>, 2> input {};
+    std::array<float, 2> directGain {};                     // where that of the last block ended
     juce::MidiBuffer midi;
     std::array<std::array<float, blockSize>, 2> tap {};     // the last block before the fader, if somebody listens
 
@@ -94,6 +95,9 @@ public:
     /** Faders, mute, solo and inputs. */
     void updateStrips (const Song&, bool monitoring);
 
+    /** The microphone goes straight to the output, past all plugins and their latency. Fader, balance and mute still count. */
+    void setMonitoringDirect (bool isDirect) noexcept       { monitorsDirectly = isDirect; }
+
     /** Builds a new graph and hands it to the audio thread. */
     void rebuild (const Song&, const PluginHost&, double rate);
 
@@ -156,7 +160,9 @@ private:
     std::atomic<Graph*> graph { nullptr };
     std::atomic<int> latency { 0 };
     juce::int64 tapped = 0;
-    std::array<std::array<float, ChannelStrip::blockSize>, 2> output {};
+    std::array<std::array<float, ChannelStrip::blockSize>, 2> output {}, direct {};
+    std::atomic<bool> monitorsDirectly { false };
+    bool hasDirect = false;                                 // audio thread
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Mixer)
 };
