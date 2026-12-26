@@ -21,6 +21,7 @@ std::unique_ptr<juce::AudioProcessor> createVok4lz();
 std::unique_ptr<juce::AudioProcessor> createMasterChannel();
 std::unique_ptr<juce::AudioProcessor> createDemon();
 std::unique_ptr<juce::AudioProcessor> createCompressor();
+std::unique_ptr<juce::AudioProcessor> createSmoothComp();
 std::unique_ptr<juce::AudioProcessor> createEqualiser();
 std::unique_ptr<juce::AudioProcessor> createLimiter();
 
