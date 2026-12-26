@@ -80,7 +80,7 @@ public:
     juce::int64 getTrackID() const noexcept     { return trackID; }
     void refresh (bool isSelected);
 
-    /** Only what a mixer channel does not have: name, takes, input and the button to record. */
+    /** Only what a mixer channel does not have: name, takes and input. */
     void setPlain (bool);
     void setAutomationShown (bool shown)        { automation.setToggleState (shown, juce::dontSendNotification); }
     void setTakesShown (bool shown)             { takes.setToggleState (shown, juce::dontSendNotification); }

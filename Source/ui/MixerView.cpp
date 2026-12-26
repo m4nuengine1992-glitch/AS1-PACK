@@ -307,6 +307,16 @@ public:
         solo.setColour (juce::TextButton::textColourOnId, Colours::onAccent);
         mute.onClick = [this] { edit ([] (Track& t) { t.mute = ! t.mute; }, "mute"); session.finishGesture(); };
         solo.onClick = [this] { edit ([] (Track& t) { t.solo = ! t.solo; }, "solo"); session.finishGesture(); };
+        arm.setTooltip (utf8 ("Aufnahmebereit (Strg: mehrere Spuren)"));
+        arm.setColour (juce::TextButton::buttonOnColourId, Colours::red);
+        arm.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+        arm.onClick = [this]
+        {
+            const auto id = trackID;
+            const bool several = juce::ModifierKeys::currentModifiers.isCtrlDown();
+            session.edit ([=] (Song& s) { s.toggleArmed (id, several); });
+            view.select (id);
+        };
         automation.setTooltip ("Automation anzeigen und bearbeiten");
         automation.onClick = [this] { if (view.onAutomation) view.onAutomation (trackID, automation); };
         output.setTooltip ("Ausgang des Kanals");
@@ -320,14 +330,14 @@ public:
         scroller.setScrollBarsShown (true, false);
         scroller.setScrollBarThickness (7);
 
-        for (auto* component : std::initializer_list<juce::Component*> { &name, &scroller, &volume, &pan, &level, &mute, &solo, &automation, &output })
+        for (auto* component : std::initializer_list<juce::Component*> { &name, &scroller, &volume, &pan, &level, &mute, &solo, &arm, &automation, &output })
             addAndMakeVisible (component);
 
         list.addAndMakeVisible (addSend);
         addChildComponent (dropLine);
         putPlugins();
 
-        for (auto* component : std::initializer_list<juce::Component*> { &volume, &pan, &mute, &solo, &automation, &output, &addPlugin, &addSend, &scroller })
+        for (auto* component : std::initializer_list<juce::Component*> { &volume, &pan, &mute, &solo, &arm, &automation, &output, &addPlugin, &addSend, &scroller })
             component->setWantsKeyboardFocus (false);
     }
 
@@ -371,6 +381,7 @@ public:
         setControlTarget (pan, channel + "pan");
         setControlTarget (mute, channel + "mute");
         setControlTarget (solo, channel + "solo");
+        setControlTarget (arm, track->isBus() ? juce::String() : channel + "arm");
         colour = track->colour;
         automatedVolume = ! track->volumeCurve.isEmpty();
         automatedPan = ! track->panCurve.isEmpty();
@@ -388,6 +399,10 @@ public:
         mute.setToggleState (track->mute, juce::dontSendNotification);
         solo.setToggleState (track->solo, juce::dontSendNotification);
         solo.setVisible (role != Track::Role::master && look != Look::slots);
+        arm.setVisible (! track->isBus() && look != Look::slots);
+        arm.setToggleState (track->armed, juce::dontSendNotification);
+        arm.setEnabled (! session.isRecording());
+        showsInput = track->armed && ! track->isInstrument();
         output.setVisible ((role == Track::Role::track || role == Track::Role::pads) && look != Look::narrow);
         name.setTooltip (track->name);
         const auto* group = song.findTrack (track->output);
@@ -481,7 +496,9 @@ public:
         if (look == Look::slots)
             return;
 
-        meter.update (view.engine.getTrackPeak (trackID, 0), view.engine.getTrackPeak (trackID, 1));
+        // An armed track shows what comes in, so the level can be set before recording.
+        const float in = view.engine.readInputPeak (trackID);
+        meter.update (showsInput ? in : view.engine.getTrackPeak (trackID, 0), showsInput ? in : view.engine.getTrackPeak (trackID, 1));
         repaint (meterArea);
 
         if (automatedVolume || automatedPan)
@@ -603,6 +620,8 @@ public:
         buttons.removeFromLeft (2);
         solo.setBounds (buttons);
         area.removeFromBottom (3);
+        arm.setBounds (area.removeFromBottom (20)); // stays empty on a bus, so that all faders have one length
+        area.removeFromBottom (3);
         level.setBounds (area.removeFromBottom (15));
         meterArea = area.removeFromRight (10).reduced (0, 6);
         area.removeFromRight (3);
@@ -646,9 +665,9 @@ public:
         pan.setBounds (area.removeFromTop (20));
         area.removeFromTop (4);
         auto buttons = area.removeFromTop (22);
-        const int count = solo.isVisible() ? 3 : 2, width = (buttons.getWidth() - (count - 1) * 3) / count;
+        const int count = arm.isVisible() ? 4 : solo.isVisible() ? 3 : 2, width = (buttons.getWidth() - (count - 1) * 3) / count;
 
-        for (auto* button : { &mute, &solo, &automation })
+        for (auto* button : { &arm, &mute, &solo, &automation })
             if (button->isVisible())
             {
                 button->setBounds (buttons.removeFromLeft (width));
@@ -695,6 +714,13 @@ public:
         name.setBounds (area.removeFromTop (20));
         area.removeFromTop (3);
         auto buttons = area.removeFromBottom (22);
+
+        if (arm.isVisible())
+        {
+            arm.setBounds (buttons.removeFromLeft (24));
+            buttons.removeFromLeft (3);
+        }
+
         mute.setBounds (buttons.removeFromLeft (24));
         buttons.removeFromLeft (3);
 
@@ -867,14 +893,14 @@ private:
     Look look;
     Track::Role role = Track::Role::track;
     int colour = 0;
-    bool selected = false, automatedVolume = false, automatedPan = false, showsPlugins = true;
+    bool selected = false, automatedVolume = false, automatedPan = false, showsPlugins = true, showsInput = false;
     int dropPlace = -1;
     juce::Rectangle<int> chainArea;
 
     juce::Label name, level;
     Fader volume;
     juce::Slider pan { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
-    juce::TextButton mute { "M" }, solo { "S" }, automation { "A" }, output, addSend { "+ Send" };
+    juce::TextButton mute { "M" }, solo { "S" }, arm { "R" }, automation { "A" }, output, addSend { "+ Send" };
     AddButton addPlugin;
     juce::Component list;
     MouseViewport scroller;

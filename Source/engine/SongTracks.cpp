@@ -29,6 +29,19 @@ bool Song::liesIn (const Track& track, juce::int64 folderID) const noexcept
     return drums != nullptr && folderID != 0 && getFolder (*drums) == folderID;
 }
 
+void Song::toggleArmed (juce::int64 trackID, bool several)
+{
+    const auto* track = findTrack (trackID);
+
+    if (track == nullptr || track->isBus())
+        return;
+
+    const bool on = ! track->armed;
+
+    for (auto& t : tracks)
+        t.armed = t.id == trackID ? on : t.armed && (several || ! on);
+}
+
 void Song::gatherGroups()
 {
     // A track whose group is gone must not get lost here: it goes to the master.

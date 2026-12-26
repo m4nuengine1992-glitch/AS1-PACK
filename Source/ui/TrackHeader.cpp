@@ -50,14 +50,7 @@ TrackHeader::TrackHeader (Session& s, PlaybackEngine& e, juce::int64 id)  : sess
     arm.onClick   = [this]
     {
         const bool several = juce::ModifierKeys::currentModifiers.isCtrlDown();
-        session.edit ([&] (Song& song)
-        {
-            const auto* track = song.findTrack (trackID);
-            const bool on = track != nullptr && ! track->armed;
-
-            for (auto& t : song.tracks)
-                t.armed = t.id == trackID ? on : t.armed && (several || ! on);
-        });
+        session.edit ([&] (Song& song) { song.toggleArmed (trackID, several); });
 
         if (onSelect)
             onSelect();
@@ -206,7 +199,7 @@ void TrackHeader::refresh (bool isSelected)
         resized();
     }
 
-    arm.setVisible (! track->isBus());
+    arm.setVisible (! track->isBus() && ! plain);
     takes.setButtonText ("T" + juce::String (track->takes.size()));
 
     if (const bool visible = ! track->takes.empty(); visible != takes.isVisible())
@@ -246,6 +239,9 @@ void TrackHeader::updateMeters()
         if (automatedPan)
             pan.setValue (shownPan, juce::dontSendNotification);
     }
+
+    if (plain) // the channel in the mixer shows them, and an input peak can only be read once
+        return;
 
     const auto* track = session.getSong().findTrack (trackID);
     const float left = engine.getTrackPeak (trackID, 0), right = engine.getTrackPeak (trackID, 1);
@@ -808,14 +804,17 @@ void TrackHeader::resized()
     auto top = area.removeFromTop (22);
     remove.setBounds (top.removeFromRight (20));
     top.removeFromRight (2);
-    arm.setBounds (top.removeFromRight (26));
 
     if (! plain)
+    {
+        arm.setBounds (top.removeFromRight (26));
+
         for (auto* button : { &solo, &mute, &automation })
         {
             top.removeFromRight (3);
             button->setBounds (top.removeFromRight (26));
         }
+    }
 
     if (takes.isVisible())
     {

@@ -438,6 +438,9 @@ struct Song : BeatMap // the tempo and its changes
     /** Puts the tracks of every group right below it. */
     void gatherGroups();
 
+    /** Ready to record, or not any more. Only this track is then, unless there should be several. */
+    void toggleArmed (juce::int64 trackID, bool several);
+
     /** What an insert listens to. */
     struct Sidechain
     {
