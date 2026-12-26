@@ -111,7 +111,14 @@ int main (int argc, char** argv)
                 else
                 {
                     part.instrument.emplace().type = Instrument::Type::synth;
-                    part.instrument->synth = SynthPatch::getPresets()[(size_t) draft.sound.getIntValue()].second;
+                    const auto values = juce::StringArray::fromTokens (draft.sound, ",", "");
+                    part.instrument->synth = SynthPatch::getPresets()[(size_t) (values.size() > 1 ? 0 : draft.sound.getIntValue())].second;
+
+                    // A patch that is no preset yet: "wave1=2,cutoff=700"
+                    for (const auto& value : values)
+                        for (const auto& parameter : SynthPatch::getParameters())
+                            if (value.upToFirstOccurrenceOf ("=", false, false) == parameter.key)
+                                part.instrument->synth.*parameter.value = value.fromFirstOccurrenceOf ("=", false, false).getFloatValue();
                 }
 
                 save (draft.name, *SoundLibrary::makePreview (content, rate, bpm));
