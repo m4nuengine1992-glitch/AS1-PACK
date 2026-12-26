@@ -22,6 +22,7 @@ public:
 
     std::function<void (const juce::String&)> onProblem;
     std::function<void (juce::PopupMenu&, juce::int64 trackID)> addPresetsTo;
+    std::function<std::unique_ptr<InsertStrip> (juce::int64 trackID)> makeStrip;    // set it before there are tracks
     std::function<void()> onSpectrum, onFlow;
     std::function<void (const std::set<juce::int64>&)> onFreeze;
     std::function<void (juce::int64 trackID)> onInstrument;                     // to be shown
@@ -68,6 +69,10 @@ public:
 
     /** Without pan, fader, mute and solo in the headers: they are on the channels of a mixer next to it. */
     void setPlainHeaders (bool);
+
+    /** The channel of the mixer in each header, with its plugins, while there is room for it. */
+    void setChannels (bool);
+    bool showsChannels() const noexcept         { return headerWidth == wideHeader; }
 
     /** Time range of the selected clip, empty if there is none. */
     juce::Range<double> getSelectedRange() const;
@@ -155,7 +160,7 @@ private:
         Drag action = Drag::none;
     };
 
-    static constexpr int fullHeader = 280, plainHeader = 184, sectionHeight = 22, rulerEnd = sectionHeight + 30, tempoHeight = 62, lyricsHeight = 22, // the ruler is below the sections, then the tempo, then the lyrics
+    static constexpr int fullHeader = 280, wideHeader = TrackHeader::wideWidth, plainHeader = 184, sectionHeight = 22, rulerEnd = sectionHeight + 30, tempoHeight = 62, lyricsHeight = 22, // the ruler is below the sections, then the tempo, then the lyrics
                           takeHeight = TrackHeader::takeHeight, barSize = 12;
 
     int rulerHeight = rulerEnd;                              // with all lanes that are there
@@ -170,7 +175,7 @@ private:
     void updateScrollBars();
 
     int headerWidth = fullHeader;
-    bool plainHeaders = false;
+    bool plainHeaders = false, channels = false;
     double toTime (int x) const                 { return scrollSeconds + (x - headerWidth) / pixelsPerSecond; }
     int toX (double seconds) const              { return headerWidth + juce::roundToInt (juce::jlimit (-2.0e4, 4.0e4, (seconds - scrollSeconds) * pixelsPerSecond)); } // far outside is far enough, drawing cannot handle millions of pixels
     int trackAt (int y) const;

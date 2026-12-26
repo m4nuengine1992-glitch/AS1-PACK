@@ -3612,6 +3612,24 @@ static void checkRoll (const juce::File& folder)
     track.inserts.pop_back();
     check (toFront && toEnd && stays && anywhere, "Plugins umsortieren: Reihenfolge stimmt, das Instrument bleibt vorn");
     kept.replaceInstrument (track.id, bass, "808");
+    {
+        Song song;
+        const auto one = song.addTrack ("Eins").id, two = song.addTrack ("Zwei").id, bus = song.addTrack ("Hall", Track::Role::effect).id;
+        const auto armed = [&] { juce::String names; for (const auto& t : song.tracks) if (t.armed) names << t.name << " "; return names; };
+
+        for (auto& t : song.tracks)
+            t.armed = false;
+
+        song.toggleArmed (one, false);
+        const bool first = armed() == "Eins ";
+        song.toggleArmed (two, false);
+        const bool onlyOne = armed() == "Zwei ";
+        song.toggleArmed (one, true);
+        const bool several = armed() == "Eins Zwei ";
+        song.toggleArmed (bus, false);
+        song.toggleArmed (one, false);
+        check (first && onlyOne && several && armed() == "Zwei ", "Aufnahmebereit: eine Spur oder mit Strg mehrere, nie ein Bus");
+    }
     check (inFront && swapped && track.inserts.size() == 1 && track.inserts[0] == effect && track.name == "Hook", "Instrument wechseln: Plugins kommen und gehen, Effekte und eigener Name bleiben");
 
     // Longer with room, or with what is in it

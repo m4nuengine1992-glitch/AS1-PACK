@@ -509,7 +509,7 @@ int main (int numArguments, char** arguments)
     }
 
     {
-        const juce::StringArray known { "tracks", "roll", "pads", "channels", "slots", "browser", "spectrum", "overview" };
+        const juce::StringArray known { "tracks", "roll", "pads", "mix", "slots", "browser", "spectrum", "overview" };
         const juce::Rectangle<int> whole (0, 0, 1600, 900);
         const juce::Point<int> least (200, 160);
         const auto areaOf = [&] (const Layout& l, const juce::String& id) { return l.getArea (id, whole, least); };
@@ -564,8 +564,8 @@ int main (int numArguments, char** arguments)
         check (back.toString() == layout.toString() && areaOf (back, "roll") == areaOf (layout, "roll") && back.isFilled ("slots") && ! back.shows ("browser"), "Fenster: gespeichert und geladen");
         check (Layout::fromString ("kaputt <", known).isEmpty() && Layout::fromString ({}, known).isEmpty()
                 && Layout::fromString ("<WINDOWS><WINDOW id=\"x\" width=\"1\" height=\"1\"/><WINDOW id=\"roll\" x=\"nan\" width=\"1\" height=\"1\"/><WINDOW id=\"roll\" x=\"0\" y=\"0\" width=\"9\" height=\"1\"/></WINDOWS>", known).isEmpty(), "Fenster: Unsinn wird abgelehnt");
-        const auto old = Layout::fromString ("<SPLIT sideBySide=\"0\" share=\"0.4\"><PANEL id=\"tracks\"/><SPLIT sideBySide=\"1\" share=\"0.25\"><PANEL id=\"channels\"/><PANEL id=\"roll\"/></SPLIT></SPLIT>", known);
-        check (areaOf (old, "tracks") == Area (0, 0, 1600, 360) && areaOf (old, "channels") == Area (0, 360, 400, 540) && areaOf (old, "roll") == Area (400, 360, 1200, 540), "Fenster: Vorlagen aus 0.50 gehen weiter");
+        const auto old = Layout::fromString ("<SPLIT sideBySide=\"0\" share=\"0.4\"><PANEL id=\"tracks\"/><SPLIT sideBySide=\"1\" share=\"0.25\"><PANEL id=\"mix\"/><PANEL id=\"roll\"/></SPLIT></SPLIT>", known);
+        check (areaOf (old, "tracks") == Area (0, 0, 1600, 360) && areaOf (old, "mix") == Area (0, 360, 400, 540) && areaOf (old, "roll") == Area (400, 360, 1200, 540), "Fenster: Vorlagen aus 0.50 gehen weiter");
 
         // Anything the mouse can do
         juce::Random random (51);

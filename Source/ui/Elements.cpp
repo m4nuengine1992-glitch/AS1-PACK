@@ -26,12 +26,7 @@ void MainComponent::setUpWorkspace()
     });
     workspace.add ("roll", "Piano Roll", { &patternEditor }, { 340, 240 });
     workspace.add ("pads", "Instrument", { &instrumentPanel }, { 260, 250 });
-    workspace.add ("channels", "Mixer", { &mixStage, &mixer }, { 200, 230 }, [this] (juce::Rectangle<int> area)
-    {
-        mixStage.setBounds (area.removeFromTop (mixStage.getIdealHeight()));
-        area.removeFromTop (6);
-        mixer.setBounds (area);
-    });
+    workspace.add ("mix", "Mix", { &mixStage }, { 260, 130 });
     workspace.add ("slots", "Plugins und Sends", { &mixer.getSlots() }, { 180, 160 });
     workspace.add ("browser", "Browser", { &browser }, { 220, 180 });
     workspace.add ("spectrum", "Audio-Editor", { &audioEditor }, { 622, 260 });
@@ -91,7 +86,7 @@ void MainComponent::openFromSong (juce::int64 trackID, juce::int64 clipID)
     if (classic)
         return;
 
-    showPanel (instrument ? "roll" : bus ? "channels" : "spectrum", true);
+    showPanel (instrument ? "roll" : bus ? "tracks" : "spectrum", true);
 }
 
 void MainComponent::setClassic (bool shouldBeClassic)
@@ -121,7 +116,7 @@ void MainComponent::updateStage()
 
     for (const auto& [component, visible] : std::initializer_list<std::pair<juce::Component*, bool>> {
              { &workspace, ! classic },         { &layoutButton, ! classic },       { &optionsButton, ! classic },
-             { &overview, shows ("overview") }, { &mixStage, shows ("channels") },  { &mixer.getSlots(), shows ("slots") },
+             { &overview, shows ("overview") }, { &mixStage, shows ("mix") },       { &mixer.getSlots(), shows ("slots") },
              { &arrange, classic || shows ("tracks") }, { &clipTools, classic || shows ("tracks") },
              { &dockButton, classic },          { &mixerButton, classic },          { &browserButton, classic },        { &typingButton, classic },
              { &snapButton, false },            { &pocketButton, classic },         { &lyricsButton, classic },         { &monitorButton, classic },
@@ -132,14 +127,11 @@ void MainComponent::updateStage()
     {
         elementButtons[i].setVisible (! classic);
         elementButtons[i].setToggleState (shows (elements[i].id), juce::dontSendNotification);
-
-        // The channels of the mixer have the plugins, so this window does not show them a second time.
-        if (juce::String (elements[i].id) == "slots")
-            elementButtons[i].setButtonText (shows ("channels") ? "Sends" : elements[i].name);
     }
 
     // The mixer has the fader of each track and of the master, so they are not shown twice.
-    hideDoubles (shows ("channels") || (classic && mixerButton.getToggleState()));
+    hideDoubles (classic && mixerButton.getToggleState());
+    arrange.setChannels (! classic);
 
     audioEditor.setClosable (classic);
 
@@ -161,10 +153,7 @@ void MainComponent::updateStage()
         audioEditor.setTarget (clip);
 
     audioEditor.setVisible (shows ("spectrum"));
-    mixer.setDesk (true);
-    mixer.setSlotsShowPlugins (! shows ("channels"));
-    workspace.setTitle ("slots", shows ("channels") ? "Sends und Ausgang" : "Plugins und Sends");
-    mixer.setVisible (shows ("channels"));
+    mixer.setVisible (false);
     updateNotes();
     resized();
 }
@@ -211,6 +200,10 @@ void MainComponent::hideDoubles (bool showsMixer)
     arrange.setPlainHeaders (showsMixer);
     volumeLabel.setVisible (! showsMixer);
     volume.setVisible (! showsMixer);
+    masterPlugins->setVisible (! classic);
+    masterAutomation.setVisible (! classic);
+    volume.metal = ! classic;
+    volume.setLookAndFeel (classic ? nullptr : &*switchLook);
 }
 
 void MainComponent::updateNotes()
@@ -324,9 +317,13 @@ void MainComponent::placeStage (juce::Rectangle<int> area)
 
     if (volume.isVisible())
     {
-        auto master = bottom.removeFromRight (juce::jmin (500, bottom.getWidth()));
+        auto master = bottom.removeFromRight (juce::jmin (628, bottom.getWidth()));
         volumeLabel.setBounds (master.removeFromLeft (60));
-        volume.setBounds (master.removeFromLeft (230));
+        masterAutomation.setBounds (master.removeFromLeft (26).withSizeKeepingCentre (26, 22));
+        master.removeFromLeft (6);
+        masterPlugins->setBounds (master.removeFromLeft (96).withSizeKeepingCentre (96, 22));
+        master.removeFromLeft (4);
+        volume.setBounds (master.removeFromLeft (juce::jlimit (juce::jmin (160, master.getWidth()), 230, master.getWidth() - 100)));
         master.removeFromLeft (12);
         meterArea = master.withSizeKeepingCentre (master.getWidth(), 14);
     }
@@ -343,4 +340,13 @@ void MainComponent::placeStage (juce::Rectangle<int> area)
         workspace.refresh();
     else
         workspace.setBounds (area);
+
+    // The plugins are in the headers of the tracks. Without room for them there, the window with the sends has them.
+    const bool inHeaders = workspace.shows ("tracks") && arrange.showsChannels();
+    mixer.setSlotsShowPlugins (! inHeaders);
+    workspace.setTitle ("slots", inHeaders ? "Sends und Ausgang" : "Plugins und Sends");
+
+    for (size_t i = 0; i < elements.size(); ++i)
+        if (juce::String (elements[i].id) == "slots")
+            elementButtons[i].setButtonText (inHeaders ? elements[i].name : "Plugins");
 }
