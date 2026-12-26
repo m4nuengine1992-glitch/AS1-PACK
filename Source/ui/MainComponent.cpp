@@ -294,6 +294,8 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     setUp (lyricsButton, "Lyrics", "", [this] { showLyrics(); });
     arrange.makeStrip = [this] (juce::int64 id) { return makeInsertStrip (session, engine, rack, id); };
     addChildComponent (*masterPlugins);
+    masterPlugins->setLookAndFeel (&*switchLook);
+    masterAutomation.setLookAndFeel (&*switchLook);
     setUp (masterAutomation, "A", "Automation des Masters anzeigen und bearbeiten", [this] { showPanel ("tracks", true); arrange.chooseAutomation (Song::masterID, masterAutomation); });
     arrange.onLyrics = [this] (int bar) { showLyrics (bar); };
     setUp (againButton, "Retake", "", [this] { punchAgain(); });
@@ -1813,7 +1815,10 @@ void MainComponent::timerCallback()
 void MainComponent::paint (juce::Graphics& g)
 {
     g.fillAll (Colours::background);
-    meter.paint (g, meterArea);
+    if (classic)
+        meter.paint (g, meterArea);
+    else if (meterArea.getWidth() > 30)
+        meter.paintLamps (g, meterArea);
 }
 
 void MainComponent::resized()
@@ -2456,7 +2461,6 @@ void MainComponent::updateDock()
         return;
     }
 
-    mixer.setDesk (false);
     hideDoubles (showMixer);
 
     if (show)

@@ -40,6 +40,24 @@ struct LevelMeter
 
     void update (float left, float right) noexcept;
     void paint (juce::Graphics&, juce::Rectangle<int>) const;
+
+    /** Two rows of lamps behind glass. */
+    void paintLamps (juce::Graphics&, juce::Rectangle<int>) const;
+};
+
+/** A metal cap in a slot, lying or upright. Without `metal` it is a slider like all others. */
+struct MetalFader final : public juce::Slider
+{
+    MetalFader() : Slider (LinearHorizontal, NoTextBox) {}
+    void paint (juce::Graphics&) override;
+    bool metal = false;
+};
+
+/** Switches of a channel: raised, and pressed in with a light while they are on. */
+struct SwitchLook final : public juce::LookAndFeel_V4
+{
+    SwitchLook();
+    void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool isOver, bool isDown) override;
 };
 
 /** What a kind of instrument is called on its track and its window. */
@@ -48,7 +66,7 @@ juce::String getKindName (Instrument::Type);
 /** Ways to give the pads of a drum track channels of their own in the mixer. */
 juce::PopupMenu getPadChannelMenu (Session&, juce::int64 drumID);
 
-/** The plugins of one channel of the mixer, turned on its side. */
+/** The plugins of one channel, for its header. */
 class InsertStrip : public juce::Component
 {
 public:
@@ -59,10 +77,10 @@ public:
 class TrackHeader final : public juce::Component, public juce::TooltipClient
 {
 public:
-    static constexpr int usualHeight = 78, audioHeight = 140, smallest = 44, highest = 600, takeHeight = 30, pluginHeight = 23, plusHeight = 16;
+    static constexpr int usualHeight = 78, audioHeight = 140, smallest = 44, highest = 600, takeHeight = 30;
 
     /** Without the takes. Audio gets more room than patterns, unless the user has chosen something else. */
-    static int getMainHeight (const Track&, bool withChannel = false);
+    static int getMainHeight (const Track&);
 
     /** This track, or all of its kind. 0: back to the usual height. */
     void setTrackHeight (int height, bool all);
@@ -123,6 +141,7 @@ private:
     void editTakes (const std::function<void (Track&, Song&)>&);
     juce::Rectangle<int> getTakeArea (int index) const  { return { 0, getMainHeight() + index * takeHeight, getWidth(), takeHeight }; }
 
+    juce::SharedResourcePointer<SwitchLook> look;   // outlives the buttons
     Session& session;
     PlaybackEngine& engine;
     const juce::int64 trackID;
@@ -147,18 +166,8 @@ private:
     juce::Label takeName;   // only there while it is being edited
     std::unique_ptr<InsertStrip> strip;
     juce::Label decibels;
-    static constexpr int faderHeight = 40, lowest = 66;     // of the channel, and from where on the plugins are above the fader
     int renamedTake = -1;
-    /** On a wide header it has the cap of a mixer, lying on its side. */
-    struct Fader final : public juce::Slider
-    {
-        Fader() : Slider (LinearHorizontal, NoTextBox) {}
-        void paint (juce::Graphics&) override;
-        bool hasCap = false;
-    };
-
-    Fader volume;
-    juce::Slider pan { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
+    MetalFader volume, pan;
     LevelMeter meter;
     juce::Rectangle<int> meterArea, gripArea;
 

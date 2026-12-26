@@ -153,7 +153,6 @@ void MainComponent::updateStage()
         audioEditor.setTarget (clip);
 
     audioEditor.setVisible (shows ("spectrum"));
-    mixer.setDesk (true);
     mixer.setVisible (false);
     updateNotes();
     resized();
@@ -203,6 +202,7 @@ void MainComponent::hideDoubles (bool showsMixer)
     volume.setVisible (! showsMixer);
     masterPlugins->setVisible (! classic);
     masterAutomation.setVisible (! classic);
+    volume.metal = ! classic;
 }
 
 void MainComponent::updateNotes()
@@ -316,14 +316,13 @@ void MainComponent::placeStage (juce::Rectangle<int> area)
 
     if (volume.isVisible())
     {
-        auto master = bottom.removeFromRight (juce::jmin (500, bottom.getWidth()));
-        const int room = juce::jmin (300, bottom.getWidth());
-        master = master.withLeft (master.getX() - room);
+        auto master = bottom.removeFromRight (juce::jmin (628, bottom.getWidth()));
         volumeLabel.setBounds (master.removeFromLeft (60));
         masterAutomation.setBounds (master.removeFromLeft (26).withSizeKeepingCentre (26, 22));
         master.removeFromLeft (6);
-        masterPlugins->setBounds (master.removeFromLeft (room - 32).withSizeKeepingCentre (room - 32, 22));
-        volume.setBounds (master.removeFromLeft (230));
+        masterPlugins->setBounds (master.removeFromLeft (96).withSizeKeepingCentre (96, 22));
+        master.removeFromLeft (4);
+        volume.setBounds (master.removeFromLeft (juce::jlimit (juce::jmin (160, master.getWidth()), 230, master.getWidth() - 100)));
         master.removeFromLeft (12);
         meterArea = master.withSizeKeepingCentre (master.getWidth(), 14);
     }
