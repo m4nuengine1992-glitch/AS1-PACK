@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.56.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.56.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -148,6 +148,7 @@ if(M4NU_BUILD_APP)
         plugins/MeasuredDisplay.cpp
         plugins/MeasuredDisplay.h
         plugins/PluginFace.cpp
+        plugins/SamplerFace.cpp
         plugins/PluginFace.h
         plugins/PluginMeasurement.cpp
         plugins/PluginMeasurement.h

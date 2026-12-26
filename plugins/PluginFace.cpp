@@ -737,5 +737,8 @@ juce::AudioProcessorEditor* makePluginFace (juce::AudioProcessor& processor, con
     if (key == "aw-Galactic3")
         return makeGalaxyFace (processor, key);
 
+    if (key == "aw-Pockey2")
+        return makeSamplerFace (processor, key);
+
     return new Face (processor, key, std::move (readReduction));
 }
