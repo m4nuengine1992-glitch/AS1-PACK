@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.60.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.61.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -116,6 +116,8 @@ set(M4NU_ENGINE_SOURCES
     Source/engine/SoundLibrary.h
     Source/engine/OneShots.cpp
     Source/engine/OneShots.h
+    Source/engine/RecordedInstruments.cpp
+    Source/engine/RecordedInstruments.h
     Source/engine/Sounds.h
     Source/engine/Stretcher.cpp
     Source/engine/Stretcher.h
@@ -125,6 +127,10 @@ set(M4NU_ENGINE_SOURCES
 # The one-shots, as they are
 file(GLOB M4NU_ONE_SHOTS CONFIGURE_DEPENDS assets/one-shots/*.wav)
 juce_add_binary_data(M4NUOneShots HEADER_NAME OneShotData.h NAMESPACE OneShotData SOURCES ${M4NU_ONE_SHOTS})
+
+# The recorded instruments, lossless
+file(GLOB M4NU_INSTRUMENTS CONFIGURE_DEPENDS assets/instruments/*.flac)
+juce_add_binary_data(M4NUInstruments HEADER_NAME InstrumentData.h NAMESPACE InstrumentData SOURCES ${M4NU_INSTRUMENTS})
 
 if(M4NU_BUILD_APP)
     # V0K4LZ and Master Channel
@@ -267,6 +273,7 @@ if(M4NU_BUILD_APP)
 
     target_link_libraries(M4NUDAW PRIVATE
         M4NUOneShots
+        M4NUInstruments
         M4NUAirwindows
         M4NUVok4lzData
         M4NUMasterData
@@ -287,6 +294,7 @@ if(BUILD_TESTING)
         JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
     target_link_libraries(daw_engine_check PRIVATE
         M4NUOneShots
+        M4NUInstruments
         juce::juce_audio_devices
         juce::juce_audio_formats
         juce::juce_audio_processors_headless
@@ -324,6 +332,7 @@ if(BUILD_TESTING)
             JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
         target_link_libraries(daw_load_check PRIVATE
             M4NUOneShots
+            M4NUInstruments
             M4NUAirwindows
             M4NUVok4lzData
             M4NUMasterData
@@ -341,6 +350,7 @@ if(BUILD_TESTING)
             JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
         target_link_libraries(daw_sound_render PRIVATE
             M4NUOneShots
+            M4NUInstruments
             M4NUAirwindows
             M4NUVok4lzData
             M4NUMasterData

@@ -1,10 +1,12 @@
 // Not a test: writes every built-in sound as a wave file, to listen to and to measure.
 //   daw_sound_render <folder> [sample rate] [plugins]
 //   daw_sound_render <folder> [sample rate] midi       the built-in MIDI patterns instead, as files and as they sound
-//   daw_sound_render <folder> [sample rate] play <text>    a draft, one file per part. "bpm 82", "part <name> kit|synth|plugin <number or id>",
+//   daw_sound_render <folder> [sample rate] play <text>    a draft, one file per part. "bpm 82", "part <name> kit|shots|shot|recorded|synth|plugin <number or id>",
 //                                                          then a line per note: start and length in beats, pitch, velocity
 #include <juce_events/juce_events.h>
 #include "engine/FactoryMidi.h"
+#include "engine/OneShots.h"
+#include "engine/RecordedInstruments.h"
 #include "engine/SoundLibrary.h"
 #include "engine/SongStream.h"
 #include "BuiltInPlugins.h"
@@ -106,7 +108,22 @@ int main (int argc, char** argv)
                 part.length = draft.length + 4.0;
                 part.drums = draft.kind == "kit";
 
-                if (part.drums)
+                if (draft.kind == "shots")          // a kit out of one-shots: "0=1,6=11"
+                {
+                    part.drums = true;
+                    part.instrument = Instrument::makeDrums (0);
+
+                    for (const auto& pad : juce::StringArray::fromTokens (draft.sound, ",", ""))
+                        part.instrument->pads[(size_t) pad.getIntValue()] = OneShot::makePad (pad.fromFirstOccurrenceOf ("=", false, false).getIntValue());
+                }
+                else if (draft.kind == "shot")      // one of them on the keyboard, with a glide if wanted: "19,0.08"
+                {
+                    part.instrument = Instrument::makeSampler (OneShot::makePad (draft.sound.getIntValue()));
+                    part.instrument->sampler.glide = draft.sound.fromFirstOccurrenceOf (",", false, false).getFloatValue();
+                }
+                else if (draft.kind == "recorded")
+                    part.instrument = RecordedInstrument::make (draft.sound.getIntValue());
+                else if (part.drums)
                     part.instrument = Instrument::makeDrums (draft.sound.getIntValue());
                 else
                 {
@@ -121,7 +138,7 @@ int main (int argc, char** argv)
                                 part.instrument->synth.*parameter.value = value.fromFirstOccurrenceOf ("=", false, false).getFloatValue();
                 }
 
-                save (draft.name, *SoundLibrary::makePreview (content, rate, bpm));
+                save (draft.name, *SoundLibrary::makePreview (content, rate, bpm, 600.0));
                 continue;
             }
 
