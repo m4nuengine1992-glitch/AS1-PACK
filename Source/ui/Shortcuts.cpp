@@ -21,6 +21,8 @@ Shortcuts::Shortcuts()
         { Action::play, "play", transport, "Play / Stopp", { k (Key::spaceKey) }, true },
         { Action::record, "record", transport, "Aufnahme", { k ('R'), k ('R', ctrl) }, true },
         { Action::again, "again", transport, "Retake", { k ('P'), k ('P', ctrl) }, true },
+        { Action::keepInput, "keepInput", transport, "Letzte 30 s sichern", { k ('R', ctrl | shift) } },
+        { Action::recordPanel, "recordPanel", transport, "Aufnahme-Fenster", { k ('R', shift) }, true },
         { Action::toStart, "toStart", transport, "Zum Anfang", { k (Key::homeKey) } },
         { Action::loop, "loop", transport, "Loop", { k ('L', ctrl) } },
         { Action::punch, "punch", transport, "Punch", {} },

@@ -1249,6 +1249,10 @@ Instrument readInstrument (const juce::XmlElement& parent, const juce::File& fol
             pad.name = p->getStringAttribute ("name");
             pad.builtIn = juce::jlimit (-1, Instrument::numBuiltIns - 1, p->getIntAttribute ("builtIn", -1));
             pad.file = fromPath (p->getStringAttribute ("file"), folder);
+
+            if (pad.builtIn >= 0)
+                pad.name = Instrument::getCurrentName (pad.name);
+
             pad.start = number (*p, "start", 0.0, 0.0, longest);
             pad.end = number (*p, "end", 0.0, 0.0, longest);
             pad.volume = (float) number (*p, "volume", 0.0, Song::silentDb, 12.0);
@@ -1784,10 +1788,10 @@ std::unique_ptr<juce::XmlElement> Song::toXml (const juce::File& projectFolder) 
 juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& projectFolder, Song& result)
 {
     if (! xml.hasTagName ("M4NUDAW"))
-        return juce::Result::fail ("Die Datei ist kein AS1-PACK-Projekt.");
+        return juce::Result::fail ("Die Datei ist kein AS1-PAC-Projekt.");
 
     if (xml.getIntAttribute ("version") > 3)
-        return juce::Result::fail ("Das Projekt wurde mit einer neueren Version von AS1 PACK erstellt.");
+        return juce::Result::fail ("Das Projekt wurde mit einer neueren Version von AS1 PAC erstellt.");
 
     Song song;
     song.bpm = number (xml, "bpm", 120.0, 20.0, 400.0);
@@ -1884,6 +1888,10 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
         }
 
         track.instrument = readInstrument (*t, projectFolder);
+
+        // Named after its sound, not by somebody
+        if (const auto now = Instrument::getCurrentName (track.name); now == track.instrument.getSoundName())
+            track.name = now;
 
         for (const auto* c : t->getChildWithTagNameIterator ("PATTERN"))
         {

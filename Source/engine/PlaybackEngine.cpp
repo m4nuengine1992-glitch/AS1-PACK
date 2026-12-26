@@ -454,6 +454,7 @@ void PlaybackEngine::prepare (double newRate, int roundTripLatencyFrames, int ou
 {
     outputLatency = outputLatencyFrames;
     latencyFrames = roundTripLatencyFrames;
+    roundTrip = latencyFrames + juce::roundToInt (extraLatency * newRate);
 
     const auto makeClick = [newRate] (std::vector<float>& samples, double frequency, double level)
     {
@@ -533,6 +534,30 @@ void PlaybackEngine::postRequest (double seconds, bool isJump, bool blockOlderSt
 }
 
 //==============================================================================
+void PlaybackEngine::setExtraLatency (double seconds) noexcept
+{
+    extraLatency = seconds;
+    roundTrip = latencyFrames + juce::roundToInt (extraLatency * sampleRate.load());
+}
+
+void PlaybackEngine::keepInputs (const std::vector<int>& channels)
+{
+    if (channels.empty() ? keptInputs == nullptr : keptInputs != nullptr && keptInputs->covers (channels, sampleRate.load()))
+        return;
+
+    exchangeKeptInputs (channels.empty() ? nullptr : std::make_unique<InputHistory> (channels, sampleRate.load()));
+}
+
+std::unique_ptr<InputHistory> PlaybackEngine::exchangeKeptInputs (std::unique_ptr<InputHistory> next)
+{
+    history = next.get();
+
+    while (audioBusy.load())
+        juce::Thread::yield();
+
+    return std::exchange (keptInputs, std::move (next));
+}
+
 juce::Result PlaybackEngine::startRecording (const Song& songWhileRecording, const std::vector<Recording::Input>& inputs,
                                              double startSeconds, double newCountInEnd)
 {
@@ -541,7 +566,7 @@ juce::Result PlaybackEngine::startRecording (const Song& songWhileRecording, con
     dropRange();
 
     // The singer hears the song later by what the plugins need.
-    const int latency = latencyFrames + mixer.getLatency() + juce::roundToInt (extraLatency * sampleRate.load());
+    const int latency = roundTrip.load() + mixer.getLatency();
     auto next = std::make_unique<Recording> (inputs, sampleRate.load(), latency, requestedID.load() + 1);
 
     if (next->failed())
@@ -552,6 +577,7 @@ juce::Result PlaybackEngine::startRecording (const Song& songWhileRecording, con
     countInEnd = newCountInEnd;
     requestJump (startSeconds, true); // nothing older may play, or the take would start in the wrong place
 
+    keepInputs ({}); // it is all in the take
     currentRecording = std::move (next);
     {
         const std::lock_guard lock (recordingLock);
@@ -1017,6 +1043,20 @@ void PlaybackEngine::processBlock (const float* const* inputs, int numInputs, in
     const bool playsNow = usable && playing.load();
     const auto blockStart = usable ? active->getPosition() : 0;
     int clickFrames = 0;
+
+    if (auto* kept = history.load())
+    {
+        // What arrives now was sung to what left one round trip ago, and that may be before the start of the loop.
+        const int late = roundTrip.load() + mixer.getLatency();
+
+        for (int done = 0; done < numFrames;)
+        {
+            const auto position = blockStart + done - late;
+            const int count = playsNow ? (int) juce::jmin ((juce::int64) (numFrames - done), active->getFramesToLoopEnd (position)) : numFrames;
+            kept->add (inputs, numInputs, inputOffset + done, count, playsNow, playsNow ? active->toSongFrame (position) : 0);
+            done += count;
+        }
+    }
 
     if (! playsNow && wasPlaying)
         mixer.releaseNotes();

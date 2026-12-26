@@ -1,6 +1,6 @@
-Freie Bestandteile von AS1 PACK und ihre Lizenzen. Dieser Text wird mit AS1 PACK weitergegeben.
+Freie Bestandteile von AS1 PAC und ihre Lizenzen. Dieser Text wird mit AS1 PAC weitergegeben.
 
-AS1 PACK verwendet das JUCE-Framework (juce.com). VST ist eine Marke der Steinberg Media Technologies GmbH.
+AS1 PAC verwendet das JUCE-Framework (juce.com). VST ist eine Marke der Steinberg Media Technologies GmbH.
 
 ==== Airwindows (Chris Johnson), Fassung von Paul Walker. Airwindows uses the MIT license. ====
 

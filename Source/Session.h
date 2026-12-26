@@ -102,6 +102,13 @@ public:
     /** Ends the recording and puts the takes on their tracks. The result carries warnings. */
     juce::Result stopRecording();
 
+    /** Call regularly: remembers the inputs of the armed tracks, for keepLastInput(). */
+    void updateInputHistory();
+
+    /** Turns what came in before into takes on the armed tracks. What was sung while the song played goes to the place where
+        it was sung, with one take per pass. Without that, all of it goes to the playhead. */
+    juce::Result keepLastInput();
+
     /** Audio or notes. */
     bool isRecording() const noexcept               { return engine.isRecording() || noteTrack != 0; }
 
@@ -222,6 +229,12 @@ private:
     std::vector<WheelTake> takeWheels (bool isOver);
     static void writeWheel (Curve&, const WheelTake&);
     void thawArmedTracks();
+
+    /** A take with everything a clip needs, still without a place. */
+    Clip makeTakeClip (const juce::File&, double fileStart, double fileLength) const;
+
+    /** For a new take of a track, next to those in others. */
+    juce::File makeTakeFile (const Track&, const juce::String& stamp, const std::vector<juce::File>& others) const;
 
     /** From recordFrom to recordTo. */
     juce::Result recordAudio (double playFrom, double countInEnd);

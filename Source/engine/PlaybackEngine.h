@@ -1,5 +1,6 @@
 #pragma once
 
+#include "InputHistory.h"
 #include "Recording.h"
 #include "SongStream.h"
 
@@ -125,7 +126,19 @@ public:
     std::pair<float, float> getShownLevels (juce::int64 trackID) const noexcept;
 
     /** Extra correction on top of what the driver reports. Positive moves recordings earlier. */
-    void setExtraLatency (double seconds) noexcept  { extraLatency = seconds; }
+    void setExtraLatency (double seconds) noexcept;
+
+    /** What the driver reports for the way out and back in, in seconds. */
+    double getDeviceLatency() const noexcept        { return latencyFrames / sampleRate.load(); }
+
+    /** Keeps the last seconds of these inputs, whether the song plays or not. Empty: no longer.
+        Call regularly, it does nothing as long as nothing has changed. A recording ends it. */
+    void keepInputs (const std::vector<int>& channels);
+    double getKeptInputSeconds() const noexcept     { return keptInputs != nullptr ? keptInputs->getSeconds() : 0.0; }
+
+    /** Gives away what was kept and starts anew. Null if there is nothing. */
+    std::unique_ptr<InputHistory> takeKeptInputs()  { return exchangeKeptInputs (keptInputs != nullptr ? keptInputs->makeEmpty() : nullptr); }
+    std::unique_ptr<InputHistory> exchangeKeptInputs (std::unique_ptr<InputHistory>);
 
     //==============================================================================
     // Called while the audio callback is stopped
@@ -226,6 +239,7 @@ private:
     std::optional<Range> playedRange;
     int latencyFrames = 0;
     double extraLatency = 0.0;
+    std::unique_ptr<InputHistory> keptInputs;
 
     // Message thread <-> disk thread
     std::mutex requestLock;
@@ -245,8 +259,10 @@ private:
 
     // Message thread <-> audio thread. The message thread clears "recording", then waits
     // until "audioBusy" is false. After that the audio thread cannot see it any more.
-    // The same goes for "live".
+    // The same goes for "live" and "history".
     std::atomic<Recording*> recording { nullptr };
+    std::atomic<InputHistory*> history { nullptr };
+    std::atomic<int> roundTrip { 0 };             // of the device with the extra correction, frames
     std::atomic<LiveSound*> live { nullptr };
     std::atomic<bool> audioBusy { false };
 

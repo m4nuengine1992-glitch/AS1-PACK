@@ -66,7 +66,7 @@ void MainComponent::setUpWorkspace()
     {
         makeLayoutMenu().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (layoutButton).withDeletionCheck (*this));
     });
-    Stage::setUp (optionsButton, "Optionen", utf8 ("Vorzähler, Punch, Monitoring, Retake, Raster, Tastatur als MIDI, Groove, Lyrics, MIDI-Controller, Audiogerät"), [this] { showOptions(); });
+    Stage::setUp (optionsButton, "Optionen", utf8 ("Vorzähler, Punch, Monitoring, Retake, Pegel, Latenz, Raster, Tastatur als MIDI, Groove, Lyrics, MIDI-Controller, Audiogerät"), [this] { showOptions(); });
     optionsButton.setColour (juce::TextButton::buttonOnColourId, Colours::red);
     addChildComponent (layoutButton);
     addChildComponent (optionsButton);
@@ -258,11 +258,13 @@ void MainComponent::showOptions()
     add ("Punch", Action::punch, punchButton);
     add ("Monitoring", Action::monitor, monitorButton);
     menu.addItem (keys.label ("Retake", Action::again), [this] { punchAgain(); });
+    menu.addItem (keys.label ("Letzte 30 s sichern", Action::keepInput), ! session.isRecording(), false, [this] { keepLastInput(); });
 
     for (const int bars : { 1, 2, 4 })
         preRoll.addItem (juce::String (bars) + (bars == 1 ? " Takt" : " Takte"), true, settings.getIntValue ("runUpBars", 2) == bars, [this, bars] { settings.setValue ("runUpBars", bars); });
 
     menu.addSubMenu (utf8 ("Pre-Roll für Retake"), preRoll);
+    menu.addItem (keys.label ("Pegel, Latenz und Raum...", Action::recordPanel), [this] { showRecordPanel(); });
     menu.addSectionHeader ("Bearbeiten");
     add ("Raster", Action::snap, snapButton);
     add ("Tastatur als MIDI", Action::typing, typingButton);

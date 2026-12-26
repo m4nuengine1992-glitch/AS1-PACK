@@ -1,5 +1,7 @@
 #pragma once
 
+#include "LoopInfo.h"
+#include "NoteTools.h"
 #include "Song.h"
 #include "Sounds.h"
 
@@ -32,6 +34,9 @@ public:
     /** A short demo: a beat for a kit, a few notes for everything else. Takes a moment, so not on the message thread. */
     static Sample makePreview (const Instrument&, double rate);
 
+    /** Plays MIDI at its own tempo, half a minute at most. Without a tempo it takes the given one. */
+    static Sample makePreview (const MidiFiles::Content&, double rate, double usualBpm);
+
 private:
     const juce::File folder;
 };
@@ -53,6 +58,15 @@ public:
     /** Files whose path below the folder contains every word, best matches first. */
     std::vector<juce::File> find (const juce::String& words, int limit) const;
 
+    struct Match
+    {
+        juce::File file;
+        LoopInfo info;
+    };
+
+    /** Only samples or only MIDI files. Without words everything that passes the filter, by name. */
+    std::vector<Match> search (const juce::String& words, const LoopFilter&, bool midi, int limit) const;
+
     static bool isSample (const juce::File&);
     static bool isMidi (const juce::File&);
 
@@ -63,7 +77,11 @@ private:
     {
         juce::String path;
         int nameStart = 0, rootEnd = 0;
+        LoopInfo info;
+        bool midi = false;
     };
+
+    std::vector<Match> collect (const juce::String& words, const std::function<bool (const Entry&)>& wanted, bool needsWords, int limit) const;
 
     mutable std::mutex lock;
     std::vector<Entry> entries;
