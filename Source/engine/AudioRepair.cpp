@@ -206,7 +206,7 @@ void interpolate (float* samples, int total, int from, int to)
 }
 
 //==============================================================================
-int AudioRepair::removeClicks (juce::AudioBuffer<float>& audio, double rate, juce::Range<double> seconds)
+int AudioRepair::removeClicks (juce::AudioBuffer<float>& audio, double rate, juce::Range<double> seconds, std::vector<double>* places)
 {
     constexpr int order = 20, step = 1024, size = 2048;
     const int first = juce::jmax (0, (int) (seconds.getStart() * rate)), last = juce::jmin (audio.getNumSamples(), (int) juce::jmin (1.0e9, seconds.getEnd() * rate));
@@ -284,7 +284,14 @@ int AudioRepair::removeClicks (juce::AudioBuffer<float>& audio, double rate, juc
 
     for (const auto& gap : found)
     {
-        count += gap.first >= end ? 1 : 0;
+        if (gap.first >= end)
+        {
+            ++count;
+
+            if (places != nullptr)
+                places->push_back (gap.first / rate);
+        }
+
         end = juce::jmax (end, gap.second);
     }
 
@@ -292,10 +299,40 @@ int AudioRepair::removeClicks (juce::AudioBuffer<float>& audio, double rate, juc
 }
 
 //==============================================================================
-int AudioRepair::removeSmacks (juce::AudioBuffer<float>& audio, double rate, juce::Range<double> seconds)
+AudioRepair::VoiceLevel::VoiceLevel (double sampleRate)  : step (juce::jmax (1, (int) std::lround (sampleRate * 0.002))) {}
+
+void AudioRepair::VoiceLevel::add (const juce::AudioBuffer<float>& audio, int numSamples)
+{
+    for (int i = 0; i < numSamples; ++i)
+    {
+        for (int channel = 0; channel < juce::jmin (2, audio.getNumChannels()); ++channel)
+            sums[(size_t) channel] += juce::square (audio.getSample (channel, i));
+
+        if (++filled == step)
+        {
+            levels.push_back (juce::jmax (sums[0], sums[1]) / (float) step);
+            sums = {};
+            filled = 0;
+        }
+    }
+}
+
+float AudioRepair::VoiceLevel::getDecibels() const
+{
+    if (levels.empty())
+        return -120.0f;
+
+    auto sorted = levels;
+    const auto place = sorted.begin() + (std::ptrdiff_t) (sorted.size() * 9 / 10);
+    std::nth_element (sorted.begin(), place, sorted.end());
+    return 10.0f * std::log10 (*place + 1.0e-12f);
+}
+
+int AudioRepair::removeSmacks (juce::AudioBuffer<float>& audio, double rate, juce::Range<double> seconds, std::optional<float> wholeVoice, std::vector<double>* places)
 {
     // Loudness every 2 ms: of everything, and of what is above 2 kHz
     const int step = juce::jmax (1, (int) std::lround (rate * 0.002)), count = audio.getNumSamples() / step;
+    const double tick = step / rate;
 
     if (count < 100)
         return 0;
@@ -327,16 +364,21 @@ int AudioRepair::removeSmacks (juce::AudioBuffer<float>& audio, double rate, juc
         for (auto& value : *values)
             value = 10.0f * std::log10 (value + 1.0e-12f);
 
-    auto sorted = all;
-    std::nth_element (sorted.begin(), sorted.begin() + count * 9 / 10, sorted.end());
-    const float voice = sorted[(size_t) (count * 9 / 10)];
+    if (! wholeVoice)
+    {
+        VoiceLevel level (rate);
+        level.add (audio, audio.getNumSamples());
+        wholeVoice = level.getDecibels();
+    }
+
+    const float voice = *wholeVoice;
     int removed = 0;
 
     for (int i = 10; i < count - 10; ++i)
     {
         const float peak = high[(size_t) i];
 
-        if (i * 0.002 < seconds.getStart() || i * 0.002 >= seconds.getEnd() || peak < -72.0f || all[(size_t) i] > voice - 14.0f
+        if (i * tick < seconds.getStart() || i * tick >= seconds.getEnd() || peak < -72.0f || all[(size_t) i] > voice - 14.0f
              || *std::max_element (high.begin() + i - 5, high.begin() + i + 6) > peak)
             continue;
 
@@ -365,8 +407,12 @@ int AudioRepair::removeSmacks (juce::AudioBuffer<float>& audio, double rate, juc
         if (peak < around[around.size() / 2] + 14.0f || loudestBehind > voice - 12.0f || loudestBefore > voice - 12.0f)
             continue;
 
-        heal (audio, rate, { from * 0.002 - 0.003, to * 0.002 + 0.005, 300.0, rate * 0.5 });
+        heal (audio, rate, { from * tick - 0.003, to * tick + 0.005, 300.0, rate * 0.5 });
         ++removed;
+
+        if (places != nullptr)
+            places->push_back (i * tick);
+
         i = to + 5;
     }
 
@@ -374,21 +420,25 @@ int AudioRepair::removeSmacks (juce::AudioBuffer<float>& audio, double rate, juc
 }
 
 //==============================================================================
-std::vector<double> AudioRepair::removeHum (juce::AudioBuffer<float>& audio, double rate)
+std::vector<double> AudioRepair::findHum (const Read& read, int numChannels, juce::int64 length, double rate)
 {
     const int order = rate > 60000.0 ? 17 : 16, size = 1 << order;
 
-    if (audio.getNumSamples() < size)
+    if (length < size)
         return {};
 
     // Where nobody speaks, only the hum is left. So the quieter half counts.
     juce::dsp::FFT fft (order);
     juce::dsp::WindowingFunction<float> window ((size_t) size, juce::dsp::WindowingFunction<float>::blackmanHarris, false);
-    struct Piece { float level; int start; };
+    struct Piece { float level; juce::int64 start; };
     std::vector<Piece> pieces;
+    juce::AudioBuffer<float> audio (numChannels, size);
 
-    for (int start = 0; start + size <= audio.getNumSamples(); start += size / 2)
-        pieces.push_back ({ audio.getRMSLevel (0, start, size), start });
+    for (juce::int64 start = 0; start + size <= length; start += size / 2)
+    {
+        read (audio, start);
+        pieces.push_back ({ audio.getRMSLevel (0, 0, size), start });
+    }
 
     std::sort (pieces.begin(), pieces.end(), [] (const auto& a, const auto& b) { return a.level < b.level; });
     pieces.resize (juce::jmin ((size_t) 32, (pieces.size() + 1) / 2));
@@ -398,9 +448,10 @@ std::vector<double> AudioRepair::removeHum (juce::AudioBuffer<float>& audio, dou
     for (const auto& piece : pieces)
     {
         std::fill (work.begin(), work.end(), 0.0f);
+        read (audio, piece.start);
 
-        for (int channel = 0; channel < audio.getNumChannels(); ++channel)
-            juce::FloatVectorOperations::add (work.data(), audio.getReadPointer (channel, piece.start), size);
+        for (int channel = 0; channel < numChannels; ++channel)
+            juce::FloatVectorOperations::add (work.data(), audio.getReadPointer (channel), size);
 
         window.multiplyWithWindowingTable (work.data(), (size_t) size);
         fft.performFrequencyOnlyForwardTransform (work.data(), true);
@@ -473,25 +524,55 @@ std::vector<double> AudioRepair::removeHum (juce::AudioBuffer<float>& audio, dou
             continue;
 
         removed.push_back (frequency);
-        const auto coefficients = juce::IIRCoefficients::makeNotchFilter (rate, frequency, frequency / 3.0);
-
-        for (int channel = 0; channel < audio.getNumChannels(); ++channel)
-        {
-            // Backwards first, so the filter has settled when the sound begins and nothing is shifted
-            for (int pass = 0; pass < 2; ++pass)
-            {
-                audio.reverse (channel, 0, audio.getNumSamples());
-                juce::IIRFilter filter;
-                filter.setCoefficients (coefficients);
-                filter.processSamples (audio.getWritePointer (channel), audio.getNumSamples());
-            }
-        }
     }
 
     return removed;
 }
 
+AudioRepair::HumFilter::HumFilter (double rate, double frequency)
+{
+    // A notch 3 Hz wide
+    const double n = 1.0 / std::tan (juce::MathConstants<double>::pi * frequency / rate), q = frequency / 3.0, scale = 1.0 / (1.0 + n / q + n * n);
+    b0 = b2 = scale * (1.0 + n * n);
+    b1 = a1 = 2.0 * scale * (1.0 - n * n);
+    a2 = scale * (1.0 - n / q + n * n);
+}
+
+void AudioRepair::HumFilter::process (float* samples, int count) noexcept
+{
+    for (int i = 0; i < count; ++i)
+    {
+        const double in = samples[i], out = b0 * in + z1;
+        z1 = b1 * in - a1 * out + z2;
+        z2 = b2 * in - a2 * out;
+        samples[i] = (float) out;
+    }
+}
+
+std::vector<double> AudioRepair::removeHum (juce::AudioBuffer<float>& audio, double rate)
+{
+    const int length = audio.getNumSamples();
+    const auto frequencies = findHum ([&] (auto& piece, juce::int64 start)
+    {
+        for (int channel = 0; channel < piece.getNumChannels(); ++channel)
+            piece.copyFrom (channel, 0, audio, channel, (int) start, piece.getNumSamples());
+    }, audio.getNumChannels(), length, rate);
+
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        audio.reverse (0, length);
+
+        for (int channel = 0; channel < audio.getNumChannels(); ++channel)
+            for (const double frequency : frequencies)
+                HumFilter (rate, frequency).process (audio.getWritePointer (channel), length);
+    }
+
+    return frequencies;
+}
+
 //==============================================================================
+int AudioRepair::getReach (double rate) noexcept        { return rate > 60000.0 ? 32768 : 16384; }
+
 void AudioRepair::change (juce::AudioBuffer<float>& audio, double rate, const Region& region, float decibels)
 {
     const float gain = juce::Decibels::decibelsToGain (decibels, -90.0f);

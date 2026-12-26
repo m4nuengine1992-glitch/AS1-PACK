@@ -218,7 +218,7 @@ void ArrangeView::paintTiming (juce::Graphics& g, const Clip& clip, juce::Rectan
 void ArrangeView::addTimingItems (juce::PopupMenu& menu, const Song::Clips& chosen)
 {
     menu.addSeparator();
-    menu.addItem (Shortcuts::get().label ("Spektrogramm und Reparatur", Action::spectrum), selection.size() == 1, false, [this] { if (onSpectrum) onSpectrum(); });
+    menu.addItem (Shortcuts::get().label ("Audio-Editor", Action::spectrum), selection.size() == 1, false, [this] { if (onSpectrum) onSpectrum(); });
     menu.addItem (Shortcuts::get().label ("Timing anzeigen", Action::timing), true, timing, [this] { showTiming (! timing); });
 
     juce::PopupMenu grids;

@@ -466,7 +466,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         addAndMakeVisible (component);
 
     addChildComponent (mixer);
-    addChildComponent (spectrum);
+    addChildComponent (audioEditor);
 
     for (auto* component : std::initializer_list<juce::Component*> { &overview, &mixStage })
         addChildComponent (component);
@@ -501,11 +501,12 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     {
         tell (names + utf8 (": abweichende Länge, Verknüpfung aufgehoben."));
     };
-    arrange.onSpectrum = [this] { showSpectrum (! spectrum.isVisible()); };
-    spectrum.onClose = [this] { showSpectrum (false); };
+    arrange.onSpectrum = [this] { showSpectrum (! audioEditor.isVisible()); };
+    audioEditor.onClose = [this] { showSpectrum (false); };
     arrange.onFlow = flow.onClose = [this] { showFlow (! flow.isVisible()); };
     flow.onTapping = [this] (bool taps) { engine.setMetronome (! taps && metronomeButton.getToggleState()); };
-    spectrum.onProblem = [this] (const juce::String& message) { showProblem (message); };
+    audioEditor.getThumbnail = [this] (const juce::File& file) -> juce::AudioThumbnail& { return arrange.getThumbnail (file); };
+    audioEditor.onProblem = [this] (const juce::String& message) { showProblem (message); };
     arrange.onQuestion = [this] (const auto& options, auto answered) { ask (options, std::move (answered)); };
     arrange.onProblem = [this] (const juce::String& message) { showProblem (message); };
     arrange.onSoundDropped = [this] (const NamedSound& sound, juce::int64 trackID) { useSound (sound, trackID); };
@@ -1666,8 +1667,7 @@ void MainComponent::timerCallback()
         patternEditor.update();
     }
 
-    if (spectrum.isVisible())
-        spectrum.update();
+    audioEditor.update();
 
     if (overview.isVisible())
         overview.update();
@@ -1780,9 +1780,9 @@ void MainComponent::resized()
         patternEditor.setBounds (dock);
     }
 
-    if (spectrum.isVisible())
+    if (audioEditor.isVisible())
     {
-        spectrum.setBounds (area.removeFromBottom (juce::jlimit (210, 420, area.getHeight() * 55 / 100)));
+        audioEditor.setBounds (area.removeFromBottom (juce::jlimit (260, 460, area.getHeight() * 55 / 100)));
         area.removeFromBottom (8);
     }
 
@@ -2267,7 +2267,7 @@ void MainComponent::updateDock()
     // The last clip that was picked stays until there is another one.
     const auto& tracks = session.getSong().tracks;
     const auto isAudio = [&] (juce::int64 id) { return std::any_of (tracks.begin(), tracks.end(), [id] (const auto& t) { return std::any_of (t.clips.begin(), t.clips.end(), [id] (const auto& c) { return c.id == id; }); }); };
-    const auto picked = isAudio (arrange.getSelectedClip()) ? arrange.getSelectedClip() : spectrum.getClipID();
+    const auto picked = isAudio (arrange.getSelectedClip()) ? arrange.getSelectedClip() : audioEditor.getClipID();
     const auto* track = session.getSong().findTrack (arrange.getSelectedTrack());
     const bool instrument = track != nullptr && track->isInstrument(), show = instrument && dockButton.getToggleState(), showMixer = mixerButton.getToggleState(), showPicture = showsSpectrum && ! show && ! showMixer && isAudio (picked);
     mixer.setSelectedTrack (arrange.getSelectedTrack());
@@ -2292,12 +2292,12 @@ void MainComponent::updateDock()
     }
 
     if (showPicture)
-        spectrum.setTarget (picked);
+        audioEditor.setTarget (picked);
 
-    if (showPicture != spectrum.isVisible() || show != patternEditor.isVisible() || show != instrumentPanel.isVisible() || showMixer != mixer.isVisible())
+    if (showPicture != audioEditor.isVisible() || show != patternEditor.isVisible() || show != instrumentPanel.isVisible() || showMixer != mixer.isVisible())
     {
         mixer.setVisible (showMixer);
-        spectrum.setVisible (showPicture);
+        audioEditor.setVisible (showPicture);
         instrumentPanel.setVisible (show);
         patternEditor.setVisible (show);
         resized();
@@ -2534,6 +2534,9 @@ bool MainComponent::perform (Action action)
         });
     };
 
+    if (audioEditor.isActive() && audioEditor.perform (action))
+        return true;
+
     // What cannot be seen is not to be changed: these are for the clips in the arrangement or for notes.
     if (! arrange.isVisible())
     {
@@ -2594,9 +2597,11 @@ bool MainComponent::perform (Action action)
         case Action::selectAll:         if (! patternEditor.selectAllNotes()) arrange.selectAllClips(); break;
         case Action::duplicate:         if (! patternEditor.duplicateNotes()) arrange.duplicateSelection(); break;
         case Action::remove:
-            if (! patternEditor.deleteNotes() && ! (spectrum.isVisible() && spectrum.eraseSelection()))
+            if (! patternEditor.deleteNotes())
                 arrange.deleteSelection();
             break;
+        case Action::closeGap:          break; // only in the audio editor
+        case Action::marker:            if (audioEditor.isShowing()) audioEditor.perform (action); break;
         case Action::split:             arrange.splitAtPlayhead(); break;
         case Action::mute:              arrange.muteSelection(); break;
         case Action::glue:              arrange.glueSelection(); break;
@@ -2641,7 +2646,7 @@ bool MainComponent::perform (Action action)
         case Action::toolFade:          arrange.setTool (ArrangeView::Tool::fade); break;
         case Action::gainLines:         arrange.showGainLines (! arrange.showsGainLines()); break;
         case Action::timing:            arrange.showTiming (! arrange.showsTiming()); break;
-        case Action::spectrum:          showSpectrum (! spectrum.isVisible()); break;
+        case Action::spectrum:          showSpectrum (! audioEditor.isVisible()); break;
         case Action::tempo:             arrange.showTempo (! arrange.showsTempo()); break;
         case Action::flow:              showFlow (! flow.isVisible()); break;
         case Action::lyrics:            showLyrics(); break;

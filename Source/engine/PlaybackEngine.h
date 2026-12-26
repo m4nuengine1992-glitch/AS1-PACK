@@ -3,6 +3,7 @@
 #include "Recording.h"
 #include "SongStream.h"
 
+#include <optional>
 #include <mutex>
 
 /** The DAW's core: plays a song and records on top of it. It knows nothing about devices or windows.
@@ -39,6 +40,11 @@ public:
     void play();
     void stop();
     void seek (double seconds);     // negative times are a count-in
+
+    /** Plays only a range, once or around and around, with a run-up if wanted. The song itself does not know about it.
+        Any other start, stop or jump ends it. */
+    void playRange (double from, double to, bool around, double runUp = 0.0);
+    bool isPlayingRange() const noexcept            { return playedRange.has_value() && isPlaying(); }
 
     void setMetronome (bool shouldClick) noexcept   { metronome = shouldClick; }
     void setMonitoring (bool shouldMonitor);
@@ -149,6 +155,8 @@ private:
     void requestUpdate();
     void postRequest (double seconds, bool isJump, bool blockOlderStreams);
     void rebuildMixer();
+    void dropRange() noexcept;      // a jump has to follow
+    void forgetRange();
 
     void updateLiveSound();
 
@@ -205,6 +213,7 @@ private:
     void blendReference (bool shouldPlay, float* left, float* right, int numFrames) noexcept;
     void addClicks (juce::int64 position, float* left, float* right, int numFrames) noexcept;
     bool activeRateMatches() const noexcept;
+    int getFramesToRangeEnd() const noexcept;
 
     // Message thread
     Song song;
@@ -213,6 +222,8 @@ private:
     std::map<juce::int64, std::array<float, 2>> trackPeaks;
     std::unique_ptr<Recording> currentRecording;
     bool lastRequestWasJump = true, monitoring = false;
+    struct Range { double from, to; bool around; };
+    std::optional<Range> playedRange;
     int latencyFrames = 0;
     double extraLatency = 0.0;
 
@@ -286,6 +297,8 @@ private:
 
     std::atomic<bool> playing { false }, stoppedAtEnd { false }, metronome { false };
     std::atomic<double> sampleRate { 44100.0 }, targetSeconds { 0.0 }, countInEnd { -1.0e9 };
+    static constexpr juce::int64 noRangeEnd = std::numeric_limits<juce::int64>::max();
+    std::atomic<juce::int64> rangeEnd { noRangeEnd }, rangeID { 0 };     // the frame in the song to stop at, and the first stream it counts for
     std::atomic<juce::int64> audioFrame { 0 }, audioPosition { 0 }; // place in the song, and position of the active stream
     std::atomic<juce::int64> requestedID { 0 }, adoptedID { 0 }, firstPlayableID { 0 };
     std::array<std::atomic<float>, 2> peaks {};

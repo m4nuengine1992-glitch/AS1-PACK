@@ -347,6 +347,7 @@ std::vector<PlaybackEngine::PlayedNote> PlaybackEngine::readPlayedNotes()
 void PlaybackEngine::startNoteRecording (double startSeconds, double newCountInEnd)
 {
     playing = false;
+    dropRange();
     readPlayedNotes();
     countInEnd = newCountInEnd;
     runPastEnd = true;
@@ -365,6 +366,8 @@ void PlaybackEngine::setMonitoring (bool shouldMonitor)
 
 void PlaybackEngine::play()
 {
+    forgetRange();
+
     // At the very end, play starts over.
     if (const auto end = getLengthSeconds(); end > 0.0 && (stoppedAtEnd.load() || std::abs (getPositionSeconds() - end) < 1.0e-3))
         seek (0.0);
@@ -375,6 +378,7 @@ void PlaybackEngine::play()
 void PlaybackEngine::stop()
 {
     playing = false;
+    forgetRange();
     runPastEnd = false;
     capturingNotes = false;
     countInEnd = -1.0e9;
@@ -382,8 +386,55 @@ void PlaybackEngine::stop()
 
 void PlaybackEngine::seek (double seconds)
 {
-    if (! isRecording())
-        requestJump (seconds, false);
+    if (isRecording())
+        return;
+
+    dropRange();
+    requestJump (seconds, false);
+}
+
+void PlaybackEngine::playRange (double from, double to, bool around, double runUp)
+{
+    if (isRecording() || to <= from)
+        return;
+
+    playing = false;
+    rangeEnd = noRangeEnd;
+    playedRange = Range { from, to, around && to - from > 0.06 };
+    requestJump (juce::jmax (0.0, from - runUp), false);
+
+    if (! playedRange->around)
+    {
+        rangeID = requestedID.load();
+        rangeEnd = (juce::int64) std::llround (to * sampleRate.load());
+    }
+
+    playing = true;
+}
+
+void PlaybackEngine::dropRange() noexcept
+{
+    playedRange.reset();
+    rangeEnd = noRangeEnd;
+}
+
+void PlaybackEngine::forgetRange()
+{
+    if (! playedRange)
+        return;
+
+    dropRange();
+    requestUpdate();
+}
+
+int PlaybackEngine::getFramesToRangeEnd() const noexcept
+{
+    const auto end = rangeEnd.load();
+
+    if (end == noRangeEnd || ! playing.load() || active == nullptr || active->getID() < rangeID.load())
+        return std::numeric_limits<int>::max();
+
+    return (int) juce::jlimit ((juce::int64) 0, (juce::int64) std::numeric_limits<int>::max(), end - active->toSongFrame (active->getPosition()));
 }
 
 double PlaybackEngine::getPositionSeconds() const noexcept
@@ -427,6 +478,7 @@ void PlaybackEngine::prepare (double newRate, int roundTripLatencyFrames, int ou
     rebuildMixer();
 
     // Streams are rendered for one rate, so the old one is useless now.
+    dropRange();
     requestJump (position, true);
     updateLiveSound();
 }
@@ -453,7 +505,16 @@ void PlaybackEngine::postRequest (double seconds, bool isJump, bool blockOlderSt
     {
         const std::lock_guard lock (requestLock);
         const auto id = requestedID.load() + 1;
-        request = { std::make_shared<const Song> (song), std::move (strips), sampleRate.load(), seconds, id, isJump };
+        auto played = std::make_shared<Song> (song);
+
+        if (playedRange)
+        {
+            played->loop = playedRange->around;
+            played->punchIn = playedRange->from;
+            played->punchOut = playedRange->to;
+        }
+
+        request = { std::move (played), std::move (strips), sampleRate.load(), seconds, id, isJump };
         lastRequestWasJump = isJump;
 
         if (isJump)
@@ -477,6 +538,7 @@ juce::Result PlaybackEngine::startRecording (const Song& songWhileRecording, con
 {
     jassert (! isRecording());
     playing = false;
+    dropRange();
 
     // The singer hears the song later by what the plugins need.
     const int latency = latencyFrames + mixer.getLatency() + juce::roundToInt (extraLatency * sampleRate.load());
@@ -917,8 +979,17 @@ void PlaybackEngine::process (const float* const* inputs, int numInputs, int inp
     audioBusy = true;
 
     // Plugins get blocks of a size they were prepared for.
-    for (int done = 0; done < numFrames; done += ChannelStrip::blockSize)
-        processBlock (inputs, numInputs, inputOffset + done, left + done, right + done, juce::jmin (ChannelStrip::blockSize, numFrames - done));
+    for (int done = 0; done < numFrames;)
+    {
+        // A marked range ends on its very last sample, so a block may have to end there too.
+        const int framesLeft = getFramesToRangeEnd(), count = juce::jmin (ChannelStrip::blockSize, numFrames - done, framesLeft > 0 ? framesLeft : numFrames);
+
+        if (framesLeft <= 0)
+            playing = false;
+
+        processBlock (inputs, numInputs, inputOffset + done, left + done, right + done, count);
+        done += count;
+    }
 
     audioBusy = false;
 }
