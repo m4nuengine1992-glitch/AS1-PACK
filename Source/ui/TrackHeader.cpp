@@ -612,7 +612,21 @@ bool TrackHeader::isOnEdge (const juce::MouseEvent& e) const
 void TrackHeader::mouseMove (const juce::MouseEvent& e)
 {
     setMouseCursor (e.eventComponent == this && std::abs (e.y - getMainHeight()) <= 6 ? juce::MouseCursor::UpDownResizeCursor
-                  : e.eventComponent == this && gripArea.contains (e.getPosition()) ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+                  : e.eventComponent == this && trackID != Song::masterID && e.y < getMainHeight() ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+
+    if (const bool lit = trackID != Song::masterID && e.getEventRelativeTo (this).y < getMainHeight(); std::exchange (gripLit, lit) != lit)
+        repaint (gripArea);
+}
+
+void TrackHeader::mouseExit (const juce::MouseEvent&)
+{
+    if (std::exchange (gripLit, false))
+        repaint (gripArea);
+}
+
+juce::String TrackHeader::getTooltip()
+{
+    return gripArea.contains (getMouseXYRelative()) ? utf8 ("Ziehen, um die Spur zu verschieben") : juce::String();
 }
 
 void TrackHeader::mouseDoubleClick (const juce::MouseEvent& e)
@@ -664,7 +678,11 @@ void TrackHeader::mouseDrag (const juce::MouseEvent& e)
     if (trackID == Song::masterID || session.isRecording() || e.mods.isPopupMenu() || (e.eventComponent == this && e.getMouseDownY() >= getMainHeight()) || name.isBeingEdited())
         return;
 
-    dragging = dragging || std::abs (e.getDistanceFromDragStartY()) > 8;
+    if (! dragging && std::abs (e.getDistanceFromDragStartY()) > 5)
+    {
+        dragging = true;
+        beginDragAutoRepeat (40); // scrolls on while the mouse rests at the edge
+    }
 
     if (dragging && onDrag)
         onDrag (e);
@@ -735,11 +753,12 @@ void TrackHeader::paint (juce::Graphics& g)
         g.drawLine ({ cross.getBottomLeft(), cross.getTopRight() }, 1.4f);
     }
 
-    g.setColour (gripArea.isEmpty() ? juce::Colours::transparentBlack : Colours::outline);
+    g.setColour (gripArea.isEmpty() ? juce::Colours::transparentBlack : gripLit ? Colours::text : Colours::dim);
+    const int gripRows = gripArea.getHeight() > 50 ? 6 : 3;
 
     for (int column = 0; column < 2; ++column)
-        for (int row = 0; row < 3; ++row)
-            g.fillRect (gripArea.getX() + 1 + column * 4, gripArea.getCentreY() - 5 + row * 4, 2, 2);
+        for (int row = 0; row < gripRows; ++row)
+            g.fillRect (gripArea.getX() + 1 + column * 4, gripArea.getCentreY() - gripRows * 2 + 1 + row * 4, 2, 2);
 
     const auto* track = session.getSong().findTrack (trackID);
 
@@ -785,8 +804,8 @@ void TrackHeader::resized()
 
     area.removeFromBottom (1);
 
+    gripArea = trackID != Song::masterID ? area.removeFromLeft (grip) : juce::Rectangle<int>();
     auto top = area.removeFromTop (22);
-    gripArea = trackID != Song::masterID ? top.removeFromLeft (grip) : juce::Rectangle<int>();
     remove.setBounds (top.removeFromRight (20));
     top.removeFromRight (2);
     arm.setBounds (top.removeFromRight (26));

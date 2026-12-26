@@ -94,6 +94,81 @@ void Song::moveTrack (juce::int64 trackID, juce::int64 beforeID, juce::int64 gro
     gatherGroups();
 }
 
+Song::TrackPlace Song::getPlaceAt (juce::int64 trackID, juce::int64 overID, bool lowerHalf) const
+{
+    const auto *track = findTrack (trackID), *over = findTrack (overID);
+
+    if (track == nullptr || trackID == masterID || (over == nullptr && overID != 0) || (over != nullptr && (over == track || liesIn (*over, trackID))))
+        return {};
+
+    const bool isPads = track->role == Track::Role::pads;
+
+    // Those stay with their drums.
+    if (isPads && (over == nullptr || (over->id == track->output ? ! lowerHalf : getFolder (*over) != track->output)))
+        return {};
+
+    // Only what matters for the order, since this runs on every move of the mouse.
+    Song outline;
+
+    for (const auto& t : tracks)
+    {
+        auto& copy = outline.tracks.emplace_back();
+        copy.id = t.id;
+        copy.role = t.role;
+        copy.output = t.output;
+    }
+
+    outline.gatherGroups();
+
+    const auto getPlace = [&] (bool below)
+    {
+        TrackPlace place;
+
+        if (over != nullptr)
+        {
+            auto next = std::find_if (tracks.begin(), tracks.end(), [&] (const auto& t) { return t.id == overID; });
+
+            if (below)
+                next = std::find_if (next + 1, tracks.end(), [this] (const auto& t) { return ! isFolded (t); });
+
+            if (next != tracks.end() && (! isPads || getFolder (*next) == track->output))
+                place.before = next->id;
+
+            if (track->role == Track::Role::track)
+            {
+                const auto* drums = over->role == Track::Role::pads ? findTrack (over->output) : nullptr;
+                place.group = over->role == Track::Role::group ? (below && ! over->folded ? overID : 0) : getFolder (drums != nullptr ? *drums : *over);
+            }
+        }
+
+        // In front of itself means where it is, but maybe in another group.
+        if (place.before == trackID)
+        {
+            const auto next = std::find_if (tracks.begin(), tracks.end(), [&] (const auto& t) { return t.id != trackID && ! liesIn (t, trackID) && &t > track; });
+            place.before = next != tracks.end() && (! isPads || getFolder (*next) == track->output) ? next->id : 0;
+        }
+
+        auto moved = outline;
+        moved.moveTrack (trackID, place.before, place.group);
+        place.moves = ! std::equal (moved.tracks.begin(), moved.tracks.end(), outline.tracks.begin(), outline.tracks.end(),
+                                    [] (const auto& a, const auto& b) { return a.id == b.id && a.output == b.output; });
+
+        for (const auto& t : moved.tracks)
+        {
+            if (t.id == trackID)
+                break;
+
+            if (! isFolded (*findTrack (t.id)))
+                place.above = t.id;
+        }
+
+        return place;
+    };
+
+    const auto place = getPlace (lowerHalf);
+    return place.moves || over == nullptr ? place : getPlace (! lowerHalf);
+}
+
 void Song::stepTrack (juce::int64 trackID, int direction)
 {
     gatherGroups();
