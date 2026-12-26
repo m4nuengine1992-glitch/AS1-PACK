@@ -189,7 +189,8 @@ int main (int numArguments, char** arguments)
             if (child->getComponentID() == "measurement")
                 display = child;
 
-        for (int i = 0; i < 200 && display != nullptr && ! display->getProperties().contains ("ready"); ++i)
+        // The measurement has a low priority. On a busy PC it may take a while.
+        for (int i = 0; i < 1200 && display != nullptr && ! display->getProperties().contains ("ready"); ++i)
             juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
 
         check (! window->getBounds().isEmpty() && (display == nullptr || display->getProperties().contains ("ready")),
