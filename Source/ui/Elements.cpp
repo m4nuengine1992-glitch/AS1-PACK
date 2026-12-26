@@ -13,7 +13,7 @@ void MainComponent::Divider::paint (juce::Graphics& g)
 void MainComponent::setUpWorkspace()
 {
     addChildComponent (workspace);
-    workspace.add ("tracks", "Spuren", { &arrange, &flow }, { 420, 130 }, [this] (juce::Rectangle<int> area)
+    workspace.add ("tracks", "Spuren", { &clipTools, &arrange, &flow }, { 420, 174 }, [this] (juce::Rectangle<int> area)
     {
         if (flow.isVisible())
         {
@@ -21,6 +21,7 @@ void MainComponent::setUpWorkspace()
             area.removeFromBottom (8);
         }
 
+        clipTools.setBounds (area.removeFromTop (ClipToolbar::height));
         arrange.setBounds (area);
     });
     workspace.add ("roll", "Piano Roll", { &patternEditor }, { 340, 240 });
@@ -121,9 +122,9 @@ void MainComponent::updateStage()
     for (const auto& [component, visible] : std::initializer_list<std::pair<juce::Component*, bool>> {
              { &workspace, ! classic },         { &layoutButton, ! classic },       { &optionsButton, ! classic },
              { &overview, shows ("overview") }, { &mixStage, shows ("channels") },  { &mixer.getSlots(), shows ("slots") },
-             { &arrange, classic || shows ("tracks") },
+             { &arrange, classic || shows ("tracks") }, { &clipTools, classic || shows ("tracks") },
              { &dockButton, classic },          { &mixerButton, classic },          { &browserButton, classic },        { &typingButton, classic },
-             { &snapButton, classic },          { &pocketButton, classic },         { &lyricsButton, classic },         { &monitorButton, classic },
+             { &snapButton, false },            { &pocketButton, classic },         { &lyricsButton, classic },         { &monitorButton, classic },
              { &againButton, classic },         { &punchButton, classic },          { &countInButton, classic },        { &deviceButton, classic } })
         component->setVisible (visible);
 

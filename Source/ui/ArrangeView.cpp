@@ -496,9 +496,17 @@ double ArrangeView::getPixelsPerBeat() const
     return pixelsPerSecond * (song.toSeconds (middle + 16.0) - song.toSeconds (middle - 16.0)) / 32.0;
 }
 
+double ArrangeView::getSnapGrid() const
+{
+    return fixedGrid > 0.0 ? fixedGrid : fixedGrid < 0.0 ? (double) session.getSong().beatsPerBar : getGrid();
+}
+
 double ArrangeView::getGrid() const
 {
     const double beat = getPixelsPerBeat();
+
+    if (! juce::approximatelyEqual (fixedGrid, 0.0) && getSnapGrid() * beat >= 7.0) // closer together it would be a grey mess
+        return getSnapGrid();
 
     for (const double step : { 1.0 / 16.0, 1.0 / 8.0 })
         if (step * beat >= 40.0)
@@ -522,7 +530,7 @@ double ArrangeView::snap (double seconds, const juce::ModifierKeys& mods) const
         return seconds;
 
     const auto& song = session.getSong();
-    return song.toSeconds (song.snap (song.toBeats (seconds), getGrid()));
+    return song.toSeconds (song.snap (song.toBeats (seconds), getSnapGrid()));
 }
 
 ArrangeView::Hit ArrangeView::hitTestClip (juce::Point<int> point) const
@@ -583,6 +591,8 @@ const Clip* ArrangeView::findPiece (int row, int take, double time) const
 
 void ArrangeView::mouseMove (const juce::MouseEvent& e)
 {
+    updateSplitLine (e);
+
     if (e.y < sectionHeight && e.x >= headerWidth)
     {
         const auto action = hitTestSection (e.x).action;
@@ -607,6 +617,12 @@ void ArrangeView::mouseMove (const juce::MouseEvent& e)
     if (const int row = trackAt (e.y); getLanes().contains (e.getPosition()) && getShownCurve (row).kind != CurveID::Kind::none)
     {
         setMouseCursor (findPoint (row, e.getPosition()) >= 0 ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::CrosshairCursor);
+        return;
+    }
+
+    if (tool != Tool::select && getLanes().contains (e.getPosition()))
+    {
+        setMouseCursor (toolCursors[tool]);
         return;
     }
 
@@ -723,6 +739,9 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
     const auto hit = hitTestClip (e.getPosition());
     const auto hitTrack = juce::isPositiveAndBelow (dragTrack, (int) tracks.size()) ? tracks[(size_t) dragTrack].id : selectedTrack;
     clickedInSelection = false;
+
+    if (tool != Tool::select && ! e.mods.isPopupMenu() && useTool (e, hit))
+        return;
 
     if (hit.clipID == 0)
     {
@@ -1323,6 +1342,19 @@ void ArrangeView::addSamplerFromSelection (bool ontoPads)
 
 void ArrangeView::mouseDrag (const juce::MouseEvent& e)
 {
+    if (sweeping != Sweep::none || drawnTrack != 0)
+    {
+        if (e.getDistanceFromDragStart() >= 3)
+        {
+            if (drawnTrack != 0)
+                dragNewPattern (e);
+            else
+                sweep (e.getPosition());
+        }
+
+        return;
+    }
+
     if (drag == Drag::none || session.isRecording())
         return;
 
@@ -1423,12 +1455,20 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
     {
         case Drag::trimStart:
             changed.start = juce::jlimit (0.0, dragOriginal.end - shortest, snap (dragOriginal.start + delta, e.mods));
+
+            if (stretching)
+            {
+                const double factor = changed.getLength() / dragOriginal.getLength();
+                changed = dragOriginal;
+                changed.stretchBy (factor, dragOriginal.end);
+            }
+
             break;
 
         case Drag::trimEnd:
             changed.end = juce::jmax (dragOriginal.start + shortest, snap (dragOriginal.end + delta, e.mods));
 
-            if (e.mods.isShiftDown())
+            if (e.mods.isShiftDown() || stretching)
             {
                 const double factor = changed.getLength() / dragOriginal.getLength();
                 changed = dragOriginal;
@@ -1548,11 +1588,11 @@ void ArrangeView::dragPattern (const juce::MouseEvent& e)
     auto changed = before;
     const auto& song = session.getSong();
     const double delta = song.toBeats (toTime (e.x)) - song.toBeats (dragTime), shortest = 0.25;
-    const auto snapped = [&] (double beats) { return ! snapping || e.mods.isAltDown() ? beats : song.snap (beats, getGrid()); };
+    const auto snapped = [&] (double beats) { return ! snapping || e.mods.isAltDown() ? beats : song.snap (beats, getSnapGrid()); };
 
     if (drag == Drag::slip)
     {
-        const double grid = snapping && ! e.mods.isAltDown() ? getGrid() : 1.0e-6;
+        const double grid = snapping && ! e.mods.isAltDown() ? getSnapGrid() : 1.0e-6;
         changed.contentStart = before.contentStart + std::round (delta / grid) * grid;
     }
     else if (drag == Drag::trimStart)
@@ -1571,6 +1611,22 @@ void ArrangeView::mouseUp (const juce::MouseEvent& e)
 {
     const auto action = std::exchange (drag, Drag::none);
     const bool moved = action == Drag::move;
+
+    if (drawnTrack != 0 && drawnClip == 0 && ! session.isRecording()) // only a click: one bar
+    {
+        const auto bar = session.getSong().getBar (session.getSong().toBeats (juce::jmax (0.0, dragTime)));
+        juce::int64 made = 0;
+        session.edit ([&] (Song& s)
+        {
+            if (auto* track = s.findTrack (drawnTrack))
+                made = s.addPattern (*track, bar.start, bar.start + bar.length, s.toBeats (juce::jmax (0.0, dragTime))).id;
+        });
+        select (drawnTrack, made);
+    }
+
+    sweeping = Sweep::none;
+    stretching = false;
+    drawnTrack = drawnClip = 0;
 
     if (action >= Drag::sectionNew)
         dropSection (action, e);
@@ -2460,6 +2516,12 @@ void ArrangeView::dropTrack()
 
 void ArrangeView::paintOverChildren (juce::Graphics& g)
 {
+    if (! splitLine.isEmpty())
+    {
+        g.setColour (Colours::text);
+        g.fillRect (splitLine);
+    }
+
     if (! marquee.isEmpty())
     {
         g.setColour (Colours::text.withAlpha (0.15f));
@@ -2484,4 +2546,266 @@ void ArrangeView::paintOverChildren (juce::Graphics& g)
     const auto top = (float) sectionHeight;
     marker.addTriangle ((float) playheadX - 5.0f, top, (float) playheadX + 6.0f, top, (float) playheadX + 0.5f, top + 8.0f);
     g.fillPath (marker);
+}
+
+//==============================================================================
+void ArrangeView::setTool (Tool next)
+{
+    tool = next;
+    repaint (std::exchange (splitLine, {}));
+
+    // The pointer looks like the button, with a dark rim so that it can be seen on light clips.
+    if (tool != Tool::select && toolCursors.count (tool) == 0)
+    {
+        juce::Image image (juce::Image::ARGB, 48, 48, true);
+        {
+            juce::Graphics g (image);
+            const auto scale = juce::AffineTransform::scale (2.0f).translated (4.0f, 4.0f);
+            g.setColour (juce::Colours::black);
+            g.strokePath (getToolIcon (tool), juce::PathStrokeType (3.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded), scale);
+            g.setColour (juce::Colours::white);
+            g.strokePath (getToolIcon (tool), juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded), scale);
+        }
+        const auto tip = tool == Tool::draw ? juce::Point<int> (5, 19) : tool == Tool::split ? juce::Point<int> (12, 4) : juce::Point<int> (12, 12);
+        toolCursors[tool] = juce::MouseCursor (juce::ScaledImage (image, 2.0), tip);
+    }
+
+    if (tool == Tool::select)
+        setMouseCursor (juce::MouseCursor::NormalCursor);
+}
+
+bool ArrangeView::hasSelection() const
+{
+    if (selection.empty())
+        return false;
+
+    const auto isIn = [this] (const auto& clip) { return isSelected (clip.id); };
+    const auto& tracks = session.getSong().tracks;
+    return std::any_of (tracks.begin(), tracks.end(), [&] (const auto& t) { return std::any_of (t.clips.begin(), t.clips.end(), isIn) || std::any_of (t.noteClips.begin(), t.noteClips.end(), isIn); });
+}
+
+const Clip* ArrangeView::getSelectedAudio() const
+{
+    for (const auto& track : session.getSong().tracks)
+        for (const auto& clip : track.clips)
+            if (isSelected (clip.id))
+                return &clip;
+
+    return nullptr;
+}
+
+void ArrangeView::setSelectedGain (float decibels)
+{
+    session.edit ([&] (Song& s)
+    {
+        for (const auto id : selection)
+            if (auto* clip = s.findClip (id))
+                clip->gain = decibels;
+    }, "clipGain");
+}
+
+void ArrangeView::setSelectedPitch (float semitones)
+{
+    session.edit ([&] (Song& s)
+    {
+        for (const auto id : selection)
+            if (auto* clip = s.findClip (id))
+                clip->pitch = semitones;
+    }, "clipPitch");
+}
+
+void ArrangeView::mouseExit (const juce::MouseEvent&)       { repaint (std::exchange (splitLine, {})); }
+
+void ArrangeView::updateSplitLine (const juce::MouseEvent& e)
+{
+    juce::Rectangle<int> next;
+
+    if (tool == Tool::split && ! session.isRecording())
+        if (const auto hit = hitTestClip (e.getPosition()); hit.clipID != 0)
+        {
+            const int row = trackAt (e.y);
+            next = juce::Rectangle<int> (toX (juce::jmax (0.0, snap (toTime (e.x), e.mods))), getRowY (row) + 2, 1, getMainHeight (row) - 5).getIntersection (getLanes());
+        }
+
+    if (next != splitLine)
+    {
+        repaint (std::exchange (splitLine, next));
+        repaint (splitLine);
+    }
+}
+
+bool ArrangeView::useTool (const juce::MouseEvent& e, Hit hit)
+{
+    auto song = session.getSong();
+
+    if (! getLanes().contains (e.getPosition()) || ! juce::isPositiveAndBelow (dragTrack, (int) song.tracks.size()))
+        return false;
+
+    const auto& track = song.tracks[(size_t) dragTrack];
+    const auto hint = [this] (const char* text) { if (onHint) onHint (utf8 (text)); };
+
+    if (tool == Tool::draw)
+    {
+        if (hit.clipID != 0)
+            return false;
+
+        select (track.id, 0);
+
+        if (track.isInstrument())
+            drawnTrack = track.id;
+        else
+            hint ("Zeichnen legt Patterns an und funktioniert nur auf Instrumentenspuren.");
+
+        return true;
+    }
+
+    if (hit.clipID == 0)
+        return false;
+
+    const auto* pattern = song.findNoteClip (hit.clipID);
+    const auto* audio = song.findClip (hit.clipID);
+
+    if (pattern == nullptr && audio == nullptr)
+        return false;
+
+    switch (tool)
+    {
+        case Tool::split:
+        {
+            const double time = juce::jmax (0.0, snap (dragTime, e.mods));
+            juce::int64 made = 0;
+            session.edit ([&] (Song& s) { made = audio != nullptr ? s.splitClip (hit.clipID, time) : s.splitNoteClip (hit.clipID, s.toBeats (time)); });
+
+            if (made != 0)
+                select (track.id, made);
+            else
+                hint ("Der Rasterpunkt liegt am Clip-Rand. Feineres Raster wählen oder Alt halten.");
+
+            repaint (std::exchange (splitLine, {}));
+            return true;
+        }
+
+        case Tool::erase:
+            sweeping = Sweep::erase;
+            sweep (e.getPosition());
+            return true;
+
+        case Tool::mute:
+            sweeping = (audio != nullptr ? audio->muted : pattern->muted) ? Sweep::unmute : Sweep::mute;
+            sweep (e.getPosition());
+            return true;
+
+        case Tool::glue:
+        {
+            if (! isSelected (hit.clipID) || selection.size() < 2)
+            {
+                // With the next one on the track
+                juce::int64 next = 0;
+                double start = 0.0;
+                const auto look = [&] (const auto& clips, double from)
+                {
+                    for (const auto& clip : clips)
+                        if (clip.id != hit.clipID && clip.start >= from && (next == 0 || clip.start < start))
+                        {
+                            next = clip.id;
+                            start = clip.start;
+                        }
+                };
+
+                if (audio != nullptr)
+                    look (track.clips, audio->start);
+                else
+                    look (track.noteClips, pattern->start);
+
+                if (next == 0)
+                {
+                    hint ("Rechts davon liegt kein weiterer Clip auf dieser Spur.");
+                    return true;
+                }
+
+                select (track.id, hit.clipID);
+                selection.insert (next);
+            }
+
+            glueSelection();
+            return true;
+        }
+
+        case Tool::slip:
+        case Tool::stretch:
+        case Tool::fade:
+            if (tool != Tool::slip && audio == nullptr)
+            {
+                hint (tool == Tool::fade ? "Fades gibt es nur bei Audio-Clips." : "Time-Stretch funktioniert nur mit Audio-Clips.");
+                return true;
+            }
+
+            select (track.id, hit.clipID);
+            draggingPattern = pattern != nullptr;
+
+            if (draggingPattern)
+                dragPatternOriginal = *pattern;
+            else
+                dragOriginal = *audio;
+
+            // The nearer end follows the mouse.
+            stretching = tool == Tool::stretch;
+
+            if (tool == Tool::slip)
+                drag = Drag::slip;
+            else if (dragTime < (audio->start + audio->end) * 0.5)
+                drag = stretching ? Drag::trimStart : Drag::fadeIn;
+            else
+                drag = stretching ? Drag::trimEnd : Drag::fadeOut;
+
+            return true;
+
+        case Tool::select:
+        case Tool::draw:
+        default:
+            return false;
+    }
+}
+
+void ArrangeView::sweep (juce::Point<int> position)
+{
+    const auto hit = hitTestClip (position);
+
+    if (hit.clipID == 0)
+        return;
+
+    session.edit ([&] (Song& s)
+    {
+        if (sweeping == Sweep::erase)
+        {
+            s.removeClip (hit.clipID);
+            s.updateCrossfades ({});
+        }
+        else if (auto* clip = s.findClip (hit.clipID))
+            clip->muted = sweeping == Sweep::mute;
+        else if (auto* pattern = s.findNoteClip (hit.clipID))
+            pattern->muted = sweeping == Sweep::mute;
+    }, "sweep");
+
+    if (sweeping == Sweep::erase && isSelected (hit.clipID))
+        select (selectedTrack, 0);
+}
+
+void ArrangeView::dragNewPattern (const juce::MouseEvent& e)
+{
+    const auto& song = session.getSong();
+    const double grid = juce::jmax (0.25, snapping && ! e.mods.isAltDown() ? getSnapGrid() : 0.25);
+    const double a = juce::jmax (0.0, song.toBeats (dragTime)), b = juce::jmax (0.0, song.toBeats (toTime (e.x)));
+    const double from = std::floor (juce::jmin (a, b) / grid + 1.0e-6) * grid, to = juce::jmax (from + grid, std::ceil (juce::jmax (a, b) / grid - 1.0e-6) * grid);
+    juce::int64 made = 0;
+    session.edit ([&] (Song& s)
+    {
+        if (drawnClip != 0)
+            s.removeClip (drawnClip);
+
+        if (auto* track = s.findTrack (drawnTrack))
+            made = s.addPattern (*track, from, to, a).id;
+    }, "draw");
+    drawnClip = made;
+    select (drawnTrack, made);
 }

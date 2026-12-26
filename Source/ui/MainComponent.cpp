@@ -321,7 +321,24 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
 
     setUpToggle (metronomeButton, "Metronom", "Metronom bei Wiedergabe und Aufnahme", "metronome", false, [this] (bool on) { engine.setMetronome (on); });
     setUpToggle (countInButton, "Vorzähler", "Einen Takt vorzählen", "countIn", true, [] (bool) {});
-    setUpToggle (snapButton, "Raster", "Am Raster ausrichten (Alt: vorübergehend deaktivieren)", "snap", true, [this] (bool on) { arrange.setSnapping (on); });
+    setUpToggle (snapButton, "Raster", "Am Raster ausrichten (Alt: vorübergehend deaktivieren)", "snap", true, [this] (bool on)
+    {
+        arrange.setSnapping (on);
+        clipTools.setGrid (on, arrange.getFixedGrid());
+    });
+    addAndMakeVisible (clipTools);
+    arrange.setFixedGrid (settings.getDoubleValue ("clipGrid"));
+    clipTools.setGrid (snapButton.getToggleState(), arrange.getFixedGrid());
+    clipTools.onGrid = [this] (bool on, double grid)
+    {
+        settings.setValue ("clipGrid", grid);
+        settings.setValue ("snap", on);
+        arrange.setFixedGrid (grid);
+        arrange.setSnapping (on);
+        snapButton.setToggleState (on, juce::dontSendNotification);
+    };
+    clipTools.onCopied = [this] { notesCopied = false; };
+    arrange.onHint = [this] (const juce::String& text) { tell (text); };
 
     setUpToggle (typingButton, "Tastatur als MIDI", "Noten mit der Computertastatur spielen. Synth und Sampler: A bis L weiße Tasten, W E T Z U O P schwarze Tasten, Komma und Punkt wechseln die Oktave. Drums: 1234, QWER, ASDF und YXCV entsprechen den Pads",
                  "typing", true, [this] (bool) { releaseTypedNotes(); });
@@ -550,7 +567,10 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     setUpWorkspace();
 
     if (classic = settings.getBoolValue ("classicLayout"); classic)
+    {
         workspace.release (*this);
+        updateStage();
+    }
 
     dockHeight = settings.getIntValue ("dockHeight");
     dockDivider.onStart = [this] { heightBefore = patternEditor.getHeight(); };
@@ -1625,6 +1645,9 @@ void MainComponent::timerCallback()
     engine.collectTrackPeaks();
     arrange.update();
 
+    if (clipTools.isVisible())
+        clipTools.update();
+
     if (lyricsWindow != nullptr && lyricsWindow->isVisible())
         static_cast<LyricsPanel*> (lyricsWindow->getContentComponent())->update();
 
@@ -1699,7 +1722,6 @@ void MainComponent::resized()
     place (countInButton, 80);
     place (loopButton, 52);
     place (punchButton, 58);
-    place (snapButton, 60, 12);
     place (undoButton, 53);
     place (redoButton, 53);
 
@@ -1779,6 +1801,7 @@ void MainComponent::resized()
     if (browser.isVisible() && ! wide)
         placeBrowser();
 
+    clipTools.setBounds (area.removeFromTop (ClipToolbar::height));
     arrange.setBounds (area);
 }
 
@@ -2483,6 +2506,12 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         }
     }
 
+    if (key == juce::KeyPress::escapeKey && arrange.getTool() != ArrangeView::Tool::select)
+    {
+        arrange.setTool (ArrangeView::Tool::select);
+        return true;
+    }
+
     const auto* shortcut = Shortcuts::get().find (key);
 
     if (session.isRecording())
@@ -2529,7 +2558,8 @@ bool MainComponent::perform (Action action)
             return patternEditor.isVisible() && patternEditor.deleteNotes();
 
         if (is ({ Action::copy, Action::cut, Action::split, Action::mute, Action::glue, Action::normalise, Action::reverse, Action::earlier, Action::later, Action::muchEarlier, Action::muchLater,
-                  Action::sampleEarlier, Action::sampleLater, Action::zoomIn, Action::zoomOut, Action::zoomToFit, Action::gainLines, Action::timing }))
+                  Action::sampleEarlier, Action::sampleLater, Action::zoomIn, Action::zoomOut, Action::zoomToFit, Action::gainLines, Action::timing,
+                  Action::toolSelect, Action::toolDraw, Action::toolSplit, Action::toolErase, Action::toolGlue, Action::toolMute, Action::toolSlip, Action::toolStretch, Action::toolFade }))
             return true;
 
         if (action == Action::tempo)
@@ -2600,6 +2630,15 @@ bool MainComponent::perform (Action action)
         case Action::zoomOut:           arrange.zoomAtPlayhead (1.0 / 1.5); break;
         case Action::zoomToFit:         arrange.zoomToFit(); break;
         case Action::snap:              click (snapButton); break;
+        case Action::toolSelect:        arrange.setTool (ArrangeView::Tool::select); break;
+        case Action::toolDraw:          arrange.setTool (ArrangeView::Tool::draw); break;
+        case Action::toolSplit:         arrange.setTool (ArrangeView::Tool::split); break;
+        case Action::toolErase:         arrange.setTool (ArrangeView::Tool::erase); break;
+        case Action::toolGlue:          arrange.setTool (ArrangeView::Tool::glue); break;
+        case Action::toolMute:          arrange.setTool (ArrangeView::Tool::mute); break;
+        case Action::toolSlip:          arrange.setTool (ArrangeView::Tool::slip); break;
+        case Action::toolStretch:       arrange.setTool (ArrangeView::Tool::stretch); break;
+        case Action::toolFade:          arrange.setTool (ArrangeView::Tool::fade); break;
         case Action::gainLines:         arrange.showGainLines (! arrange.showsGainLines()); break;
         case Action::timing:            arrange.showTiming (! arrange.showsTiming()); break;
         case Action::spectrum:          showSpectrum (! spectrum.isVisible()); break;

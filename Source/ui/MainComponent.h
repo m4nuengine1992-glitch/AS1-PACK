@@ -2,6 +2,7 @@
 
 #include "ArrangeView.h"
 #include "BackupKeeper.h"
+#include "ClipToolbar.h"
 #include "ControlPanel.h"
 #include "MixStage.h"
 #include "Workspace.h"
@@ -170,6 +171,7 @@ private:
     double noticeEnd = 0.0;
     juce::Label timeLabel, tempoLabel, volumeLabel, statusLabel, clipLabel;
     ArrangeView arrange { session, engine };
+    ClipToolbar clipTools { session, arrange };
     InstrumentPanel instrumentPanel;
     PatternEditor patternEditor { session, engine };
     SpectrumEditor spectrum { session, engine };

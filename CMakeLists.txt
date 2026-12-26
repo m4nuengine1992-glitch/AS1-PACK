@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.52.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.53.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -167,6 +167,8 @@ if(M4NU_BUILD_APP)
         Source/ui/ArrangeView.h
         Source/ui/TrackHeader.cpp
         Source/ui/TrackHeader.h
+        Source/ui/ClipToolbar.cpp
+        Source/ui/ClipToolbar.h
         Source/ui/ControlPanel.cpp
         Source/ui/ControlPanel.h
         Source/ui/InstrumentPanel.cpp

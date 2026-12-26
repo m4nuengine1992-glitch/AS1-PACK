@@ -86,6 +86,21 @@ Spuren, Piano Roll, Instrument, Mixer, Plugins und Sends, Browser, Spektrogramm 
 - **Tempo aus Vocals (G):** Erzeugt eine Tempospur aus Vocals, die ohne Metronom aufgenommen wurden, automatisch über `Tempo erkennen` oder manuell über `Tap-Tempo`. `Takt −1`, `Takt +1`, `½ Tempo` und `2x Tempo` korrigieren das Ergebnis. Der Regler von `Fest` bis `Variabel` bestimmt, wie genau das Raster der Aufnahme folgt.
 - **Groove (K):** Zeitversatz bis ±50 ms je Spur, bei Drum-Spuren zusätzlich je Gruppe. Clips und Noten bleiben im Raster.
 
+### Clip-Werkzeugleiste
+
+Die Leiste über den Spuren enthält die Werkzeuge der Maus und die Funktionen für ausgewählte Clips. Ist das Fenster schmal, entfallen die hinteren Gruppen, alle Funktionen bleiben über Kontextmenü und Tastenkürzel erreichbar.
+
+- **Auswahl (1):** Verschieben, Kürzen, Fades. Esc wechselt von jedem Werkzeug hierher zurück.
+- **Zeichnen (2):** Zieht auf einer Instrumentenspur ein leeres Pattern auf, ein Klick legt einen Takt an.
+- **Teilen (3):** Schneidet den Clip an der Klickstelle. Eine Linie zeigt die Schnittposition.
+- **Löschen (4)** und **Stumm (6):** Clips anklicken oder mit gedrückter Maustaste überstreichen.
+- **Verbinden (5):** Fügt den Clip mit dem folgenden derselben Spur zusammen, bei mehreren ausgewählten Clips alle.
+- **Slip (7):** Verschiebt den Inhalt, der Clip bleibt an seiner Stelle.
+- **Time-Stretch (8):** Dehnt oder staucht Audio-Clips am näher gelegenen Ende.
+- **Fade (9):** Fade-In in der linken, Fade-Out in der rechten Clip-Hälfte ziehen. Nach oben oder unten ändert sich die Kurve.
+- **Aktionen:** Ausschneiden, Kopieren, Einfügen, Verdoppeln, Löschen, Normalisieren, Umkehren. `Pegel` und `Tonhöhe` gelten für alle ausgewählten Audio-Clips.
+- **Anzeige:** Clip-Automation, Timing, Zoom und das Raster. `Auto` richtet sich nach dem Zoom, feste Werte reichen von Takt bis 1/32 einschließlich Triolen. Alt deaktiviert das Raster vorübergehend.
+
 ### Audiobearbeitung
 
 - **Clips:** Ziehen verschiebt, Ziehen am Rand kürzt, die Punkte in den oberen Ecken setzen Fades. Alt deaktiviert das Raster vorübergehend. Mehrere Clips werden mit einem Auswahlrahmen oder mit Strg+Klick markiert.

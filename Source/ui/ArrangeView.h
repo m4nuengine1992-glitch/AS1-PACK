@@ -34,7 +34,30 @@ public:
     /** Call regularly: moves the playhead, the meters and the recording display. */
     void update();
 
+    /** What a click on a clip does. */
+    enum class Tool { select, draw, split, erase, glue, mute, slip, stretch, fade };
+
+    void setTool (Tool);
+    Tool getTool() const noexcept                   { return tool; }
+    static juce::Path getToolIcon (Tool);           // lines in a square of 20 by 20
+
+    /** Something the user should know, not worth a window. */
+    std::function<void (const juce::String&)> onHint;
+
+    /** 0: as the zoom has it. In beats. */
+    static constexpr double barGrid = -1.0;
     void setSnapping (bool shouldSnap) noexcept     { snapping = shouldSnap; }
+    void setFixedGrid (double beats)                { fixedGrid = beats; repaint(); }
+    double getFixedGrid() const noexcept            { return fixedGrid; }
+
+    bool hasSelection() const;
+    bool canPaste() const noexcept                  { return ! clipboard.isEmpty(); }
+
+    /** The first of the selected audio clips, or null. */
+    const Clip* getSelectedAudio() const;
+    void setSelectedGain (float decibels);
+    void setSelectedPitch (float semitones);
+
     juce::int64 getSelectedTrack() const noexcept   { return selectedTrack; }
     juce::int64 getSelectedClip() const noexcept    { return selectedClip; }
     void select (juce::int64 trackID, juce::int64 clipID);
@@ -106,6 +129,7 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     bool isInterestedInFileDrag (const juce::StringArray&) override     { return ! session.isRecording(); }
     void filesDropped (const juce::StringArray&, int x, int y) override;
@@ -114,6 +138,7 @@ public:
 
 private:
     enum class Drag { none, seek, range, move, trimStart, trimEnd, fadeIn, fadeOut, slip, point, gain, warp, take, marquee, tempo, beatLine, sectionNew, sectionMove, sectionStart, sectionEnd };
+    enum class Sweep { none, erase, mute, unmute };
 
     struct Hit
     {
@@ -177,7 +202,12 @@ private:
 
     juce::Rectangle<int> getLanes() const;
     juce::Rectangle<int> getClipBounds (double start, double end, int trackIndex) const;
-    double getGrid() const;                                  // in beats
+    double getGrid() const;                                  // in beats, as it is drawn
+    double getSnapGrid() const;
+    bool useTool (const juce::MouseEvent&, Hit);             // false: a click like any other
+    void sweep (juce::Point<int>);
+    void dragNewPattern (const juce::MouseEvent&);
+    void updateSplitLine (const juce::MouseEvent&);
     double getPixelsPerBeat() const;                         // around the middle of the view
     double snap (double seconds, const juce::ModifierKeys&) const;
     Hit hitTestClip (juce::Point<int>) const;
@@ -261,6 +291,13 @@ private:
     double pixelsPerSecond = 40.0, scrollSeconds = 0.0;
     int scrollY = 0, playheadX = 0;
     bool snapping = true;
+    double fixedGrid = 0.0;
+    Tool tool = Tool::select;
+    std::map<Tool, juce::MouseCursor> toolCursors;
+    Sweep sweeping = Sweep::none;                            // goes on while the mouse is down
+    bool stretching = false;
+    juce::int64 drawnTrack = 0, drawnClip = 0;
+    juce::Rectangle<int> splitLine;                          // where a click would cut
     juce::int64 selectedTrack = 0, selectedClip = 0;         // the one that was clicked last
     std::set<juce::int64> selection;                         // with selectedClip. May hold clips that are gone
     Song::Clips clipboard, dragClips;
