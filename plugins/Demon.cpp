@@ -2,7 +2,7 @@
 // (MIT licence, see signalsmith/LICENSE.txt).
 
 #include "BuiltInPlugins.h"
-#include "PlainEditor.h"
+#include "PluginFace.h"
 
 #if JUCE_MSVC
  #pragma warning (push, 0)
@@ -87,7 +87,7 @@ public:
     const juce::String getName() const override                     { return utf8 ("Pitch & Formant"); }
     double getTailLengthSeconds() const override                    { return 0.3; }
     void releaseResources() override                                {}
-    juce::AudioProcessorEditor* createEditor() override             { return new PlainEditor (*this, utf8 ("Tonhöhe und Formanten unabhängig regelbar"), "Signalsmith Stretch"); }
+    juce::AudioProcessorEditor* createEditor() override             { return makePluginFace (*this, "demon"); }
     bool hasEditor() const override                                 { return true; }
     bool acceptsMidi() const override                               { return false; }
     bool producesMidi() const override                              { return false; }

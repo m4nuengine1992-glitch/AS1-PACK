@@ -1,7 +1,7 @@
 // Turns loud passages down. With a side chain, another track decides when: the kick pushes the 808 out of the way.
 
 #include "BuiltInPlugins.h"
-#include "PlainEditor.h"
+#include "PluginFace.h"
 
 #include <array>
 #include <atomic>
@@ -146,7 +146,7 @@ private:
     std::atomic<float> shown { 0.0f };
 };
 
-juce::AudioProcessorEditor* Compressor::createEditor()      { return new MeteredEditor (*this, "Kompressor", utf8 ("Sidechain-Eingang verfügbar"), 24.0f, [this] { return readReduction(); }); }
+juce::AudioProcessorEditor* Compressor::createEditor()      { return makePluginFace (*this, "compressor", [this] { return readReduction(); }); }
 }
 
 std::unique_ptr<juce::AudioProcessor> createCompressor()    { return std::make_unique<Compressor>(); }

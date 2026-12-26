@@ -2,6 +2,7 @@
 
 #include <JuceHeader.h>
 #include "BuiltInPlugins.h"
+#include "PluginFace.h"
 
 #include <array>
 #include <cmath>
@@ -16,68 +17,6 @@ namespace space
 namespace
 {
 juce::String utf8 (const char* text)    { return juce::String::fromUTF8 (text); }
-
-/** One slider under the other, in the colours the program gives them. */
-class SliderEditor final : public juce::AudioProcessorEditor
-{
-public:
-    SliderEditor (juce::AudioProcessor& p, juce::AudioProcessorValueTreeState& state)  : AudioProcessorEditor (p)
-    {
-        for (auto* parameter : p.getParameters())
-        {
-            auto& row = rows.emplace_back (std::make_unique<Row>());
-            auto* withID = dynamic_cast<juce::RangedAudioParameter*> (parameter);
-            row->label.setText (parameter->getName (64), juce::dontSendNotification);
-            addAndMakeVisible (row->label);
-
-            if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (parameter))
-            {
-                row->box = std::make_unique<juce::ComboBox>();
-                row->box->addItemList (choice->choices, 1);
-                addAndMakeVisible (*row->box);
-                row->boxAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (state, withID->paramID, *row->box);
-                continue;
-            }
-
-            row->slider.setSliderStyle (juce::Slider::LinearHorizontal);
-            row->slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 86, 22);
-            addAndMakeVisible (row->slider);
-            row->attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, withID->paramID, row->slider);
-        }
-
-        setSize (460, (int) rows.size() * 34 + 24);
-    }
-
-    void paint (juce::Graphics& g) override     { g.fillAll (getLookAndFeel().findColour (juce::ResizableWindow::backgroundColourId)); }
-
-    void resized() override
-    {
-        auto area = getLocalBounds().reduced (12);
-
-        for (auto& row : rows)
-        {
-            auto line = area.removeFromTop (34).reduced (0, 4);
-            row->label.setBounds (line.removeFromLeft (120));
-
-            if (row->box != nullptr)
-                row->box->setBounds (line.removeFromLeft (120));
-            else
-                row->slider.setBounds (line);
-        }
-    }
-
-private:
-    struct Row
-    {
-        juce::Label label;
-        juce::Slider slider;
-        std::unique_ptr<juce::ComboBox> box;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> boxAttachment;
-    };
-
-    std::vector<std::unique_ptr<Row>> rows;
-};
 
 /** What both have in common: everything but the sound. */
 class SpaceEffect  : public juce::AudioProcessor
@@ -133,7 +72,7 @@ public:
     }
 
     void releaseResources() override                                {}
-    juce::AudioProcessorEditor* createEditor() override             { return new SliderEditor (*this, state); }
+    juce::AudioProcessorEditor* createEditor() override             { return makePluginFace (*this, getName().toLowerCase()); }
     bool hasEditor() const override                                 { return true; }
     bool acceptsMidi() const override                               { return false; }
     bool producesMidi() const override                              { return false; }
@@ -253,13 +192,18 @@ const std::vector<BuiltInPlugin>& getBuiltInPlugins()
         addAirwindows (made);
         addMda (made);
 
-        // Two of them belong to the short selection. The keys stay, so older projects find them.
+        // Some of them belong to the short selection. The keys stay, so older projects find them.
         for (auto& plugin : made)
         {
             if (plugin.key == "aw-Density3")
                 plugin.name = utf8 ("Sättigung");
             else if (plugin.key == "aw-DeBess")
                 plugin.name = "De-Esser";
+            else if (plugin.key == "aw-GrindAmp" || plugin.key == "aw-Galactic3" || plugin.key == "aw-Pockey2")
+            {
+                plugin.group = {};
+                continue;
+            }
             else
                 continue;
 
