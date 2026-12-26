@@ -1,8 +1,7 @@
 #include "PluginFace.h"
 #include "BuiltInPlugins.h"
-#include "PluginMeasurement.h"
+#include "MeasuredDisplay.h"
 
-#include <atomic>
 #include <cmath>
 #include <map>
 
@@ -135,25 +134,11 @@ public:
 };
 
 //==============================================================================
-/** Measures a second copy of the plugin on its own thread, so nothing of this touches the one that plays. */
-class Display final : public juce::Component, private juce::Timer, private juce::Thread
+class Display final : public MeasuredDisplay
 {
 public:
     Display (juce::AudioProcessor& p, const juce::String& plugin, const Layout& l)
-        : Thread ("Plugin-Anzeige"), playing (p), probe (createBuiltInPlugin (plugin)), layout (l), isDelay (plugin == "delay")
-    {
-        setComponentID ("measurement");
-        setInterceptsMouseClicks (false, false);
-        startThread (Priority::low);
-        startTimerHz (20);
-        timerCallback();
-    }
-
-    ~Display() override
-    {
-        stopTimer();
-        stopThread (10000);
-    }
+        : MeasuredDisplay (p, plugin, l.kind, l.testFrequency), layout (l), isDelay (plugin == "delay") {}
 
     void paint (juce::Graphics& g) override
     {
@@ -192,60 +177,6 @@ public:
     }
 
 private:
-    std::vector<float> getValues() const
-    {
-        std::vector<float> values;
-
-        for (const auto* parameter : playing.getParameters())
-            values.push_back (parameter->getValue());
-
-        values.push_back (0.0f); // so that a plugin without parameters is measured, too
-        return values;
-    }
-
-    void timerCallback() override
-    {
-        if (busy.load())
-            return;
-
-        if (fresh)
-        {
-            fresh = false;
-            curve = std::move (result);
-            getProperties().set ("ready", true);
-            repaint();
-        }
-
-        const auto values = getValues();
-
-        if (probe == nullptr || values == measured)
-            return;
-
-        measured = values;
-        const auto& parameters = probe->getParameters();
-
-        for (int i = 0; i < parameters.size(); ++i)
-            parameters[i]->setValueNotifyingHost (values[(size_t) i]);
-
-        fresh = true;
-        busy = true;
-        notify();
-    }
-
-    void run() override
-    {
-        while (! threadShouldExit())
-        {
-            if (busy.load())
-            {
-                result = PluginMeasurement::measure (*probe, layout.kind, layout.testFrequency, [this] { return threadShouldExit(); });
-                busy = false;
-            }
-
-            wait (100);
-        }
-    }
-
     juce::String getCaption() const
     {
         switch (layout.kind)
@@ -414,9 +345,9 @@ private:
         };
 
         if (curve.kind == Kind::response || curve.kind == Kind::spectrum)
-            for (const float frequency : { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f })
-                addMark (std::log (frequency / PluginMeasurement::lowestFrequency) / std::log (PluginMeasurement::highestFrequency / PluginMeasurement::lowestFrequency),
-                         frequency < 1000.0f ? juce::String ((int) frequency) : juce::String ((int) frequency / 1000) + "k");
+            for (const float hertz : { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f })
+                addMark (std::log (hertz / PluginMeasurement::lowestFrequency) / std::log (PluginMeasurement::highestFrequency / PluginMeasurement::lowestFrequency),
+                         hertz < 1000.0f ? juce::String ((int) hertz) : juce::String ((int) hertz / 1000) + "k");
         else if (curve.kind == Kind::dynamics)
             for (int level = -60; level <= 0; level += 10)
                 addMark (1.0f + (float) level / 60.0f, juce::String (level) + (level == 0 ? " dB" : ""));
@@ -454,14 +385,8 @@ private:
         drawTrace (g, make (curve.out), plot, curve.kind == Kind::decay || curve.kind == Kind::dynamics);
     }
 
-    juce::AudioProcessor& playing;
-    const std::unique_ptr<juce::AudioProcessor> probe;
     const Layout layout;
     const bool isDelay;
-    std::vector<float> measured;
-    PluginMeasurement::Curve curve, result;     // result belongs to the thread while busy
-    std::atomic<bool> busy { false };
-    bool fresh = false;
 };
 
 //==============================================================================
@@ -806,5 +731,11 @@ private:
 
 juce::AudioProcessorEditor* makePluginFace (juce::AudioProcessor& processor, const juce::String& key, std::function<float()> readReduction)
 {
+    if (key == "aw-GrindAmp")
+        return makeAmpFace (processor, key);
+
+    if (key == "aw-Galactic3")
+        return makeGalaxyFace (processor, key);
+
     return new Face (processor, key, std::move (readReduction));
 }

@@ -5,3 +5,7 @@
 /** The window of the plugins on board: a display that measures what the settings do, and rotary knobs below it.
     readReduction adds a gain reduction meter (dB, the most since the last call). */
 juce::AudioProcessorEditor* makePluginFace (juce::AudioProcessor&, const juce::String& key, std::function<float()> readReduction = {});
+
+// Two with a face of their own
+juce::AudioProcessorEditor* makeAmpFace (juce::AudioProcessor&, const juce::String& key);
+juce::AudioProcessorEditor* makeGalaxyFace (juce::AudioProcessor&, const juce::String& key);

@@ -199,7 +199,7 @@ const std::vector<BuiltInPlugin>& getBuiltInPlugins()
                 plugin.name = utf8 ("Sättigung");
             else if (plugin.key == "aw-DeBess")
                 plugin.name = "De-Esser";
-            else if (plugin.key == "aw-GrindAmp" || plugin.key == "aw-Pockey2")
+            else if (plugin.key == "aw-GrindAmp" || plugin.key == "aw-Galactic3" || plugin.key == "aw-Pockey2")
             {
                 plugin.group = {};
                 continue;

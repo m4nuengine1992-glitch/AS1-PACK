@@ -138,6 +138,10 @@ if(M4NU_BUILD_APP)
         plugins/MasterChannel.cpp
         plugins/Vok4lz.cpp
         plugins/Mda.cpp
+        plugins/AmpFace.cpp
+        plugins/GalaxyFace.cpp
+        plugins/MeasuredDisplay.cpp
+        plugins/MeasuredDisplay.h
         plugins/PluginFace.cpp
         plugins/PluginFace.h
         plugins/PluginMeasurement.cpp
