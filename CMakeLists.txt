@@ -74,6 +74,8 @@ set(M4NU_ENGINE_SOURCES
     Source/engine/PluginHost.h
     Source/engine/InputHistory.cpp
     Source/engine/InputHistory.h
+    Source/engine/InputFilter.cpp
+    Source/engine/InputFilter.h
     Source/engine/InputTest.cpp
     Source/engine/InputTest.h
     Source/engine/VocalParts.cpp
@@ -288,7 +290,7 @@ endif()
 include(CTest)
 if(BUILD_TESTING)
     juce_add_console_app(daw_engine_check PRODUCT_NAME "daw_engine_check")
-    target_sources(daw_engine_check PRIVATE ${M4NU_ENGINE_SOURCES} Source/engine/LatencyTuner.cpp Source/engine/LatencyTuner.h tests/engine_check.cpp)
+    target_sources(daw_engine_check PRIVATE ${M4NU_ENGINE_SOURCES} Source/engine/DeviceIO.cpp Source/engine/DeviceIO.h Source/engine/LatencyTuner.cpp Source/engine/LatencyTuner.h tests/engine_check.cpp)
     target_include_directories(daw_engine_check PRIVATE Source plugins plugins/signalsmith)
     target_compile_definitions(daw_engine_check PRIVATE
         JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
