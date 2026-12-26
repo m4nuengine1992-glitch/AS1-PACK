@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.53.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.54.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -104,6 +104,21 @@ set(M4NU_ENGINE_SOURCES
     Source/engine/VocalWords.h)
 
 if(M4NU_BUILD_APP)
+    # V0K4LZ and Master Channel
+    juce_add_binary_data(M4NUVok4lzData HEADER_NAME Vok4lzData.h NAMESPACE Vok4lzData SOURCES
+        plugins/vok4lz/Assets/m4nu-engine-logo-steel.png
+        plugins/vok4lz/Assets/fonts/SairaSemiCondensed-Medium.ttf
+        plugins/vok4lz/Assets/fonts/SairaSemiCondensed-SemiBold.ttf
+        plugins/vok4lz/Assets/fonts/SairaSemiCondensed-Bold.ttf)
+    juce_add_binary_data(M4NUMasterData HEADER_NAME MasterData.h NAMESPACE MasterData SOURCES
+        plugins/master/Assets/m4nu-engine-watermark.png
+        plugins/master/Assets/fonts/Inter-Light.ttf
+        plugins/master/Assets/fonts/Inter-Regular.ttf
+        plugins/master/Assets/fonts/Inter-Medium.ttf)
+
+    # Their source is the same as in the plugin projects, so our warnings do not apply to it.
+    set_source_files_properties(plugins/Vok4lz.cpp plugins/MasterChannel.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>")
+
     # Free effects by Airwindows. Built apart, so our warnings do not apply to them.
     file(GLOB M4NU_AIRWINDOWS_SOURCES CONFIGURE_DEPENDS plugins/airwindows/*.cpp plugins/airwindows/effects/*.cpp)
     add_library(M4NUAirwindows STATIC ${M4NU_AIRWINDOWS_SOURCES})
@@ -118,11 +133,13 @@ if(M4NU_BUILD_APP)
         plugins/BuiltInPlugins.h
         plugins/Equaliser.cpp
         plugins/Limiter.cpp
+        plugins/MasterChannel.cpp
+        plugins/Vok4lz.cpp
         plugins/Mda.cpp
         plugins/PlainEditor.h
         plugins/SpaceEffects.cpp)
 
-    juce_add_binary_data(M4NUTexts SOURCES README.md Lizenzen.txt)
+    juce_add_binary_data(M4NUTexts HEADER_NAME TextData.h NAMESPACE TextData SOURCES README.md Lizenzen.txt)
 
     juce_add_gui_app(M4NUDAW
         COMPANY_NAME "M4NU"
@@ -210,6 +227,8 @@ if(M4NU_BUILD_APP)
 
     target_link_libraries(M4NUDAW PRIVATE
         M4NUAirwindows
+        M4NUVok4lzData
+        M4NUMasterData
         M4NUTexts
         juce::juce_audio_utils
         juce::juce_dsp
@@ -246,6 +265,8 @@ if(BUILD_TESTING)
             JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
         target_link_libraries(daw_plugin_check PRIVATE
             M4NUAirwindows
+            M4NUVok4lzData
+            M4NUMasterData
                     juce::juce_audio_utils
             juce::juce_dsp
             juce::juce_opengl
@@ -260,6 +281,8 @@ if(BUILD_TESTING)
             JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
         target_link_libraries(daw_load_check PRIVATE
             M4NUAirwindows
+            M4NUVok4lzData
+            M4NUMasterData
             juce::juce_audio_utils
             juce::juce_dsp
             juce::juce_opengl

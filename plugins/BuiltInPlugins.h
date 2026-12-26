@@ -17,6 +17,8 @@ const std::vector<BuiltInPlugin>& getBuiltInPlugins();
 /** Null if the key is unknown. */
 std::unique_ptr<juce::AudioProcessor> createBuiltInPlugin (const juce::String& key);
 
+std::unique_ptr<juce::AudioProcessor> createVok4lz();
+std::unique_ptr<juce::AudioProcessor> createMasterChannel();
 std::unique_ptr<juce::AudioProcessor> createDemon();
 std::unique_ptr<juce::AudioProcessor> createCompressor();
 std::unique_ptr<juce::AudioProcessor> createEqualiser();

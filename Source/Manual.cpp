@@ -1,5 +1,5 @@
 #include "Manual.h"
-#include "BinaryData.h"
+#include "TextData.h"
 
 namespace
 {
@@ -174,10 +174,10 @@ juce::String Manual::makeLicencePage (const juce::String& licences)
 
 juce::Result Manual::open (const juce::File& folder)
 {
-    return show (folder.getChildFile ("Anleitung.html"), makePage (getText (BinaryData::README_md, BinaryData::README_mdSize)));
+    return show (folder.getChildFile ("Anleitung.html"), makePage (getText (TextData::README_md, TextData::README_mdSize)));
 }
 
 juce::Result Manual::openLicences (const juce::File& folder)
 {
-    return show (folder.getChildFile ("Lizenzen.html"), makeLicencePage (getText (BinaryData::Lizenzen_txt, BinaryData::Lizenzen_txtSize)));
+    return show (folder.getChildFile ("Lizenzen.html"), makeLicencePage (getText (TextData::Lizenzen_txt, TextData::Lizenzen_txtSize)));
 }

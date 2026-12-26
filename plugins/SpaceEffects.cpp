@@ -242,6 +242,8 @@ const std::vector<BuiltInPlugin>& getBuiltInPlugins()
     static const auto list = []
     {
         std::vector<BuiltInPlugin> made {
+            { "vok4lz", "V0K4LZ", "Vocal-Kette", {}, false, createVok4lz },
+            { "master", "Master Channel", "Mastering-Kette", {}, false, createMasterChannel },
             { "eq", "EQ", utf8 ("parametrisch, 6 Bänder, mit Analyzer"), {}, false, createEqualiser },
             { "compressor", "Kompressor", utf8 ("mit Sidechain-Eingang"), {}, false, createCompressor },
             { "limiter", "Limiter", utf8 ("True Peak, für den Master"), {}, false, createLimiter },
