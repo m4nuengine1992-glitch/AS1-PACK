@@ -13,7 +13,7 @@ const Area whole01 { 0.0, 0.0, 1.0, 1.0 };
 Area getUsualArea (const juce::String& id)
 {
     if (id == "tracks")     return { 0.0, 0.0, 1.0, 0.5 };
-    if (id == "mix")        return { 0.7, 0.0, 0.3, 0.3 };
+    if (id == "channels")   return { 0.0, 0.62, 0.26, 0.38 };
     if (id == "pads")       return { 0.0, 0.5, 0.26, 0.5 };
     if (id == "roll")       return { 0.26, 0.5, 0.58, 0.5 };
     if (id == "slots")      return { 0.84, 0.5, 0.16, 0.5 };
@@ -220,7 +220,7 @@ void Layout::tidy()
     std::vector<std::pair<Window*, double>> row;
     double sum = 0.0;
 
-    for (const auto& [id, share] : std::initializer_list<std::pair<const char*, double>> { { "mix", 0.24 }, { "pads", 0.24 }, { "roll", 0.42 }, { "spectrum", 0.42 }, { "slots", 0.17 } })
+    for (const auto& [id, share] : std::initializer_list<std::pair<const char*, double>> { { "channels", 0.24 }, { "pads", 0.24 }, { "roll", 0.42 }, { "spectrum", 0.42 }, { "slots", 0.17 } })
         if (shows (id))
         {
             row.push_back ({ find (id), share });

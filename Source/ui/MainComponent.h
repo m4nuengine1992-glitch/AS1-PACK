@@ -170,8 +170,7 @@ private:
     juce::TextButton fileButton, startButton, playButton, recordButton,
                      metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, mixerButton, pocketButton, lyricsButton, browserButton, snapButton, monitorButton, addTrackButton, deviceButton;
     juce::Slider tempo { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
-    juce::SharedResourcePointer<SwitchLook> switchLook;     // of the fader and the buttons of the master
-    MetalFader volume;
+    juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::ComboBox metre;
     juce::String notice;            // shown for a moment instead of the state of the device
     double noticeEnd = 0.0;
@@ -185,8 +184,6 @@ private:
     PluginRack rack { session, engine, library };
     juce::Label busyNotice;
     MixerView mixer { session, engine, rack };
-    juce::TextButton masterAutomation { "A" };
-    std::unique_ptr<InsertStrip> masterPlugins { makeInsertStrip (session, engine, rack, Song::masterID) };
 
     /** Between two areas: dragging it changes their sizes. */
     struct Divider final : public juce::Component
@@ -218,8 +215,8 @@ private:
     static constexpr std::array<Element, 5> elements { {
         { "tracks", "Spuren", Action::tracks, "Spuren und Clips" },
         { "roll", "Piano Roll", Action::editor, "Piano Roll und Step-Sequencer der ausgewählten Spur" },
-        { "mix", "Mix", Action::mixer, "Mix A bis D und Referenztrack" },
-        { "slots", "Sends", Action::plugins, "Sends, Ausgang und Automation der ausgewählten Spur" },
+        { "channels", "Mixer", Action::mixer, "Mixerkanäle, Mix A bis D und Referenztrack" },
+        { "slots", "Plugins", Action::plugins, "Plugins, Sends und Ausgang der ausgewählten Spur" },
         { "browser", "Browser", Action::browser, "Samples, MIDI, Kits und Sounds durchsuchen" } } };
 
     std::array<juce::TextButton, elements.size()> elementButtons;
