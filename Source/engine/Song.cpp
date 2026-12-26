@@ -1788,10 +1788,10 @@ std::unique_ptr<juce::XmlElement> Song::toXml (const juce::File& projectFolder) 
 juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& projectFolder, Song& result)
 {
     if (! xml.hasTagName ("M4NUDAW"))
-        return juce::Result::fail ("Die Datei ist kein AS1-PACK-Projekt.");
+        return juce::Result::fail ("Die Datei ist kein AS1-PAC-Projekt.");
 
     if (xml.getIntAttribute ("version") > 3)
-        return juce::Result::fail ("Das Projekt wurde mit einer neueren Version von AS1 PACK erstellt.");
+        return juce::Result::fail ("Das Projekt wurde mit einer neueren Version von AS1 PAC erstellt.");
 
     Song song;
     song.bpm = number (xml, "bpm", 120.0, 20.0, 400.0);

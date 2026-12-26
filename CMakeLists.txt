@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.57.1 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.58.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -72,6 +72,10 @@ set(M4NU_ENGINE_SOURCES
     Source/engine/PlaybackEngine.h
     Source/engine/PluginHost.cpp
     Source/engine/PluginHost.h
+    Source/engine/InputHistory.cpp
+    Source/engine/InputHistory.h
+    Source/engine/InputTest.cpp
+    Source/engine/InputTest.h
     Source/engine/Recording.cpp
     Source/engine/Recording.h
     Source/engine/Resampler.cpp
@@ -169,7 +173,7 @@ if(M4NU_BUILD_APP)
 
     juce_add_gui_app(M4NUDAW
         COMPANY_NAME "M4NU"
-        PRODUCT_NAME "AS1 PACK"
+        PRODUCT_NAME "AS1 PAC"
         ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.png"
         NEEDS_WEB_BROWSER FALSE
         NEEDS_CURL FALSE)
@@ -227,6 +231,8 @@ if(M4NU_BUILD_APP)
     Source/ui/LyricsPanel.cpp
     Source/ui/LyricsPanel.h
     Source/ui/PocketPanel.cpp
+    Source/ui/RecordPanel.cpp
+    Source/ui/RecordPanel.h
     Source/ui/PocketPanel.h
     Source/ui/ExportPanel.h
     Source/ui/Shortcuts.cpp

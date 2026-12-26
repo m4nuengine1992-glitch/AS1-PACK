@@ -1,0 +1,61 @@
+#pragma once
+
+#include "TrackHeader.h"
+#include "../engine/DeviceIO.h"
+#include "../engine/InputCheck.h"
+
+/** Everything to look at before a take: level, monitoring, latency, the room and the free space. */
+class RecordPanel final : public juce::Component
+{
+public:
+    /** roomFile: where the sound of the empty room is kept. */
+    RecordPanel (Session&, PlaybackEngine&, DeviceIO&, juce::File roomFile);
+    ~RecordPanel() override;
+
+    std::function<juce::StringArray()> getInputNames;       // the active ones
+    std::function<int()> getInput;                          // the one to test, counted among these
+    std::function<LatencyCorrections::Correction()> getCorrection;
+    std::function<void (LatencyCorrections::Correction)> onCorrection;
+    std::function<void()> onDevice, onKeep, onMonitoring;
+    std::function<bool()> isMonitoring;
+    std::function<bool (const juce::KeyPress&)> onKey;
+
+    /** Call regularly. inputPeak: the highest since the last call. */
+    void update (float inputPeak);
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    bool keyPressed (const juce::KeyPress& key) override    { return onKey != nullptr && onKey (key); }
+    void visibilityChanged() override                       { check.reset(); }
+
+private:
+    enum class Test { none, latency, room };
+
+    void start (Test);
+    void finishLatency (const InputTest&);
+    void finishRoom (const InputTest&);
+    void showRoom();
+    juce::String describeLevel (bool hasInput) const;
+    juce::String describeSpace() const;
+
+    Session& session;
+    PlaybackEngine& engine;
+    DeviceIO& output;
+    const juce::File room;
+
+    InputCheck check;
+    float shown = 0.0f, held = 0.0f;                        // levels
+    double heldUntil = 0.0;
+    Test test = Test::none;
+    double testEnd = 0.0;                                   // when the device must have given up
+    int ticks = 0;
+    juce::Rectangle<int> meterArea;
+    std::vector<juce::Rectangle<int>> lines;                // between the sections
+
+    juce::Label input, level, latencyTitle, latency, latencyInfo, roomTitle, roomInfo, keepTitle, keepInfo, space;
+    juce::TextButton deviceButton { utf8 ("Audiogerät...") }, latencyButton { "Latenz messen" }, roomButton { "Raum aufnehmen" }, keepButton { "Letzte 30 s sichern" };
+    juce::ToggleButton monitoring { "Monitoring" };
+    juce::Slider correction { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (RecordPanel)
+};

@@ -134,6 +134,10 @@ private:
     void toggleRecord();
     bool hasMicrophone();       // says so if not
     void punchAgain();
+    void keepLastInput();
+    void showRecordPanel();     // opens or closes it
+    void updateLatency (bool force = false);    // the correction for the device that is open
+    juce::String getDeviceKey() const;
     void showRunUpMenu();
     void setViewScale (int percent);
     void stopRecording();
@@ -237,7 +241,9 @@ private:
     juce::TooltipWindow tooltips { this };
 
     juce::Component::SafePointer<juce::DialogWindow> shortcutWindow;
-    std::unique_ptr<juce::DialogWindow> pocketWindow, historyWindow, lyricsWindow, controlWindow;
+    std::unique_ptr<juce::DialogWindow> pocketWindow, historyWindow, lyricsWindow, controlWindow, recordWindow;
+    LatencyCorrections latencies;
+    juce::String deviceKey;         // that the correction in use belongs to
     InputCheck recordCheck;         // while recording
     float recordPeak = 0.0f;
     double recordingRate = 0.0;

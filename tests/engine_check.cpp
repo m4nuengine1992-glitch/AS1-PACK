@@ -1,6 +1,7 @@
 // Checks the core and the project handling without a window or an audio device.
 
 #include "engine/InputCheck.h"
+#include "engine/InputTest.h"
 #include "engine/Loudness.h"
 #include "engine/AudioAnalysis.h"
 #include "engine/VocalWords.h"
@@ -527,6 +528,221 @@ static void checkRecording (const juce::File& folder)
 
     session.edit ([] (Song& s) { for (auto& t : s.tracks) t.armed = false; });
     check (session.startRecording (0.0, false).failed(), "Ohne scharfe Spur keine Aufnahme");
+}
+
+/** What a microphone in front of headphones makes of a signal: later, softer, with some of the room and with noise. */
+static std::vector<float> hearThroughRoom (const std::vector<float>& signal, double rate, double delay, float gain, float noise, bool echoes)
+{
+    std::vector<float> out (signal.size(), 0.0f);
+    juce::Random random (5);
+    const auto add = [&] (double seconds, float level)
+    {
+        // Between two samples, with a sinc
+        const double frames = seconds * rate;
+        const int whole = (int) std::floor (frames);
+        const double part = frames - whole;
+
+        for (int tap = -16; tap <= 16; ++tap)
+        {
+            const double x = tap - part, sinc = std::abs (x) < 1.0e-9 ? 1.0 : std::sin (juce::MathConstants<double>::pi * x) / (juce::MathConstants<double>::pi * x);
+            const auto weight = (float) (sinc * (0.5 + 0.5 * std::cos (juce::MathConstants<double>::pi * x / 17.0))) * level;
+
+            for (int i = juce::jmax (0, whole + tap); i < (int) out.size(); ++i)
+                out[(size_t) i] += weight * signal[(size_t) (i - whole - tap)];
+        }
+    };
+    add (delay, gain);
+
+    if (echoes)
+        for (int i = 1; i <= 12; ++i)
+            add (delay + 0.002 + 0.004 * i + 0.001 * random.nextDouble(), gain * 0.4f * std::pow (0.8f, (float) i) * (random.nextBool() ? 1.0f : -1.0f));
+
+    for (auto& sample : out)
+        sample += noise * (random.nextFloat() * 2.0f - 1.0f);
+
+    return out;
+}
+
+static void checkLatencyTest()
+{
+    using State = LatencyTest::Result::State;
+    double worst = 0.0;
+    bool allFound = true;
+
+    for (const double rate : { 44100.0, 48000.0, 96000.0 })
+        for (const double delay : { 0.0031234, 0.0234567, 0.4123456 })
+            for (const float gain : { 0.5f, -0.02f })
+            {
+                const auto result = LatencyTest::evaluate (hearThroughRoom (LatencyTest::makeSignal (rate), rate, delay, gain, std::abs (gain) * 0.1f, true), rate);
+                allFound = allFound && result.state == State::good;
+                worst = juce::jmax (worst, std::abs (result.seconds - delay));
+            }
+
+    std::cout << "      Latenz: groesste Abweichung " << worst * 1000.0 << " ms" << std::endl;
+    check (allFound && worst < 0.0001, "Latenz: bekannte Verzoegerung auf 0,1 ms erkannt, auch leise, verpolt, mit Hall und Rauschen");
+
+    const double rate = 48000.0;
+    const auto signal = LatencyTest::makeSignal (rate);
+    check (LatencyTest::evaluate (std::vector<float> (signal.size(), 0.0f), rate).state == State::silent, "Latenz: stummes Mikrofon wird gemeldet");
+    check (LatencyTest::evaluate (hearThroughRoom (signal, rate, 0.02, 0.0f, 0.1f, false), rate).state == State::notFound, "Latenz: nur Rauschen ergibt keinen Wert");
+
+    auto unsteady = hearThroughRoom (signal, rate, 0.02, 0.5f, 0.001f, false);
+    std::rotate (unsteady.begin() + (int) (1.6 * rate), unsteady.end() - 96, unsteady.end()); // the last pass 2 ms later
+    const auto shaky = LatencyTest::evaluate (unsteady, rate);
+    check (shaky.state == State::unsteady && std::abs (shaky.spread - 0.002) < 0.0001, "Latenz: schwankende Messungen gelten nicht");
+
+    LatencyCorrections corrections, loaded;
+    const auto key = LatencyCorrections::getKey ("Windows Audio", "Mikrofon <iRig> & \"HD\"", "Lautsprecher", 48000.0, 480);
+    corrections.set (key, { 12.3, true });
+    corrections.set (LatencyCorrections::getKey ("Windows Audio", "", "Lautsprecher", 48000.0, 256), { -4.0, false });
+    loaded.fromXml (juce::parseXML (corrections.toXml()->toString()).get());
+    const auto found = loaded.get (key);
+    check (found && found->measured && std::abs (found->ms - 12.3) < 1.0e-9 && ! loaded.get ("anderes"), "Latenz: Wert je Geraet und Puffergroesse gespeichert");
+}
+
+static void checkInputHistory (const juce::File& folder)
+{
+    {
+        // More than fits, in odd blocks, across several jumps
+        const double rate = 8000.0;
+        const int kept = 240000, frames = 290000;
+        InputHistory history ({ 0, 2 }, rate);
+        const auto noise = makeNoise (3, frames, 61);
+        juce::Random random (8);
+
+        for (int done = 0; done < frames;)
+        {
+            const int next = done < 100000 ? 100000 : done < 200000 ? 200000 : frames, block = juce::jmin (next - done, 1 + random.nextInt (700));
+            inAudioCallback = true;
+            history.add (noise.getArrayOfReadPointers(), 3, done, block, done >= 100000, done < 200000 ? done - 90000 : done - 200000);
+            inAudioCallback = false;
+            done += block;
+        }
+
+        const auto runs = history.getRuns();
+        const auto file = folder.getChildFile ("puffer.wav");
+        check (history.write (file, 2, 0), "Rueckwirkend: Datei geschrieben");
+        const auto sound = readWav (file);
+        check (juce::exactlyEqual (history.getSeconds(), 30.0) && sound.getNumSamples() == kept
+                 && std::equal (sound.getReadPointer (0), sound.getReadPointer (0) + kept, noise.getReadPointer (2, frames - kept))
+                 && std::equal (sound.getReadPointer (1), sound.getReadPointer (1) + kept, noise.getReadPointer (0, frames - kept)), "Rueckwirkend: genau die letzten 30 Sekunden, Kanaele richtig");
+        check (runs.size() == 3 && ! runs[0].plays && runs[0].start == 0 && runs[0].length == 50000
+                 && runs[1].plays && runs[1].start == 50000 && runs[1].songFrame == 10000 && runs[1].length == 100000
+                 && runs[2].start == 150000 && runs[2].songFrame == 0 && runs[2].length == 90000, "Rueckwirkend: jeder Sprung im Song beginnt einen Abschnitt");
+    }
+
+    // The driver knows only 700 of 940 frames. The rest is measured first.
+    const int reported = 700, latency = 940, rate = 48000;
+    const auto beat = makeNoise (1, rate * 6, 62);
+    PlaybackEngine engine;
+    Session session (engine, folder.getChildFile ("Rueckwirkend"));
+    engine.prepare (rate, reported);
+    Loopback device (engine, latency);
+
+    {
+        InputTest test (LatencyTest::makeSignal (rate), 0, rate);
+        std::vector<float> line ((size_t) latency, 0.0f), left (256), right (256);
+        size_t at = 0;
+
+        while (! test.isDone())
+        {
+            std::vector<float> in (256);
+
+            for (size_t i = 0; i < in.size(); ++i)
+                in[i] = line[(at + i) % line.size()];
+
+            const float* inputs[] { in.data() };
+            inAudioCallback = true;
+            test.process (inputs, 1, 0, left.data(), right.data(), 256);
+            inAudioCallback = false;
+
+            for (size_t i = 0; i < in.size(); ++i)
+                line[(at + i) % line.size()] = left[i];
+
+            at += in.size();
+        }
+
+        const auto result = LatencyTest::evaluate (test.getRecorded(), rate);
+        check (result.state == LatencyTest::Result::State::good && std::abs (result.seconds * rate - latency) < 0.5, "Latenz: ueber das Geraet auf das Sample genau gemessen");
+        engine.setExtraLatency (result.seconds - engine.getDeviceLatency());
+    }
+
+    check (session.importAudio (writeWav (folder, "beat2.wav", beat, rate), session.getSong().tracks[0].id, 0.0).wasOk(), "Beat importieren");
+    check (session.keepLastInput().failed(), "Rueckwirkend: ohne Material eine Meldung");
+    session.updateInputHistory();
+    const auto waitUntilReady = [&]
+    {
+        while (! engine.isReady())
+        {
+            device.run (64);
+            juce::Thread::sleep (1);
+        }
+
+        juce::Thread::sleep (50);
+    };
+    // How far each clip of the take is from the beat it was sung to
+    const auto isInTime = [&] (const Clip& clip)
+    {
+        const auto take = readWav (clip.file);
+        const int from = (int) std::llround (clip.start * rate) + 2500, count = (int) std::llround (clip.getLength() * rate) - 5000; // playing starts with a short fade
+        const int offset = (int) std::llround ((clip.toFileTime (0.0)) * rate);
+        return count > rate / 2 && offset + from >= 0 && juce::exactlyEqual (maxDifference (take, offset + from, beat, from, count, 0), 0.0f);
+    };
+
+    device.run (rate / 2);
+    engine.seek (1.0);
+    waitUntilReady();
+    engine.play();
+    device.run (rate * 3);
+    engine.stop();
+    device.run (rate / 2);
+    const auto before = session.getSong();
+    check (session.keepLastInput().wasOk(), "Rueckwirkend: gesichert");
+    const auto& voice = session.getSong().tracks[1];
+    check (voice.clips.size() == 1 && std::abs (voice.clips[0].start - (1.0 - latency / (double) rate)) < 1.5 / rate && std::abs (voice.clips[0].getLength() - 3.0) < 1.5 / rate
+             && voice.clips[0].fileLength > 3.9, "Rueckwirkend: der Clip liegt da, wo die Wiedergabe lief, die Datei enthaelt alles");
+    check (voice.clips.size() == 1 && isInTime (voice.clips[0]), "Rueckwirkend: auf das Sample genau an der gesungenen Stelle");
+    session.undo();
+    check (session.getSong().tracks[1] == before.tracks[1], "Rueckwirkend: ein Undo nimmt es zurueck");
+    check (session.keepLastInput().failed(), "Rueckwirkend: nichts wird zweimal gesichert");
+
+    // Around a loop: one take per pass
+    session.edit ([] (Song& s) { s.loop = true; s.punchIn = 1.0; s.punchOut = 2.5; });
+    engine.seek (1.0);
+    waitUntilReady();
+    engine.play();
+    device.run (rate * 5);
+    engine.stop();
+    check (session.keepLastInput().wasOk(), "Rueckwirkend: Loop gesichert");
+    {
+        const auto& track = session.getSong().tracks[1];
+        check (track.takes.size() == 3 && track.clips.size() == 1 && isInTime (track.clips[0]) && track.clips[0].start >= 1.0 - 1.0e-9 && track.clips[0].end <= 2.5 + 1.0e-9,
+               "Rueckwirkend: im Loop ein Take je Durchgang, der letzte ganze spielt");
+    }
+    session.edit ([] (Song& s) { s.loop = false; });
+
+    // Without playback
+    device.wired = false;
+    const auto alone = makeNoise (1, rate * 3, 63);
+    engine.seek (4.0);
+    waitUntilReady();
+    session.updateInputHistory();
+    engine.takeKeptInputs();
+    device.run (rate * 2, &alone, latency); // the last of the song is still on its way in at first
+    check (session.keepLastInput().wasOk(), "Rueckwirkend: ohne Wiedergabe gesichert");
+    const auto& clips = session.getSong().tracks[1].clips;
+    const auto free = std::find_if (clips.begin(), clips.end(), [] (const auto& c) { return std::abs (c.start - 4.0) < 1.0e-6; });
+    check (free != clips.end() && std::abs (free->getLength() - 2.0) < 1.0e-3 && juce::exactlyEqual (maxDifference (readWav (free->file), 1000, alone, 1000, rate, 0), 0.0f), "Rueckwirkend: ohne Wiedergabe liegt alles am Abspielkopf");
+
+    // A normal recording has it all itself
+    check (session.startRecording (0.0, false).wasOk() && session.keepLastInput().failed(), "Rueckwirkend: nicht waehrend einer Aufnahme");
+    session.updateInputHistory();
+    check (juce::exactlyEqual (engine.getKeptInputSeconds(), 0.0), "Rueckwirkend: waehrend einer Aufnahme ruht der Puffer");
+    session.stopRecording();
+    session.edit ([] (Song& s) { for (auto& t : s.tracks) t.armed = false; });
+    session.updateInputHistory();
+    device.run (rate);
+    check (juce::exactlyEqual (engine.getKeptInputSeconds(), 0.0), "Rueckwirkend: ohne scharfe Spur wird nichts gemerkt");
 }
 
 static void checkPocket (const juce::File& folder)
@@ -6489,6 +6705,8 @@ int main (int argc, char** argv)
     if (mine()) checkPluginExport (folder);
     if (mine()) checkPluginRecording (folder);
     if (mine()) checkRealtime (folder);
+    if (mine()) checkLatencyTest();
+    if (mine()) checkInputHistory (folder);
     {
         // Plugins from the very first block on, before there is anything to play
         Song song;
