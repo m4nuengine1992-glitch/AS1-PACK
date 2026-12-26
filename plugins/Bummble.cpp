@@ -1,5 +1,5 @@
-// The own FET compressor (project BUMMBLE-G, WP17) as part of the DAW. Its source stays as it came, but for the name
-// on the panel. Projects store the key "fet", so the name can change without harming them.
+// The own FET compressor (project BUMMBLE-G, WP17) as part of the DAW. Its source stays exactly as it came.
+// Projects store the key "fet", so the name can change without harming them.
 
 #include <JuceHeader.h>
 #include "BuiltInPlugins.h"
@@ -15,7 +15,7 @@
 #include <memory>
 #include <vector>
 
-#define JucePlugin_Name "Zepp 76"
+#define JucePlugin_Name "Bummble-G"
 
 namespace fetcomp
 {

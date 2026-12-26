@@ -317,7 +317,7 @@ void Faceplate::drawBackground()
     }
     g.setColour(accent);
     g.setFont(slant(54.0f));
-    g.drawText("ZEPP 76", 286, 14, 428, 60, juce::Justification::centred);
+    g.drawText("BUMMBLE-G", 286, 14, 428, 60, juce::Justification::centred);
     g.setColour(juce::Colours::white);
     g.setFont(slant(13.0f));
     g.drawText("FET FEEDBACK COMPRESSOR", 310, 78, 380, 16, juce::Justification::centred);
