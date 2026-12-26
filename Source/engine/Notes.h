@@ -122,6 +122,9 @@ struct Instrument
     /** OneShots, numbered behind the kits. */
     static constexpr int numOneShots = 30, numBuiltIns = firstOneShot + numOneShots;
 
+    /** RecordedInstruments, for a sampler only. Far behind the others, so both lists can grow. */
+    static constexpr int firstRecorded = 1000;
+
     Type type = Type::none;
     std::vector<Pad> pads;
     SamplerSettings sampler;

@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <tuple>
 
 /** A sample in memory, already at the output rate. Always stereo. */
 using Sample = std::shared_ptr<const juce::AudioBuffer<float>>;
@@ -27,12 +28,16 @@ public:
 
     Sample getBuiltIn (int index, double rate);
 
+    /** One recorded key of a RecordedInstrument, kept while someone plays it. */
+    Sample getRecorded (int instrument, int key, double rate);
+
 private:
     SampleStore() = default;
 
     std::mutex lock;
     std::map<std::pair<juce::String, double>, std::weak_ptr<const juce::AudioBuffer<float>>> files;
     std::map<std::pair<int, double>, Sample> builtIns;
+    std::map<std::tuple<int, int, double>, std::weak_ptr<const juce::AudioBuffer<float>>> recorded;
 };
 
 /** An instrument with all its samples loaded. Never changes, so any thread can play it. */
@@ -42,6 +47,7 @@ struct PlayableInstrument
     {
         Sample sample;
         int start = 0, end = 0;     // frames
+        int loop = -1;              // while held it goes on from here at the end. -1: it does not
         int root = 60;
         float left = 1.0f, right = 1.0f, tune = 0.0f, attack = 0.0f, release = 0.0f;
         bool oneShot = true;
@@ -63,7 +69,7 @@ struct PlayableInstrument
 
     const Instrument::Type type;
     const double rate;
-    std::vector<Zone> zones;        // drums: one per pad. sampler: one
+    std::vector<Zone> zones;        // drums: one per pad. sampler: one, or one per recorded key, from low to high
     SynthPatch patch;
     float glide = 0.0f;             // seconds
     double lfoStep = 0.0;           // turns per frame

@@ -1,5 +1,6 @@
 #include "Sounds.h"
 #include "OneShots.h"
+#include "RecordedInstruments.h"
 #include "FactoryDrums.h"
 #include "Resampler.h"
 
@@ -187,7 +188,8 @@ juce::String Instrument::getSoundName() const
         return getKit() >= 0 ? juce::String ("Kit ") + getKitName (getKit()) : juce::String ("Eigenes Kit");
 
     if (type == Type::sampler)
-        return OneShot::find (sampler.builtIn) != nullptr ? juce::String (OneShot::find (sampler.builtIn)->name)
+        return RecordedInstrument::find (sampler.builtIn) != nullptr ? juce::String (RecordedInstrument::find (sampler.builtIn)->name)
+             : OneShot::find (sampler.builtIn) != nullptr ? juce::String (OneShot::find (sampler.builtIn)->name)
              : sampler.builtIn >= 0 ? makeDrums (0).pads[(size_t) (sampler.builtIn % numPads)].name
              : sampler.file != juce::File() ? sampler.file.getFileNameWithoutExtension() : juce::String ("Sampler");
 
@@ -492,8 +494,34 @@ SampleStore& SampleStore::get()
     return store;
 }
 
+Sample SampleStore::getRecorded (int instrument, int key, double rate)
+{
+    const std::lock_guard guard (lock);
+    auto& entry = recorded[{ instrument, key, rate }];
+
+    if (auto existing = entry.lock())
+        return existing;
+
+    Sample result;
+    juce::FlacAudioFormat format;
+
+    if (auto stream = RecordedInstrument::open (instrument, key))
+        result = read (std::unique_ptr<juce::AudioFormatReader> (format.createReaderFor (stream.release(), true)), rate, maxSeconds);
+
+    entry = result;
+    return result;
+}
+
 Sample SampleStore::getBuiltIn (int index, double rate)
 {
+    if (const auto* sound = RecordedInstrument::find (index))
+    {
+        // One of its keys stands for the whole
+        const auto& keys = RecordedInstrument::getKeys (index - Instrument::firstRecorded);
+        const auto key = std::lower_bound (keys.begin(), keys.end(), sound->middle);
+        return getRecorded (index - Instrument::firstRecorded, key != keys.end() ? *key : keys.back(), rate);
+    }
+
     const std::lock_guard guard (lock);
     auto& entry = builtIns[{ index, rate }];
 
@@ -601,24 +629,53 @@ PlayableInstrument::PlayableInstrument (const Instrument& instrument, double out
     else if (type == Instrument::Type::sampler)
     {
         const auto& s = instrument.sampler;
-        auto& zone = zones.emplace_back();
-        zone.sample = s.builtIn >= 0 ? SampleStore::get().getBuiltIn (s.builtIn, rate)
-                    : s.file != juce::File() ? SampleStore::get().load (s.file, rate) : nullptr;
-        setRegion (zone, s.start, s.end);
-        zone.left = zone.right = juce::Decibels::decibelsToGain (s.volume, -60.0f);
-        zone.root = s.root;
-        zone.tune = s.tune;
-        zone.attack = s.attack;
-        zone.release = s.release;
-        zone.oneShot = s.oneShot;
         glide = s.glide >= 0.001f ? s.glide : 0.0f;
-        zone.group = s.mono || glides() ? 1 : 0;
+        const auto addZone = [&] (Sample sample, int root) -> Zone&
+        {
+            auto& zone = zones.emplace_back();
+            zone.sample = std::move (sample);
+            setRegion (zone, s.start, s.end);
+            zone.left = zone.right = juce::Decibels::decibelsToGain (s.volume, -60.0f);
+            zone.root = root;
+            zone.tune = s.tune;
+            zone.attack = s.attack;
+            zone.release = s.release;
+            zone.oneShot = s.oneShot;
+            zone.group = s.mono || glides() ? 1 : 0;
+            return zone;
+        };
+
+        if (const auto* recorded = RecordedInstrument::find (s.builtIn))
+        {
+            const int index = s.builtIn - Instrument::firstRecorded;
+
+            for (const int key : RecordedInstrument::getKeys (index))
+            {
+                // The root moves all keys together. At the middle C they are where they were recorded.
+                auto& zone = addZone (SampleStore::get().getRecorded (index, key, rate), key + s.root - 60);
+                const int from = juce::roundToInt (RecordedInstrument::loopStart * rate);
+
+                if (recorded->isLooped && ! zone.oneShot && zone.sample != nullptr && zone.end == zone.sample->getNumSamples() && zone.start < from && from < zone.end)
+                    zone.loop = from;
+            }
+        }
+        else
+        {
+            addZone (s.builtIn >= 0 ? SampleStore::get().getBuiltIn (s.builtIn, rate)
+                   : s.file != juce::File() ? SampleStore::get().load (s.file, rate) : nullptr, s.root);
+        }
     }
 }
 
 const PlayableInstrument::Zone* PlayableInstrument::findZone (int pitch) const noexcept
 {
-    const int index = type == Instrument::Type::drums ? pitch - Instrument::firstPadNote : 0;
+    int index = type == Instrument::Type::drums ? pitch - Instrument::firstPadNote : 0;
+
+    // The nearest of the recorded keys
+    if (type == Instrument::Type::sampler)
+        for (int i = 1; i < (int) zones.size(); ++i)
+            if (std::abs (zones[(size_t) i].root - pitch) < std::abs (zones[(size_t) index].root - pitch))
+                index = i;
 
     if (! juce::isPositiveAndBelow (index, (int) zones.size()))
         return nullptr;
@@ -651,8 +708,18 @@ juce::int64 PlayableInstrument::getDuration (int pitch, juce::int64 heldFrames) 
     if (zone == nullptr)
         return 0;
 
-    const double ratio = std::pow (2.0, ((type == Instrument::Type::drums ? 0 : pitch - zone->root) + (double) zone->tune) / 12.0);
-    const auto whole = (juce::int64) std::ceil ((zone->end - zone->start) / ratio) + 1;
+    const auto getWhole = [&] (const Zone& z)
+    {
+        const double ratio = std::pow (2.0, ((type == Instrument::Type::drums ? 0 : pitch - z.root) + (double) z.tune) / 12.0);
+        return (juce::int64) std::ceil ((z.end - z.start) / ratio) + 1;
+    };
+    auto whole = zone->loop >= 0 ? std::numeric_limits<juce::int64>::max() : getWhole (*zone);
+
+    // A voice that slid here still plays the recording it began with.
+    if (glides() && zone->loop < 0)
+        for (const auto& other : zones)
+            whole = juce::jmax (whole, getWhole (other));
+
     return zone->oneShot ? whole : juce::jmin (whole, heldFrames + (juce::int64) (zone->release * rate) + 64);
 }
 
@@ -847,6 +914,9 @@ void Voice::renderSample (float* left, float* right, int numFrames) noexcept
                 ratio = std::pow (2.0, ((pitch - zone->root) + bend + shift + (double) zone->tune) / 12.0);
         }
 
+        if (zone->loop >= 0 && position >= zone->end)
+            position -= zone->end - zone->loop;
+
         if (position >= zone->end)
         {
             active = false;
@@ -884,7 +954,13 @@ void Voice::renderSample (float* left, float* right, int numFrames) noexcept
         for (int side = 0; side < 2; ++side)
         {
             // Four-point Hermite. At whole positions it returns the sample itself.
-            const auto at = [&] (int n) { return n >= zone->start && n < zone->end ? in[side][n] : 0.0f; };
+            const auto at = [&] (int n)
+            {
+                if (n >= zone->end && zone->loop >= 0)
+                    n -= zone->end - zone->loop;
+
+                return n >= zone->start && n < zone->end ? in[side][n] : 0.0f;
+            };
             const float a = at (index - 1), b = at (index), c = at (index + 1), d = at (index + 2);
             const float c1 = 0.5f * (c - a), c2 = a - 2.5f * b + 2.0f * c - 0.5f * d, c3 = 0.5f * (d - a) + 1.5f * (b - c);
             out[side][i] += (((c3 * t + c2) * t + c1) * t + b) * amount * sideGain[side];

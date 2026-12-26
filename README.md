@@ -54,6 +54,7 @@ Für Vocals: `+ Spur`, `Audio`, dann `Aufnahme`. Beim ersten Beat, der in ein Pr
 ### Spuren
 
 - **Anlegen:** `+ Spur` unten links: Audio, Drumpad, einzelne Drums, Synth, Sampler, weitere Instrumente, Gruppe oder Effektspur. Eine leere Audiospur nimmt auch nachträglich ein Instrument auf, über ihren Eingang im Spurkopf oder durch Ablegen aus dem Browser.
+- **Instrumente:** Zehn echte Instrumente als Aufnahme, ohne Effekte: Upright Piano, Harp, Harpsichord, Tubular Bells, Cello Section, Cello Short, Viola Section, Violin Tremolo, Double Bass Pizz und Pipe Organ. Sie stehen im Browser unter `Sounds` und im Instrument-Menü unter `Instrumente`. Cello Section, Viola Section, Violin Tremolo und Pipe Organ klingen so lange, wie die Taste gehalten wird, die übrigen aus.
 - **One-Shots:** 30 eigene Sounds, unkomprimiert in 24 Bit: Kicks, Snares, Claps, Hi-Hats, 808 und Dusty Synths. Sie stehen im Browser unter `Sounds`, im Instrument-Menü und im Pad-Menü des Drumpads. Tonale Sounds liegen auf C und folgen der Tastatur.
 - **Drums einzeln:** `Drums einzeln` legt einen Sound allein auf eine Spur, zum Beispiel nur die Kick. Jeder der 16 Sounds steht aus jedem Kit zur Wahl. Zum Vorhören stehen dieselben Sounds im Browser. Projekte aus Versionen vor 0.56 behalten ihre bisherigen Sounds. Die Kits heißen dort `Punch (alt)`, `Lo-Fi (alt)` und `808 (alt)`, den neuen Klang bringt eine erneute Auswahl des Kits.
 - **Verschieben:** Am Griff links im Spurkopf ziehen.

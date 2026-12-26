@@ -16,6 +16,7 @@
 #include "engine/NoteTools.h"
 #include "engine/FactoryMidi.h"
 #include "engine/OneShots.h"
+#include "engine/RecordedInstruments.h"
 #include "engine/SoundLibrary.h"
 
 #include <cstdio>
@@ -3563,6 +3564,79 @@ static void checkRoll (const juce::File& folder)
     check (clip.notes.size() == 6, "Pattern verlaengern: Inhalt wiederholen");
 }
 
+static void checkRecordedInstruments (const juce::File& folder)
+{
+    const auto& all = RecordedInstrument::getAll();
+    bool complete = true, held = true, ended = true, even = true;
+
+    const auto play = [] (const PlayableInstrument& playable, int pitch, int heldFrames, int frames, int block)
+    {
+        juce::AudioBuffer<float> out (2, frames);
+        out.clear();
+        Voice voice;
+        voice.start (playable, pitch, 1.0f);
+
+        for (int at = 0; at < frames;)
+        {
+            if (at == heldFrames)
+                voice.release();
+
+            const int count = juce::jmin (block, frames - at, at < heldFrames ? heldFrames - at : frames);
+            voice.render (out.getWritePointer (0, at), out.getWritePointer (1, at), count);
+            at += count;
+        }
+
+        return out;
+    };
+
+    for (int i = 0; i < (int) all.size(); ++i)
+    {
+        const auto instrument = RecordedInstrument::make (i);
+        const auto& keys = RecordedInstrument::getKeys (i);
+
+        for (const double rate : { 44100.0, 48000.0 })
+        {
+            const PlayableInstrument playable (instrument, rate);
+            complete = complete && keys.size() >= 9 && playable.zones.size() == keys.size() && playable.findZone (keys[3])->root == keys[3]
+                    && std::all_of (playable.zones.begin(), playable.zones.end(), [&] (const auto& z) { return z.sample != nullptr && (z.loop >= 0) == all[(size_t) i].isLooped; });
+
+            // Held for twelve seconds and let go
+            const int long12 = (int) (12.0 * rate), total = (int) (16.0 * rate), pitch = all[(size_t) i].middle + 1;
+            const auto sound = play (playable, pitch, long12, total, 512);
+            const float late = sound.getRMSLevel (0, long12 - (int) rate, (int) rate), early = sound.getRMSLevel (0, (int) rate, (int) rate);
+            const float peak = sound.getMagnitude (0, total);
+            const bool fine = peak > 0.05f && peak < 1.0f && (! all[(size_t) i].isLooped || (late > early * 0.4f && late < early * 2.5f));
+
+            if (! fine)
+                std::printf ("  %s bei %g Hz: Spitze %g, nach 1 s %g, nach 11 s %g\n", all[(size_t) i].name, rate, (double) peak, (double) early, (double) late);
+
+            held = held && fine;
+            ended = ended && playable.getDuration (pitch, long12) <= (juce::int64) total && sound.getMagnitude (total - (int) (0.2 * rate), (int) (0.2 * rate)) < 0.0001f;
+
+            const auto again = play (playable, pitch, long12, total, 77);
+            even = even && std::equal (sound.getReadPointer (0), sound.getReadPointer (0) + total, again.getReadPointer (0));
+        }
+    }
+
+    check (complete && all.size() == 10, "Instrumente: alle Aufnahmen da, in jeder Samplerate");
+    check (held, "Instrumente: gehaltene Toene bleiben stehen, keiner uebersteuert");
+    check (ended, "Instrumente: nach dem Loslassen ist Ruhe");
+    check (even, "Instrumente: gleich bei jeder Blockgroesse");
+
+    Song with, reopened;
+    with.addTrack ("Keys").instrument = RecordedInstrument::make (0);
+    with.addTrack ("Organ").instrument = RecordedInstrument::make (9);
+    check (Song::fromXml (*with.toXml (folder), folder, reopened).wasOk() && reopened.tracks[0].instrument == with.tracks[0].instrument && reopened.tracks[1].instrument == with.tracks[1].instrument
+            && reopened.tracks[1].instrument.getSoundName() == "Pipe Organ" && Instrument::firstRecorded == 1000 && juce::String (all[0].name) == "Upright Piano", "Instrumente stehen im Projekt und behalten ihre Nummern");
+
+    // The root moves the whole keyboard
+    auto moved = RecordedInstrument::make (0);
+    moved.sampler.root = 72;
+    const PlayableInstrument plain (RecordedInstrument::make (0), 44100.0), octave (moved, 44100.0);
+    const auto a = play (plain, 60, 20000, 20000, 256), b = play (octave, 72, 20000, 20000, 256);
+    check (std::equal (a.getReadPointer (0), a.getReadPointer (0) + 20000, b.getReadPointer (0)), "Grundton verschiebt alle Aufnahmen gemeinsam");
+}
+
 static void checkNoteTools (const juce::File& folder)
 {
     Song song;
@@ -3762,6 +3836,8 @@ static void checkNoteTools (const juce::File& folder)
                 && reopened.tracks[1].instrument == last && last.getSoundName() == "Dusty Pluck C" && last.sampler.root == 48, "One-Shots stehen im Projekt");
         check (Instrument::firstOneShot == 112 && juce::String (OneShot::getAll()[0].name) == "Kick 01 Punch" && juce::String (OneShot::getAll()[29].name) == "Dusty Pluck C", "One-Shots behalten ihre Nummern");
     }
+
+    checkRecordedInstruments (folder);
 
     // The kits drawn anew in 0.56
     bool sane = true, dullHats = true, fullSnares = true;

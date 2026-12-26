@@ -1,11 +1,12 @@
 // Not a test: writes every built-in sound as a wave file, to listen to and to measure.
 //   daw_sound_render <folder> [sample rate] [plugins]
 //   daw_sound_render <folder> [sample rate] midi       the built-in MIDI patterns instead, as files and as they sound
-//   daw_sound_render <folder> [sample rate] play <text>    a draft, one file per part. "bpm 82", "part <name> kit|shots|shot|synth|plugin <number or id>",
+//   daw_sound_render <folder> [sample rate] play <text>    a draft, one file per part. "bpm 82", "part <name> kit|shots|shot|recorded|synth|plugin <number or id>",
 //                                                          then a line per note: start and length in beats, pitch, velocity
 #include <juce_events/juce_events.h>
 #include "engine/FactoryMidi.h"
 #include "engine/OneShots.h"
+#include "engine/RecordedInstruments.h"
 #include "engine/SoundLibrary.h"
 #include "engine/SongStream.h"
 #include "BuiltInPlugins.h"
@@ -120,6 +121,8 @@ int main (int argc, char** argv)
                     part.instrument = Instrument::makeSampler (OneShot::makePad (draft.sound.getIntValue()));
                     part.instrument->sampler.glide = draft.sound.fromFirstOccurrenceOf (",", false, false).getFloatValue();
                 }
+                else if (draft.kind == "recorded")
+                    part.instrument = RecordedInstrument::make (draft.sound.getIntValue());
                 else if (part.drums)
                     part.instrument = Instrument::makeDrums (draft.sound.getIntValue());
                 else

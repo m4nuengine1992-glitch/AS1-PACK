@@ -1,5 +1,6 @@
 #include "MainComponent.h"
 #include "engine/OneShots.h"
+#include "engine/RecordedInstruments.h"
 #include "../CrashNote.h"
 #include "../Manual.h"
 #include "../ProjectPackage.h"
@@ -1929,6 +1930,23 @@ static void addOneShotItems (juce::PopupMenu& menu, int ticked, std::function<vo
     menu.addSubMenu ("One-Shots", groups);
 }
 
+/** The recorded instruments, a submenu. */
+static void addRecordedItems (juce::PopupMenu& menu, int ticked, std::function<void (const juce::String&, const Instrument&)> onPick)
+{
+    juce::PopupMenu sounds;
+    bool isTicked = false;
+
+    for (int i = 0; i < (int) RecordedInstrument::getAll().size(); ++i)
+    {
+        const juce::String name (RecordedInstrument::getAll()[(size_t) i].name);
+        const bool isThis = ticked == Instrument::firstRecorded + i;
+        isTicked = isTicked || isThis;
+        sounds.addItem (name, true, isThis, [onPick, name, i] { onPick (name, RecordedInstrument::make (i)); });
+    }
+
+    menu.addSubMenu ("Instrumente", sounds, true, nullptr, isTicked);
+}
+
 /** Every built-in drum on its own: first which one, then from which kit. */
 static void addDrumItems (juce::PopupMenu& menu, int ticked, std::function<void (const Pad&)> onPick)
 {
@@ -1962,6 +1980,7 @@ void MainComponent::addInstrumentItems (juce::PopupMenu& menu, juce::int64 track
     menu.addItem ("Drumpad", [put] { put ("Drumpad", Instrument::makeDrums (0)); });
     addDrumItems (drums, -1, [put] (const Pad& pad) { put (pad.name, Instrument::makeSampler (pad)); });
     menu.addSubMenu ("Drums einzeln", drums);
+    addRecordedItems (menu, -1, put);
     addOneShotItems (menu, -1, [put] (const Pad& pad) { put (pad.name, Instrument::makeSampler (pad)); });
 
     for (const auto& preset : SynthPatch::getPresets())
@@ -2113,6 +2132,7 @@ void MainComponent::showSoundMenu (juce::int64 trackID, juce::Component& target)
         rack.addToMenu (plugins, true, [this, trackID] (const auto& entry) { rack.replaceInstrument (trackID, entry); });
         menu.addSubMenu ("Synth", synths);
         menu.addSubMenu ("Drums einzeln", sounds);
+        addRecordedItems (menu, now.type == Instrument::Type::sampler ? now.sampler.builtIn : -1, [this, trackID] (const juce::String& name, const Instrument& instrument) { replaceInstrument (trackID, name, instrument); });
         addOneShotItems (menu, now.type == Instrument::Type::sampler ? now.sampler.builtIn : -1, [this, trackID] (const Pad& pad) { replaceInstrument (trackID, pad.name, Instrument::makeSampler (pad)); });
         menu.addItem ("Sample laden...", [this, trackID]
         {

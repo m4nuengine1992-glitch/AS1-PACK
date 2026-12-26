@@ -1,5 +1,6 @@
 #include "SoundLibrary.h"
 #include "OneShots.h"
+#include "RecordedInstruments.h"
 #include "SongStream.h"
 
 #include <algorithm>
@@ -15,7 +16,7 @@ const char* NamedSound::getKind() const
     switch (instrument.type)
     {
         case Instrument::Type::drums:   return "Kit";
-        case Instrument::Type::sampler: return OneShot::find (instrument.sampler.builtIn) != nullptr ? "One-Shot" : instrument.sampler.builtIn >= 0 ? "Drum" : "Sampler";
+        case Instrument::Type::sampler: return RecordedInstrument::find (instrument.sampler.builtIn) != nullptr ? "Instrument" : OneShot::find (instrument.sampler.builtIn) != nullptr ? "One-Shot" : instrument.sampler.builtIn >= 0 ? "Drum" : "Sampler";
         case Instrument::Type::synth:   return "Synth";
         case Instrument::Type::none:
         case Instrument::Type::plugin:  break;
@@ -37,6 +38,9 @@ std::vector<NamedSound> SoundLibrary::getSounds() const
 
     for (int kit = 0; kit < Instrument::numKits; ++kit)
         sounds.push_back ({ Instrument::getKitName (kit), Instrument::makeDrums (kit), {} });
+
+    for (int i = 0; i < (int) RecordedInstrument::getAll().size(); ++i)
+        sounds.push_back ({ RecordedInstrument::getAll()[(size_t) i].name, RecordedInstrument::make (i), {} });
 
     for (int i = 0; i < Instrument::numOneShots; ++i)
     {
@@ -143,7 +147,8 @@ Sample SoundLibrary::makePreview (const Instrument& instrument, double rate)
     }
     else if (instrument.type == Instrument::Type::sampler)
     {
-        const int root = instrument.sampler.root;
+        const auto* recorded = RecordedInstrument::find (instrument.sampler.builtIn);
+        const int root = instrument.sampler.root + (recorded != nullptr ? recorded->middle - 60 : 0);
         hits = { { 0.0, 2.5 * step, root, 0.8f }, { 3 * step, 5 * step, root + 3, 0.8f }, { 6 * step, 9 * step, root - 2, 0.8f } };
         length += 0.5;
     }

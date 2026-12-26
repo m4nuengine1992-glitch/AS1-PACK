@@ -1,5 +1,6 @@
 #include "Song.h"
 #include "NoteTools.h"
+#include "RecordedInstruments.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1270,7 +1271,11 @@ Instrument readInstrument (const juce::XmlElement& parent, const juce::File& fol
         instrument.type = Instrument::Type::sampler;
         auto& s = instrument.sampler;
         s.file = fromPath (sampler->getStringAttribute ("file"), folder);
-        s.builtIn = juce::jlimit (-1, Instrument::numBuiltIns - 1, sampler->getIntAttribute ("builtIn", -1));
+        s.builtIn = sampler->getIntAttribute ("builtIn", -1);
+
+        if (RecordedInstrument::find (s.builtIn) == nullptr)
+            s.builtIn = juce::jlimit (-1, Instrument::numBuiltIns - 1, s.builtIn);
+
         s.start = number (*sampler, "start", 0.0, 0.0, longest);
         s.end = number (*sampler, "end", 0.0, 0.0, longest);
         s.root = juce::jlimit (0, 127, sampler->getIntAttribute ("root", 60));
