@@ -24,6 +24,9 @@ Den Installer für 64 und 32 Bit macht NSIS aus `tools/installer.nsi` (Aufruf st
 | Pos1 | Zum Anfang |
 | S | Clip am Abspielkopf teilen (auf Audiospuren, sonst über das Kontextmenü) |
 | Entf | Clips löschen, oder die Spur, wenn zuletzt ihr Spurkopf angeklickt wurde |
+| M | Marker in der Aufnahme setzen |
+| Umschalt+Entf | Auswahl im Audio-Editor entfernen und Lücke schließen |
+| N | Audio-Editor |
 | Strg+C / Strg+X / Strg+V | Kopieren / Ausschneiden / am Abspielkopf einfügen |
 | Strg+M / Strg+J | Clips stummschalten / konsolidieren |
 | Strg+A | Alles auswählen |
@@ -59,7 +62,7 @@ Für Vocals: `+ Spur`, `Audio`, dann `Aufnahme`. Beim ersten Beat, der in ein Pr
 
 ### Fenster
 
-Spuren, Piano Roll, Instrument, Mixer, Plugins und Sends, Browser, Spektrogramm und Songübersicht sind eigene Fenster. Sie dürfen sich überlappen, und keines verschiebt ein anderes. Die Schaltflächen in der unteren Leiste öffnen und schließen sie oder holen ein verdecktes Fenster nach vorn. Unter `Ansicht` stehen die übrigen.
+Spuren, Piano Roll, Instrument, Mixer, Plugins und Sends, Browser, Audio-Editor und Songübersicht sind eigene Fenster. Sie dürfen sich überlappen, und keines verschiebt ein anderes. Die Schaltflächen in der unteren Leiste öffnen und schließen sie oder holen ein verdecktes Fenster nach vorn. Unter `Ansicht` stehen die übrigen.
 
 - **Verschieben:** Titelleiste ziehen. Kanten rasten an anderen Fenstern und am Rand ein.
 - **Größe:** An einer Kante oder Ecke ziehen. `□` oder ein Doppelklick auf die Titelleiste füllt die Arbeitsfläche, noch einmal stellt die alte Größe her.
@@ -113,7 +116,19 @@ Die Leiste über den Spuren enthält die Werkzeuge der Maus und die Funktionen f
 - **Clip-Automation (V):** Lautstärkeverlauf im Clip. Klicken setzt Punkte, Rechtsklick löscht sie. Umschalt+Klick wählt eine ganze Silbe oder einen Schlag.
 - **Timing (B):** Zeigt erkannte Transienten. Ziehen verschiebt einzelne Silben oder Schläge. Das Kontextmenü enthält Audio quantisieren, Timing angleichen, Phase prüfen und Polarität umkehren.
 - **Time-Stretch:** Loops an das Projekttempo anpassen, Clips dem Tempo folgen lassen, Tonhöhe ändern. Umschalt+Ziehen am rechten Rand dehnt frei.
-- **Spektrogramm und Reparatur (N):** De-Click, Mouth De-Click und De-Hum sowie Reparieren, Absenken und Löschen einer rechteckigen Auswahl. Jede Bearbeitung erzeugt eine neue Datei.
+- **Audio-Editor (N):** Doppelklick auf einen Clip oder `N` öffnet Wellenform und Spektrogramm der Spur, siehe nächster Abschnitt.
+
+### Audio-Editor
+
+Der Audio-Editor zeigt die Spur des gewählten Clips. Schnitte sind normale Clip-Schnitte und erscheinen sofort im Arrangement. Die Originalaufnahme bleibt unverändert.
+
+- **Auswahl:** Ziehen in der Wellenform wählt einen Zeitbereich, Ziehen im Spektrogramm zusätzlich einen Frequenzbereich. Strg+Mausrad zoomt.
+- **Wiedergabe:** `Auswahl abspielen` spielt nur den gewählten Bereich, `Schleife` wiederholt ihn, `Vorlauf` beginnt eine Sekunde früher.
+- **Löschen (Entf):** Entfernt den Bereich und lässt eine Lücke.
+- **Aufrücken (Umschalt+Entf):** Entfernt den Bereich und schließt die Lücke mit einem kurzen Crossfade. Mitgeschoben werden nur direkt anschließende Clips, nach einer Pause bleibt das Timing erhalten.
+- **Stille, Zuschneiden, Fade, Pegel:** Pause einfügen, auf die Auswahl kürzen, ein- und ausblenden, Lautstärke des Bereichs ändern.
+- **Marker (M):** Setzt einen Marker in der Aufnahme. Doppelklick benennt ihn um, Rechtsklick öffnet das Menü. `An Markern teilen` im Kontextmenü der Wellenform teilt die Auswahl oder den Clip an allen Markern.
+- **Reparatur:** De-Click und Mouth De-Click in der Auswahl oder im ganzen Clip, De-Hum in der ganzen Aufnahme. Reparieren, Absenken und Entfernen gelten für die Auswahl, auch für einen Ausschnitt im Spektrogramm. Die Berechnung läuft im Hintergrund, `Abbrechen` beendet sie. Jede Bearbeitung erzeugt eine neue Datei.
 
 ### MIDI-Controller
 

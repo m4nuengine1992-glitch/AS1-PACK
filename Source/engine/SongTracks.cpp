@@ -402,6 +402,7 @@ void Song::removeContent()
 {
     forEachChannel ([] (Track& track) { forgetTimeline (track); });
     lyrics.clear();
+    markers.clear();
     reference = juce::File();
     referenceStart = 0.0;
     punch = loop = false;

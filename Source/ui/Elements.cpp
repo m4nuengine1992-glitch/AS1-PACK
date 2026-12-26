@@ -34,7 +34,7 @@ void MainComponent::setUpWorkspace()
     });
     workspace.add ("slots", "Plugins und Sends", { &mixer.getSlots() }, { 180, 160 });
     workspace.add ("browser", "Browser", { &browser }, { 220, 180 });
-    workspace.add ("spectrum", "Spektrogramm und Reparatur", { &spectrum }, { 560, 210 });
+    workspace.add ("spectrum", "Audio-Editor", { &audioEditor }, { 560, 260 });
     workspace.add ("overview", utf8 ("Songübersicht"), { &overview }, { 220, 70 });
 
     auto layout = Layout::fromString (settings.getValue ("windows"), workspace.getWindows());
@@ -137,6 +137,8 @@ void MainComponent::updateStage()
     // The mixer has the fader of each track and of the master, so they are not shown twice.
     hideDoubles (shows ("channels") || (classic && mixerButton.getToggleState()));
 
+    audioEditor.setClosable (classic);
+
     if (classic)
     {
         browser.setVisible (browserButton.getToggleState());
@@ -152,9 +154,9 @@ void MainComponent::updateStage()
     const auto& tracks = session.getSong().tracks;
 
     if (std::any_of (tracks.begin(), tracks.end(), [clip] (const auto& t) { return std::any_of (t.clips.begin(), t.clips.end(), [clip] (const auto& c) { return c.id == clip; }); }))
-        spectrum.setTarget (clip);
+        audioEditor.setTarget (clip);
 
-    spectrum.setVisible (shows ("spectrum"));
+    audioEditor.setVisible (shows ("spectrum"));
     mixer.setDesk (true);
     mixer.setVisible (shows ("channels"));
     updateNotes();

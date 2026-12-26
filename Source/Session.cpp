@@ -542,7 +542,14 @@ juce::Result Session::glue (std::set<juce::int64>& clipIDs)
         for (auto& whole : made)
         {
             for (const auto id : whole.old)
+            {
+                if (const auto* old = s.findClip (id); old != nullptr && ! old->muted)
+                    for (const auto& marker : std::vector<Marker> (s.markers))
+                        if (const double time = old->toTime (marker.time); marker.file == old->file && time >= old->start && time < old->end)
+                            s.addMarker ({ whole.clip.file, time - whole.clip.start, marker.name });
+
                 s.removeClip (id);
+            }
 
             whole.clip.id = s.nextID++;
             result.insert (whole.clip.id);
@@ -558,60 +565,43 @@ juce::Result Session::glue (std::set<juce::int64>& clipIDs)
     return juce::Result::ok();
 }
 
-juce::Result Session::repair (const juce::File& original, const std::function<bool (juce::AudioBuffer<float>&, double rate)>& change)
+bool Session::replaceRecordings (const std::vector<std::pair<juce::File, juce::File>>& oldAndNew)
 {
-    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (original));
-
-    if (reader == nullptr || reader->lengthInSamples <= 0)
-        return juce::Result::fail ("Datei fehlt: " + original.getFileName());
-
-    if (reader->lengthInSamples > (juce::int64) (reader->sampleRate * 60.0 * 30.0))
-        return juce::Result::fail (juce::String::fromUTF8 ("Aufnahme überschreitet 30 Minuten. Bitte zuerst den gewünschten Abschnitt konsolidieren."));
-
-    const double rate = reader->sampleRate;
-    juce::AudioBuffer<float> audio (juce::jlimit (1, 2, (int) reader->numChannels), (int) reader->lengthInSamples);
-    reader->read (&audio, 0, audio.getNumSamples(), 0, true, audio.getNumChannels() > 1);
-    reader.reset();
-
-    if (! change (audio, rate))
-        return juce::Result::ok();
-
-    const auto folder = getAudioFolder();
-
-    if (const auto created = folder.createDirectory(); created.failed())
-        return created;
-
-    const juce::String suffix (" repariert");
-    const auto name = original.getFileNameWithoutExtension();
-    const auto target = folder.getNonexistentChildFile ((name.contains (suffix) ? name.upToLastOccurrenceOf (suffix, false, false) : name) + suffix, ".wav", true);
+    const auto replace = [&] (Song& s)
     {
-        std::unique_ptr<juce::OutputStream> stream = target.createOutputStream();
+        bool any = false;
+        const auto visit = [&] (juce::File& used)
+        {
+            const auto found = std::find_if (oldAndNew.begin(), oldAndNew.end(), [&] (const auto& pair) { return pair.first == used; });
 
-        if (stream == nullptr)
-            return juce::Result::fail ("Schreiben fehlgeschlagen: " + target.getFullPathName());
+            if (found != oldAndNew.end())
+                used = found->second;
 
-        const auto writer = juce::WavAudioFormat().createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (audio.getNumChannels()).withBitsPerSample (32));
+            return found != oldAndNew.end();
+        };
 
-        if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples()) || ! writer->flush())
-            return juce::Result::fail ("Schreiben fehlgeschlagen: " + target.getFullPathName());
-    }
-
-    finishGesture();
-    edit ([&] (Song& s)
-    {
         for (auto& track : s.tracks)
         {
             for (auto& clip : track.clips)
-                if (clip.file == original)
-                    clip.file = target;
+                any = visit (clip.file) || any;
 
             for (auto& take : track.takes)
                 for (auto& clip : take.clips)
-                    if (clip.file == original)
-                        clip.file = target;
+                    any = visit (clip.file) || any;
         }
-    });
-    return juce::Result::ok();
+
+        for (auto& marker : s.markers)
+            visit (marker.file);
+
+        return any;
+    };
+
+    if (auto copy = song; ! replace (copy))
+        return false;
+
+    finishGesture();
+    edit ([&] (Song& s) { replace (s); });
+    return true;
 }
 
 //==============================================================================

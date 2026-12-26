@@ -190,6 +190,21 @@ public:
             clearTail();
     }
 
+    // Public for the test.
+    static float readLinear(const std::vector<float>& line, int write, float delaySamples) noexcept
+    {
+        const int length = (int) line.size();
+        float position = (float) write - delaySamples;
+        while (position < 0.0f)
+            position += (float) length;
+        if (position >= (float) length) // a hair below zero rounds up to the length
+            position = 0.0f;
+        const int index = (int) position;
+        const int next = index + 1 < length ? index + 1 : 0;
+        const float frac = position - (float) index;
+        return line[(size_t) index] + (line[(size_t) next] - line[(size_t) index]) * frac;
+    }
+
 private:
     static constexpr int diffuserCount = 4;
 
@@ -245,18 +260,6 @@ private:
         constexpr float norm = 0.35355339059327373f;
         for (auto& x : v)
             x *= norm;
-    }
-
-    static float readLinear(const std::vector<float>& line, int write, float delaySamples) noexcept
-    {
-        const int length = (int) line.size();
-        float position = (float) write - delaySamples;
-        while (position < 0.0f)
-            position += (float) length;
-        const int index = (int) position;
-        const int next = index + 1 < length ? index + 1 : 0;
-        const float frac = position - (float) index;
-        return line[(size_t) index] + (line[(size_t) next] - line[(size_t) index]) * frac;
     }
 
     // Linear interpolation would low-pass the loop on every pass and shorten the decay of the highs.

@@ -9,7 +9,7 @@
 #include "Browser.h"
 #include "InstrumentPanel.h"
 #include "MixerView.h"
-#include "SpectrumEditor.h"
+#include "AudioEditor.h"
 #include "ExportPanel.h"
 #include "FlowPanel.h"
 #include "Shortcuts.h"
@@ -174,7 +174,7 @@ private:
     ClipToolbar clipTools { session, arrange };
     InstrumentPanel instrumentPanel;
     PatternEditor patternEditor { session, engine };
-    SpectrumEditor spectrum { session, engine };
+    AudioEditor audioEditor { session, engine };
     FlowPanel flow { session, engine };
     PluginRack rack { session, engine, library };
     juce::Label busyNotice;

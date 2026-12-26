@@ -96,6 +96,9 @@ struct Clip
     /** Makes a piece louder or softer, with steep ends. Returns the number of the first of the two points on top. */
     size_t addGainStep (double fromFileTime, double toFileTime);
 
+    /** Makes all that plays between two times on the timeline louder or softer, on top of what the line does already. */
+    void changeGain (double from, double to, float decibels);
+
     /** Plays the same piece the other way round, in the same place. */
     void reverse() noexcept;
 
@@ -349,6 +352,16 @@ struct Mix
 };
 
 /** The whole project as plain data. Copying it is how undo works. */
+/** A place in a recording that somebody wants to find again. It belongs to the sound, so it is wherever a clip plays that moment. */
+struct Marker
+{
+    juce::File file;
+    double time = 0.0;              // seconds in the file
+    juce::String name;
+
+    bool operator== (const Marker&) const = default;
+};
+
 struct Song : BeatMap // the tempo and its changes
 {
     static constexpr float silentDb = -60.0f;
@@ -362,6 +375,7 @@ struct Song : BeatMap // the tempo and its changes
     int scaleRoot = 0, scale = 0;           // what the piano roll holds notes to, see NoteTools::getScales()
     std::vector<Section> sections;          // in order, without overlaps
     std::vector<LyricLine> lyrics;          // in order, none is empty
+    std::vector<Marker> markers;            // in order for each file
     bool punch = false, loop = false;
     bool autoCrossfade = true;              // where audio clips overlap
     double punchIn = 0.0, punchOut = 0.0;   // the marked range, used by punch and loop
@@ -461,6 +475,34 @@ struct Song : BeatMap // the tempo and its changes
     /** Cuts a clip in two. Returns the id of the right half, or 0 if the time is outside. */
     juce::int64 splitClip (juce::int64 clipID, double time);
     void removeClip (juce::int64 clipID);   // audio or notes
+
+    //==============================================================================
+    // Work on a marked range of an audio track. Every new edge gets a short fade, files are never touched.
+
+    /** Takes the range out and closes the gap. What hangs together with it moves up, what comes after a pause stays in its bar. */
+    void closeRange (juce::int64 trackID, double from, double to);
+
+    /** Makes room. Later clips only move if they are in the way. */
+    void insertSilence (juce::int64 trackID, double time, double length);
+
+    /** Silences the range but keeps it there. If all of it is silent already, it comes back. */
+    void muteRange (juce::int64 trackID, double from, double to);
+
+    /** Leaves only the range of the clips that reach into it. All others stay. */
+    void trimToRange (juce::int64 trackID, double from, double to);
+
+    /** A fade that goes over the range. For fading out, nothing of the clip is changed behind it. */
+    void fadeRange (juce::int64 trackID, double from, double to, bool fadesIn);
+    void changeGain (juce::int64 trackID, double from, double to, float decibels);
+
+    //==============================================================================
+    void addMarker (const Marker&);
+
+    /** Where markers are on the timeline: seconds and the index of the marker, in order. */
+    std::vector<std::pair<double, size_t>> findMarkers (const Track&) const;
+
+    /** Splits the clips of a track at all markers between two times. Returns how many cuts there were. */
+    int splitAtMarkers (juce::int64 trackID, double from, double to);
 
     /** If all of these are muted they come back, otherwise all go silent. */
     void toggleMute (const std::set<juce::int64>& ids);
@@ -564,6 +606,12 @@ struct Song : BeatMap // the tempo and its changes
     };
 
     Clips copyClips (const std::set<juce::int64>& ids) const;
+
+    /** What plays in a range of a track, to be put down somewhere else. */
+    Clips copyClipRange (juce::int64 trackID, double from, double to) const;
+
+    /** Puts it on a track, in place of what is there, or with room made for it. */
+    void pasteClipRange (const Clips&, double time, juce::int64 trackID, bool makeRoom);
 
     /** Puts copies down from a time on, the first row on a track and the others below. Each row looks for a track of its
         kind, a new one if there is none. Without a track everything goes back to where it came from. Returns the new ids. */
