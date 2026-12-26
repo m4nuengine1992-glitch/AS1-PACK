@@ -34,7 +34,7 @@ void MainComponent::setUpWorkspace()
     });
     workspace.add ("slots", "Plugins und Sends", { &mixer.getSlots() }, { 180, 160 });
     workspace.add ("browser", "Browser", { &browser }, { 220, 180 });
-    workspace.add ("spectrum", "Audio-Editor", { &audioEditor }, { 560, 260 });
+    workspace.add ("spectrum", "Audio-Editor", { &audioEditor }, { 622, 260 });
     workspace.add ("overview", utf8 ("Songübersicht"), { &overview }, { 220, 70 });
 
     auto layout = Layout::fromString (settings.getValue ("windows"), workspace.getWindows());

@@ -100,6 +100,22 @@ std::optional<EditRenderer::Result> EditRenderer::takeResult()
 
 void EditRenderer::run()
 {
+    if (job.kind == Kind::noise)
+    {
+        profile = {};
+        Source room { std::unique_ptr<juce::AudioFormatReader> (formats.createReaderFor (job.room)) };
+
+        if (room.reader != nullptr)
+        {
+            juce::AudioBuffer<float> sound;
+            room.read (sound, 0, (int) juce::jmin ((juce::int64) (10.0 * room.reader->sampleRate), room.reader->lengthInSamples));
+            profile = AudioRepair::NoiseProfile (sound, room.reader->sampleRate);
+        }
+
+        if (profile.isEmpty())
+            made.result = juce::Result::fail ("Kein Raumprofil vorhanden. Im Fenster Aufnahme den Raum aufnehmen.");
+    }
+
     for (size_t i = 0; i < job.parts.size() && made.result.wasOk() && ! threadShouldExit(); ++i)
     {
         partIndex = (double) i;
@@ -196,6 +212,30 @@ juce::Result EditRenderer::repairRegions (Source& source, Target& target, const 
         voice = level.getDecibels();
     }
 
+    float noiseOffset = 0.0f;
+
+    if (job.kind == Kind::noise)
+    {
+        AudioRepair::NoiseLevel level (profile, rate);
+
+        for (juce::int64 at = 0; at < source.length && ! threadShouldExit(); at += 65536)
+        {
+            const int count = (int) juce::jmin ((juce::int64) 65536, source.length - at);
+            source.read (original, at, count);
+            level.add (original, count);
+        }
+
+        const auto found = level.getOffset();
+
+        if (! found)
+            return juce::Result::ok(); // nothing but silence
+
+        if (*found > furthestOffset)
+            return juce::Result::fail (juce::String::fromUTF8 ("Das Raumprofil passt nicht zu dieser Aufnahme: Ihr Grundrauschen liegt deutlich über dem Profil. Raum im Fenster Aufnahme mit gleichem Mikrofon und gleicher Verstärkung neu aufnehmen."));
+
+        noiseOffset = *found;
+    }
+
     auto sorted = regions;
     std::sort (sorted.begin(), sorted.end(), [] (const auto& a, const auto& b) { return a.from < b.from; });
 
@@ -237,6 +277,7 @@ juce::Result EditRenderer::repairRegions (Source& source, Target& target, const 
                 case Kind::smacks:  AudioRepair::removeSmacks (audio, rate, wide, voice, &places); break;
                 case Kind::heal:    AudioRepair::heal (audio, rate, local); ++made.count; break;
                 case Kind::gain:    AudioRepair::change (audio, rate, local, job.decibels); ++made.count; break;
+                case Kind::noise:   AudioRepair::removeNoise (audio, rate, local, profile, noiseOffset, job.decibels); ++made.count; break;
                 case Kind::hum:     break;
             }
 

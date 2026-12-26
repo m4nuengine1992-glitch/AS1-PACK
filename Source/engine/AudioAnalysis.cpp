@@ -627,6 +627,23 @@ int AudioAnalysis::alignTo (Clip& clip, const std::vector<Clip>& lead, juce::Aud
     return (int) moves.size();
 }
 
+std::map<juce::int64, std::vector<Clip::WarpPoint>> AudioAnalysis::alignTo (const Song& song, const std::set<juce::int64>& clipIDs, juce::int64 leadTrackID, juce::AudioFormatManager& formats)
+{
+    std::map<juce::int64, std::vector<Clip::WarpPoint>> warps;
+    const auto* lead = song.findTrack (leadTrackID);
+
+    if (lead == nullptr)
+        return warps;
+
+    for (const auto& track : song.tracks)
+        if (track.id != leadTrackID)
+            for (auto clip : track.clips)
+                if (clipIDs.count (clip.id) > 0 && alignTo (clip, lead->clips, formats) > 0)
+                    warps[clip.id] = clip.warp;
+
+    return warps;
+}
+
 //==============================================================================
 AudioAnalysis::Phase AudioAnalysis::comparePhase (const Clip& clip, const std::vector<Clip>& others, juce::AudioFormatManager& formats, double maxDelay)
 {
@@ -743,4 +760,46 @@ AudioAnalysis::Phase AudioAnalysis::comparePhase (const Clip& clip, const std::v
     result.inverted = at (best) < 0.0;
     result.match = (float) juce::jmin (1.0, middle / std::sqrt (powerA * powerB));
     return result;
+}
+
+std::vector<juce::int64> AudioAnalysis::findLeads (const Song& song, const std::set<juce::int64>& clipIDs)
+{
+    struct Candidate { const Track* track; bool isChosen; };
+    std::vector<Candidate> found;
+    const auto isChosen = [&] (const Clip& clip) { return clipIDs.count (clip.id) > 0; };
+
+    for (const auto& track : song.tracks)
+    {
+        const bool overlaps = std::any_of (track.clips.begin(), track.clips.end(), [&] (const auto& clip)
+        {
+            return ! clip.muted && std::any_of (song.tracks.begin(), song.tracks.end(), [&] (const auto& other)
+            {
+                return other.id != track.id && std::any_of (other.clips.begin(), other.clips.end(), [&] (const auto& c) { return isChosen (c) && c.end > clip.start && c.start < clip.end; });
+            });
+        });
+
+        if (overlaps)
+            found.push_back ({ &track, std::any_of (track.clips.begin(), track.clips.end(), isChosen) });
+    }
+
+    const auto keepOnly = [&] (auto test) // unless nothing would be left
+    {
+        if (std::any_of (found.begin(), found.end(), test))
+            std::erase_if (found, [&] (const auto& c) { return ! test (c); });
+    };
+    const auto isNamed = [] (const Candidate& c, std::initializer_list<const char*> words)
+    {
+        return std::any_of (words.begin(), words.end(), [&] (const char* word) { return c.track->name.containsIgnoreCase (word); });
+    };
+
+    keepOnly ([&] (const Candidate& c) { return ! isNamed (c, { "beat", "instrumental", "doub", "dopp", "adlib", "ad-lib", "back", "fx" }); });
+    keepOnly ([&] (const Candidate& c) { return isNamed (c, { "lead", "main", "haupt" }); });
+    keepOnly ([] (const Candidate& c) { return ! c.isChosen; });
+
+    std::vector<juce::int64> ids;
+
+    for (const auto& c : found)
+        ids.push_back (c.track->id);
+
+    return ids;
 }

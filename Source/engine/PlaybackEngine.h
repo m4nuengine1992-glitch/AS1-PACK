@@ -49,6 +49,7 @@ public:
 
     void setMetronome (bool shouldClick) noexcept   { metronome = shouldClick; }
     void setMonitoring (bool shouldMonitor);
+    void setMonitoringDirect (bool isDirect) noexcept       { mixer.setMonitoringDirect (isDirect); }    // past the plugins
 
     /** Plays from startSeconds and records the given inputs. The metronome always clicks before countInEnd.
         songWhileRecording is what is heard meanwhile. Ends with stopRecording(). */

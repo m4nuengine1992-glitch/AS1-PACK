@@ -3,13 +3,14 @@
 #include "TrackHeader.h"
 #include "../engine/DeviceIO.h"
 #include "../engine/InputCheck.h"
+#include "../engine/LatencyTuner.h"
 
 /** Everything to look at before a take: level, monitoring, latency, the room and the free space. */
 class RecordPanel final : public juce::Component
 {
 public:
     /** roomFile: where the sound of the empty room is kept. */
-    RecordPanel (Session&, PlaybackEngine&, DeviceIO&, juce::File roomFile);
+    RecordPanel (Session&, PlaybackEngine&, DeviceIO&, juce::AudioDeviceManager&, juce::File roomFile);
     ~RecordPanel() override;
 
     std::function<juce::StringArray()> getInputNames;       // the active ones
@@ -17,7 +18,9 @@ public:
     std::function<LatencyCorrections::Correction()> getCorrection;
     std::function<void (LatencyCorrections::Correction)> onCorrection;
     std::function<void()> onDevice, onKeep, onMonitoring;
-    std::function<bool()> isMonitoring;
+    std::function<bool()> isMonitoring, isDirect;           // direct: past the plugins
+    std::function<void (bool)> onDirect;
+    std::function<void()> onSwitched;                       // another mode or buffer is to be kept
     std::function<bool (const juce::KeyPress&)> onKey;
 
     /** Call regularly. inputPeak: the highest since the last call. */
@@ -35,12 +38,16 @@ private:
     void finishLatency (const InputTest&);
     void finishRoom (const InputTest&);
     void showRoom();
+    void chooseMode();
+    void showTuned (const LatencyTuner::Result&);
     juce::String describeLevel (bool hasInput) const;
     juce::String describeSpace() const;
 
     Session& session;
     PlaybackEngine& engine;
     DeviceIO& output;
+    juce::AudioDeviceManager& devices;
+    LatencyTuner tuner { devices };
     const juce::File room;
 
     InputCheck check;
@@ -52,9 +59,9 @@ private:
     juce::Rectangle<int> meterArea;
     std::vector<juce::Rectangle<int>> lines;                // between the sections
 
-    juce::Label input, level, latencyTitle, latency, latencyInfo, roomTitle, roomInfo, keepTitle, keepInfo, space;
-    juce::TextButton deviceButton { utf8 ("Audiogerät...") }, latencyButton { "Latenz messen" }, roomButton { "Raum aufnehmen" }, keepButton { "Letzte 30 s sichern" };
-    juce::ToggleButton monitoring { "Monitoring" };
+    juce::Label input, level, latencyTitle, delay, latency, latencyInfo, roomTitle, roomInfo, keepTitle, keepInfo, space;
+    juce::TextButton deviceButton { utf8 ("Audiogerät...") }, latencyButton { "Latenz messen" }, tuneButton { "Latenz verringern" }, roomButton { "Raum aufnehmen" }, keepButton { "Letzte 30 s sichern" };
+    juce::ToggleButton monitoring { "Monitoring" }, direct { "Monitoring ohne Plugins" };
     juce::Slider correction { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (RecordPanel)

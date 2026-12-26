@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_audio_basics/juce_audio_basics.h>
+#include <juce_dsp/juce_dsp.h>
 #include <array>
 #include <functional>
 #include <optional>
@@ -63,6 +64,43 @@ private:
 
 /** Does it for a whole recording. Returns what it took out. */
 std::vector<double> removeHum (juce::AudioBuffer<float>&, double sampleRate);
+
+/** What a room sounds like while nobody speaks: power for each Hz, so it fits recordings of any sample rate. */
+struct NoiseProfile
+{
+    NoiseProfile() = default;
+    NoiseProfile (const juce::AudioBuffer<float>& silence, double sampleRate);
+
+    bool isEmpty() const noexcept                       { return density.empty(); }
+    float getDensity (double frequency) const noexcept;
+
+    double binWidth = 1.0;
+    std::vector<float> density;
+};
+
+/** Finds out how loud that noise is in a recording. The gain of the microphone may have been different. Takes the recording
+    piece by piece. */
+class NoiseLevel
+{
+public:
+    NoiseLevel (const NoiseProfile&, double sampleRate);
+
+    void add (const juce::AudioBuffer<float>&, int numSamples);
+
+    /** What to add to the profile, in dB. Nothing if there is only digital silence. */
+    std::optional<float> getOffset() const;
+
+private:
+    static constexpr int order = 11;
+    void measure();
+
+    juce::dsp::FFT fft { order };
+    std::vector<float> expected, window, work, ratios, frames, offsets;
+    int filled = 0, firstBin = 0, endBin = 0;
+};
+
+/** Takes the noise down by up to that many dB. Where the voice covers it, everything stays. offset comes from NoiseLevel. */
+void removeNoise (juce::AudioBuffer<float>&, double sampleRate, const Region&, const NoiseProfile&, float offset, float decibels);
 
 /** How far around a region change() and heal() look. */
 int getReach (double sampleRate) noexcept;

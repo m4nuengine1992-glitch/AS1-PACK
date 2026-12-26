@@ -76,6 +76,8 @@ set(M4NU_ENGINE_SOURCES
     Source/engine/InputHistory.h
     Source/engine/InputTest.cpp
     Source/engine/InputTest.h
+    Source/engine/VocalParts.cpp
+    Source/engine/VocalParts.h
     Source/engine/Recording.cpp
     Source/engine/Recording.h
     Source/engine/Resampler.cpp
@@ -194,6 +196,8 @@ if(M4NU_BUILD_APP)
         Source/PluginLibrary.h
         Source/engine/DeviceIO.cpp
         Source/engine/DeviceIO.h
+        Source/engine/LatencyTuner.cpp
+        Source/engine/LatencyTuner.h
         Source/engine/InputCheck.h
         Source/ui/Automation.cpp
         Source/ui/Browser.cpp
@@ -233,6 +237,7 @@ if(M4NU_BUILD_APP)
     Source/ui/PocketPanel.cpp
     Source/ui/RecordPanel.cpp
     Source/ui/RecordPanel.h
+    Source/ui/VocalMenus.h
     Source/ui/PocketPanel.h
     Source/ui/ExportPanel.h
     Source/ui/Shortcuts.cpp
@@ -272,12 +277,13 @@ endif()
 include(CTest)
 if(BUILD_TESTING)
     juce_add_console_app(daw_engine_check PRODUCT_NAME "daw_engine_check")
-    target_sources(daw_engine_check PRIVATE ${M4NU_ENGINE_SOURCES} tests/engine_check.cpp)
+    target_sources(daw_engine_check PRIVATE ${M4NU_ENGINE_SOURCES} Source/engine/LatencyTuner.cpp Source/engine/LatencyTuner.h tests/engine_check.cpp)
     target_include_directories(daw_engine_check PRIVATE Source plugins plugins/signalsmith)
     target_compile_definitions(daw_engine_check PRIVATE
         JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
     target_link_libraries(daw_engine_check PRIVATE
         M4NUOneShots
+        juce::juce_audio_devices
         juce::juce_audio_formats
         juce::juce_audio_processors_headless
         juce::juce_dsp

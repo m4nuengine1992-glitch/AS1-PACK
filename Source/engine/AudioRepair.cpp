@@ -1,11 +1,10 @@
 #include "AudioRepair.h"
 
-#include <juce_dsp/juce_dsp.h>
-
 #include <algorithm>
 #include <cmath>
 #include <complex>
 #include <functional>
+#include <numeric>
 
 namespace
 {
@@ -614,5 +613,191 @@ void AudioRepair::heal (juce::AudioBuffer<float>& audio, double rate, const Regi
                 value *= (gain - 1.0f) * getEdge (bin, firstBin, endBin);
             }
         }
+    });
+}
+
+//==============================================================================
+namespace
+{
+std::vector<float> makeSineWindow (int size)
+{
+    std::vector<float> window ((size_t) size);
+
+    for (int i = 0; i < size; ++i)
+        window[(size_t) i] = std::sin (juce::MathConstants<float>::pi * ((float) i + 0.5f) / (float) size); // its squares add up to size / 2
+
+    return window;
+}
+}
+
+AudioRepair::NoiseProfile::NoiseProfile (const juce::AudioBuffer<float>& silence, double rate)
+{
+    const int order = rate > 60000.0 ? 12 : 11, size = 1 << order;
+
+    if (silence.getNumSamples() < size * 4 || rate <= 0.0)
+        return;
+
+    juce::dsp::FFT fft (order);
+    const auto window = makeSineWindow (size);
+    std::vector<float> work ((size_t) size * 2);
+    std::vector<double> sums ((size_t) size / 2 + 1, 0.0);
+    int count = 0;
+
+    for (int start = 0; start + size <= silence.getNumSamples(); start += size / 2, ++count)
+    {
+        std::fill (work.begin(), work.end(), 0.0f);
+        juce::FloatVectorOperations::multiply (work.data(), silence.getReadPointer (0, start), window.data(), size);
+        fft.performFrequencyOnlyForwardTransform (work.data(), true);
+
+        for (size_t bin = 0; bin < sums.size(); ++bin)
+            sums[bin] += juce::square ((double) work[bin]);
+    }
+
+    binWidth = rate / size;
+    density.resize (sums.size());
+
+    for (size_t bin = 0; bin < sums.size(); ++bin)
+    {
+        const size_t from = bin > 0 ? bin - 1 : 0, to = juce::jmin (bin + 2, sums.size());
+        density[bin] = (float) (std::accumulate (sums.begin() + (std::ptrdiff_t) from, sums.begin() + (std::ptrdiff_t) to, 0.0) / (double) (to - from) / count / (size * 0.5) / rate);
+    }
+}
+
+float AudioRepair::NoiseProfile::getDensity (double frequency) const noexcept
+{
+    if (density.empty())
+        return 0.0f;
+
+    // The converter's filter begins shortly before the end. Beyond that the profile says nothing, so the last good value counts.
+    const double place = juce::jlimit (0.0, (double) density.size() * 0.9, frequency / binWidth);
+    const auto index = juce::jmin ((size_t) place, density.size() - 2);
+    const float part = (float) (place - (double) index);
+    return density[index] * (1.0f - part) + density[index + 1] * part;
+}
+
+AudioRepair::NoiseLevel::NoiseLevel (const NoiseProfile& profile, double rate)
+    : window (makeSineWindow (1 << order)), work ((size_t) 2 << order)
+{
+    const int size = 1 << order;
+    firstBin = juce::jmax (1, (int) std::ceil (120.0 * size / rate)); // hum and rumble change more than the rest
+    endBin = juce::jlimit (firstBin + 1, size / 2, (int) (juce::jmin (12000.0, rate * 0.4) * size / rate));
+
+    for (int bin = firstBin; bin < endBin; ++bin)
+        expected.push_back (profile.getDensity (bin * rate / size) * (float) (size * 0.5 * rate) + 1.0e-20f);
+
+    frames.resize ((size_t) size);
+    ratios.resize (expected.size());
+}
+
+void AudioRepair::NoiseLevel::add (const juce::AudioBuffer<float>& audio, int numSamples)
+{
+    for (int i = 0; i < numSamples; ++i)
+    {
+        frames[(size_t) filled] = audio.getSample (0, i);
+
+        if (++filled == (int) frames.size())
+        {
+            measure();
+            filled = 0;
+        }
+    }
+}
+
+void AudioRepair::NoiseLevel::measure()
+{
+    std::fill (work.begin(), work.end(), 0.0f);
+    juce::FloatVectorOperations::multiply (work.data(), frames.data(), window.data(), (int) frames.size());
+    float sum = 0.0f;
+
+    for (const float sample : frames)
+        sum += sample * sample;
+
+    if (sum < 1.0e-12f * (float) frames.size()) // cut out or muted, this says nothing
+        return;
+
+    fft.performFrequencyOnlyForwardTransform (work.data(), true);
+
+    for (size_t i = 0; i < ratios.size(); ++i)
+        ratios[i] = work[i + (size_t) firstBin] * work[i + (size_t) firstBin] / expected[i];
+
+    // The median, since a voice leaves many of them alone. For plain noise it lies at ln 2 of the average.
+    std::nth_element (ratios.begin(), ratios.begin() + (std::ptrdiff_t) ratios.size() / 2, ratios.end());
+    offsets.push_back (10.0f * std::log10 (ratios[ratios.size() / 2] / 0.6931f + 1.0e-12f));
+}
+
+std::optional<float> AudioRepair::NoiseLevel::getOffset() const
+{
+    if (offsets.empty())
+        return {};
+
+    // The quietest moments are the pauses.
+    auto sorted = offsets;
+    const auto place = sorted.begin() + (std::ptrdiff_t) sorted.size() / 20;
+    std::nth_element (sorted.begin(), place, sorted.end());
+    return *place;
+}
+
+void AudioRepair::removeNoise (juce::AudioBuffer<float>& audio, double rate, const Region& region, const NoiseProfile& profile, float offset, float decibels)
+{
+    if (profile.isEmpty() || decibels <= 0.0f)
+        return;
+
+    const float floor = juce::Decibels::decibelsToGain (-decibels), scale = juce::Decibels::decibelsToGain (offset);
+
+    processSpectrum (audio, rate, region, [&] (std::vector<std::vector<Complex>>& frames, int first, int end, int firstBin, int endBin)
+    {
+        const int bins = (int) frames[0].size(), size = (bins - 1) * 2, count = (int) frames.size();
+        std::vector<float> scales ((size_t) bins);
+
+        for (int bin = 0; bin < bins; ++bin)
+            scales[(size_t) bin] = 1.0f / (profile.getDensity (bin * rate / size) * (float) (size * 0.5 * rate) * scale * scale + 1.0e-20f);
+
+        // How far each place stands out. Single ones jump about, so three averages look at the surroundings: a round one, a long
+        // one for tones and a tall one for consonants. Nothing here looks further than the frames around, so pieces join.
+        std::vector<std::vector<double>> sums ((size_t) count, std::vector<double> ((size_t) bins + 1, 0.0)); // of all bins below
+
+        for (int i = 0; i < count; ++i)
+        {
+            double line = 0.0;
+
+            for (int bin = 0; bin < bins; ++bin)
+            {
+                line += (double) juce::jmin (1.0e6f, std::norm (frames[(size_t) i][(size_t) bin]) * scales[(size_t) bin]);
+                sums[(size_t) i][(size_t) bin + 1] = line;
+            }
+        }
+
+        const auto average = [&] (int frame, int bin, int long_, int tall)
+        {
+            const int from = juce::jmax (0, bin - tall), to = juce::jmin (bins, bin + tall + 1);
+            double sum = 0.0;
+
+            for (int i = frame - long_; i <= frame + long_; ++i)
+                sum += sums[(size_t) i][(size_t) to] - sums[(size_t) i][(size_t) from];
+
+            return (float) (sum / ((2 * long_ + 1) * (to - from)));
+        };
+
+        std::vector<std::vector<float>> gains ((size_t) count, std::vector<float> ((size_t) bins, 1.0f));
+
+        for (int i = first - 1; i <= end; ++i)
+            for (int bin = 0; bin < bins; ++bin)
+            {
+                const int tall = 2 + bin * 2048 / size / 60;
+                const float round = average (i, bin, 3, tall) / 2.1f, along = average (i, bin, 6, 0) / 3.4f, across = average (i, bin, 1, tall * 3) / 2.1f;
+                const float above = juce::jmax (round, along, across);
+                gains[(size_t) i][(size_t) bin] = juce::jmax (floor, above > 1.0f ? std::sqrt (1.0f - 1.0f / above) : 0.0f);
+            }
+
+        for (int i = first; i < end; ++i)
+            for (int bin = firstBin; bin < endBin; ++bin)
+            {
+                float gain = 0.0f;
+
+                for (int k = -1; k <= 1; ++k)
+                    gain += gains[(size_t) (i + k)][(size_t) juce::jlimit (0, bins - 1, bin)] * 0.2f + gains[(size_t) i][(size_t) juce::jlimit (0, bins - 1, bin + k)] * (2.0f / 15.0f);
+
+                frames[(size_t) i][(size_t) bin] *= (gain - 1.0f) * getEdge (bin, firstBin, endBin);
+            }
     });
 }

@@ -97,7 +97,7 @@ struct Clip
     size_t addGainStep (double fromFileTime, double toFileTime);
 
     /** Makes all that plays between two times on the timeline louder or softer, on top of what the line does already. */
-    void changeGain (double from, double to, float decibels);
+    void changeGain (double from, double to, float decibels, double slope = 0.005);
 
     /** Plays the same piece the other way round, in the same place. */
     void reverse() noexcept;

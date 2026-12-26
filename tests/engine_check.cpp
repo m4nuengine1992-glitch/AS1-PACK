@@ -8,6 +8,8 @@
 #include "engine/FlowGrid.h"
 #include "engine/AudioRepair.h"
 #include "engine/EditRenderer.h"
+#include "engine/VocalParts.h"
+#include "engine/LatencyTuner.h"
 #include "ControlSurface.h"
 #include "Session.h"
 #include "ProjectPackage.h"
@@ -2998,6 +3000,56 @@ static void checkTiming (const juce::File& folder)
         std::cout << "      " << count << " Woerter, hoechstens " << worst * 1000.0 << " ms daneben" << std::endl;
         check (count == 8 && worst < 0.012, "Ein Double legt sich auf den Lead");
         check (AudioAnalysis::alignTo (twin, { makeClip ("nichts.wav", makeSyllables ({}, 4.0, rate)) }, formats) == 0, "Auf Stille nicht");
+
+        // Far into a song, where everybody sings
+        Song session;
+        const auto put = [&] (const char* name, Clip clip)
+        {
+            clip.id = session.nextID++;
+            clip.warp.clear();
+            clip.moveBy (30.0);
+            const auto trackID = session.addTrack (name).id;
+            session.findTrack (trackID)->clips.push_back (clip);
+            return std::pair { trackID, clip.id };
+        };
+        const auto front = put ("Lead", lead), behind = put ("Double", twin);
+        const auto warps = AudioAnalysis::alignTo (session, { front.second, behind.second }, front.first, formats);
+        auto* moved = session.findClip (behind.second);
+        worst = warps.size() == 1 && warps.count (behind.second) == 1 ? 0.0 : 1.0;
+
+        if (worst == 0.0)
+            moved->warp = warps.at (behind.second);
+
+        for (size_t i = 0; i < words.size(); ++i)
+            worst = juce::jmax (worst, std::abs (moved->toTime (other[i].first) - words[i].first - 30.0));
+
+        check (worst < 0.012, "Auch mitten im Song, die Lead-Spur selbst bleibt, wie sie ist");
+    }
+
+    // Which track is the lead
+    {
+        Song song;
+        const auto add = [&] (const char* name, double from, double to)
+        {
+            auto& track = song.addTrack (name);
+            Clip clip;
+            clip.id = song.nextID++;
+            clip.start = from;
+            clip.end = to;
+            track.clips.push_back (clip);
+            return std::pair { track.id, clip.id };
+        };
+        const auto beat = add ("Beat", 0.0, 60.0);
+        const auto voice = add ("Vocals", 4.0, 20.0), first = add ("Double 1", 4.0, 20.0), second = add ("Double 2", 4.0, 20.0);
+        add ("Hook", 30.0, 40.0);
+        const auto find = [&] (std::set<juce::int64> ids) { return AudioAnalysis::findLeads (song, ids); };
+        check (find ({ first.second, second.second }) == std::vector { voice.first } && find ({ first.second }) == std::vector { voice.first }, "Die Spur der Stimme ist die Lead-Spur, nicht Beat oder das andere Double");
+        const auto more = add ("Stimme 2", 4.0, 20.0);
+        check (find ({ first.second }).size() == 2, "Bei zweien wird gefragt");
+        song.findTrack (voice.first)->name = "Lead Vocals";
+        check (find ({ first.second }) == std::vector { voice.first } && find ({ voice.second, first.second, more.second }) == std::vector { voice.first }, "Der Name entscheidet, auch wenn alles ausgewaehlt ist");
+        song.findClip (voice.second)->muted = song.findClip (more.second)->muted = true;
+        check (find ({ first.second }) == std::vector { beat.first, second.first }, "Stummes zaehlt nicht");
     }
 
     // Two microphones, one of them later and the other way round
@@ -5795,6 +5847,28 @@ static void checkPluginRecording (const juce::File& folder)
     }
 
     check (ok, "Aufnahme wird um die Verzoegerung der Plugins vorgezogen");
+
+    // The same microphone past the plugins: it is out again within the block, once.
+    engine.setMonitoring (true);
+
+    for (const bool direct : { true, false })
+    {
+        engine.setMonitoringDirect (direct);
+        const int first = juce::roundToInt (rate / 441.0) / 2 * 441;
+        bool same = true;
+
+        for (int i = 0; i + 441 <= first + 441; i += 441)
+        {
+            inAudioCallback = true;
+            engine.process (inputs, 1, i, out.getWritePointer (0), out.getWritePointer (1), 441);
+            inAudioCallback = false;
+
+            if (i >= 4410) // what was still inside the plugins is gone
+                same = same && maxDifference (out, 0, noise, i, 441, 0) < 1.0e-6f;
+        }
+
+        check (same == direct, direct ? "Monitoring ohne Plugins kommt ohne Verzoegerung heraus" : "Mit Plugins erst nach deren Latenz");
+    }
 }
 
 static void checkStored (const juce::File& root)
@@ -6635,6 +6709,543 @@ static void checkRenderer (const juce::File& folder)
     }
 }
 
+//==============================================================================
+/** Noise as a small room makes it: more of it further down. */
+static Buffer makeRoom (int frames, float level, int seed)
+{
+    juce::Random random (seed);
+    Buffer room (1, frames);
+    float low = 0.0f;
+
+    for (int i = 0; i < frames; ++i)
+    {
+        const float white = random.nextFloat() - 0.5f;
+        low = low * 0.95f + white * 0.3f;
+        room.setSample (0, i, (low + white * 0.35f) * level);
+    }
+
+    return room;
+}
+
+/** A voice with all that comes with it: breaths before the lines, an s at the beginning and at the end of words, a click. */
+struct TestVocal
+{
+    Buffer clean;
+    std::vector<juce::Range<double>> breaths, words;
+};
+
+static TestVocal makeVocal (double rate, float breathLevel = 0.012f)
+{
+    TestVocal vocal;
+    vocal.clean = Buffer (1, (int) (16.0 * rate));
+    vocal.clean.clear();
+    juce::Random random (17);
+
+    const auto addNoise = [&] (double start, double length, float level, double lowest, double highest)
+    {
+        juce::IIRFilter low, high;
+        high.setCoefficients (juce::IIRCoefficients::makeHighPass (rate, lowest));
+        low.setCoefficients (juce::IIRCoefficients::makeLowPass (rate, highest));
+
+        for (int i = 0; i < (int) (length * rate); ++i)
+        {
+            const float part = (float) (i / (length * rate)), shape = juce::jmin (1.0f, part * 5.0f, (1.0f - part) * 5.0f);
+            vocal.clean.addSample (0, (int) (start * rate) + i, low.processSingleSampleRaw (high.processSingleSampleRaw (random.nextFloat() * 2.0f - 1.0f)) * level * shape);
+        }
+    };
+    const auto addVowel = [&] (double start, double length, float pitch, float level)
+    {
+        double phase = 0.0;
+
+        for (int i = 0; i < (int) (length * rate); ++i)
+        {
+            const float t = (float) (i / rate), shape = juce::jmin (1.0f, t / 0.02f, ((float) length - t) / 0.06f);
+            phase += pitch * (1.0 + 0.02 * std::sin (t * 30.0f)) / rate;
+            float sample = 0.0f;
+
+            for (int harmonic = 1; harmonic * pitch < 9000.0f; ++harmonic)
+                sample += (float) std::sin (juce::MathConstants<double>::twoPi * phase * harmonic) / (float) harmonic * (std::abs (harmonic * pitch - 700.0f) < 200.0f || std::abs (harmonic * pitch - 2300.0f) < 300.0f ? 2.0f : 0.6f);
+
+            vocal.clean.addSample (0, (int) (start * rate) + i, sample * level * shape);
+        }
+    };
+
+    // Four lines with pauses between them. The second and the fourth begin right after the breath.
+    double at = 1.2;
+
+    for (int line = 0; line < 4; ++line)
+    {
+        const double gap = line % 2 == 0 ? 0.06 : 0.015;
+        addNoise (at, 0.34, breathLevel, 500.0, 3500.0);
+        vocal.breaths.push_back ({ at, at + 0.34 });
+        at += 0.34 + gap;
+        const double begin = at;
+
+        for (int word = 0; word < 5; ++word)
+        {
+            if (word % 2 == 0)
+            {
+                addNoise (at, 0.12, 0.09f, 5000.0, 12000.0); // s
+                at += 0.11;
+            }
+
+            addVowel (at, 0.24, 120.0f + 15.0f * (float) word, 0.12f);
+            at += 0.23;
+
+            if (word % 2 == 1)
+            {
+                addNoise (at, 0.16, 0.05f, 2500.0, 7000.0); // sch
+                at += 0.16;
+            }
+
+            at += 0.04;
+        }
+
+        vocal.words.push_back ({ begin, at - 0.04 });
+        at += line == 1 ? 0.45 : 1.4;
+    }
+
+    for (int i = 0; i < 60; ++i)
+        vocal.clean.addSample (0, (int) (0.6 * rate) + i, i % 2 == 0 ? 0.02f : -0.02f);
+
+    return vocal;
+}
+
+static float getDecibels (const Buffer& audio, double rate, double from, double to)
+{
+    return juce::Decibels::gainToDecibels (audio.getRMSLevel (0, (int) (from * rate), (int) ((to - from) * rate)), -140.0f);
+}
+
+static void checkNoise (const juce::File& folder)
+{
+    std::printf ("\nEntrauschen\n");
+
+    for (const double rate : { 48000.0, 96000.0 })
+    {
+        // The room was recorded at another sample rate and with less gain.
+        const auto vocal = makeVocal (rate);
+        const int frames = vocal.clean.getNumSamples();
+        const AudioRepair::NoiseProfile profile (makeRoom ((int) rate * 3, 0.004f, 5), rate);
+        auto noisy = vocal.clean;
+        noisy.addFrom (0, 0, makeRoom (frames, 0.008f, 6), 0, 0, frames);
+
+        AudioRepair::NoiseLevel level (profile, rate);
+        level.add (noisy, frames);
+        const auto offset = level.getOffset();
+        std::cout << "      Abstand zum Profil " << offset.value_or (-99.0f) << " dB" << std::endl;
+        check (offset && std::abs (*offset - 6.0f) < 0.7f, "Der Pegel des Rauschens wird in der Aufnahme gefunden");
+
+        for (const float wanted : { 6.0f, 12.0f, 18.0f })
+        {
+            auto done = noisy;
+            AudioRepair::removeNoise (done, rate, { 0.0, 1.0e6 }, profile, *offset, wanted);
+            const float before = getDecibels (noisy, rate, 0.1, 0.5), after = getDecibels (done, rate, 0.1, 0.5);
+
+            // What is left of the noise and what is missing of the voice, over the words
+            auto errorBefore = noisy, errorAfter = done;
+            errorBefore.addFrom (0, 0, vocal.clean, 0, 0, frames, -1.0f);
+            errorAfter.addFrom (0, 0, vocal.clean, 0, 0, frames, -1.0f);
+            const auto words = vocal.words[0];
+            const float gainInWords = getDecibels (errorBefore, rate, words.getStart(), words.getEnd()) - getDecibels (errorAfter, rate, words.getStart(), words.getEnd());
+            const float loss = getDecibels (done, rate, words.getStart(), words.getEnd()) - getDecibels (noisy, rate, words.getStart(), words.getEnd());
+
+            // Single tones that come and go would stick out here.
+            float peak = 0.0f;
+
+            for (int i = (int) (0.1 * rate); i < (int) (0.5 * rate); ++i)
+                peak = juce::jmax (peak, std::abs (done.getSample (0, i)));
+
+            const float crest = juce::Decibels::gainToDecibels (peak) - after;
+            std::cout << "      " << wanted << " dB: Pause " << after - before << " dB, Rauschen in den Worten " << -gainInWords << " dB, Stimme " << loss << " dB, Spitzen " << crest << " dB" << std::endl;
+            check (std::abs (before - after - wanted) < wanted * 0.12f && gainInWords > 0.5f && std::abs (loss) < 0.15f && crest < 16.0f, "Das Rauschen geht um den gewaehlten Wert herunter, die Stimme bleibt");
+        }
+
+        // The breaths are part of the voice.
+        auto done = noisy;
+        AudioRepair::removeNoise (done, rate, { 0.0, 1.0e6 }, profile, *offset, 12.0f);
+        const auto breath = vocal.breaths[0];
+        check (getDecibels (done, rate, breath.getStart() + 0.05, breath.getEnd() - 0.05) > getDecibels (vocal.clean, rate, breath.getStart() + 0.05, breath.getEnd() - 0.05) - 3.0f, "Leise Atmer bleiben erhalten");
+    }
+
+    // In the background, in pieces, with the profile from a file of another sample rate
+    constexpr int rate = 48000;
+    const auto target = folder.getChildFile ("entrauscht");
+    const auto vocal = makeVocal (rate);
+    Buffer take (2, rate * 30); // both sides the same
+    take.clear();
+
+    for (const int start : { 0, rate * 14 })
+        for (int c = 0; c < 2; ++c)
+            take.addFrom (c, start, vocal.clean, 0, 0, juce::jmin (vocal.clean.getNumSamples(), take.getNumSamples() - start));
+
+    const auto roomSound = makeRoom (44100 * 3, 0.008f, 7);
+
+    for (int c = 0; c < 2; ++c)
+        take.addFrom (c, 0, makeRoom (take.getNumSamples(), 0.008f, 8), 0, 0, take.getNumSamples());
+
+    const auto file = writeWav (folder, "rauschen.wav", take, rate), room = writeWav (folder, "raum.wav", roomSound, 44100.0);
+    EditRenderer renderer;
+    const auto run = [&] (const juce::File& source, const juce::File& profile, AudioRepair::Region region)
+    {
+        renderer.start ({ EditRenderer::Kind::noise, 12.0f, { { source, { region } } }, target, profile });
+
+        for (int i = 0; i < 60000; ++i, juce::Thread::sleep (1))
+            if (auto result = renderer.takeResult())
+                return *result;
+
+        return EditRenderer::Result { juce::Result::fail ("Zeit"), {}, 0, 0.0, false, {} };
+    };
+    const auto result = run (file, room, { 2.0, 28.0 });
+    const auto after = readWav (result.files.empty() ? juce::File() : result.files.front().second);
+    check (result.result.wasOk() && after.getNumSamples() == take.getNumSamples(), "Entrauscht in eine neue Datei");
+
+    if (after.getNumSamples() == take.getNumSamples())
+    {
+        check (juce::exactlyEqual (maxDifference (after, 0, take, 0, rate * 2), 0.0f) && juce::exactlyEqual (maxDifference (after, rate * 28, take, rate * 28, rate * 2), 0.0f), "Ausserhalb der Auswahl bleibt jedes Sample");
+        const AudioRepair::NoiseProfile profile (roomSound, 44100.0);
+        AudioRepair::NoiseLevel level (profile, rate);
+        level.add (take, take.getNumSamples());
+        auto whole = take;
+        AudioRepair::removeNoise (whole, rate, { 2.0, 28.0 }, profile, level.getOffset().value_or (0.0f), 12.0f);
+        const float seam = maxDifference (after, rate * 2 + 300, whole, rate * 2 + 300, rate * 26 - 600);
+        std::cout << "      Naht " << seam << ", Pause " << getDecibels (after, rate, 13.0, 14.5) - getDecibels (take, rate, 13.0, 14.5) << " dB" << std::endl;
+        check (seam < 1.0e-5f, "In Stuecken gerechnet klingt es wie am Stueck");
+    }
+
+    check (run (file, folder.getChildFile ("fehlt.wav"), { 0.0, 1.0e6 }).result.failed(), "Ohne Raumprofil eine Meldung");
+    auto loud = take;
+    loud.addFrom (0, 0, makeRoom (take.getNumSamples(), 0.15f, 9), 0, 0, take.getNumSamples());
+    check (run (writeWav (folder, "lauter.wav", loud, rate), room, { 0.0, 1.0e6 }).result.failed(), "Ein Raum, der nicht passt, wird gemeldet");
+}
+
+//==============================================================================
+static void checkVocalParts (const juce::File& folder)
+{
+    std::printf ("\nPausen und Atmer\n");
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    const auto findParts = [&] (const juce::File& file) { const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file)); return VocalParts::find (*reader); };
+    int number = 0;
+
+    for (const double rate : { 44100.0, 96000.0 })
+        for (const float room : { 0.0f, 0.001f, 0.004f })
+            for (const float gain : { 1.0f, 0.15f })
+            {
+                const auto vocal = makeVocal (rate, 0.02f);
+                auto audio = vocal.clean;
+
+                if (room > 0.0f)
+                    audio.addFrom (0, 0, makeRoom (audio.getNumSamples(), room, 21), 0, 0, audio.getNumSamples());
+
+                audio.applyGain (gain);
+                const auto parts = findParts (writeWav (folder, "vocal-" + juce::String (number++) + ".wav", audio, rate));
+                bool found = parts.breaths.size() == vocal.breaths.size();
+
+                for (size_t i = 0; found && i < parts.breaths.size(); ++i)
+                    found = std::abs (parts.breaths[i].getStart() - vocal.breaths[i].getStart()) < 0.06 && std::abs (parts.breaths[i].getEnd() - vocal.breaths[i].getEnd()) < 0.045;
+
+                if (! found)
+                    for (const auto& breath : parts.breaths)
+                        std::cout << "      " << rate << " / " << room << " / " << gain << ": Atmer " << breath.getStart() << " bis " << breath.getEnd() << std::endl;
+
+                check (found, "Alle Atmer gefunden, kein s und kein sch");
+                bool covered = true;
+
+                for (const auto& word : vocal.words)
+                    {
+                    double heard = word.getStart() + 0.02;
+
+                    for (const auto& sound : parts.sounds)
+                        if (sound.getStart() < heard + 0.06) // between two words it may be as quiet as in a pause
+                            heard = juce::jmax (heard, sound.getEnd());
+
+                    covered = covered && heard > word.getEnd() - 0.03;
+                }
+
+                if (! covered)
+                    for (const auto& sound : parts.sounds)
+                        std::cout << "      Klang " << sound.getStart() << " bis " << sound.getEnd() << std::endl;
+
+                check (covered && std::none_of (parts.sounds.begin(), parts.sounds.end(), [] (const auto& s) { return s.getStart() < 1.0; }), "Jede Zeile wird ganz erkannt, ein Klick zaehlt nicht");
+            }
+
+    {
+        const auto silent = findParts (writeWav (folder, "still.wav", Buffer (makeRoom (48000 * 3, 0.0005f, 3)), 48000.0));
+        check (silent.breaths.empty(), "Im leeren Raum gibt es keine Atmer");
+        const auto tone = findParts (writeWav (folder, "ton.wav", makeSine (300.0, 48000.0, 48000 * 3), 48000.0));
+        check (tone.breaths.empty() && tone.sounds.size() == 1, "Ein Dauerton ist ein einziger Klang");
+    }
+
+    // On the timeline
+    constexpr double rate = 48000.0;
+    const auto vocal = makeVocal (rate, 0.02f);
+    auto audio = vocal.clean;
+    audio.addFrom (0, 0, makeRoom (audio.getNumSamples(), 0.001f, 22), 0, 0, audio.getNumSamples());
+    const auto file = writeWav (folder, "zeilen.wav", audio, rate);
+    const auto parts = findParts (file);
+    const auto makeSong = [&]
+    {
+        Song song;
+        auto& track = song.addTrack ("Lead");
+        Clip clip;
+        clip.id = song.nextID++;
+        clip.file = file;
+        clip.fileLength = 16.0;
+        clip.start = clip.fileStart = 5.0;
+        clip.end = 21.0;
+        clip.gain = -2.0f;
+        track.clips.push_back (clip);
+        return song;
+    };
+    {
+        auto song = makeSong();
+        const auto id = song.tracks[0].clips[0].id;
+        const int count = parts.removePauses (song, id, 1.0, VocalParts::everywhere);
+        const auto& clips = song.tracks[0].clips;
+        std::set<juce::int64> ids;
+        bool stays = true, keeps = true;
+
+        for (const auto& clip : clips)
+        {
+            ids.insert (clip.id);
+            stays = stays && juce::exactlyEqual (clip.fileStart, 5.0) && juce::exactlyEqual (clip.gain, -2.0f);
+        }
+
+        for (size_t i = 0; i < vocal.words.size(); ++i)
+            keeps = keeps && std::any_of (clips.begin(), clips.end(), [&] (const auto& c) { return c.start <= 5.0 + vocal.breaths[i].getStart() && c.end >= 5.0 + vocal.words[i].getEnd() + 0.1; });
+
+        std::cout << "      " << count << " Pausen, " << clips.size() << " Clips" << std::endl;
+        check (count == 4 && clips.size() == 3 && ids.size() == 3 && ids.count (id) == 1 && stays, "Lange Pausen fehlen, alles andere bleibt an seinem Platz");
+        check (keeps, "Kein Wort und kein Atmer verliert etwas");
+        check (parts.removePauses (song, clips[1].id, 1.0, VocalParts::everywhere) == 0, "Beim zweiten Mal ist nichts mehr zu tun");
+        auto shorter = makeSong();
+        check (parts.removePauses (shorter, id, 0.3, VocalParts::everywhere) == 5 && shorter.tracks[0].clips.size() == 4, "Kuerzere auf Wunsch auch");
+        auto part = makeSong();
+        const double from = 5.0 + vocal.words[0].getEnd() - 0.2;
+        check (parts.removePauses (part, id, 0.3, { from, from + 1.0 }) == 1 && part.tracks[0].clips.size() == 2, "Nur in der Auswahl");
+    }
+    {
+        // As one step each in the project
+        PlaybackEngine engine;
+        Session session (engine, folder.getChildFile ("Vocals"));
+        engine.prepare (rate, 0);
+        const auto trackID = session.getSong().tracks[1].id;
+        check (session.importAudio (file, trackID, 2.0).wasOk(), "Vocal importieren");
+        std::set<juce::int64> ids { session.getSong().findTrack (trackID)->clips[0].id };
+        const auto before = session.getHistoryPosition();
+        check (session.setBreathLevel (ids, -12.0f) == std::pair { 4, 4 } && session.setBreathLevel (ids, -12.0f) == std::pair { 4, 0 } && session.getHistoryPosition() == before + 1, "Atmer absenken ist ein Schritt im Verlauf");
+        check (session.removePauses (ids, 1.0) == 4 && ids.size() == 3 && session.getSong().findTrack (trackID)->clips.size() == 3 && session.getHistoryPosition() == before + 2, "Pausen entfernen auch, die Teile bleiben ausgewaehlt");
+        check (session.setBreathLevel (ids, 0.0f) == std::pair { 4, 4 }, "Atmer der Teile lassen sich zuruecksetzen");
+        session.undo();
+        session.undo();
+        session.undo();
+        check (session.getSong().findTrack (trackID)->clips.size() == 1 && session.getSong().findTrack (trackID)->clips[0].gainCurve.isEmpty(), "Undo holt alles zurueck");
+    }
+    {
+        // Stretched and backwards, the breaths still get found.
+        for (const bool reversed : { false, true })
+        {
+            auto song = makeSong();
+            auto& clip = song.tracks[0].clips[0];
+            clip.stretch = 1.5;
+            clip.fileLength = 24.0;
+            clip.end = 29.0;
+
+            if (reversed)
+                clip.reverse();
+
+            const auto original = clip;
+            const auto levelAt = [&] (double fileTime) { return juce::Decibels::gainToDecibels (clip.getGainAt (clip.toTime (fileTime)) / original.getGainAt (original.toTime (fileTime)), -100.0f); };
+            const int count = parts.setBreathLevel (song, clip.id, -12.0f, VocalParts::everywhere);
+            bool lower = true, same = true;
+
+            for (size_t i = 0; i < vocal.breaths.size(); ++i)
+            {
+                lower = lower && std::abs (levelAt (vocal.breaths[i].getStart() + 0.17) + 12.0f) < 0.05f;
+                same = same && std::abs (levelAt (vocal.words[i].getStart() + 0.05)) < 0.05f && std::abs (levelAt (vocal.words[i].getEnd() - 0.05)) < 0.05f;
+            }
+
+            check (count == 4 && lower && same, "Atmer um 12 dB leiser, die Worte nicht");
+            check (parts.setBreathLevel (song, clip.id, -12.0f, VocalParts::everywhere) == 0, "Noch einmal aendert nichts");
+            parts.setBreathLevel (song, clip.id, -6.0f, VocalParts::everywhere);
+            check (std::abs (levelAt (vocal.breaths[1].getStart() + 0.17) + 6.0f) < 0.05f, "Ein anderer Wert ersetzt den letzten");
+        }
+    }
+}
+
+//==============================================================================
+/** A driver with several modes for the same two devices, like the one of Windows. */
+struct TestDriver
+{
+    struct Mode { juce::String name; juce::Array<int> buffers; int extra; int steadyFrom; bool opens; juce::StringArray inputs; };
+
+    std::vector<Mode> modes;
+    juce::StringArray opened;               // every microphone that ever was
+    bool isGone = false;                    // refuses everything from now on
+
+    struct Device final : public juce::AudioIODevice, private juce::Thread
+    {
+        Device (TestDriver& d, const Mode& m, const juce::String& out, const juce::String& in)  : AudioIODevice (out, m.name), Thread ("Test device"), driver (d), mode (m), input (in) {}
+        ~Device() override                                      { close(); }
+
+        juce::StringArray getOutputChannelNames() override      { return { "L", "R" }; }
+        juce::StringArray getInputChannelNames() override       { return input.isEmpty() ? juce::StringArray() : juce::StringArray { "Mikro" }; }
+        juce::Array<double> getAvailableSampleRates() override  { return { 48000.0 }; }
+        juce::Array<int> getAvailableBufferSizes() override     { return mode.buffers; }
+        int getDefaultBufferSize() override                     { return mode.buffers.getLast(); }
+
+        juce::String open (const juce::BigInteger& ins, const juce::BigInteger& outs, double, int size) override
+        {
+            if (! mode.opens || driver.isGone)
+                return "Besetzt";
+
+            driver.opened.add (input);
+            activeIn = ins;
+            activeOut = outs;
+            buffer = size;
+            isOn = true;
+            return {};
+        }
+
+        void close() override                                   { stop(); isOn = false; }
+        bool isOpen() override                                  { return isOn; }
+
+        void start (juce::AudioIODeviceCallback* c) override
+        {
+            callback = c;
+            c->audioDeviceAboutToStart (this);
+            startThread();
+        }
+
+        void stop() override
+        {
+            stopThread (2000);
+
+            if (auto* c = std::exchange (callback, nullptr))
+                c->audioDeviceStopped();
+        }
+
+        bool isPlaying() override                               { return callback != nullptr; }
+        juce::String getLastError() override                    { return {}; }
+        int getCurrentBufferSizeSamples() override              { return buffer; }
+        double getCurrentSampleRate() override                  { return 48000.0; }
+        int getCurrentBitDepth() override                       { return 32; }
+        juce::BigInteger getActiveOutputChannels() const override   { return activeOut; }
+        juce::BigInteger getActiveInputChannels() const override    { return activeIn; }
+        int getOutputLatencyInSamples() override                { return buffer + mode.extra; }
+        int getInputLatencyInSamples() override                 { return buffer + mode.extra; }
+        int getXRunCount() const noexcept override              { return xRuns; }
+
+        void run() override
+        {
+            const double begin = juce::Time::getMillisecondCounterHiRes();
+            std::vector<float> left ((size_t) buffer), right ((size_t) buffer), in ((size_t) buffer);
+
+            for (int block = 1; ! threadShouldExit(); ++block)
+            {
+                const float* ins[] { in.data() };
+                float* outs[] { left.data(), right.data() };
+                callback->audioDeviceIOCallbackWithContext (ins, input.isEmpty() ? 0 : 1, outs, 2, buffer, {});
+
+                if (buffer < mode.steadyFrom && block % 20 == 0)
+                    ++xRuns;
+
+                if (const double wait = begin + block * buffer / 48.0 - juce::Time::getMillisecondCounterHiRes(); wait > 0.0)
+                    sleep ((int) wait);
+            }
+        }
+
+        TestDriver& driver;
+        const Mode mode;
+        const juce::String input;
+        juce::BigInteger activeIn, activeOut;
+        int buffer = 0;
+        bool isOn = false;
+        std::atomic<int> xRuns { 0 };
+        juce::AudioIODeviceCallback* callback = nullptr;
+    };
+
+    struct Type final : public juce::AudioIODeviceType
+    {
+        Type (TestDriver& d, Mode m)  : AudioIODeviceType (m.name), driver (d), mode (std::move (m)) {}
+
+        void scanForDevices() override                                                  {}
+        juce::StringArray getDeviceNames (bool isInput) const override                  { return isInput ? mode.inputs : juce::StringArray { "Boxen", "iRig Ausgang" }; }
+        int getDefaultDeviceIndex (bool) const override                                 { return 0; }
+        int getIndexOfDevice (juce::AudioIODevice*, bool) const override                { return 0; }
+        bool hasSeparateInputsAndOutputs() const override                               { return true; }
+        juce::AudioIODevice* createDevice (const juce::String& out, const juce::String& in) override    { return std::make_unique<Device> (driver, mode, out, in).release(); }
+
+        TestDriver& driver;
+        const Mode mode;
+    };
+
+    struct Manager final : public juce::AudioDeviceManager
+    {
+        explicit Manager (TestDriver& d)  : driver (d) {}
+
+        void createAudioDeviceTypes (juce::OwnedArray<juce::AudioIODeviceType>& list) override
+        {
+            for (const auto& mode : driver.modes)
+                list.add (new Type (driver, mode));
+        }
+
+        TestDriver& driver;
+    };
+};
+
+static void checkLatencyTuner()
+{
+    std::printf ("\nMithoer-Latenz\n");
+    using State = LatencyTuner::Result::State;
+    const juce::StringArray both { "Laptop-Mikrofon", "iRig" };
+    TestDriver driver;
+    driver.modes = { { "Windows Audio", { 480 }, 300, 0, true, both }, { "Windows Audio (Low Latency Mode)", { 128, 160, 256, 480 }, 100, 200, true, both },
+                     { "Windows Audio (Exclusive Mode)", { 144, 480 }, 0, 0, false, both }, { "Andere", { 128 }, 2000, 0, true, both },
+                     { "Ohne iRig", { 64 }, 0, 0, true, { "Laptop-Mikrofon" } }, { "Wackelig", { 128, 300 }, 0, 1000, true, both }, { "DirectSound", { 64 }, 0, 0, true, both } };
+    TestDriver::Manager devices (driver);
+    juce::XmlElement setup ("DEVICESETUP");
+    setup.setAttribute ("deviceType", "Windows Audio");
+    setup.setAttribute ("audioInputDeviceName", "iRig");
+    setup.setAttribute ("audioOutputDeviceName", "iRig Ausgang");
+    check (devices.initialise (32, 2, &setup, false).isEmpty(), "Testgeraet offen");
+    LatencyTuner tuner (devices);
+    const auto isBack = [&] { return devices.getCurrentAudioDevice() != nullptr && devices.getCurrentAudioDevice()->getTypeName() == "Windows Audio" && devices.getAudioDeviceSetup().inputDeviceName == "iRig" && devices.getCurrentAudioDevice()->isPlaying(); };
+    const auto run = [&] (const char* type)
+    {
+        const auto now = [] { return juce::Time::getMillisecondCounterHiRes() * 0.001; };
+        tuner.start (type, now());
+
+        for (int i = 0; i < 2000; ++i, juce::Thread::sleep (10))
+            if (const auto result = tuner.update (now()))
+                return *result;
+
+        return LatencyTuner::Result();
+    };
+
+    juce::StringArray names;
+
+    for (const auto& mode : tuner.getModes())
+        names.add (mode.type + (mode.isExclusive ? "!" : ""));
+
+    check (names == juce::StringArray { "Windows Audio (Low Latency Mode)", "Windows Audio (Exclusive Mode)!", "Andere", "Wackelig" }, "Nur Modi, die beide Geraete kennen");
+
+    const auto refused = run ("Windows Audio (Exclusive Mode)");
+    check (refused.state == State::failed && isBack(), "Geht ein Modus nicht auf, bleibt alles beim Alten");
+    check (run ("Andere").state == State::notFaster && isBack(), "Bringt er nichts, auch");
+    check (run ("Wackelig").state == State::unsteady && isBack(), "Mit Aussetzern bleibt keiner");
+    const auto faster = run ("Windows Audio (Low Latency Mode)");
+    std::cout << "      Von " << faster.before * 1000.0 << " auf " << faster.after * 1000.0 << " ms, " << faster.buffer << " Samples" << std::endl;
+    check (faster.state == State::faster && faster.buffer == 256 && std::abs (faster.before - 1560.0 / 48000.0) < 1.0e-9 && std::abs (faster.after - 712.0 / 48000.0) < 1.0e-9, "Der kleinste Puffer ohne Aussetzer bleibt");
+    check (devices.getAudioDeviceSetup().inputDeviceName == "iRig" && devices.getCurrentAudioDevice()->getTypeName() == "Windows Audio (Low Latency Mode)" && devices.getCurrentAudioDevice()->isPlaying(), "Mit demselben Mikrofon");
+    tuner.start ("Andere", 0.0);
+    tuner.cancel();
+    check (! tuner.isRunning() && devices.getCurrentAudioDevice()->getTypeName() == "Windows Audio (Low Latency Mode)" && devices.getCurrentAudioDevice()->getCurrentBufferSizeSamples() == 256, "Abbrechen stellt den letzten Stand her");
+    check (! driver.opened.contains ("Laptop-Mikrofon") && ! driver.opened.contains (""), "Nie ein anderes Mikrofon");
+    driver.isGone = true;
+    check (run ("Andere").state == State::lost, "Ein verschwundenes Geraet wird gemeldet");
+}
+
 int main (int argc, char** argv)
 {
     const juce::ScopedJuceInitialiser_GUI messageManager; // change messages need one
@@ -6707,6 +7318,9 @@ int main (int argc, char** argv)
     if (mine()) checkRealtime (folder);
     if (mine()) checkLatencyTest();
     if (mine()) checkInputHistory (folder);
+    if (mine()) checkNoise (folder);
+    if (mine()) checkVocalParts (folder);
+    if (mine()) checkLatencyTuner();
     {
         // Plugins from the very first block on, before there is anything to play
         Song song;

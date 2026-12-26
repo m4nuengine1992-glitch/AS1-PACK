@@ -4,6 +4,7 @@
 #include <cmath>
 #include <functional>
 #include <set>
+#include <utility>
 
 namespace
 {
@@ -447,8 +448,31 @@ void Mixer::addInputs (const float* const* inputs, int numInputs, int inputOffse
             ChannelStrip::raise (strip.inputPeak, juce::jmax (-range.getStart(), range.getEnd()));
         }
 
-        if (strip.monitor.load())
+        if (! strip.monitor.load())
         {
+            strip.directGain = {};
+        }
+        else if (monitorsDirectly.load())
+        {
+            const float gain = strip.audible.load() ? strip.gain.load() : 0.0f, pan = strip.pan.load();
+            const float targets[] { gain * juce::jmin (1.0f, 1.0f - pan), gain * juce::jmin (1.0f, 1.0f + pan) };
+            const float* const sources[] { left, right };
+            hasDirect = true;
+
+            for (size_t side = 0; side < 2; ++side)
+            {
+                float& value = strip.directGain[side];
+                const float step = (targets[side] - value) / (float) numFrames;
+
+                for (int i = 0; i < numFrames; ++i)
+                    direct[side][(size_t) i] += sources[side][i] * (value += step);
+
+                value = targets[side];
+            }
+        }
+        else
+        {
+            strip.directGain = {};
             juce::FloatVectorOperations::add (strip.input[0].data(), left, numFrames);
             juce::FloatVectorOperations::add (strip.input[1].data(), right, numFrames);
         }
@@ -608,4 +632,11 @@ void Mixer::takeMaster (float* left, float* right, int numFrames) noexcept
 {
     juce::FloatVectorOperations::copy (left, output[0].data(), numFrames);
     juce::FloatVectorOperations::copy (right, output[1].data(), numFrames);
+
+    if (std::exchange (hasDirect, false))
+    {
+        juce::FloatVectorOperations::add (left, direct[0].data(), numFrames);
+        juce::FloatVectorOperations::add (right, direct[1].data(), numFrames);
+        direct = {};
+    }
 }
