@@ -1,0 +1,12 @@
+M4NU MASTER CHANNEL — SOURCE PATCH NOTES
+
+Changes in this patch:
+- EQ transfer display floor is fixed at -24 dB instead of switching to -36 dB when a cut filter is active. The analyzer retains its separate -72 dBFS scale.
+  (Superseded 22.12.2026: the display is now symmetric at +/-18 dB, see docs/EQ-DISPLAY-SCALE-FIX.md.)
+- EQ response curves use 2048 logarithmic samples and non-rounded joins so narrow low-frequency/high-Q peaks remain visibly sharp.
+- EQ rotary controls have longer drag travel for finer adjustment. Shift-drag on the graph remains the fine adjustment gesture.
+- A/B switching now restores the saved APVTS state with replaceState instead of mutating individual ValueTree children. Active preset identity is stored with each bank and the preset selector follows the restored bank.
+- Advanced module buttons are labelled MORE/MAIN; phase and clip-delta controls have clearer labels/tooltips.
+- Compressor advanced view places its sidechain control in the same 3x2 grid, removing its separate overlapping position.
+
+Validation: source-level inspection and patch application only. This environment does not have the user's Windows JUCE/Visual Studio build environment, so no Windows VST3 build or DAW-host validation is claimed.

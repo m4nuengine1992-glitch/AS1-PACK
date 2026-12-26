@@ -1,0 +1,446 @@
+--- a/Source/PluginProcessor.cpp
++++ b/Source/PluginProcessor.cpp
+@@ -1648,7 +1648,8 @@
+ 
+         float outL = inL;
+         float outR = inR;
+-        const bool shaping = clipCeiling < 4.0f && linked > clipCeiling * 0.72f;
++        const float shapingThreshold = clipCeiling * juce::jmin(0.72f, 1.0f - knee);
++        const bool shaping = clipCeiling < 4.0f && (linked * drive) > shapingThreshold;
+         if (shaping)
+         {
+             auto clipChannel = [&](float sample, int channel)
+@@ -1678,8 +1679,8 @@
+         else
+         {
+             const float idleCeiling = juce::jmax(0.05f, clipCeiling);
+-            clipMemory[0] = inL / idleCeiling;
+-            clipMemory[1] = inR / idleCeiling;
++            clipMemory[0] = (inL * drive) / idleCeiling;
++            clipMemory[1] = (inR * drive) / idleCeiling;
+             clipDcX[0] = clipDcY[0] = 0.0f;
+             clipDcX[1] = clipDcY[1] = 0.0f;
+             clipDcActive = false;
+@@ -2125,6 +2126,8 @@
+     const bool clipOn = live(Live::clipOn) > 0.5f;
+     const float clipMaxReduction = juce::jlimit(0.5f, 2.0f, live(Live::clipMaxReduction));
+     clipDriveSmoother.setTargetValue(juce::Decibels::decibelsToGain(live(Live::clipDrive)));
++    clipMixSmoother.setTargetValue(live(Live::clipMix) * 0.01f);
++    clipKneeSmoother.setTargetValue(live(Live::clipKnee));
+     const bool limiterAutoRelease = live(Live::limiterAutoRelease) > 0.5f;
+     const bool inputLinked = live(Live::inputLink) > 0.5f;
+     const bool outputLinked = live(Live::outputLink) > 0.5f;
+@@ -2156,6 +2159,11 @@
+     imageBassSmoother.setTargetValue(live(Live::imageBass));
+     imageFreqSmoother.setTargetValue(live(Live::imageFreq));
+     imageBalanceSmoother.setTargetValue(live(Live::imageBalance));
++    imageLowWidthSmoother.setTargetValue(live(Live::imageLowWidth));
++    imageMidWidthSmoother.setTargetValue(live(Live::imageMidWidth));
++    imageHighWidthSmoother.setTargetValue(live(Live::imageHighWidth));
++    imageLowXoverSmoother.setTargetValue(live(Live::imageLowXover));
++    imageHighXoverSmoother.setTargetValue(live(Live::imageHighXover));
+     limiterLinkSmoother.setTargetValue(live(Live::limiterLink) * 0.01f);
+     clipTransientSmoother.setTargetValue(live(Live::clipTransient) * 0.01f);
+     clipSustainSmoother.setTargetValue(live(Live::clipSustain) * 0.01f);
+--- a/tests/pdc_impulse_check.cpp
++++ b/tests/pdc_impulse_check.cpp
+@@ -1,98 +1,99 @@
+-#ifndef JucePlugin_Name
+- #define JucePlugin_Name "M4NU Master Channel"
+-#endif
+-#include <JuceHeader.h>
+-#include "../Source/PluginProcessor.h"
+-#include <algorithm>
+-#include <cmath>
+-#include <iostream>
+-#include <limits>
+-
+-namespace
+-{
+-void setBool(M4NUMasterChannelAudioProcessor& processor, const char* id, bool enabled)
+-{
+-    if (auto* parameter = processor.parameters.getParameter(id))
+-        parameter->setValueNotifyingHost(parameter->convertTo0to1(enabled ? 1.0f : 0.0f));
+-}
+-
+-void setFloat(M4NUMasterChannelAudioProcessor& processor, const char* id, float value)
+-{
+-    if (auto* parameter = processor.parameters.getParameter(id))
+-        parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
+-}
+-
+-bool runImpulseCase(double sampleRate, float limiterLookaheadMs)
+-{
+-    M4NUMasterChannelAudioProcessor processor;
+-    setBool(processor, "globalBypass", false);
+-    setBool(processor, "compOn", false);
+-    setBool(processor, "eqModuleOn", false);
+-    setBool(processor, "satOn", false);
+-    setBool(processor, "limiterOn", false);
+-    setBool(processor, "imageOn", false);
+-    setBool(processor, "clipOn", false);
+-    setFloat(processor, "limiterAttack", limiterLookaheadMs);
+-
+-    constexpr int blockSize = 256;
+-    processor.prepareToPlay(sampleRate, blockSize);
+-    const int reportedLatency = processor.getLatencySamples();
+-    const int captureLength = reportedLatency + 8192;
+-    const int blockCount = (captureLength + blockSize - 1) / blockSize;
+-
+-    juce::AudioBuffer<float> buffer(2, blockSize);
+-    juce::MidiBuffer midi;
+-    double peak = 0.0;
+-    int peakIndex = -1;
+-    int absoluteIndex = 0;
+-
+-    for (int block = 0; block < blockCount; ++block)
+-    {
+-        buffer.clear();
+-        if (block == 0)
+-        {
+-            buffer.setSample(0, 0, 0.25f);
+-            buffer.setSample(1, 0, 0.25f);
+-        }
+-
+-        processor.processBlock(buffer, midi);
+-        for (int i = 0; i < blockSize; ++i)
+-        {
+-            const double sample = std::abs((double) buffer.getSample(0, i));
+-            if (sample > peak)
+-            {
+-                peak = sample;
+-                peakIndex = absoluteIndex + i;
+-            }
+-        }
+-        absoluteIndex += blockSize;
+-    }
+-
+-    // Oversampling filters can spread an impulse across adjacent samples. The
+-    // peak location is a practical diagnostic, not a substitute for a host PDC test.
+-    const int error = peakIndex < 0 ? std::numeric_limits<int>::max()
+-                                    : std::abs(peakIndex - reportedLatency);
+-    const bool passed = peak > 1.0e-5 && error <= 4;
+-    std::cout << "pdc_impulse sr=" << (int) sampleRate
+-              << " lookahead_ms=" << limiterLookaheadMs
+-              << " reported=" << reportedLatency
+-              << " measured_peak=" << peakIndex
+-              << " peak=" << peak
+-              << " delta=" << (peakIndex < 0 ? -1 : peakIndex - reportedLatency)
+-              << " result=" << (passed ? "PASS" : "FAIL") << "\n";
+-    processor.releaseResources();
+-    return passed;
+-}
+-}
+-
+-int main()
+-{
+-    bool passed = true;
+-    passed = runImpulseCase(44100.0, 0.5f) && passed;
+-    passed = runImpulseCase(48000.0, 1.5f) && passed;
+-    passed = runImpulseCase(96000.0, 5.0f) && passed;
+-    passed = runImpulseCase(192000.0, 20.0f) && passed;
+-    passed = runImpulseCase(384000.0, 20.0f) && passed;
+-    std::cout << "PDC_IMPULSE_DIAGNOSTIC=" << (passed ? "PASS" : "FAIL") << "\n";
+-    return passed ? 0 : 1;
+-}
++#ifndef JucePlugin_Name
++ #define JucePlugin_Name "M4NU Master Channel"
++#endif
++#include <JuceHeader.h>
++#include "../Source/PluginProcessor.h"
++#include <algorithm>
++#include <cmath>
++#include <iostream>
++#include <limits>
++
++namespace
++{
++void setBool(M4NUMasterChannelAudioProcessor& processor, const char* id, bool enabled)
++{
++    if (auto* parameter = processor.parameters.getParameter(id))
++        parameter->setValueNotifyingHost(parameter->convertTo0to1(enabled ? 1.0f : 0.0f));
++}
++
++void setFloat(M4NUMasterChannelAudioProcessor& processor, const char* id, float value)
++{
++    if (auto* parameter = processor.parameters.getParameter(id))
++        parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
++}
++
++bool runImpulseCase(double sampleRate, float limiterLookaheadMs)
++{
++    M4NUMasterChannelAudioProcessor processor;
++    setBool(processor, "globalBypass", false);
++    setBool(processor, "compOn", false);
++    setBool(processor, "eqModuleOn", false);
++    setBool(processor, "satOn", false);
++    setBool(processor, "limiterOn", false);
++    setBool(processor, "imageOn", false);
++    setBool(processor, "clipOn", false);
++    setFloat(processor, "limiterAttack", limiterLookaheadMs);
++
++    constexpr int blockSize = 256;
++    processor.prepareToPlay(sampleRate, blockSize);
++    const int reportedLatency = processor.getLatencySamples();
++    const int captureLength = reportedLatency + 8192;
++    const int blockCount = (captureLength + blockSize - 1) / blockSize;
++
++    juce::AudioBuffer<float> buffer(2, blockSize);
++    juce::MidiBuffer midi;
++    double peak = 0.0;
++    int peakIndex = -1;
++    int absoluteIndex = 0;
++
++    for (int block = 0; block < blockCount; ++block)
++    {
++        buffer.clear();
++        if (block == 0)
++        {
++            buffer.setSample(0, 0, 0.25f);
++            buffer.setSample(1, 0, 0.25f);
++        }
++
++        processor.processBlock(buffer, midi);
++        for (int i = 0; i < blockSize; ++i)
++        {
++            const double sample = std::abs((double) buffer.getSample(0, i));
++            if (sample > peak)
++            {
++                peak = sample;
++                peakIndex = absoluteIndex + i;
++            }
++        }
++        absoluteIndex += blockSize;
++    }
++
++    // Oversampling filters can spread an impulse across adjacent samples. The
++    // peak location is a practical diagnostic, not a substitute for a host PDC test.
++    const int error = peakIndex < 0 ? std::numeric_limits<int>::max()
++                                    : std::abs(peakIndex - reportedLatency);
++    const bool passed = peak > 1.0e-5 && error <= 4;
++    std::cout << "pdc_impulse sr=" << (int) sampleRate
++              << " lookahead_ms=" << limiterLookaheadMs
++              << " reported=" << reportedLatency
++              << " measured_peak=" << peakIndex
++              << " peak=" << peak
++              << " delta=" << (peakIndex < 0 ? -1 : peakIndex - reportedLatency)
++              << " result=" << (passed ? "PASS" : "FAIL") << "\n";
++    processor.releaseResources();
++    return passed;
++}
++}
++
++int main()
++{
++    juce::ScopedJuceInitialiser_GUI juceInitialiser;
++    bool passed = true;
++    passed = runImpulseCase(44100.0, 0.5f) && passed;
++    passed = runImpulseCase(48000.0, 1.5f) && passed;
++    passed = runImpulseCase(96000.0, 5.0f) && passed;
++    passed = runImpulseCase(192000.0, 20.0f) && passed;
++    passed = runImpulseCase(384000.0, 20.0f) && passed;
++    std::cout << "PDC_IMPULSE_DIAGNOSTIC=" << (passed ? "PASS" : "FAIL") << "\n";
++    return passed ? 0 : 1;
++}
+--- a/tests/realtime_alloc_check.cpp
++++ b/tests/realtime_alloc_check.cpp
+@@ -1,99 +1,100 @@
+-#ifndef JucePlugin_Name
+- #define JucePlugin_Name "M4NU Master Channel"
+-#endif
+-#include <JuceHeader.h>
+-#include "../Source/PluginProcessor.h"
+-#include <atomic>
+-#include <cstdlib>
+-#include <cmath>
+-#include <iostream>
+-#include <new>
+-
+-namespace
+-{
+-std::atomic<bool> tracking { false };
+-std::atomic<unsigned long long> allocations { 0 };
+-
+-void resetAndTrack()
+-{
+-    allocations.store(0, std::memory_order_relaxed);
+-    tracking.store(true, std::memory_order_release);
+-}
+-
+-unsigned long long stopTracking()
+-{
+-    tracking.store(false, std::memory_order_release);
+-    return allocations.load(std::memory_order_relaxed);
+-}
+-
+-void fill(juce::AudioBuffer<float>& buffer, int blockIndex)
+-{
+-    for (int c = 0; c < buffer.getNumChannels(); ++c)
+-        for (int i = 0; i < buffer.getNumSamples(); ++i)
+-            buffer.setSample(c, i, 0.1f * std::sin(0.013f * (float) (i + blockIndex * 17 + c * 3)));
+-}
+-
+-bool runCase(M4NUMasterChannelAudioProcessor& processor, double sampleRate,
+-    int preparedBlockSize, int channels, int callbackBlockSize, const char* label,
+-    float limiterLookaheadMs = 20.0f)
+-{
+-    if (auto* parameter = processor.parameters.getParameter("limiterAttack"))
+-        parameter->setValueNotifyingHost(parameter->convertTo0to1(limiterLookaheadMs));
+-    processor.prepareToPlay(sampleRate, preparedBlockSize);
+-    juce::AudioBuffer<float> buffer(channels, callbackBlockSize);
+-    juce::MidiBuffer midi;
+-    for (int i = 0; i < 16; ++i)
+-    {
+-        fill(buffer, i);
+-        processor.processBlock(buffer, midi);
+-    }
+-
+-    resetAndTrack();
+-    for (int i = 0; i < 128; ++i)
+-    {
+-        fill(buffer, i + 16);
+-        processor.processBlock(buffer, midi);
+-    }
+-    const auto count = stopTracking();
+-    std::cout << label << " allocations=" << count << "\n";
+-    return count == 0;
+-}
+-}
+-
+-void* operator new(std::size_t size)
+-{
+-    if (tracking.load(std::memory_order_relaxed))
+-        allocations.fetch_add(1, std::memory_order_relaxed);
+-    if (void* p = std::malloc(size ? size : 1))
+-        return p;
+-    throw std::bad_alloc();
+-}
+-void* operator new[](std::size_t size)
+-{
+-    if (tracking.load(std::memory_order_relaxed))
+-        allocations.fetch_add(1, std::memory_order_relaxed);
+-    if (void* p = std::malloc(size ? size : 1))
+-        return p;
+-    throw std::bad_alloc();
+-}
+-void operator delete(void* p) noexcept { std::free(p); }
+-void operator delete[](void* p) noexcept { std::free(p); }
+-void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+-void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+-
+-int main()
+-{
+-    M4NUMasterChannelAudioProcessor processor;
+-    bool passed = true;
+-
+-    passed = runCase(processor, 44100.0, 512, 2, 64, "stereo_44k_block64") && passed;
+-    passed = runCase(processor, 48000.0, 512, 2, 512, "stereo_48k_block512") && passed;
+-    passed = runCase(processor, 96000.0, 2048, 2, 2048, "stereo_96k_block2048") && passed;
+-    passed = runCase(processor, 48000.0, 512, 1, 512, "mono_48k_block512") && passed;
+-    passed = runCase(processor, 48000.0, 512, 2, 9000, "stereo_oversized_block9000") && passed;
+-    passed = runCase(processor, 192000.0, 512, 2, 64, "stereo_192k_block64_lookahead20ms") && passed;
+-    passed = runCase(processor, 384000.0, 512, 2, 64, "stereo_384k_block64_lookahead20ms") && passed;
+-
+-    std::cout << "REALTIME_CPP_HEAP_ALLOCATIONS_TEST=" << (passed ? "PASS" : "FAIL") << "\n";
+-    return passed ? 0 : 1;
+-}
++#ifndef JucePlugin_Name
++ #define JucePlugin_Name "M4NU Master Channel"
++#endif
++#include <JuceHeader.h>
++#include "../Source/PluginProcessor.h"
++#include <atomic>
++#include <cstdlib>
++#include <cmath>
++#include <iostream>
++#include <new>
++
++namespace
++{
++std::atomic<bool> tracking { false };
++std::atomic<unsigned long long> allocations { 0 };
++
++void resetAndTrack()
++{
++    allocations.store(0, std::memory_order_relaxed);
++    tracking.store(true, std::memory_order_release);
++}
++
++unsigned long long stopTracking()
++{
++    tracking.store(false, std::memory_order_release);
++    return allocations.load(std::memory_order_relaxed);
++}
++
++void fill(juce::AudioBuffer<float>& buffer, int blockIndex)
++{
++    for (int c = 0; c < buffer.getNumChannels(); ++c)
++        for (int i = 0; i < buffer.getNumSamples(); ++i)
++            buffer.setSample(c, i, 0.1f * std::sin(0.013f * (float) (i + blockIndex * 17 + c * 3)));
++}
++
++bool runCase(M4NUMasterChannelAudioProcessor& processor, double sampleRate,
++    int preparedBlockSize, int channels, int callbackBlockSize, const char* label,
++    float limiterLookaheadMs = 20.0f)
++{
++    if (auto* parameter = processor.parameters.getParameter("limiterAttack"))
++        parameter->setValueNotifyingHost(parameter->convertTo0to1(limiterLookaheadMs));
++    processor.prepareToPlay(sampleRate, preparedBlockSize);
++    juce::AudioBuffer<float> buffer(channels, callbackBlockSize);
++    juce::MidiBuffer midi;
++    for (int i = 0; i < 16; ++i)
++    {
++        fill(buffer, i);
++        processor.processBlock(buffer, midi);
++    }
++
++    resetAndTrack();
++    for (int i = 0; i < 128; ++i)
++    {
++        fill(buffer, i + 16);
++        processor.processBlock(buffer, midi);
++    }
++    const auto count = stopTracking();
++    std::cout << label << " allocations=" << count << "\n";
++    return count == 0;
++}
++}
++
++void* operator new(std::size_t size)
++{
++    if (tracking.load(std::memory_order_relaxed))
++        allocations.fetch_add(1, std::memory_order_relaxed);
++    if (void* p = std::malloc(size ? size : 1))
++        return p;
++    throw std::bad_alloc();
++}
++void* operator new[](std::size_t size)
++{
++    if (tracking.load(std::memory_order_relaxed))
++        allocations.fetch_add(1, std::memory_order_relaxed);
++    if (void* p = std::malloc(size ? size : 1))
++        return p;
++    throw std::bad_alloc();
++}
++void operator delete(void* p) noexcept { std::free(p); }
++void operator delete[](void* p) noexcept { std::free(p); }
++void operator delete(void* p, std::size_t) noexcept { std::free(p); }
++void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
++
++int main()
++{
++    juce::ScopedJuceInitialiser_GUI juceInitialiser;
++    M4NUMasterChannelAudioProcessor processor;
++    bool passed = true;
++
++    passed = runCase(processor, 44100.0, 512, 2, 64, "stereo_44k_block64") && passed;
++    passed = runCase(processor, 48000.0, 512, 2, 512, "stereo_48k_block512") && passed;
++    passed = runCase(processor, 96000.0, 2048, 2, 2048, "stereo_96k_block2048") && passed;
++    passed = runCase(processor, 48000.0, 512, 1, 512, "mono_48k_block512") && passed;
++    passed = runCase(processor, 48000.0, 512, 2, 9000, "stereo_oversized_block9000") && passed;
++    passed = runCase(processor, 192000.0, 512, 2, 64, "stereo_192k_block64_lookahead20ms") && passed;
++    passed = runCase(processor, 384000.0, 512, 2, 64, "stereo_384k_block64_lookahead20ms") && passed;
++
++    std::cout << "REALTIME_CPP_HEAP_ALLOCATIONS_TEST=" << (passed ? "PASS" : "FAIL") << "\n";
++    return passed ? 0 : 1;
++}

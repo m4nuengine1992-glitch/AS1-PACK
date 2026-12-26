@@ -1,0 +1,114 @@
+--- a/Source/PluginProcessor.cpp
++++ b/Source/PluginProcessor.cpp
+@@ -1648,7 +1648,8 @@
+ 
+         float outL = inL;
+         float outR = inR;
+-        const bool shaping = clipCeiling < 4.0f && linked > clipCeiling * 0.72f;
++        const float shapingThreshold = clipCeiling * juce::jmin(0.72f, 1.0f - knee);
++        const bool shaping = clipCeiling < 4.0f && (linked * drive) > shapingThreshold;
+         if (shaping)
+         {
+             auto clipChannel = [&](float sample, int channel)
+@@ -1678,8 +1679,8 @@
+         else
+         {
+             const float idleCeiling = juce::jmax(0.05f, clipCeiling);
+-            clipMemory[0] = inL / idleCeiling;
+-            clipMemory[1] = inR / idleCeiling;
++            clipMemory[0] = (inL * drive) / idleCeiling;
++            clipMemory[1] = (inR * drive) / idleCeiling;
+             clipDcX[0] = clipDcY[0] = 0.0f;
+             clipDcX[1] = clipDcY[1] = 0.0f;
+             clipDcActive = false;
+@@ -2125,6 +2126,8 @@
+     const bool clipOn = live(Live::clipOn) > 0.5f;
+     const float clipMaxReduction = juce::jlimit(0.5f, 2.0f, live(Live::clipMaxReduction));
+     clipDriveSmoother.setTargetValue(juce::Decibels::decibelsToGain(live(Live::clipDrive)));
++    clipMixSmoother.setTargetValue(live(Live::clipMix) * 0.01f);
++    clipKneeSmoother.setTargetValue(live(Live::clipKnee));
+     const bool limiterAutoRelease = live(Live::limiterAutoRelease) > 0.5f;
+     const bool inputLinked = live(Live::inputLink) > 0.5f;
+     const bool outputLinked = live(Live::outputLink) > 0.5f;
+@@ -2156,6 +2159,11 @@
+     imageBassSmoother.setTargetValue(live(Live::imageBass));
+     imageFreqSmoother.setTargetValue(live(Live::imageFreq));
+     imageBalanceSmoother.setTargetValue(live(Live::imageBalance));
++    imageLowWidthSmoother.setTargetValue(live(Live::imageLowWidth));
++    imageMidWidthSmoother.setTargetValue(live(Live::imageMidWidth));
++    imageHighWidthSmoother.setTargetValue(live(Live::imageHighWidth));
++    imageLowXoverSmoother.setTargetValue(live(Live::imageLowXover));
++    imageHighXoverSmoother.setTargetValue(live(Live::imageHighXover));
+     limiterLinkSmoother.setTargetValue(live(Live::limiterLink) * 0.01f);
+     clipTransientSmoother.setTargetValue(live(Live::clipTransient) * 0.01f);
+     clipSustainSmoother.setTargetValue(live(Live::clipSustain) * 0.01f);
+--- a/Source/PluginEditor.cpp
++++ b/Source/PluginEditor.cpp
+@@ -424,7 +424,7 @@
+         sizeConstrainer->setFixedAspectRatio((double) designWidth / (double) designHeight);
+     const int startWidth = storedWidth > 0 ? juce::jlimit(minimumWidth, maximumWidth, storedWidth) : defaultWidth;
+     setSize(startWidth, heightFor(startWidth));
+-    startTimerHz(60);
++    startTimerHz(30);
+     setOpaque(true);
+     processor.capturePresetOrigin();
+ }
+@@ -527,11 +527,12 @@
+     addAndMakeVisible(window);
+     window->setCentrePosition(getLocalBounds().getCentre());
+     juce::Component::SafePointer<M4NUMasterChannelAudioProcessorEditor> editor(this);
+-    window->enterModalState(true, juce::ModalCallbackFunction::create([editor, window](int result)
++    juce::Component::SafePointer<juce::AlertWindow> dialog(window);
++    window->enterModalState(true, juce::ModalCallbackFunction::create([editor, dialog](int result)
+     {
+-        if (editor == nullptr || result != 1)
++        if (editor == nullptr || dialog == nullptr || result != 1)
+             return;
+-        if (editor->processor.saveUserPreset(window->getTextEditorContents("name")))
++        if (editor->processor.saveUserPreset(dialog->getTextEditorContents("name")))
+             editor->syncPresetBox();
+     }), true);
+ }
+@@ -542,13 +543,20 @@
+         "Referenz laden",
+         juce::File::getSpecialLocation(juce::File::userMusicDirectory),
+         "*.wav;*.aiff;*.aif;*.flac");
++
++    // FileChooser completes asynchronously. The editor can be closed while the
++    // native dialog is still open, so never capture the editor as a raw pointer.
++    juce::Component::SafePointer<M4NUMasterChannelAudioProcessorEditor> editor(this);
+     constexpr auto browserFlags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
+-    referenceChooser->launchAsync(browserFlags, [this](const juce::FileChooser& chooser)
++    referenceChooser->launchAsync(browserFlags, [editor](const juce::FileChooser& chooser)
+     {
++        if (editor == nullptr)
++            return;
++
+         // The analysis runs on the processor's loader thread; timerCallback picks up the result.
+         const auto file = chooser.getResult();
+         if (file.existsAsFile())
+-            processor.requestReferenceLoad(file);
++            editor->processor.requestReferenceLoad(file);
+     });
+ }
+ void M4NUMasterChannelAudioProcessorEditor::drawMasterLimiter(juce::Graphics& g, juce::Rectangle<int> area) const
+--- a/tests/pdc_impulse_check.cpp
++++ b/tests/pdc_impulse_check.cpp
+@@ -87,6 +87,7 @@
+ 
+ int main()
+ {
++    juce::ScopedJuceInitialiser_GUI juceInitialiser;
+     bool passed = true;
+     passed = runImpulseCase(44100.0, 0.5f) && passed;
+     passed = runImpulseCase(48000.0, 1.5f) && passed;
+--- a/tests/realtime_alloc_check.cpp
++++ b/tests/realtime_alloc_check.cpp
+@@ -83,6 +83,7 @@
+ 
+ int main()
+ {
++    juce::ScopedJuceInitialiser_GUI juceInitialiser;
+     M4NUMasterChannelAudioProcessor processor;
+     bool passed = true;
+ 

@@ -1,0 +1,62 @@
+name: Diagnose Plugin-Absturz
+on:
+  push:
+    branches: [claude/diagnose-32bit]
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: Win32, w: x86, sub: x86-win }
+          - { arch: x64, w: x64, sub: x86_64-win }
+    env:
+      CL: /Z7
+      LINK: /DEBUG
+    steps:
+      - uses: actions/checkout@v4
+      - run: git clone --depth 1 --branch 9.0.7 https://github.com/juce-framework/JUCE.git C:/JUCE
+      - name: DAW
+        run: |
+          cmake -S . -B b-daw -G "Visual Studio 17 2022" -A ${{ matrix.arch }} -DM4NU_JUCE_DIR=C:/JUCE
+          cmake --build b-daw --config Release --target M4NUDAW --parallel
+      - name: Plugins
+        run: |
+          cmake -S diag/v0k4lz -B b-v -G "Visual Studio 17 2022" -A ${{ matrix.arch }} -DM4NU_JUCE_DIR=C:/JUCE -DBUILD_TESTING=OFF
+          cmake --build b-v --config Release --target M4NUVOK4LZ_VST3 --parallel
+          cmake -S diag/master-channel- -B b-m -G "Visual Studio 17 2022" -A ${{ matrix.arch }} -DM4NU_JUCE_DIR=C:/JUCE -DBUILD_TESTING=OFF
+          cmake --build b-m --config Release --target M4NUMasterChannel_VST3 --parallel
+      - name: Laden wie in der DAW
+        if: always()
+        shell: pwsh
+        run: |
+          $daw = (Get-ChildItem b-daw -Recurse -Filter 'AS1 PACK.exe' | Select-Object -First 1).FullName
+          foreach ($n in 'V0K4LZ','Master-Channel') {
+            Invoke-WebRequest "https://m4nu-engine-six.vercel.app/M4NN4M-$n-1.1.0-Setup.exe" -OutFile "$n.exe"
+            Start-Process "./$n.exe" '/S /32BIT' -Wait
+          }
+          $base = if ('${{ matrix.arch }}' -eq 'Win32') { ${env:CommonProgramFiles(x86)} } else { $env:CommonProgramFiles }
+          $list = @(Get-ChildItem "$base\VST3" -Directory -Filter 'M4NN4M*') + @(Get-ChildItem b-v,b-m -Recurse -Directory -Filter 'M4NN4M*.vst3' | Where-Object { $_.FullName -match 'VST3' })
+          $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\${{ matrix.w }}\cdb.exe"
+          "cdb: $(Test-Path $cdb)"
+          $i = 0
+          foreach ($p in $list) { $i++
+            "=== $($p.FullName)"
+            $r = "$PWD\r$i.txt"
+            $x = Start-Process $daw -PassThru -ArgumentList '--check-plugin',"`"$($p.FullName)`"","`"$r`"","`"$PWD\r$i.png`""
+            $null = $x.Handle
+            if (-not $x.WaitForExit(90000)) { $x.Kill(); 'HAENGT' } else { 'Exit 0x{0:X8}' -f $x.ExitCode }
+            Get-Content $r -Encoding UTF8
+            if ($x.ExitCode -ne 0 -and (Test-Path $cdb)) {
+              '--- Debugger'
+              & $cdb -g -G -lines -c ".lastevent; r; kn 60; ~*kn 25; q" $daw --check-plugin $p.FullName "$PWD\d$i.txt" 2>&1 | Select-String -NotMatch 'ModLoad' | Select-Object -Last 160
+            }
+          }
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "bilder-${{ matrix.w }}", path: "r*.*" }

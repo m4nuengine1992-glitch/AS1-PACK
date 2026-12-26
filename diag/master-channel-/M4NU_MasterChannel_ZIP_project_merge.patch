@@ -1,0 +1,1875 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1,112 +1,116 @@
+-﻿cmake_minimum_required(VERSION 3.22)
+-
+-project(M4NUMasterChannel VERSION 1.0.0 LANGUAGES C CXX)
+-
+-set(CMAKE_CXX_STANDARD 17)
+-set(CMAKE_CXX_STANDARD_REQUIRED ON)
+-
+-set(M4NU_JUCE_DIR "" CACHE PATH "Path to the JUCE source tree")
+-if(M4NU_JUCE_DIR STREQUAL "")
+-    if(DEFINED ENV{JUCE_DIR} AND NOT "$ENV{JUCE_DIR}" STREQUAL "")
+-        set(M4NU_JUCE_DIR "$ENV{JUCE_DIR}")
+-    else()
+-        set(M4NU_JUCE_DIR "C:/safe/Juce/JUCE")
+-    endif()
+-endif()
+-
+-if(NOT EXISTS "${M4NU_JUCE_DIR}/CMakeLists.txt")
+-    message(FATAL_ERROR "JUCE was not found at ${M4NU_JUCE_DIR}. Set M4NU_JUCE_DIR or JUCE_DIR.")
+-endif()
+-
+-add_subdirectory("${M4NU_JUCE_DIR}" "${CMAKE_BINARY_DIR}/juce" EXCLUDE_FROM_ALL)
+-
+-juce_add_plugin(M4NUMasterChannel
+-    COMPANY_NAME "M4NU"
+-    PLUGIN_MANUFACTURER_CODE M4nu
+-    PLUGIN_CODE Mc01
+-    IS_SYNTH FALSE
+-    NEEDS_MIDI_INPUT FALSE
+-    NEEDS_MIDI_OUTPUT FALSE
+-    IS_MIDI_EFFECT FALSE
+-    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+-    COPY_PLUGIN_AFTER_BUILD FALSE
+-    FORMATS VST3 Standalone
+-    PRODUCT_NAME "M4NU Master Channel"
+-    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Assets/m4nu-engine-icon.png"
+-    NEEDS_WEB_BROWSER FALSE
+-    NEEDS_CURL FALSE)
+-
+-juce_generate_juce_header(M4NUMasterChannel)
+-
+-juce_add_binary_data(M4NUMasterChannelData
+-    HEADER_NAME BinaryData.h
+-    NAMESPACE BinaryData
+-    SOURCES
+-        Assets/m4nu-engine-logo.png)
+-
+-target_sources(M4NUMasterChannel
+-    PRIVATE
+-        Source/PluginProcessor.cpp
+-        Source/PluginEditorFactory.cpp
+-        Source/PluginEditor.cpp
+-        Source/PluginProcessor.h
+-        Source/PluginEditor.h
+-        Source/EqGraph.h
+-        Source/EditorLookAndFeel.h
+-        Source/EqResponse.h
+-        Source/UiSupport.h)
+-
+-target_compile_definitions(M4NUMasterChannel
+-    PUBLIC
+-        JUCE_WEB_BROWSER=0
+-        JUCE_USE_CURL=0
+-        JUCE_VST3_CAN_REPLACE_VST2=0)
+-
+-target_link_libraries(M4NUMasterChannel
+-    PRIVATE
+-        M4NUMasterChannelData
+-        juce::juce_audio_utils
+-        juce::juce_dsp
+-    PUBLIC
+-        juce::juce_recommended_config_flags
+-        juce::juce_recommended_warning_flags)
+-
+-include(CTest)
+-option(M4NU_BUILD_DSP_TESTS "Build M4NU Master Channel DSP regression probes" ON)
+-if(BUILD_TESTING AND M4NU_BUILD_DSP_TESTS)
+-    function(m4nu_add_master_probe target source_file)
+-        juce_add_console_app(${target} PRODUCT_NAME "${target}")
+-        juce_generate_juce_header(${target})
+-        target_sources(${target} PRIVATE
+-            ${source_file}
+-            Source/PluginProcessor.cpp
+-            Source/PluginEditor.cpp
+-            Source/PluginEditorFactory.cpp
+-            Source/PluginProcessor.h
+-            Source/PluginEditor.h
+-            Source/UiSupport.h
+-            Source/EqGraph.h
+-            Source/EqResponse.h
+-            Source/EditorLookAndFeel.h)
+-        target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source")
+-        target_compile_definitions(${target} PRIVATE
+-            JucePlugin_Name="M4NU Master Channel"
+-            JucePlugin_VersionString="1.0.0"
+-            JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+-        target_link_libraries(${target} PRIVATE
+-            M4NUMasterChannelData juce::juce_audio_utils juce::juce_dsp
+-            juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+-    endfunction()
+-    m4nu_add_master_probe(master_engine_check tests/engine_check.cpp)
+-    m4nu_add_master_probe(master_dsp_check tests/dsp_check.cpp)
+-    m4nu_add_master_probe(master_clipper_check tests/clipper_check.cpp)
+-    m4nu_add_master_probe(master_realtime_alloc_check tests/realtime_alloc_check.cpp)
+-    m4nu_add_master_probe(master_pdc_impulse_check tests/pdc_impulse_check.cpp)
+-    m4nu_add_master_probe(master_engine_bench tests/engine_bench.cpp)
+-    add_test(NAME master_engine_check COMMAND master_engine_check)
+-    add_test(NAME master_dsp_check COMMAND master_dsp_check)
+-    add_test(NAME master_clipper_check COMMAND master_clipper_check)
+-    add_test(NAME master_realtime_alloc_check COMMAND master_realtime_alloc_check)
+-    add_test(NAME master_pdc_impulse_check COMMAND master_pdc_impulse_check)
+-endif()
+-
++cmake_minimum_required(VERSION 3.22)
++
++project(M4NUMasterChannel VERSION 1.0.0 LANGUAGES C CXX)
++
++set(CMAKE_CXX_STANDARD 17)
++set(CMAKE_CXX_STANDARD_REQUIRED ON)
++
++set(M4NU_JUCE_DIR "" CACHE PATH "Path to the JUCE source tree")
++if(M4NU_JUCE_DIR STREQUAL "")
++    if(DEFINED ENV{JUCE_DIR} AND NOT "$ENV{JUCE_DIR}" STREQUAL "")
++        set(M4NU_JUCE_DIR "$ENV{JUCE_DIR}")
++    else()
++        set(M4NU_JUCE_DIR "C:/safe/Juce/JUCE")
++    endif()
++endif()
++
++if(NOT EXISTS "${M4NU_JUCE_DIR}/CMakeLists.txt")
++    message(FATAL_ERROR "JUCE was not found at ${M4NU_JUCE_DIR}. Set M4NU_JUCE_DIR or JUCE_DIR.")
++endif()
++
++add_subdirectory("${M4NU_JUCE_DIR}" "${CMAKE_BINARY_DIR}/juce" EXCLUDE_FROM_ALL)
++
++juce_add_plugin(M4NUMasterChannel
++    COMPANY_NAME "M4NU"
++    PLUGIN_MANUFACTURER_CODE M4nu
++    PLUGIN_CODE Mc01
++    IS_SYNTH FALSE
++    NEEDS_MIDI_INPUT FALSE
++    NEEDS_MIDI_OUTPUT FALSE
++    IS_MIDI_EFFECT FALSE
++    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
++    COPY_PLUGIN_AFTER_BUILD FALSE
++    FORMATS VST3 Standalone
++    PRODUCT_NAME "M4NU Master Channel"
++    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Assets/m4nu-engine-icon.png"
++    NEEDS_WEB_BROWSER FALSE
++    NEEDS_CURL FALSE)
++
++juce_generate_juce_header(M4NUMasterChannel)
++
++juce_add_binary_data(M4NUMasterChannelData
++    HEADER_NAME BinaryData.h
++    NAMESPACE BinaryData
++    SOURCES
++        Assets/m4nu-engine-logo.png)
++
++target_sources(M4NUMasterChannel
++    PRIVATE
++        Source/PluginProcessor.cpp
++        Source/PluginEditorFactory.cpp
++        Source/PluginEditor.cpp
++        Source/PluginProcessor.h
++        Source/PluginEditor.h
++        Source/EqGraph.h
++        Source/EditorLookAndFeel.h
++        Source/EqResponse.h
++        Source/UiSupport.h)
++
++target_compile_definitions(M4NUMasterChannel
++    PUBLIC
++        JUCE_WEB_BROWSER=0
++        JUCE_USE_CURL=0
++        JUCE_VST3_CAN_REPLACE_VST2=0)
++
++target_link_libraries(M4NUMasterChannel
++    PRIVATE
++        M4NUMasterChannelData
++        juce::juce_audio_utils
++        juce::juce_dsp
++    PUBLIC
++        juce::juce_recommended_config_flags
++        juce::juce_recommended_warning_flags)
++
++include(CTest)
++if(BUILD_TESTING)
++    add_executable(master_image_lr4_check tests/image_lr4_check.cpp)
++    add_test(NAME master_image_lr4_check COMMAND master_image_lr4_check)
++endif()
++option(M4NU_BUILD_DSP_TESTS "Build M4NU Master Channel DSP regression probes" ON)
++if(BUILD_TESTING AND M4NU_BUILD_DSP_TESTS)
++    function(m4nu_add_master_probe target source_file)
++        juce_add_console_app(${target} PRODUCT_NAME "${target}")
++        juce_generate_juce_header(${target})
++        target_sources(${target} PRIVATE
++            ${source_file}
++            Source/PluginProcessor.cpp
++            Source/PluginEditor.cpp
++            Source/PluginEditorFactory.cpp
++            Source/PluginProcessor.h
++            Source/PluginEditor.h
++            Source/UiSupport.h
++            Source/EqGraph.h
++            Source/EqResponse.h
++            Source/EditorLookAndFeel.h)
++        target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source")
++        target_compile_definitions(${target} PRIVATE
++            JucePlugin_Name="M4NU Master Channel"
++            JucePlugin_VersionString="1.0.0"
++            JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
++        target_link_libraries(${target} PRIVATE
++            M4NUMasterChannelData juce::juce_audio_utils juce::juce_dsp
++            juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
++    endfunction()
++    m4nu_add_master_probe(master_engine_check tests/engine_check.cpp)
++    m4nu_add_master_probe(master_dsp_check tests/dsp_check.cpp)
++    m4nu_add_master_probe(master_clipper_check tests/clipper_check.cpp)
++    m4nu_add_master_probe(master_realtime_alloc_check tests/realtime_alloc_check.cpp)
++    m4nu_add_master_probe(master_pdc_impulse_check tests/pdc_impulse_check.cpp)
++    m4nu_add_master_probe(master_engine_bench tests/engine_bench.cpp)
++    add_test(NAME master_engine_check COMMAND master_engine_check)
++    add_test(NAME master_dsp_check COMMAND master_dsp_check)
++    add_test(NAME master_clipper_check COMMAND master_clipper_check)
++    add_test(NAME master_realtime_alloc_check COMMAND master_realtime_alloc_check)
++    add_test(NAME master_pdc_impulse_check COMMAND master_pdc_impulse_check)
++endif()
++
+--- a/Source/PluginProcessor.h
++++ b/Source/PluginProcessor.h
+@@ -1,337 +1,368 @@
+-#pragma once
+-
+-#include <JuceHeader.h>
+-#include <array>
+-#include <unordered_map>
+-#include "EqResponse.h"
+-
+-class M4NUMasterChannelAudioProcessor final : public juce::AudioProcessor, private juce::Timer
+-{
+-public:
+-    M4NUMasterChannelAudioProcessor();
+-    ~M4NUMasterChannelAudioProcessor() override;
+-
+-    void prepareToPlay(double sampleRate, int samplesPerBlock) override;
+-    void releaseResources() override;
+-    bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
+-    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+-    void timerCallback() override;
+-
+-    juce::AudioProcessorEditor* createEditor() override;
+-    bool hasEditor() const override { return true; }
+-    const juce::String getName() const override { return JucePlugin_Name; }
+-    bool acceptsMidi() const override { return false; }
+-    bool producesMidi() const override { return false; }
+-    bool isMidiEffect() const override { return false; }
+-    double getTailLengthSeconds() const override { return 0.25; }
+-    int getNumPrograms() override { return 1; }
+-    int getCurrentProgram() override { return 0; }
+-    void setCurrentProgram(int) override {}
+-    const juce::String getProgramName(int) override { return {}; }
+-    void changeProgramName(int, const juce::String&) override {}
+-    void getStateInformation(juce::MemoryBlock&) override;
+-    void setStateInformation(const void*, int) override;
+-    void switchCompareSlot(int slot);
+-    int getCompareSlot() const noexcept { return compareSlot; }
+-    void capturePresetOrigin();
+-    float presetOriginValue(const juce::String& id) const;
+-    void restorePresetOrigin(const juce::String& id);
+-    static const juce::StringArray& factoryPresetNames();
+-    void applyFactoryPreset(int index);
+-    juce::File userPresetDirectory() const;
+-    juce::StringArray listUserPresets() const;
+-    bool saveUserPreset(const juce::String& name);
+-    bool loadUserPreset(const juce::String& name);
+-    bool deleteUserPreset(const juce::String& name);
+-    // Blocking analysis; the UI and session restore use requestReferenceLoad instead.
+-    bool loadReferenceFile(const juce::File& file);
+-    void requestReferenceLoad(const juce::File& file);
+-    void clearReference();
+-    bool hasReference() const noexcept { return referenceLoaded.load(std::memory_order_relaxed); }
+-    int referenceGeneration() const noexcept { return referenceVersion.load(std::memory_order_relaxed); }
+-    juce::String getReferenceName() const;
+-    static constexpr int historyCount = 240;
+-    float historyComp(int index) const noexcept;
+-    float historyLimiter(int index) const noexcept;
+-    float historyLoudness(int index) const noexcept;
+-    float historyTruePeak(int index) const noexcept;
+-    int historyFilled() const noexcept { return historyFilledCount.load(std::memory_order_relaxed); }
+-    int historyWriteIndex() const noexcept { return historyWrite.load(std::memory_order_relaxed); }
+-    static constexpr int currentEngineVersion = 3;
+-    int loadedEngineVersion() const noexcept { return sessionEngineVersion; }
+-    int dspEngineVersion() const noexcept { return sessionEngineVersion >= 3 ? 3 : 2; }
+-    double preparedSampleRate() const noexcept { return currentSampleRate; }
+-
+-    juce::UndoManager undoManager;
+-    // Last editor width the user chose; 0 means the default size. Stored with the session.
+-    std::atomic<int> editorWidth { 0 };
+-    juce::AudioProcessorValueTreeState parameters;
+-    std::atomic<float> matchGainDb { 0.0f };
+-    std::atomic<bool> editorOpen { false };
+-    std::array<std::atomic<float>, 2> inputPeakDb { -60.0f, -60.0f };
+-    std::array<std::atomic<float>, 2> outputPeakDb { -60.0f, -60.0f };
+-    std::array<std::atomic<float>, 2> inputRmsDb { -60.0f, -60.0f };
+-    std::array<std::atomic<float>, 2> outputRmsDb { -60.0f, -60.0f };
+-    std::atomic<float> reductionDb { 0.0f };
+-    std::array<std::atomic<float>, 2> limiterReductionDb { 0.0f, 0.0f };
+-    std::atomic<float> clipReductionDb { 0.0f };
+-    std::atomic<float> satActivity { 0.0f };
+-    std::atomic<float> clipActivity { 0.0f };
+-    std::atomic<float> imageActivity { 0.0f };
+-    std::atomic<float> inputCorrelation { 0.0f };
+-    std::atomic<float> outputCorrelation { 0.0f };
+-    std::atomic<float> inputTruePeakDb { -60.0f };
+-    std::atomic<float> outputTruePeakDb { -60.0f };
+-    std::atomic<float> inputLufsM { -70.0f }, inputLufsS { -70.0f }, inputLufsI { -70.0f };
+-    std::atomic<float> outputLufsM { -70.0f }, outputLufsS { -70.0f }, outputLufsI { -70.0f };
+-    std::atomic<float> outputLra { 0.0f };
+-    static constexpr int spectrumBandCount = 192;
+-    std::array<std::atomic<float>, spectrumBandCount> spectrumDb {};
+-    std::array<std::atomic<float>, spectrumBandCount> outputSpectrumDb {};
+-    std::array<std::atomic<float>, spectrumBandCount> referenceSpectrumDb {};
+-    std::atomic<float> referenceLevelDb { -70.0f };
+-    static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+-
+-private:
+-    using ControlSmoother = juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear>;
+-
+-    static constexpr int chainOversamplingStages = 3;
+-    static constexpr int chainOversamplingFactor = 1 << chainOversamplingStages;
+-    static constexpr int clipOversamplingFactor = chainOversamplingFactor * 2;
+-
+-    struct Biquad
+-    {
+-        double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0;
+-        double tb0 = 1.0, tb1 = 0.0, tb2 = 0.0, ta1 = 0.0, ta2 = 0.0;
+-        double z1[2] = {}, z2[2] = {};
+-        float process(float input, int channel) noexcept;
+-        void setTargets(const EqResponse::Coeffs&) noexcept;
+-        void snap() noexcept;
+-        void approach(double amount) noexcept;
+-        bool settled() const noexcept;
+-    };
+-
+-    std::array<Biquad, EqResponse::bandCount> eqBands;
+-    std::array<std::atomic<float>*, EqResponse::bandCount> eqBandOn {};
+-    std::array<std::atomic<float>*, EqResponse::bandCount> eqBandMode {};
+-    std::array<std::atomic<float>*, EqResponse::bandCount> eqBandType {};
+-    std::array<std::atomic<float>*, EqResponse::bandCount> eqBandFreq {}, eqBandGain {}, eqBandQ {};
+-    enum class Live
+-    {
+-        compareDelta, compareMatch, globalBypass, monitorMode, ditherMode, compScFreq,
+-        compOn, eqModuleOn, satOn, limiterOn, imageOn, limiterAutoRelease, inputLink, outputLink, satType,
+-        compThreshold, compAttack, compRelease, compRatio, compKnee, compParallel, compRmsBlend, compMakeup, compAutoMakeup, clipMaxReduction, clipDrive, clipTransient, clipSustain, clipMix, clipKnee, clipOn, satDrive, satTone, satMix,
+-        inputGain, inputGainRight, outputLevel, outputGainRight,
+-        limiterCeiling, limiterAttack, limiterRelease, limiterLink,
+-        imageWidth, imageBass, imageFreq, imageBalance, imageLowWidth, imageMidWidth, imageHighWidth,
+-        imageLowXover, imageHighXover, imageCorrProtect, clipDelta, count
+-    };
+-    std::array<std::atomic<float>*, (size_t) Live::count> liveParameters {};
+-    float live(Live id) const noexcept { return liveParameters[(size_t) id]->load(std::memory_order_relaxed); }
+-    struct SidechainHighpass
+-    {
+-        float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
+-        float z1[2] {}, z2[2] {};
+-        float process(float input, int channel) noexcept
+-        {
+-            const float output = b0 * input + z1[channel];
+-            z1[channel] = b1 * input - a1 * output + z2[channel];
+-            z2[channel] = b2 * input - a2 * output;
+-            return output;
+-        }
+-        void reset() noexcept
+-        {
+-            z1[0] = z1[1] = z2[0] = z2[1] = 0.0f;
+-        }
+-    };
+-    SidechainHighpass compSidechain;
+-    float compSidechainHz = -1.0f;
+-    std::unique_ptr<juce::dsp::Oversampling<float>> oversampling;
+-    std::unique_ptr<juce::dsp::Oversampling<float>> clipOversampling;
+-    std::unique_ptr<juce::dsp::Oversampling<float>> truePeakOversampling;
+-    std::unique_ptr<juce::dsp::Oversampling<float>> truePeakInputMeterOversampling;
+-    std::unique_ptr<juce::dsp::Oversampling<float>> truePeakOutputMeterOversampling;
+-    juce::AudioBuffer<float> truePeakScratch;
+-    juce::AudioBuffer<float> clipDryScratch;
+-    juce::AudioBuffer<float> inputMeterBuffer;
+-    std::array<juce::dsp::IIR::Filter<float>, 2> kShelfIn, kHighpassIn, kShelfOut, kHighpassOut;
+-    std::vector<float> inputLoudnessRing, outputLoudnessRing;
+-    // Gated BS.1770 integration over a 0.01 LU histogram, so the cost stays flat however long it runs.
+-    struct IntegratedLoudness
+-    {
+-        static constexpr int binCount = 8001;
+-        std::array<double, binCount> energy {};
+-        std::array<int, binCount> count {};
+-        double totalEnergy = 0.0;
+-        int totalCount = 0;
+-        void reset() noexcept;
+-        void add(float hopLufs) noexcept;
+-        float value() const noexcept;
+-    };
+-    IntegratedLoudness inputIntegrated, outputIntegrated;
+-    static constexpr int lraBinCount = 701;
+-    std::array<int, lraBinCount> outputLraBins {};
+-    int outputLraCount = 0;
+-    int outputLraPublish = 0;
+-    int loudnessWrite = 0, loudnessFilled = 0, integratedHopCount = 0, loudnessPublishCounter = 0;
+-    int momentarySamples = 0, shortSamples = 0, hopSamples = 0, hopCounter = 0;
+-    double inputMomentarySum = 0.0, inputShortSum = 0.0, outputMomentarySum = 0.0, outputShortSum = 0.0;
+-    double inputHopEnergy = 0.0, outputHopEnergy = 0.0;
+-    static constexpr int truePeakLookahead = 128;
+-    std::array<std::array<float, truePeakLookahead>, 2> truePeakDelay {};
+-    static constexpr int truePeakQueueSize = 256;
+-    std::array<float, truePeakQueueSize> truePeakQueueValue {};
+-    std::array<int, truePeakQueueSize> truePeakQueueIndex {};
+-    int truePeakQueueHead = 0, truePeakQueueCount = 0, truePeakSampleIndex = 0;
+-    int truePeakDelayWrite = 0;
+-    float truePeakGain = 1.0f;
+-    std::array<float, EqResponse::bandCount> eqLastFrequency {}, eqLastGain {}, eqLastQ {};
+-    std::array<int, EqResponse::bandCount> eqLastType {};
+-    std::vector<float> ceilingTrace;
+-    float measureTruePeak(juce::dsp::Oversampling<float>& meter, const juce::AudioBuffer<float>& buffer, int channels, int samples);
+-    void pushLoudness(float leftIn, float rightIn, float leftOut, float rightOut, int channels) noexcept;
+-    void noteLoudnessRange(float shortTermLufs) noexcept;
+-    float loudnessRange() const noexcept;
+-    void resetLoudnessRange() noexcept;
+-    float applyTruePeakLimit(juce::AudioBuffer<float>& buffer, int channels, int samples, float ceiling, bool limit, float releaseMs) noexcept;
+-    void applyMonitor(juce::AudioBuffer<float>& buffer, int channels, int samples) noexcept;
+-    void updateCompSidechain(float frequencyHz) noexcept;
+-    void resetOutputAnalysis() noexcept;
+-    int lastMonitorMode = -1;
+-    ControlSmoother compThresholdSmoother, compAttackSmoother, compReleaseSmoother, compRatioSmoother, compKneeSmoother, compParallelSmoother, compRmsBlendSmoother, compMakeupSmoother, compAutoMakeupSmoother;
+-    ControlSmoother satDriveSmoother, satToneSmoother, satMixSmoother;
+-    ControlSmoother inputGainSmoother, inputGainRightSmoother, outputLevelSmoother, outputGainRightSmoother;
+-    ControlSmoother limiterCeilingSmoother, limiterAttackSmoother, limiterReleaseSmoother, limiterLinkSmoother;
+-    ControlSmoother clipDriveSmoother, clipTransientSmoother, clipSustainSmoother, clipMixSmoother, clipKneeSmoother;
+-    ControlSmoother imageWidthSmoother, imageBassSmoother, imageFreqSmoother, imageBalanceSmoother;
+-    ControlSmoother imageLowWidthSmoother, imageMidWidthSmoother, imageHighWidthSmoother;
+-    ControlSmoother imageLowXoverSmoother, imageHighXoverSmoother;
+-    float imageCorrMidPower = 0.0f, imageCorrSidePower = 0.0f, imageCorrGain = 1.0f;
+-    float clipMemory[2] = {};
+-    float clipPeakEnv = 0.0f;
+-    int clipHoldSamples = 0;
+-    float clipSustain = 0.0f;
+-    float clipSlowPower = 0.0f;
+-    float clipCeiling = 8.0f;
+-    float clipDcX[2] = {}, clipDcY[2] = {};
+-    bool clipDcActive = false;
+-    float clipBlockReduction = 0.0f;
+-    juce::Random ditherRandom;
+-    float ditherError[2] {};
+-    float ditherErrorPrev[2] {};
+-    void applyDither(juce::AudioBuffer<float>& buffer, int channels, int samples, float ceiling, bool holdCeiling) noexcept;
+-    float holdDeliveryCeiling(juce::AudioBuffer<float>& buffer, int channels, int samples, float ceiling) noexcept;
+-    int sessionEngineVersion = currentEngineVersion;
+-    std::unordered_map<juce::String, float> presetOrigin;
+-    float clipLatencyBaseSamples() const noexcept;
+-    int chainLatencySamples(float lookaheadMs) const noexcept;
+-    void resetClipState() noexcept;
+-    void clearProcessingState() noexcept;
+-    void processClipper(juce::dsp::AudioBlock<float>& highRateBlock, int channels, float ceilingDb,
+-        float maxReductionDb, bool clipOn, float transientAmount, float sustainAmount, float drive, float wetMix, float knee, bool deltaMode) noexcept;
+-    float imageBassB0 = 1.0f, imageBassB1 = 0.0f, imageBassB2 = 0.0f, imageBassA1 = 0.0f, imageBassA2 = 0.0f;
+-    // Two cascaded Butterworth low-pass sections per crossover form LR4 splits.
+-    std::array<std::array<float, 5>, 2> imageSplitCoefficients {};
+-    std::array<std::array<float, 2>, 2> imageSplitZ1 {}, imageSplitZ2 {};
+-    float imageBassZ1[2] {}, imageBassZ2[2] {};
+-    float imageBassHz = -1.0f;
+-    void updateImageBassFilter(float frequencyHz, float sampleRate) noexcept;
+-    float processImageBass(float input) noexcept;
+-    juce::dsp::FFT analyzerFFT { 14 };
+-    struct SpectrumAnalyzer
+-    {
+-        std::array<float, 4096> ring {};
+-        std::array<float, 4096> ringRight {};
+-        std::array<float, 32768> fft {};
+-        std::array<float, spectrumBandCount> smooth {};
+-        static constexpr uint32_t queueCapacity = 8192;
+-        std::array<float, queueCapacity> queueLeft {}, queueRight {};
+-        std::atomic<uint32_t> queueWrite { 0 }, queueRead { 0 };
+-        int write = 0, filled = 0, until = 0;
+-    };
+-    SpectrumAnalyzer inputAnalyzer, outputAnalyzer;
+-    std::array<float, 4096> hannWindow {};
+-    float hannSum = 1.0f;
+-    std::array<float, 8192> spectrumMagnitude {};
+-    void pushSpectrum(SpectrumAnalyzer&, std::array<std::atomic<float>, spectrumBandCount>&, float left, float right) noexcept;
+-    void serviceSpectrumQueue(SpectrumAnalyzer&, std::array<std::atomic<float>, spectrumBandCount>&) noexcept;
+-    std::atomic<int> pendingHostLatency { -1 };
+-    std::atomic<bool> inputSpectrumResetRequested { false }, outputSpectrumResetRequested { false };
+-    void publishSpectrum(SpectrumAnalyzer&, std::array<std::atomic<float>, spectrumBandCount>&) noexcept;
+-    void pushHistory(int samples, float compReduction, float limiterReduction) noexcept;
+-    std::array<std::atomic<float>, historyCount> compHistory {};
+-    std::array<std::atomic<float>, historyCount> limiterHistory {};
+-    std::array<std::atomic<float>, historyCount> loudnessHistory {};
+-    std::array<std::atomic<float>, historyCount> truePeakHistory {};
+-    std::atomic<int> historyWrite { 0 };
+-    std::atomic<int> historyFilledCount { 0 };
+-    int historyHoldSamples = 0;
+-    float historyCompPeak = 0.0f;
+-    float historyLimiterPeak = 0.0f;
+-    std::atomic<bool> referenceLoaded { false };
+-    std::atomic<int> referenceVersion { 0 };
+-    juce::String referenceName;
+-    juce::String referencePath;
+-    mutable juce::CriticalSection referenceLock;
+-    struct ReferenceAnalysis
+-    {
+-        std::array<float, spectrumBandCount> bandsDb {};
+-        float levelDb = -70.0f;
+-    };
+-    static bool analyseReference(const juce::File& file, ReferenceAnalysis& result, const std::function<bool()>& shouldAbort);
+-    void publishReference(const juce::File& file, const ReferenceAnalysis& analysis);
+-    void resetReferenceSpectrum();
+-    class ReferenceLoader;
+-    std::unique_ptr<ReferenceLoader> referenceLoader;
+-    float inputRmsPower[2] = {}, outputRmsPower[2] = {};
+-    double currentSampleRate = 44100.0;
+-    int preparedMaximumBlock = 0;
+-    float satToneLowpass[2] = {};
+-    float compressorPowerEnvelope = 0.0f;
+-    float compressorPeakEnvelope = 0.0f;
+-    float compressorSustain = 0.0f;
+-    float compressorAverageReductionDb = 0.0f;
+-    float compressorGain = 1.0f;
+-    static constexpr int compressorDelayCapacity = 2048;
+-    static constexpr float compressorLookaheadMs = 1.5f;
+-    std::array<std::array<float, compressorDelayCapacity>, 2> compressorDelay {};
+-    int compressorDelayWrite = 0;
+-    int compressorLookaheadSamples = 72;
+-    // Holds the full reported chain latency at high host rates, including limiter lookahead and fixed DSP delays.
+-    static constexpr int bypassDelayCapacity = 16384;
+-    juce::AudioBuffer<float> compareDelay;
+-    int compareDelayWrite = 0;
+-    juce::AudioBuffer<float> compareScratch;
+-    // Hosts may call getStateInformation off the message thread while A/B switches on it.
+-    juce::CriticalSection compareLock;
+-    juce::ValueTree compareSlotA, compareSlotB;
+-    std::atomic<int> compareSlot { 0 };
+-    float matchGain = 1.0f;
+-    float saturationInputPower = 0.0f, saturationOutputPower = 0.0f;
+-    float saturationCompLinear = 1.0f;
+-    float satLowMemory[2] = {}, satHighMemory[2] = {};
+-    float satLowMemoryPrev[2] = {}, satHighMemoryPrev[2] = {};
+-    float outputLimiterGain[2] = { 1.0f, 1.0f };
+-    float limiterSustain[2] = {};
+-    float limiterSlowLevel[2] = {};
+-    float truePeakSustain = 0.0f;
+-    // 20 ms at 8x oversampling and up to 384 kHz host rate requires 61,440 samples.
+-    // Keep this power-of-two ring large enough for that supported operating range.
+-    static constexpr int limiterDelayCapacity = 65536;
+-    static_assert((limiterDelayCapacity & (limiterDelayCapacity - 1)) == 0,
+-        "Limiter delay capacity must remain a power of two");
+-    // Large limiter history rings are heap-backed and allocated only during prepareToPlay,
+-    // never embedded as multi-megabyte arrays in the processor object or touched by allocation in processBlock.
+-    std::array<std::vector<float>, 2> limiterDelay;
+-    std::array<std::vector<float>, 2> limiterDetector;
+-    std::array<std::vector<int>, 2> limiterMaxIndex;
+-    int limiterMaxHead[2] {}, limiterMaxTail[2] {}, limiterMaxCount[2] {};
+-    int limiterDelayWrite = 0;
+-    int limiterSampleIndex = 0;
+-    int limiterWindowSamples = 0;
+-    float dcBlockX[2] = {}, dcBlockY[2] = {};
+-    bool eqPrimed = false;
+-    float inputCorrLR = 0.0f, inputCorrLL = 0.0f, inputCorrRR = 0.0f;
+-    float outputCorrLR = 0.0f, outputCorrLL = 0.0f, outputCorrRR = 0.0f;
+-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(M4NUMasterChannelAudioProcessor)
+-};
++#pragma once
++
++#include <JuceHeader.h>
++#include <array>
++#include <unordered_map>
++#include "EqResponse.h"
++
++class M4NUMasterChannelAudioProcessor final : public juce::AudioProcessor, private juce::Timer
++{
++public:
++    M4NUMasterChannelAudioProcessor();
++    ~M4NUMasterChannelAudioProcessor() override;
++
++    void prepareToPlay(double sampleRate, int samplesPerBlock) override;
++    void releaseResources() override;
++    bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
++    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
++    void timerCallback() override;
++
++    juce::AudioProcessorEditor* createEditor() override;
++    bool hasEditor() const override { return true; }
++    const juce::String getName() const override { return JucePlugin_Name; }
++    bool acceptsMidi() const override { return false; }
++    bool producesMidi() const override { return false; }
++    bool isMidiEffect() const override { return false; }
++    double getTailLengthSeconds() const override { return 0.25; }
++    int getNumPrograms() override { return 1; }
++    int getCurrentProgram() override { return 0; }
++    void setCurrentProgram(int) override {}
++    const juce::String getProgramName(int) override { return {}; }
++    void changeProgramName(int, const juce::String&) override {}
++    void getStateInformation(juce::MemoryBlock&) override;
++    void setStateInformation(const void*, int) override;
++    void switchCompareSlot(int slot);
++    int getCompareSlot() const noexcept { return compareSlot; }
++    void capturePresetOrigin();
++    float presetOriginValue(const juce::String& id) const;
++    void restorePresetOrigin(const juce::String& id);
++    static const juce::StringArray& factoryPresetNames();
++    void applyFactoryPreset(int index);
++    juce::File userPresetDirectory() const;
++    juce::StringArray listUserPresets() const;
++    bool saveUserPreset(const juce::String& name);
++    bool loadUserPreset(const juce::String& name);
++    bool deleteUserPreset(const juce::String& name);
++    // Blocking analysis; the UI and session restore use requestReferenceLoad instead.
++    bool loadReferenceFile(const juce::File& file);
++    void requestReferenceLoad(const juce::File& file);
++    void clearReference();
++    bool hasReference() const noexcept { return referenceLoaded.load(std::memory_order_relaxed); }
++    int referenceGeneration() const noexcept { return referenceVersion.load(std::memory_order_relaxed); }
++    juce::String getReferenceName() const;
++    static constexpr int historyCount = 240;
++    float historyComp(int index) const noexcept;
++    float historyLimiter(int index) const noexcept;
++    float historyLoudness(int index) const noexcept;
++    float historyTruePeak(int index) const noexcept;
++    int historyFilled() const noexcept { return historyFilledCount.load(std::memory_order_relaxed); }
++    int historyWriteIndex() const noexcept { return historyWrite.load(std::memory_order_relaxed); }
++    static constexpr int currentEngineVersion = 3;
++    int loadedEngineVersion() const noexcept { return sessionEngineVersion; }
++    int dspEngineVersion() const noexcept { return sessionEngineVersion >= 3 ? 3 : 2; }
++    double preparedSampleRate() const noexcept { return currentSampleRate; }
++
++    juce::UndoManager undoManager;
++    // Last editor width the user chose; 0 means the default size. Stored with the session.
++    std::atomic<int> editorWidth { 0 };
++    juce::AudioProcessorValueTreeState parameters;
++    std::atomic<float> matchGainDb { 0.0f };
++    std::atomic<bool> editorOpen { false };
++    std::array<std::atomic<float>, 2> inputPeakDb { -60.0f, -60.0f };
++    std::array<std::atomic<float>, 2> outputPeakDb { -60.0f, -60.0f };
++    std::array<std::atomic<float>, 2> inputRmsDb { -60.0f, -60.0f };
++    std::array<std::atomic<float>, 2> outputRmsDb { -60.0f, -60.0f };
++    std::atomic<float> reductionDb { 0.0f };
++    std::array<std::atomic<float>, 2> limiterReductionDb { 0.0f, 0.0f };
++    std::atomic<float> clipReductionDb { 0.0f };
++    std::atomic<float> satActivity { 0.0f };
++    std::atomic<float> clipActivity { 0.0f };
++    std::atomic<float> imageActivity { 0.0f };
++    std::atomic<float> inputCorrelation { 0.0f };
++    std::atomic<float> outputCorrelation { 0.0f };
++    std::atomic<float> inputTruePeakDb { -60.0f };
++    std::atomic<float> outputTruePeakDb { -60.0f };
++    std::atomic<float> inputLufsM { -70.0f }, inputLufsS { -70.0f }, inputLufsI { -70.0f };
++    std::atomic<float> outputLufsM { -70.0f }, outputLufsS { -70.0f }, outputLufsI { -70.0f };
++    std::atomic<float> outputLra { 0.0f };
++    static constexpr int spectrumBandCount = 192;
++    std::array<std::atomic<float>, spectrumBandCount> spectrumDb {};
++    std::array<std::atomic<float>, spectrumBandCount> outputSpectrumDb {};
++    std::array<std::atomic<float>, spectrumBandCount> referenceSpectrumDb {};
++    std::atomic<float> referenceLevelDb { -70.0f };
++    static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
++
++private:
++    using ControlSmoother = juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear>;
++
++    static constexpr int chainOversamplingStages = 3;
++    static constexpr int chainOversamplingFactor = 1 << chainOversamplingStages;
++    static constexpr int clipOversamplingFactor = chainOversamplingFactor * 2;
++
++    struct Biquad
++    {
++        double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0;
++        double tb0 = 1.0, tb1 = 0.0, tb2 = 0.0, ta1 = 0.0, ta2 = 0.0;
++        double z1[2] = {}, z2[2] = {};
++        float process(float input, int channel) noexcept;
++        void setTargets(const EqResponse::Coeffs&) noexcept;
++        void snap() noexcept;
++        void approach(double amount) noexcept;
++        bool settled() const noexcept;
++    };
++
++    std::array<Biquad, EqResponse::bandCount> eqBands;
++    std::array<std::atomic<float>*, EqResponse::bandCount> eqBandOn {};
++    std::array<std::atomic<float>*, EqResponse::bandCount> eqBandMode {};
++    std::array<std::atomic<float>*, EqResponse::bandCount> eqBandType {};
++    std::array<std::atomic<float>*, EqResponse::bandCount> eqBandFreq {}, eqBandGain {}, eqBandQ {};
++    enum class Live
++    {
++        compareDelta, compareMatch, globalBypass, monitorMode, ditherMode, compScFreq,
++        compOn, eqModuleOn, satOn, limiterOn, imageOn, limiterAutoRelease, inputLink, outputLink, satType,
++        compThreshold, compAttack, compRelease, compRatio, compKnee, compParallel, compRmsBlend, compMakeup, compAutoMakeup, clipMaxReduction, clipDrive, clipTransient, clipSustain, clipMix, clipKnee, clipOn, satDrive, satTone, satMix,
++        inputGain, inputGainRight, outputLevel, outputGainRight,
++        limiterCeiling, limiterAttack, limiterRelease, limiterLink,
++        imageWidth, imageBass, imageFreq, imageBalance, imageLowWidth, imageMidWidth, imageHighWidth,
++        imageLowXover, imageHighXover, imageCorrProtect, clipDelta, count
++    };
++    std::array<std::atomic<float>*, (size_t) Live::count> liveParameters {};
++    float live(Live id) const noexcept { return liveParameters[(size_t) id]->load(std::memory_order_relaxed); }
++    struct SidechainHighpass
++    {
++        float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
++        float z1[2] {}, z2[2] {};
++        float process(float input, int channel) noexcept
++        {
++            const float output = b0 * input + z1[channel];
++            z1[channel] = b1 * input - a1 * output + z2[channel];
++            z2[channel] = b2 * input - a2 * output;
++            return output;
++        }
++        void reset() noexcept
++        {
++            z1[0] = z1[1] = z2[0] = z2[1] = 0.0f;
++        }
++    };
++    SidechainHighpass compSidechain;
++    float compSidechainHz = -1.0f;
++    std::unique_ptr<juce::dsp::Oversampling<float>> oversampling;
++    std::unique_ptr<juce::dsp::Oversampling<float>> clipOversampling;
++    std::unique_ptr<juce::dsp::Oversampling<float>> truePeakOversampling;
++    std::unique_ptr<juce::dsp::Oversampling<float>> truePeakInputMeterOversampling;
++    std::unique_ptr<juce::dsp::Oversampling<float>> truePeakOutputMeterOversampling;
++    juce::AudioBuffer<float> truePeakScratch;
++    juce::AudioBuffer<float> clipDryScratch;
++    juce::AudioBuffer<float> inputMeterBuffer;
++    std::array<juce::dsp::IIR::Filter<float>, 2> kShelfIn, kHighpassIn, kShelfOut, kHighpassOut;
++    std::vector<float> inputLoudnessRing, outputLoudnessRing;
++    // Gated BS.1770 integration over a 0.01 LU histogram, so the cost stays flat however long it runs.
++    struct IntegratedLoudness
++    {
++        static constexpr int binCount = 8001;
++        std::array<double, binCount> energy {};
++        std::array<int, binCount> count {};
++        double totalEnergy = 0.0;
++        int totalCount = 0;
++        void reset() noexcept;
++        void add(float hopLufs) noexcept;
++        float value() const noexcept;
++    };
++    IntegratedLoudness inputIntegrated, outputIntegrated;
++    static constexpr int lraBinCount = 701;
++    std::array<int, lraBinCount> outputLraBins {};
++    int outputLraCount = 0;
++    int outputLraPublish = 0;
++    int loudnessWrite = 0, loudnessFilled = 0, integratedHopCount = 0, loudnessPublishCounter = 0;
++    int momentarySamples = 0, shortSamples = 0, hopSamples = 0, hopCounter = 0;
++    double inputMomentarySum = 0.0, inputShortSum = 0.0, outputMomentarySum = 0.0, outputShortSum = 0.0;
++    double inputHopEnergy = 0.0, outputHopEnergy = 0.0;
++    static constexpr int truePeakLookahead = 128;
++    std::array<std::array<float, truePeakLookahead>, 2> truePeakDelay {};
++    static constexpr int truePeakQueueSize = 256;
++    std::array<float, truePeakQueueSize> truePeakQueueValue {};
++    std::array<int, truePeakQueueSize> truePeakQueueIndex {};
++    int truePeakQueueHead = 0, truePeakQueueCount = 0, truePeakSampleIndex = 0;
++    int truePeakDelayWrite = 0;
++    float truePeakGain = 1.0f;
++    std::array<float, EqResponse::bandCount> eqLastFrequency {}, eqLastGain {}, eqLastQ {};
++    std::array<int, EqResponse::bandCount> eqLastType {};
++    std::vector<float> ceilingTrace;
++    float measureTruePeak(juce::dsp::Oversampling<float>& meter, const juce::AudioBuffer<float>& buffer, int channels, int samples);
++    void pushLoudness(float leftIn, float rightIn, float leftOut, float rightOut, int channels) noexcept;
++    void noteLoudnessRange(float shortTermLufs) noexcept;
++    float loudnessRange() const noexcept;
++    void resetLoudnessRange() noexcept;
++    float applyTruePeakLimit(juce::AudioBuffer<float>& buffer, int channels, int samples, float ceiling,
++        bool limit, float releaseMs, bool autoRelease) noexcept;
++    void applyMonitor(juce::AudioBuffer<float>& buffer, int channels, int samples) noexcept;
++    void updateCompSidechain(float frequencyHz) noexcept;
++    void resetOutputAnalysis() noexcept;
++    int lastMonitorMode = -1;
++    ControlSmoother compThresholdSmoother, compAttackSmoother, compReleaseSmoother, compRatioSmoother, compKneeSmoother, compParallelSmoother, compRmsBlendSmoother, compMakeupSmoother, compAutoMakeupSmoother;
++    ControlSmoother satDriveSmoother, satToneSmoother, satMixSmoother;
++    ControlSmoother inputGainSmoother, inputGainRightSmoother, outputLevelSmoother, outputGainRightSmoother;
++    ControlSmoother limiterCeilingSmoother, limiterAttackSmoother, limiterReleaseSmoother, limiterLinkSmoother;
++    ControlSmoother clipDriveSmoother, clipTransientSmoother, clipSustainSmoother, clipMixSmoother, clipKneeSmoother;
++    ControlSmoother imageWidthSmoother, imageBassSmoother, imageFreqSmoother, imageBalanceSmoother;
++    ControlSmoother imageLowWidthSmoother, imageMidWidthSmoother, imageHighWidthSmoother;
++    ControlSmoother imageLowXoverSmoother, imageHighXoverSmoother;
++    float imageCorrMidPower = 0.0f, imageCorrSidePower = 0.0f, imageCorrGain = 1.0f;
++    float clipMemory[2] = {};
++    float clipPeakEnv = 0.0f;
++    int clipHoldSamples = 0;
++    float clipSustain = 0.0f;
++    float clipSlowPower = 0.0f;
++    float clipCeiling = 8.0f;
++    float clipDcX[2] = {}, clipDcY[2] = {};
++    bool clipDcActive = false;
++    float clipBlockReduction = 0.0f;
++    juce::Random ditherRandom;
++    float ditherError[2] {};
++    float ditherErrorPrev[2] {};
++    void applyDither(juce::AudioBuffer<float>& buffer, int channels, int samples, float ceiling, bool holdCeiling) noexcept;
++    float holdDeliveryCeiling(juce::AudioBuffer<float>& buffer, int channels, int samples, float ceiling) noexcept;
++    int sessionEngineVersion = currentEngineVersion;
++    std::unordered_map<juce::String, float> presetOrigin;
++    float clipLatencyBaseSamples() const noexcept;
++    int chainLatencySamples(float lookaheadMs) const noexcept;
++    void resetClipState() noexcept;
++    void clearProcessingState() noexcept;
++    void processClipper(juce::dsp::AudioBlock<float>& highRateBlock, int channels, float ceilingDb,
++        float maxReductionDb, bool clipOn, float transientAmount, float sustainAmount, float drive, float wetMix, float knee, bool deltaMode) noexcept;
++    struct Lr4Biquad
++    {
++        float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
++        float z1[2] {}, z2[2] {};
++        float process(float input) noexcept
++        {
++            float sample = input;
++            for (int stage = 0; stage < 2; ++stage)
++            {
++                const float output = b0 * sample + z1[stage];
++                z1[stage] = b1 * sample - a1 * output + z2[stage];
++                z2[stage] = b2 * sample - a2 * output;
++                sample = output;
++            }
++            return sample;
++        }
++        void reset() noexcept { z1[0] = z1[1] = z2[0] = z2[1] = 0.0f; }
++    };
++    struct AllpassBiquad
++    {
++        float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
++        float z1 = 0.0f, z2 = 0.0f;
++        float process(float input) noexcept
++        {
++            const float output = b0 * input + z1;
++            z1 = b1 * input - a1 * output + z2;
++            z2 = b2 * input - a2 * output;
++            return output;
++        }
++        void reset() noexcept { z1 = z2 = 0.0f; }
++    };
++    Lr4Biquad imageBassLowFilter, imageBassHighFilter;
++    Lr4Biquad imageSplitLowLp, imageSplitLowHp, imageSplitHighLp, imageSplitHighHp;
++    AllpassBiquad imageSplitLowAllpass;
++    float imageBassHz = -1.0f, imageLowXoverHz = -1.0f, imageHighXoverHz = -1.0f;
++    static void configureLr4Split(float frequencyHz, float sampleRate, Lr4Biquad& lp, Lr4Biquad& hp,
++        AllpassBiquad* ap = nullptr) noexcept;
++    void updateImageBassFilter(float frequencyHz, float sampleRate) noexcept;
++    juce::dsp::FFT analyzerFFT { 14 };
++    struct SpectrumAnalyzer
++    {
++        std::array<float, 4096> ring {};
++        std::array<float, 4096> ringRight {};
++        std::array<float, 32768> fft {};
++        std::array<float, spectrumBandCount> smooth {};
++        static constexpr uint32_t queueCapacity = 8192;
++        std::array<float, queueCapacity> queueLeft {}, queueRight {};
++        std::atomic<uint32_t> queueWrite { 0 }, queueRead { 0 };
++        int write = 0, filled = 0, until = 0;
++    };
++    SpectrumAnalyzer inputAnalyzer, outputAnalyzer;
++    std::array<float, 4096> hannWindow {};
++    float hannSum = 1.0f;
++    std::array<float, 8192> spectrumMagnitude {};
++    void pushSpectrum(SpectrumAnalyzer&, std::array<std::atomic<float>, spectrumBandCount>&, float left, float right) noexcept;
++    void serviceSpectrumQueue(SpectrumAnalyzer&, std::array<std::atomic<float>, spectrumBandCount>&) noexcept;
++    std::atomic<int> pendingHostLatency { -1 };
++    std::atomic<bool> inputSpectrumResetRequested { false }, outputSpectrumResetRequested { false };
++    void publishSpectrum(SpectrumAnalyzer&, std::array<std::atomic<float>, spectrumBandCount>&) noexcept;
++    void pushHistory(int samples, float compReduction, float limiterReduction) noexcept;
++    std::array<std::atomic<float>, historyCount> compHistory {};
++    std::array<std::atomic<float>, historyCount> limiterHistory {};
++    std::array<std::atomic<float>, historyCount> loudnessHistory {};
++    std::array<std::atomic<float>, historyCount> truePeakHistory {};
++    std::atomic<int> historyWrite { 0 };
++    std::atomic<int> historyFilledCount { 0 };
++    int historyHoldSamples = 0;
++    float historyCompPeak = 0.0f;
++    float historyLimiterPeak = 0.0f;
++    std::atomic<bool> referenceLoaded { false };
++    std::atomic<int> referenceVersion { 0 };
++    juce::String referenceName;
++    juce::String referencePath;
++    mutable juce::CriticalSection referenceLock;
++    struct ReferenceAnalysis
++    {
++        std::array<float, spectrumBandCount> bandsDb {};
++        float levelDb = -70.0f;
++    };
++    static bool analyseReference(const juce::File& file, ReferenceAnalysis& result, const std::function<bool()>& shouldAbort);
++    void publishReference(const juce::File& file, const ReferenceAnalysis& analysis);
++    void resetReferenceSpectrum();
++    class ReferenceLoader;
++    std::unique_ptr<ReferenceLoader> referenceLoader;
++    float inputRmsPower[2] = {}, outputRmsPower[2] = {};
++    double currentSampleRate = 44100.0;
++    int preparedMaximumBlock = 0;
++    float satToneLowpass[2] = {};
++    float compressorPowerEnvelope = 0.0f;
++    float compressorPeakEnvelope = 0.0f;
++    float compressorSustain = 0.0f;
++    float compressorAverageReductionDb = 0.0f;
++    float compressorGain = 1.0f;
++    static constexpr int compressorDelayCapacity = 2048;
++    static constexpr float compressorLookaheadMs = 1.5f;
++    std::array<std::array<float, compressorDelayCapacity>, 2> compressorDelay {};
++    int compressorDelayWrite = 0;
++    int compressorLookaheadSamples = 72;
++    // Holds the full reported chain latency at high host rates, including limiter lookahead and fixed DSP delays.
++    static constexpr int bypassDelayCapacity = 16384;
++    juce::AudioBuffer<float> compareDelay;
++    int compareDelayWrite = 0;
++    juce::AudioBuffer<float> compareScratch;
++    // Hosts may call getStateInformation off the message thread while A/B switches on it.
++    juce::CriticalSection compareLock;
++    juce::ValueTree compareSlotA, compareSlotB;
++    std::atomic<int> compareSlot { 0 };
++    float matchGain = 1.0f;
++    float saturationInputPower = 0.0f, saturationOutputPower = 0.0f;
++    float saturationCompLinear = 1.0f;
++    float satLowMemory[2] = {}, satHighMemory[2] = {};
++    float satLowMemoryPrev[2] = {}, satHighMemoryPrev[2] = {};
++    float outputLimiterGain[2] = { 1.0f, 1.0f };
++    float limiterSustain[2] = {};
++    float limiterSlowLevel[2] = {};
++    float truePeakSustain = 0.0f;
++    // 20 ms at 8x oversampling and up to 384 kHz host rate requires 61,440 samples.
++    // Keep this power-of-two ring large enough for that supported operating range.
++    static constexpr int limiterDelayCapacity = 65536;
++    static_assert((limiterDelayCapacity & (limiterDelayCapacity - 1)) == 0,
++        "Limiter delay capacity must remain a power of two");
++    // Large limiter history rings are heap-backed and allocated only during prepareToPlay,
++    // never embedded as multi-megabyte arrays in the processor object or touched by allocation in processBlock.
++    std::array<std::vector<float>, 2> limiterDelay;
++    std::array<std::vector<float>, 2> limiterDetector;
++    std::array<std::vector<int>, 2> limiterMaxIndex;
++    int limiterMaxHead[2] {}, limiterMaxTail[2] {}, limiterMaxCount[2] {};
++    int limiterDelayWrite = 0;
++    int limiterSampleIndex = 0;
++    int limiterWindowSamples = 0;
++    float dcBlockX[2] = {}, dcBlockY[2] = {};
++    bool eqPrimed = false;
++    float inputCorrLR = 0.0f, inputCorrLL = 0.0f, inputCorrRR = 0.0f;
++    float outputCorrLR = 0.0f, outputCorrLL = 0.0f, outputCorrRR = 0.0f;
++    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(M4NUMasterChannelAudioProcessor)
++};
+--- a/Source/PluginProcessor.cpp
++++ b/Source/PluginProcessor.cpp
+@@ -761,6 +761,8 @@
+     imageCorrMidPower = imageCorrSidePower = 0.0f;
+     imageCorrGain = 1.0f;
+     imageBassHz = -1.0f;
++    imageLowXoverHz = -1.0f;
++    imageHighXoverHz = -1.0f;
+     compSidechainHz = -1.0f;
+     compressorAverageReductionDb = 0.0f;
+     limiterWindowSamples = 0;
+@@ -1308,6 +1310,10 @@
+         inputShortSum -= inputLoudnessRing[(size_t) loudnessWrite];
+         outputShortSum -= outputLoudnessRing[(size_t) loudnessWrite];
+     }
++    inputMomentarySum = juce::jmax(0.0, inputMomentarySum);
++    outputMomentarySum = juce::jmax(0.0, outputMomentarySum);
++    inputShortSum = juce::jmax(0.0, inputShortSum);
++    outputShortSum = juce::jmax(0.0, outputShortSum);
+     inputLoudnessRing[(size_t) loudnessWrite] = inPower;
+     outputLoudnessRing[(size_t) loudnessWrite] = outPower;
+     inputMomentarySum += inPower;
+@@ -1351,7 +1357,8 @@
+     }
+ }
+ 
+-float M4NUMasterChannelAudioProcessor::applyTruePeakLimit(juce::AudioBuffer<float>& buffer, int channels, int samples, float ceiling, bool limit, float releaseMs) noexcept
++float M4NUMasterChannelAudioProcessor::applyTruePeakLimit(juce::AudioBuffer<float>& buffer, int channels, int samples,
++    float ceiling, bool limit, float releaseMs, bool autoRelease) noexcept
+ {
+     if (samples <= 0 || truePeakOversampling == nullptr || samples > truePeakScratch.getNumSamples())
+         return 1.0f;
+@@ -1361,9 +1368,8 @@
+     juce::dsp::AudioBlock<float> block(truePeakScratch.getArrayOfWritePointers(), (size_t) channels, (size_t) samples);
+     auto up = truePeakOversampling->processSamplesUp(block);
+     const int factor = (int) (up.getNumSamples() / (size_t) samples);
+-    const float releaseControl = juce::jmax(10.0f, releaseMs);
++    const float manualReleaseMs = juce::jmax(10.0f, releaseMs);
+     const float sustainAttack = 1.0f - std::exp(-1.0f / (0.090f * (float) currentSampleRate));
+-    const float sustainRelease = std::exp(-1.0f / (releaseControl * 0.001f * (float) currentSampleRate));
+     float lowestGain = 1.0f;
+     for (int i = 0; i < samples; ++i)
+     {
+@@ -1408,7 +1414,12 @@
+             if (target < 0.995f)
+                 truePeakSustain += (1.0f - truePeakSustain) * sustainAttack;
+             else
++            {
++                const float sustainReleaseMs = autoRelease ? 45.0f + 155.0f * truePeakSustain : manualReleaseMs;
++                const float sustainRelease = std::exp(-1.0f / (sustainReleaseMs * 0.001f * (float) currentSampleRate));
+                 truePeakSustain *= sustainRelease;
++            }
++            const float releaseControl = autoRelease ? 45.0f + 155.0f * truePeakSustain : manualReleaseMs;
+             const float fastMs = juce::jmax(8.0f, releaseControl * 0.18f);
+             const float slowMs = releaseControl * (1.0f + 0.35f * (1.0f - target));
+             const float releaseNow = fastMs + (slowMs - fastMs) * truePeakSustain;
+@@ -1450,31 +1461,45 @@
+     return juce::jmax(1, formula);
+ }
+ 
++void M4NUMasterChannelAudioProcessor::configureLr4Split(float frequencyHz, float sampleRate,
++    Lr4Biquad& lp, Lr4Biquad& hp, AllpassBiquad* ap) noexcept
++{
++    if (sampleRate <= 0.0f)
++        return;
++    const float frequency = juce::jlimit(20.0f, sampleRate * 0.45f, frequencyHz);
++    const float w = juce::MathConstants<float>::twoPi * frequency / sampleRate;
++    const float cosine = std::cos(w);
++    const float alpha = std::sin(w) / (2.0f * 0.70710678f);
++    const float a0 = 1.0f + alpha;
++    const float a1 = -2.0f * cosine / a0;
++    const float a2 = (1.0f - alpha) / a0;
++    lp.b0 = (1.0f - cosine) * 0.5f / a0;
++    lp.b1 = (1.0f - cosine) / a0;
++    lp.b2 = lp.b0;
++    lp.a1 = a1;
++    lp.a2 = a2;
++    hp.b0 = (1.0f + cosine) * 0.5f / a0;
++    hp.b1 = -(1.0f + cosine) / a0;
++    hp.b2 = hp.b0;
++    hp.a1 = a1;
++    hp.a2 = a2;
++    if (ap != nullptr)
++    {
++        ap->b0 = a2;
++        ap->b1 = a1;
++        ap->b2 = 1.0f;
++        ap->a1 = a1;
++        ap->a2 = a2;
++    }
++}
++
+ void M4NUMasterChannelAudioProcessor::updateImageBassFilter(float frequencyHz, float sampleRate) noexcept
+ {
+     frequencyHz = juce::jlimit(40.0f, 250.0f, frequencyHz);
+     if (sampleRate <= 0.0f || std::abs(frequencyHz - imageBassHz) < 0.5f)
+         return;
+     imageBassHz = frequencyHz;
+-    const auto k = butterworthCut(sampleRate, frequencyHz, true);
+-    imageBassB0 = k[0];
+-    imageBassB1 = k[1];
+-    imageBassB2 = k[2];
+-    imageBassA1 = k[3];
+-    imageBassA2 = k[4];
+-}
+-
+-float M4NUMasterChannelAudioProcessor::processImageBass(float input) noexcept
+-{
+-    float sample = input;
+-    for (int stage = 0; stage < 2; ++stage)
+-    {
+-        const float output = imageBassB0 * sample + imageBassZ1[stage];
+-        imageBassZ1[stage] = imageBassB1 * sample - imageBassA1 * output + imageBassZ2[stage];
+-        imageBassZ2[stage] = imageBassB2 * sample - imageBassA2 * output;
+-        sample = output;
+-    }
+-    return sample;
++    configureLr4Split(frequencyHz, sampleRate, imageBassLowFilter, imageBassHighFilter);
+ }
+ 
+ void M4NUMasterChannelAudioProcessor::resetClipState() noexcept
+@@ -1530,7 +1555,6 @@
+         limiterSlowLevel[c] = 0.0f;
+         ditherError[c] = ditherErrorPrev[c] = 0.0f;
+         inputRmsPower[c] = outputRmsPower[c] = 0.0f;
+-        imageBassZ1[c] = imageBassZ2[c] = 0.0f;
+     }
+     compressorPowerEnvelope = 0.0f;
+     compressorPeakEnvelope = 0.0f;
+@@ -1547,8 +1571,13 @@
+     truePeakQueueHead = truePeakQueueCount = truePeakSampleIndex = 0;
+     limiterDelayWrite = 0;
+     limiterSampleIndex = 0;
+-    for (auto& state : imageSplitZ1) state.fill(0.0f);
+-    for (auto& state : imageSplitZ2) state.fill(0.0f);
++    imageBassLowFilter.reset();
++    imageBassHighFilter.reset();
++    imageSplitLowLp.reset();
++    imageSplitLowHp.reset();
++    imageSplitHighLp.reset();
++    imageSplitHighHp.reset();
++    imageSplitLowAllpass.reset();
+     inputCorrLR = inputCorrLL = inputCorrRR = 0.0f;
+     outputCorrLR = outputCorrLL = outputCorrRR = 0.0f;
+     resetClipState();
+@@ -1648,7 +1677,8 @@
+ 
+         float outL = inL;
+         float outR = inR;
+-        const bool shaping = clipCeiling < 4.0f && linked > clipCeiling * 0.72f;
++        const float shapingThreshold = clipCeiling * juce::jmin(0.72f, 1.0f - knee);
++        const bool shaping = clipCeiling < 4.0f && (linked * drive) > shapingThreshold;
+         if (shaping)
+         {
+             auto clipChannel = [&](float sample, int channel)
+@@ -1678,8 +1708,8 @@
+         else
+         {
+             const float idleCeiling = juce::jmax(0.05f, clipCeiling);
+-            clipMemory[0] = inL / idleCeiling;
+-            clipMemory[1] = inR / idleCeiling;
++            clipMemory[0] = (inL * drive) / idleCeiling;
++            clipMemory[1] = (inR * drive) / idleCeiling;
+             clipDcX[0] = clipDcY[0] = 0.0f;
+             clipDcX[1] = clipDcY[1] = 0.0f;
+             clipDcActive = false;
+@@ -1776,6 +1806,15 @@
+     targets["satMix"] = preset.satMix;
+     targets["imageWidth"] = preset.width;
+     targets["imageBass"] = preset.bass;
++    // Explicitly reset the expanded dynamics and multiband image controls so
++    // loading a factory preset cannot inherit values from the previous preset.
++    targets["compRmsBlend"] = 0.0f;
++    targets["imageLowWidth"] = 100.0f;
++    targets["imageMidWidth"] = 100.0f;
++    targets["imageHighWidth"] = 100.0f;
++    targets["imageLowXover"] = 180.0f;
++    targets["imageHighXover"] = 2500.0f;
++    targets["clipDelta"] = 0.0f;
+     targets["clipMaxReduction"] = preset.clipMax;
+ 
+     undoManager.beginNewTransaction("Load preset");
+@@ -2125,6 +2164,8 @@
+     const bool clipOn = live(Live::clipOn) > 0.5f;
+     const float clipMaxReduction = juce::jlimit(0.5f, 2.0f, live(Live::clipMaxReduction));
+     clipDriveSmoother.setTargetValue(juce::Decibels::decibelsToGain(live(Live::clipDrive)));
++    clipMixSmoother.setTargetValue(live(Live::clipMix) * 0.01f);
++    clipKneeSmoother.setTargetValue(live(Live::clipKnee));
+     const bool limiterAutoRelease = live(Live::limiterAutoRelease) > 0.5f;
+     const bool inputLinked = live(Live::inputLink) > 0.5f;
+     const bool outputLinked = live(Live::outputLink) > 0.5f;
+@@ -2156,6 +2197,11 @@
+     imageBassSmoother.setTargetValue(live(Live::imageBass));
+     imageFreqSmoother.setTargetValue(live(Live::imageFreq));
+     imageBalanceSmoother.setTargetValue(live(Live::imageBalance));
++    imageLowWidthSmoother.setTargetValue(live(Live::imageLowWidth));
++    imageMidWidthSmoother.setTargetValue(live(Live::imageMidWidth));
++    imageHighWidthSmoother.setTargetValue(live(Live::imageHighWidth));
++    imageLowXoverSmoother.setTargetValue(live(Live::imageLowXover));
++    imageHighXoverSmoother.setTargetValue(live(Live::imageHighXover));
+     limiterLinkSmoother.setTargetValue(live(Live::limiterLink) * 0.01f);
+     clipTransientSmoother.setTargetValue(live(Live::clipTransient) * 0.01f);
+     clipSustainSmoother.setTargetValue(live(Live::clipSustain) * 0.01f);
+@@ -2342,8 +2388,16 @@
+     const float lowXover = juce::jlimit(60.0f, 600.0f, imageLowXoverSmoother.skip(samples));
+     const float highXover = juce::jlimit(juce::jmax(800.0f, lowXover * 1.5f),
+         juce::jmin(10000.0f, (float) currentSampleRate * 3.8f), imageHighXoverSmoother.skip(samples));
+-    imageSplitCoefficients[0] = butterworthCut(oversampledRate, lowXover, false);
+-    imageSplitCoefficients[1] = butterworthCut(oversampledRate, highXover, false);
++    if (std::abs(lowXover - imageLowXoverHz) >= 0.5f)
++    {
++        imageLowXoverHz = lowXover;
++        configureLr4Split(lowXover, oversampledRate, imageSplitLowLp, imageSplitLowHp);
++    }
++    if (std::abs(highXover - imageHighXoverHz) >= 0.5f)
++    {
++        imageHighXoverHz = highXover;
++        configureLr4Split(highXover, oversampledRate, imageSplitHighLp, imageSplitHighHp, &imageSplitLowAllpass);
++    }
+     const bool imageCorrProtect = live(Live::imageCorrProtect) > 0.5f;
+     const float imageCorrPowerCoef = std::exp(-1.0f / (0.050f * oversampledRate));
+     const float imageCorrAttack = 1.0f - std::exp(-1.0f / (0.010f * oversampledRate));
+@@ -2505,30 +2559,18 @@
+             float mid = 0.5f * (left + right);
+             const float inputSide = 0.5f * (left - right);
+             updateImageBassFilter(imageFreq, oversampledRate);
+-            const float sideAboveBass = processImageBass(inputSide);
+-            const float sideBass = inputSide - sideAboveBass;
+-            const float baseSide = sideAboveBass + sideBass * (1.0f - bassAmount);
+-
+-            // LR4 split at imageLowXover / imageHighXover. Each crossover is two cascaded
+-            // identical Butterworth biquads; all state is preallocated and audio-thread local.
+-            auto split = [&](int crossover, float input) noexcept
+-            {
+-                float sample = input;
+-                const auto& k = imageSplitCoefficients[(size_t)crossover];
+-                for (int stage = 0; stage < 2; ++stage)
+-                {
+-                    const float output = k[0] * sample + imageSplitZ1[(size_t)crossover][(size_t)stage];
+-                    imageSplitZ1[(size_t)crossover][(size_t)stage] = k[1] * sample - k[3] * output
+-                        + imageSplitZ2[(size_t)crossover][(size_t)stage];
+-                    imageSplitZ2[(size_t)crossover][(size_t)stage] = k[2] * sample - k[4] * output;
+-                    sample = output;
+-                }
+-                return sample;
+-            };
+-            const float lowBand = split(0, baseSide);
+-            const float belowHigh = split(1, baseSide);
+-            const float midBand = belowHigh - lowBand;
+-            const float highBand = baseSide - belowHigh;
++            const float bassLow = imageBassLowFilter.process(inputSide);
++            const float bassHigh = imageBassHighFilter.process(inputSide);
++            const float baseSide = bassHigh + bassLow * (1.0f - bassAmount);
++
++            // Complementary LR4 splits form three phase-coherent width bands.
++            // The low branch receives the upper-crossover all-pass to match the
++            // additional phase rotation on the cascaded mid/high branches.
++            const float lowRaw = imageSplitLowLp.process(baseSide);
++            const float highPassedLow = imageSplitLowHp.process(baseSide);
++            const float midBand = imageSplitHighLp.process(highPassedLow);
++            const float highBand = imageSplitHighHp.process(highPassedLow);
++            const float lowBand = imageSplitLowAllpass.process(lowRaw);
+             float side = lowBand * (imageLowWidth * 0.01f) * width
+                 + midBand * (imageMidWidth * 0.01f) * width
+                 + highBand * (imageHighWidth * 0.01f) * width;
+@@ -2666,7 +2708,7 @@
+     }
+ 
+     const float truePeakGainMin = applyTruePeakLimit(buffer, channels, samples, outputCeiling, limiterOn,
+-        limiterReleaseMs);
++        limiterReleaseMs, limiterAutoRelease);
+     if (limiterOn)
+     {
+         lowestLimiterGain[0] = juce::jmin(lowestLimiterGain[0], truePeakGainMin);
+--- a/Source/PluginEditor.h
++++ b/Source/PluginEditor.h
+@@ -1,118 +1,119 @@
+-#pragma once
+-
+-#include "PluginProcessor.h"
+-
+-class EqGraph;
+-class EditorLookAndFeel;
+-
+-class M4NUMasterChannelAudioProcessorEditor final : public juce::AudioProcessorEditor,
+-                                                     private juce::Timer
+-{
+-public:
+-    explicit M4NUMasterChannelAudioProcessorEditor(M4NUMasterChannelAudioProcessor&);
+-    ~M4NUMasterChannelAudioProcessorEditor() override;
+-
+-    void paint(juce::Graphics&) override;
+-    void resized() override;
+-    void paintInterface(juce::Graphics&);
+-    void layoutInterface();
+-
+-    static constexpr int designWidth = 1100;
+-    static constexpr int designHeight = 670;
+-    static constexpr int defaultWidth = 880;
+-    static constexpr int minimumWidth = 715;
+-    static constexpr int maximumWidth = 1650;
+-
+-private:
+-    using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
+-    using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
+-    using ComboAttachment = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
+-
+-    class Canvas;
+-
+-    void timerCallback() override;
+-    void configureKnob(juce::Slider&);
+-    void configureFader(juce::Slider&);
+-    void syncPresetBox();
+-    void refreshPresetBox(int selectedId = 0);
+-    void saveUserPreset();
+-    void deleteUserPreset();
+-    void chooseReference();
+-    void drawMasterLimiter(juce::Graphics&, juce::Rectangle<int>) const;
+-    void drawLimiterReduction(juce::Graphics&, juce::Rectangle<int>) const;
+-    void setParameter(const juce::String& id, float value);
+-    void armOriginReset(juce::Slider& slider, const juce::String& id);
+-    void restoreSliderOrigin(juce::Slider& slider);
+-    void drawFrame(juce::Graphics&, juce::Rectangle<int>, const juce::String&) const;
+-    void drawMeter(juce::Graphics&, juce::Rectangle<int>, float leftDb, float rightDb, float leftRms, float rightRms,
+-        float leftHold, float rightHold, float floorDb, bool scaleOnRight) const;
+-    void drawCorrelation(juce::Graphics&, juce::Rectangle<int>, float correlation, float peakDb, bool alignRight) const;
+-    M4NUMasterChannelAudioProcessor& processor;
+-    std::unique_ptr<EditorLookAndFeel> lookAndFeel;
+-    std::unique_ptr<Canvas> canvas;
+-    std::unique_ptr<EqGraph> eqGraph;
+-    juce::Image brandLogo;
+-
+-    juce::Slider inputGain, inputGainRight, outputLevel, outputGainRight;
+-    juce::Slider compThreshold, compRatio, compAttack, compRelease, compSc;
+-    juce::Slider compKnee, compParallel, compRmsBlend, compMakeup, compAutoMakeup;
+-    juce::Slider satDrive, satMode, satTone, satMix;
+-    juce::Slider limiterCeiling, limiterAttack, limiterRelease, limiterLink, clipTransient, clipSustain, clipDrive, clipMix, clipKnee;
+-    juce::Slider imageWidth, imageBass, imageFreq, imageBalance, imageLowWidth, imageMidWidth, imageHighWidth, imageLowXover, imageHighXover;
+-    std::array<juce::Slider, 6> eqFreq, eqGain, eqQ;
+-    std::array<juce::TextButton, 6> eqBandOn;
+-    std::array<juce::TextButton, 6> eqBandMode;
+-    std::array<juce::TextButton, 6> eqBandType;
+-    juce::TextButton inputLink { "LINK" }, outputLink { "LINK" };
+-    juce::TextButton slotA { "A" }, slotB { "B" }, bypassButton { "BYP" }, matchButton { "MATCH" }, deltaButton { "DELTA" };
+-    juce::TextButton undoButton { "UNDO" }, redoButton { "REDO" };
+-    juce::TextButton compOnButton { "ON" }, satOnButton { "ON" }, imageOnButton { "ON" }, limiterOnButton { "ON" };
+-    juce::TextButton eqOnButton { "ON" }, analyzerResButton { "192" }, analyzerTiltButton { "FLAT" };
+-    juce::TextButton compSetButton { "SET" }, satSetButton { "SET" }, imageSetButton { "SET" }, limiterSetButton { "SET" };
+-    juce::TextButton imageCorrProtectButton { "CORR" }, clipDeltaButton { "DELTA" };
+-    bool compAdvanced = false, satAdvanced = false, imageAdvanced = false, limiterAdvanced = false;
+-    juce::ComboBox presetBox;
+-    juce::ComboBox ditherBox;
+-    juce::ComboBox monitorBox;
+-    juce::ComboBox loudnessBox;
+-    juce::TextButton savePresetButton { "SAVE" }, deletePresetButton { "DEL" };
+-    juce::TextButton referenceButton { "REF" }, clearReferenceButton { "X" };
+-    std::unique_ptr<juce::FileChooser> referenceChooser;
+-    juce::Label eqReadout;
+-
+-    std::unique_ptr<SliderAttachment> inputGainAttachment, inputGainRightAttachment, outputLevelAttachment, outputGainRightAttachment;
+-    std::unique_ptr<SliderAttachment> compThresholdAttachment, compRatioAttachment, compAttackAttachment, compReleaseAttachment, compScAttachment;
+-    std::unique_ptr<SliderAttachment> compKneeAttachment, compParallelAttachment, compRmsBlendAttachment, compMakeupAttachment, compAutoMakeupAttachment;
+-    std::unique_ptr<SliderAttachment> satDriveAttachment, satModeAttachment, satToneAttachment, satMixAttachment;
+-    std::unique_ptr<SliderAttachment> limiterCeilingAttachment, limiterAttackAttachment, limiterReleaseAttachment, limiterLinkAttachment, clipTransientAttachment, clipSustainAttachment, clipDriveAttachment, clipMixAttachment, clipKneeAttachment;
+-    std::unique_ptr<SliderAttachment> imageWidthAttachment, imageBassAttachment, imageFreqAttachment, imageBalanceAttachment;
+-    std::unique_ptr<SliderAttachment> imageLowWidthAttachment, imageMidWidthAttachment, imageHighWidthAttachment, imageLowXoverAttachment, imageHighXoverAttachment;
+-    std::array<std::unique_ptr<SliderAttachment>, 6> eqFreqAttachment, eqGainAttachment, eqQAttachment;
+-    std::unique_ptr<ButtonAttachment> inputLinkAttachment, outputLinkAttachment;
+-    std::unique_ptr<ButtonAttachment> eqOnAttachment, compOnAttachment, satOnAttachment, imageOnAttachment, limiterOnAttachment, imageCorrProtectAttachment, clipDeltaAttachment;
+-    std::unique_ptr<ComboAttachment> ditherAttachment, monitorAttachment, loudnessAttachment;
+-    std::array<std::unique_ptr<ButtonAttachment>, 6> eqBandOnAttachment;
+-
+-    juce::Rectangle<int> headerArea, footerArea, inputArea, outputArea, eqArea, compArea, satArea, imageArea, limArea;
+-    std::array<juce::Rectangle<int>, 6> eqBandArea;
+-    juce::Rectangle<int> inputMeterArea, outputMeterArea, inputReadoutArea, outputReadoutArea, inputCorrArea, outputCorrArea, inputLoudnessArea, outputLoudnessArea, inputFaderArea, outputFaderArea, limiterStripArea, limMeterArea;
+-    std::array<float, 2> shownInput { -60.0f, -60.0f }, shownOutput { -60.0f, -60.0f };
+-    std::array<float, 2> shownInputRms { -60.0f, -60.0f }, shownOutputRms { -60.0f, -60.0f };
+-    std::array<float, 2> holdInput { -60.0f, -60.0f }, holdOutput { -60.0f, -60.0f };
+-    std::array<int, 2> holdInputTicks { 0, 0 }, holdOutputTicks { 0, 0 };
+-    float shownLimiterGr = 0.0f;
+-    float holdLimiterGr = 0.0f;
+-    int holdLimiterGrTicks = 0;
+-    float shownInputCorrelation = 0.0f, shownOutputCorrelation = 0.0f;
+-    float shownInputTruePeak = -60.0f, shownOutputTruePeak = -60.0f;
+-    float shownInputLufsS = -70.0f, shownOutputLufsS = -70.0f;
+-    float shownOutputLufsM = -70.0f, shownOutputLufsI = -70.0f, shownOutputLra = 0.0f;
+-    bool limiterReleaseShowsAuto = false;
+-    float shownCompLamp = 0.0f, shownImageLamp = 0.0f, shownLimiterLamp = 0.0f;
+-    struct OriginResetListener;
+-    std::unique_ptr<OriginResetListener> originResetListener;
+-    std::vector<juce::Slider*> originResetSliders;
+-    int shownReferenceGeneration = -1;
+-
+-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(M4NUMasterChannelAudioProcessorEditor)
+-};
++#pragma once
++
++#include "PluginProcessor.h"
++
++class EqGraph;
++class EditorLookAndFeel;
++
++class M4NUMasterChannelAudioProcessorEditor final : public juce::AudioProcessorEditor,
++                                                     private juce::Timer
++{
++public:
++    explicit M4NUMasterChannelAudioProcessorEditor(M4NUMasterChannelAudioProcessor&);
++    ~M4NUMasterChannelAudioProcessorEditor() override;
++
++    void paint(juce::Graphics&) override;
++    void resized() override;
++    void paintInterface(juce::Graphics&);
++    void layoutInterface();
++
++    static constexpr int designWidth = 1100;
++    static constexpr int designHeight = 670;
++    static constexpr int defaultWidth = 880;
++    static constexpr int minimumWidth = 715;
++    static constexpr int maximumWidth = 1650;
++
++private:
++    using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
++    using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
++    using ComboAttachment = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
++
++    class Canvas;
++
++    void timerCallback() override;
++    void configureKnob(juce::Slider&);
++    void configureFader(juce::Slider&);
++    void syncPresetBox();
++    void refreshPresetBox(int selectedId = 0);
++    void saveUserPreset();
++    void deleteUserPreset();
++    void chooseReference();
++    void drawMasterLimiter(juce::Graphics&, juce::Rectangle<int>) const;
++    void drawLimiterReduction(juce::Graphics&, juce::Rectangle<int>) const;
++    void setParameter(const juce::String& id, float value);
++    void armOriginReset(juce::Slider& slider, const juce::String& id);
++    void restoreSliderOrigin(juce::Slider& slider);
++    void drawFrame(juce::Graphics&, juce::Rectangle<int>, const juce::String&) const;
++    void drawMeter(juce::Graphics&, juce::Rectangle<int>, float leftDb, float rightDb, float leftRms, float rightRms,
++        float leftHold, float rightHold, float floorDb, bool scaleOnRight) const;
++    void drawCorrelation(juce::Graphics&, juce::Rectangle<int>, float correlation, float peakDb, bool alignRight) const;
++    M4NUMasterChannelAudioProcessor& processor;
++    std::unique_ptr<EditorLookAndFeel> lookAndFeel;
++    std::unique_ptr<Canvas> canvas;
++    std::unique_ptr<EqGraph> eqGraph;
++    juce::Image brandLogo;
++
++    juce::Slider inputGain, inputGainRight, outputLevel, outputGainRight;
++    juce::Slider compThreshold, compRatio, compAttack, compRelease, compSc;
++    juce::Slider compKnee, compParallel, compRmsBlend, compMakeup, compAutoMakeup;
++    juce::Slider satDrive, satMode, satTone, satMix;
++    juce::Slider limiterCeiling, limiterAttack, limiterRelease, limiterLink, clipTransient, clipSustain, clipDrive, clipMix, clipKnee;
++    juce::Slider imageWidth, imageBass, imageFreq, imageBalance, imageLowWidth, imageMidWidth, imageHighWidth, imageLowXover, imageHighXover;
++    std::array<juce::Slider, 6> eqFreq, eqGain, eqQ;
++    std::array<juce::TextButton, 6> eqBandOn;
++    std::array<juce::TextButton, 6> eqBandMode;
++    std::array<juce::TextButton, 6> eqBandType;
++    juce::TextButton inputLink { "LINK" }, outputLink { "LINK" };
++    juce::TextButton slotA { "A" }, slotB { "B" }, bypassButton { "BYP" }, matchButton { "MATCH" }, deltaButton { "DELTA" };
++    juce::TextButton undoButton { "UNDO" }, redoButton { "REDO" };
++    juce::TextButton compOnButton { "ON" }, satOnButton { "ON" }, imageOnButton { "ON" }, limiterOnButton { "ON" }, clipOnButton { "CLIP" };
++    juce::TextButton eqOnButton { "ON" }, analyzerResButton { "192" }, analyzerTiltButton { "FLAT" };
++    juce::TextButton compSetButton { "SET" }, satSetButton { "SET" }, imageSetButton { "SET" }, limiterSetButton { "SET" };
++    juce::TextButton imageCorrProtectButton { "CORR" }, clipDeltaButton { "DELTA" };
++    bool compAdvanced = false, satAdvanced = false, imageAdvanced = false, limiterAdvanced = false;
++    juce::ComboBox presetBox;
++    juce::ComboBox ditherBox;
++    juce::ComboBox monitorBox;
++    juce::ComboBox loudnessBox;
++    juce::TextButton savePresetButton { "SAVE" }, deletePresetButton { "DEL" };
++    juce::TextButton referenceButton { "REF" }, clearReferenceButton { "X" };
++    std::unique_ptr<juce::FileChooser> referenceChooser;
++    juce::Label eqReadout;
++
++    std::unique_ptr<SliderAttachment> inputGainAttachment, inputGainRightAttachment, outputLevelAttachment, outputGainRightAttachment;
++    std::unique_ptr<SliderAttachment> compThresholdAttachment, compRatioAttachment, compAttackAttachment, compReleaseAttachment, compScAttachment;
++    std::unique_ptr<SliderAttachment> compKneeAttachment, compParallelAttachment, compRmsBlendAttachment, compMakeupAttachment, compAutoMakeupAttachment;
++    std::unique_ptr<SliderAttachment> satDriveAttachment, satModeAttachment, satToneAttachment, satMixAttachment;
++    std::unique_ptr<SliderAttachment> limiterCeilingAttachment, limiterAttackAttachment, limiterReleaseAttachment, limiterLinkAttachment, clipTransientAttachment, clipSustainAttachment, clipDriveAttachment, clipMixAttachment, clipKneeAttachment;
++    std::unique_ptr<SliderAttachment> imageWidthAttachment, imageBassAttachment, imageFreqAttachment, imageBalanceAttachment;
++    std::unique_ptr<SliderAttachment> imageLowWidthAttachment, imageMidWidthAttachment, imageHighWidthAttachment, imageLowXoverAttachment, imageHighXoverAttachment;
++    std::array<std::unique_ptr<SliderAttachment>, 6> eqFreqAttachment, eqGainAttachment, eqQAttachment;
++    std::unique_ptr<ButtonAttachment> inputLinkAttachment, outputLinkAttachment;
++    std::unique_ptr<ButtonAttachment> eqOnAttachment, compOnAttachment, satOnAttachment, imageOnAttachment, limiterOnAttachment,
++        clipOnAttachment, imageCorrProtectAttachment, clipDeltaAttachment;
++    std::unique_ptr<ComboAttachment> ditherAttachment, monitorAttachment, loudnessAttachment;
++    std::array<std::unique_ptr<ButtonAttachment>, 6> eqBandOnAttachment;
++
++    juce::Rectangle<int> headerArea, footerArea, inputArea, outputArea, eqArea, compArea, satArea, imageArea, limArea;
++    std::array<juce::Rectangle<int>, 6> eqBandArea;
++    juce::Rectangle<int> inputMeterArea, outputMeterArea, inputReadoutArea, outputReadoutArea, inputCorrArea, outputCorrArea, inputLoudnessArea, outputLoudnessArea, inputFaderArea, outputFaderArea, limiterStripArea, limMeterArea;
++    std::array<float, 2> shownInput { -60.0f, -60.0f }, shownOutput { -60.0f, -60.0f };
++    std::array<float, 2> shownInputRms { -60.0f, -60.0f }, shownOutputRms { -60.0f, -60.0f };
++    std::array<float, 2> holdInput { -60.0f, -60.0f }, holdOutput { -60.0f, -60.0f };
++    std::array<int, 2> holdInputTicks { 0, 0 }, holdOutputTicks { 0, 0 };
++    float shownLimiterGr = 0.0f;
++    float holdLimiterGr = 0.0f;
++    int holdLimiterGrTicks = 0;
++    float shownInputCorrelation = 0.0f, shownOutputCorrelation = 0.0f;
++    float shownInputTruePeak = -60.0f, shownOutputTruePeak = -60.0f;
++    float shownInputLufsS = -70.0f, shownOutputLufsS = -70.0f;
++    float shownOutputLufsM = -70.0f, shownOutputLufsI = -70.0f, shownOutputLra = 0.0f;
++    bool limiterReleaseShowsAuto = false;
++    float shownCompLamp = 0.0f, shownImageLamp = 0.0f, shownLimiterLamp = 0.0f;
++    struct OriginResetListener;
++    std::unique_ptr<OriginResetListener> originResetListener;
++    std::vector<juce::Slider*> originResetSliders;
++    int shownReferenceGeneration = -1;
++
++    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(M4NUMasterChannelAudioProcessorEditor)
++};
+--- a/Source/PluginEditor.cpp
++++ b/Source/PluginEditor.cpp
+@@ -226,6 +226,7 @@
+     setupModule(satOnButton, "Saturation on or bypassed.");
+     setupModule(imageOnButton, "Stereo image on or bypassed.");
+     setupModule(limiterOnButton, "Limiter on or bypassed. Latency stays aligned.");
++    setupModule(clipOnButton, "Clipper on or bypassed. The clipper remains latency-aligned.");
+     setupModule(compSetButton, "Show or hide advanced compressor parameters.");
+     setupModule(satSetButton, "Show or hide advanced saturation parameters.");
+     setupModule(imageSetButton, "Show or hide advanced stereo imaging parameters.");
+@@ -235,10 +236,11 @@
+     imageCorrProtectButton.setTooltip("Phase guard: reduces excessive side energy in the M/S image.");
+     canvas->addAndMakeVisible(imageCorrProtectButton);
+     clipDeltaButton.setClickingTogglesState(true);
+-    clipDeltaButton.setButtonText("CLIP Δ");
++    clipDeltaButton.setButtonText("DELTA");
+     clipDeltaButton.setTooltip("Clipper delta: monitor only the difference created by the clipper.");
+     canvas->addAndMakeVisible(clipDeltaButton);
+     imageCorrProtectAttachment = std::make_unique<ButtonAttachment>(processor.parameters, "imageCorrProtect", imageCorrProtectButton);
++    clipOnAttachment = std::make_unique<ButtonAttachment>(processor.parameters, "clipOn", clipOnButton);
+     clipDeltaAttachment = std::make_unique<ButtonAttachment>(processor.parameters, "clipDelta", clipDeltaButton);
+     auto setupSet = [this](juce::TextButton& button, bool& state)
+     {
+@@ -251,7 +253,8 @@
+         };
+     };
+     setupSet(compSetButton, compAdvanced);
+-    setupSet(satSetButton, satAdvanced);
++    // Saturation has no separate advanced control group; hide the ineffective toggle.
++    satSetButton.setVisible(false);
+     setupSet(imageSetButton, imageAdvanced);
+     setupSet(limiterSetButton, limiterAdvanced);
+     limiterOnButton.setComponentID("limitToggle");
+@@ -424,7 +427,7 @@
+         sizeConstrainer->setFixedAspectRatio((double) designWidth / (double) designHeight);
+     const int startWidth = storedWidth > 0 ? juce::jlimit(minimumWidth, maximumWidth, storedWidth) : defaultWidth;
+     setSize(startWidth, heightFor(startWidth));
+-    startTimerHz(60);
++    startTimerHz(30);
+     setOpaque(true);
+     processor.capturePresetOrigin();
+ }
+@@ -527,11 +530,12 @@
+     addAndMakeVisible(window);
+     window->setCentrePosition(getLocalBounds().getCentre());
+     juce::Component::SafePointer<M4NUMasterChannelAudioProcessorEditor> editor(this);
+-    window->enterModalState(true, juce::ModalCallbackFunction::create([editor, window](int result)
+-    {
+-        if (editor == nullptr || result != 1)
++    juce::Component::SafePointer<juce::AlertWindow> dialog(window);
++    window->enterModalState(true, juce::ModalCallbackFunction::create([editor, dialog](int result)
++    {
++        if (editor == nullptr || dialog == nullptr || result != 1)
+             return;
+-        if (editor->processor.saveUserPreset(window->getTextEditorContents("name")))
++        if (editor->processor.saveUserPreset(dialog->getTextEditorContents("name")))
+             editor->syncPresetBox();
+     }), true);
+ }
+@@ -542,13 +546,20 @@
+         "Referenz laden",
+         juce::File::getSpecialLocation(juce::File::userMusicDirectory),
+         "*.wav;*.aiff;*.aif;*.flac");
++
++    // FileChooser completes asynchronously. The editor can be closed while the
++    // native dialog is still open, so never capture the editor as a raw pointer.
++    juce::Component::SafePointer<M4NUMasterChannelAudioProcessorEditor> editor(this);
+     constexpr auto browserFlags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
+-    referenceChooser->launchAsync(browserFlags, [this](const juce::FileChooser& chooser)
+-    {
++    referenceChooser->launchAsync(browserFlags, [editor](const juce::FileChooser& chooser)
++    {
++        if (editor == nullptr)
++            return;
++
+         // The analysis runs on the processor's loader thread; timerCallback picks up the result.
+         const auto file = chooser.getResult();
+         if (file.existsAsFile())
+-            processor.requestReferenceLoad(file);
++            editor->processor.requestReferenceLoad(file);
+     });
+ }
+ void M4NUMasterChannelAudioProcessorEditor::drawMasterLimiter(juce::Graphics& g, juce::Rectangle<int> area) const
+@@ -1094,13 +1105,17 @@
+         auto bounds = slider.getBounds();
+         const bool limiterKnob = &slider == &limiterCeiling || &slider == &limiterAttack
+             || &slider == &limiterRelease || &slider == &limiterLink;
++        const bool compactKnob = &slider == &compSc || &slider == &imageLowWidth || &slider == &imageMidWidth
++            || &slider == &imageHighWidth || &slider == &imageLowXover || &slider == &imageHighXover
++            || &slider == &clipTransient || &slider == &clipSustain || &slider == &clipDrive
++            || &slider == &clipMix || &slider == &clipKnee;
+         const int captionWidth = limiterKnob ? juce::jmax(bounds.getWidth() + 8, 52)
+-            : juce::jmax(bounds.getWidth() + 16, 64);
++            : juce::jmax(bounds.getWidth() + (compactKnob ? 8 : 16), compactKnob ? 48 : 64);
+         const int captionX = bounds.getCentreX() - captionWidth / 2;
+         g.setColour(dim);
+         g.setFont(font(9.0f, true));
+         g.drawText(slider.getName(), captionX, bounds.getY() - 14, captionWidth, 12, juce::Justification::centred, false);
+-        const int boxW = limiterKnob ? 52 : 54;
++        const int boxW = limiterKnob ? 52 : (compactKnob ? 46 : 54);
+         auto valueBox = juce::Rectangle<int>(bounds.getCentreX() - boxW / 2, bounds.getBottom() + 3, boxW, 15);
+         g.setColour(inset);
+         g.fillRoundedRectangle(valueBox.toFloat(), 2.0f);
+@@ -1414,19 +1429,32 @@
+         for(size_t i=0;i<v.size();++i){int col=(int)(i%3),row=(int)(i/3);int x=imageBody.getX()+(int)std::lround((col+0.5)*imageBody.getWidth()/3.0);v[i]->setBounds(x-cell/2,top+row*step,cell,cell);}
+     }
+ 
+-    // Keep the limiter face to its four primary controls. The clipper's auxiliary
+-    // controls were being placed outside this compact module and appeared clipped;
+-    // their DSP parameters remain registered and the processing path is unchanged.
+-    show({ &limiterCeiling, &limiterAttack, &limiterRelease, &limiterLink }, true);
+-    show({ &clipTransient, &clipSustain, &clipDrive, &clipMix, &clipKnee }, false);
+-    // Match the same balanced 2x2 control layout used by the compressor,
+-    // saturation and imager modules. This keeps knob size, spacing and labels
+-    // visually consistent instead of squeezing four controls into one row.
+-    // Reserve the left-side reduction meter and center the 2x2 limiter controls
+-    // in the actual remaining module body, matching the other modules visually.
+-    placeFour(limBody, limiterCeiling, limiterAttack, limiterRelease, limiterLink);
++    // The compact face exposes the four limiter controls. MORE swaps in the
++    // clipper controls instead of stacking two cramped panels on top of each other.
++    show({ &limiterCeiling, &limiterAttack, &limiterRelease, &limiterLink }, !limiterAdvanced);
++    show({ &clipTransient, &clipSustain, &clipDrive, &clipMix, &clipKnee }, limiterAdvanced);
++    if (!limiterAdvanced)
++        placeFour(limBody, limiterCeiling, limiterAttack, limiterRelease, limiterLink);
++    else
++    {
++        const int cell = juce::jlimit(24, 31, juce::jmin(31, (limBody.getWidth() - 24) / 3));
++        const int gapX = juce::jmax(5, (limBody.getWidth() - cell * 3) / 4);
++        const int stepY = cell + 26;
++        const int top = limBody.getCentreY() - (cell + stepY) / 2;
++        std::array<juce::Slider*, 5> clipKnobs { &clipTransient, &clipSustain, &clipDrive, &clipMix, &clipKnee };
++        for (size_t i = 0; i < clipKnobs.size(); ++i)
++        {
++            const int row = (int) (i / 3);
++            const int col = (int) (i % 3);
++            const int rowCount = row == 0 ? 3 : 2;
++            const int rowWidth = rowCount * cell + (rowCount - 1) * gapX;
++            const int left = limBody.getCentreX() - rowWidth / 2;
++            clipKnobs[i]->setBounds(left + col * (cell + gapX), top + row * stepY, cell, cell);
++        }
++    }
+     limiterSetButton.setVisible(true);
+-    clipDeltaButton.setVisible(false);
++    clipOnButton.setVisible(limiterAdvanced);
++    clipDeltaButton.setVisible(limiterAdvanced);
+     compSetButton.setButtonText(compAdvanced ? "MAIN" : "MORE");
+     satSetButton.setButtonText(satAdvanced ? "MAIN" : "MORE");
+     imageSetButton.setButtonText(imageAdvanced ? "MAIN" : "MORE");
+@@ -1443,6 +1471,8 @@
+     limiterOnButton.setBounds(limArea.getRight() - 44, limArea.getY() + 6, 34, 18);
+     // Place MORE/MAIN exactly in the former LIMIT label position beside the meter.
+     limiterSetButton.setBounds(limMeterArea.getRight() + 4, limArea.getY() + 5, 42, 18);
+-    clipDeltaButton.setBounds(limArea.getRight() - 134, limArea.getY() + 6, 42, 18);
++    clipOnButton.setBounds(limArea.getRight() - 138, limArea.getY() + 6, 42, 18);
++    clipDeltaButton.setBounds(limArea.getRight() - 92, limArea.getY() + 6, 42, 18);
++    clipOnButton.setVisible(limiterAdvanced);
+     clipDeltaButton.setVisible(limiterAdvanced);
+ }
+--- a/Source/EqGraph.h
++++ b/Source/EqGraph.h
+@@ -2,8 +2,8 @@
+ 
+ #include "PluginProcessor.h"
+ #include "UiSupport.h"
++#include <array>
+ #include <cmath>
+-#include <vector>
+ 
+ using namespace Ui;
+ 
+@@ -14,6 +14,16 @@
+         : processor(processorToUse), readout(readoutToUse)
+     {
+         readout.setText({}, juce::dontSendNotification);
++        clipPath.preallocateSpace(16);
++        traceFillPath.preallocateSpace(8192);
++        traceOutPath.preallocateSpace(8192);
++        traceInPath.preallocateSpace(8192);
++        tracePeakPath.preallocateSpace(8192);
++        traceReferencePath.preallocateSpace(8192);
++        for (auto& path : curves.bandPaths)
++            path.preallocateSpace((CurveCache::steps + 1) * 3);
++        curves.mainPath.preallocateSpace((CurveCache::steps + 1) * 3);
++        curves.sidePath.preallocateSpace((CurveCache::steps + 1) * 3);
+     }
+ 
+     void cycleResolution()
+@@ -34,10 +44,10 @@
+     void paint(juce::Graphics& g) override
+     {
+         auto bounds = getLocalBounds().toFloat();
+-        juce::Path clip;
+-        clip.addRoundedRectangle(bounds, 4.0f);
++        clipPath.clear();
++        clipPath.addRoundedRectangle(bounds, 4.0f);
+         g.saveState();
+-        g.reduceClipRegion(clip);
++        g.reduceClipRegion(clipPath);
+ 
+         g.setColour(inset);
+         g.fillRect(bounds);
+@@ -164,9 +174,10 @@
+             const float fraction = position - (float) left;
+             return displayValue(values, left) + (displayValue(values, right) - displayValue(values, left)) * fraction;
+         };
+-        auto buildTrace = [&](const std::array<float, M4NUMasterChannelAudioProcessor::spectrumBandCount>& values, bool closeFill)
+-        {
+-            juce::Path path;
++        auto buildTrace = [&](juce::Path& path,
++            const std::array<float, M4NUMasterChannelAudioProcessor::spectrumBandCount>& values, bool closeFill)
++        {
++            path.clear();
+             const int columns = juce::jmax(2, juce::roundToInt(plot.getWidth()));
+             bool started = false;
+             float firstX = plot.getX();
+@@ -209,7 +220,6 @@
+                 path.lineTo(firstX, plot.getBottom());
+                 path.closeSubPath();
+             }
+-            return path;
+         };
+ 
+         g.saveState();
+@@ -218,17 +228,20 @@
+         for (float db = -12.0f; db >= -60.0f; db -= 12.0f)
+             g.drawHorizontalLine(juce::roundToInt(spectrumY(db)), plot.getX(), plot.getRight());
+ 
+-        const juce::Path outputFill = buildTrace(shownOut, true);
++        buildTrace(traceFillPath, shownOut, true);
+         juce::ColourGradient spectrumFill(silver.withAlpha(0.22f), plot.getX(), plot.getY(),
+             silver.withAlpha(0.03f), plot.getX(), plot.getBottom(), false);
+         g.setGradientFill(spectrumFill);
+-        g.fillPath(outputFill);
++        g.fillPath(traceFillPath);
+         g.setColour(silver.withAlpha(0.55f));
+-        g.strokePath(buildTrace(shownOut, false), juce::PathStrokeType(1.15f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
++        buildTrace(traceOutPath, shownOut, false);
++        g.strokePath(traceOutPath, juce::PathStrokeType(1.15f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+         g.setColour(dim.withAlpha(0.7f));
+-        g.strokePath(buildTrace(shownIn, false), juce::PathStrokeType(1.0f, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
++        buildTrace(traceInPath, shownIn, false);
++        g.strokePath(traceInPath, juce::PathStrokeType(1.0f, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
+         g.setColour(silver.withAlpha(0.38f));
+-        g.strokePath(buildTrace(peakOut, false), juce::PathStrokeType(1.0f));
++        buildTrace(tracePeakPath, peakOut, false);
++        g.strokePath(tracePeakPath, juce::PathStrokeType(1.0f));
+ 
+         if (processor.hasReference())
+         {
+@@ -239,7 +252,8 @@
+             for (int band = 0; band < spectrumBands; ++band)
+                 shifted[(size_t) band] = processor.referenceSpectrumDb[(size_t) band].load(std::memory_order_relaxed) + shift;
+             g.setColour(accentDeep.withAlpha(0.9f));
+-            g.strokePath(buildTrace(shifted, false), juce::PathStrokeType(1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
++            buildTrace(traceReferencePath, shifted, false);
++            g.strokePath(traceReferencePath, juce::PathStrokeType(1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+         }
+ 
+         if (hovering)
+@@ -621,8 +635,6 @@
+         if (sampleRate != curves.sampleRate)
+         {
+             curves.sampleRate = sampleRate;
+-            curves.hz.resize((size_t) points);
+-            curves.phases.resize((size_t) points);
+             for (int step = 0; step < points; ++step)
+             {
+                 const double hz = 20.0 * std::pow(1000.0, (double) step / (double) CurveCache::steps);
+@@ -638,7 +650,6 @@
+                 continue;
+             curves.bands[(size_t) band] = state;
+             auto& db = curves.bandDb[(size_t) band];
+-            db.resize((size_t) points);
+             for (int step = 0; step < points; ++step)
+                 db[(size_t) step] = (float) EqResponse::magnitudeDb(state.coeffs, curves.phases[(size_t) step]);
+             responseChanged = true;
+@@ -781,6 +792,7 @@
+     bool spectrumPrimed = false;
+     bool hovering = false;
+     float hoverX = 0.0f;
++    juce::Path clipPath, traceFillPath, traceOutPath, traceInPath, tracePeakPath, traceReferencePath;
+     int analyzerBands = 192;
+     bool analyzerTilt = false;
+ 
+@@ -791,9 +803,9 @@
+         double sampleRate = 0.0;
+         juce::Rectangle<float> plot;
+         Bands bands;
+-        std::vector<float> hz;
+-        std::vector<EqResponse::UnitPhase> phases;
+-        std::array<std::vector<float>, EqResponse::bandCount> bandDb;
++        std::array<float, steps + 1> hz {};
++        std::array<EqResponse::UnitPhase, steps + 1> phases {};
++        std::array<std::array<float, steps + 1>, EqResponse::bandCount> bandDb {};
+         std::array<juce::Path, EqResponse::bandCount> bandPaths;
+         juce::Path mainPath, sidePath;
+     };
+--- a/tests/realtime_alloc_check.cpp
++++ b/tests/realtime_alloc_check.cpp
+@@ -83,6 +83,7 @@
+ 
+ int main()
+ {
++    juce::ScopedJuceInitialiser_GUI juceInitialiser;
+     M4NUMasterChannelAudioProcessor processor;
+     bool passed = true;
+ 
+--- a/tests/pdc_impulse_check.cpp
++++ b/tests/pdc_impulse_check.cpp
+@@ -87,6 +87,7 @@
+ 
+ int main()
+ {
++    juce::ScopedJuceInitialiser_GUI juceInitialiser;
+     bool passed = true;
+     passed = runImpulseCase(44100.0, 0.5f) && passed;
+     passed = runImpulseCase(48000.0, 1.5f) && passed;
+--- /dev/null
++++ b/tests/image_lr4_check.cpp
+@@ -0,0 +1,73 @@
++#include <algorithm>
++#include <cmath>
++#include <complex>
++#include <cstdio>
++
++namespace
++{
++using C = std::complex<double>;
++struct Biquad { double b0, b1, b2, a1, a2; };
++
++Biquad butterworth(double sampleRate, double frequency, bool highpass)
++{
++    const double w = 2.0 * 3.14159265358979323846 * frequency / sampleRate;
++    const double c = std::cos(w);
++    const double alpha = std::sin(w) / (2.0 * 0.7071067811865476);
++    const double a0 = 1.0 + alpha;
++    const double a1 = -2.0 * c / a0;
++    const double a2 = (1.0 - alpha) / a0;
++    if (highpass)
++        return { (1.0 + c) * 0.5 / a0, -(1.0 + c) / a0, (1.0 + c) * 0.5 / a0, a1, a2 };
++    return { (1.0 - c) * 0.5 / a0, (1.0 - c) / a0, (1.0 - c) * 0.5 / a0, a1, a2 };
++}
++
++C response(const Biquad& b, double frequency, double sampleRate)
++{
++    const C z1 = std::polar(1.0, -2.0 * 3.14159265358979323846 * frequency / sampleRate);
++    const C z2 = z1 * z1;
++    return (b.b0 + b.b1 * z1 + b.b2 * z2) / (1.0 + b.a1 * z1 + b.a2 * z2);
++}
++
++C lr4(const Biquad& b, double frequency, double sampleRate)
++{
++    const C h = response(b, frequency, sampleRate);
++    return h * h;
++}
++
++C allpass(const Biquad& b, double frequency, double sampleRate)
++{
++    const C z1 = std::polar(1.0, -2.0 * 3.14159265358979323846 * frequency / sampleRate);
++    const C z2 = z1 * z1;
++    return (b.a2 + b.a1 * z1 + z2) / (1.0 + b.a1 * z1 + b.a2 * z2);
++}
++
++}
++
++int main()
++{
++    constexpr double fs = 384000.0;
++    const auto lowLp = butterworth(fs, 180.0, false);
++    const auto lowHp = butterworth(fs, 180.0, true);
++    const auto highLp = butterworth(fs, 2500.0, false);
++    const auto highHp = butterworth(fs, 2500.0, true);
++    double worstBass = 0.0;
++    double worstThreeBand = 0.0;
++    for (int i = 0; i <= 600; ++i)
++    {
++        const double hz = 20.0 * std::pow(1000.0, (double)i / 600.0);
++        const C bassSum = lr4(lowLp, hz, fs) + lr4(lowHp, hz, fs);
++        const C apLow = allpass(highLp, hz, fs);
++        const C low = apLow * lr4(lowLp, hz, fs);
++        const C highPassedLow = lr4(lowHp, hz, fs);
++        const C mid = lr4(highLp, hz, fs) * highPassedLow;
++        const C high = lr4(highHp, hz, fs) * highPassedLow;
++        const C sum = low + mid + high;
++        worstBass = std::max(worstBass, std::abs(std::abs(bassSum) - 1.0));
++        worstThreeBand = std::max(worstThreeBand, std::abs(std::abs(sum) - 1.0));
++    }
++    std::printf("Bass LR4 complementary magnitude error: %.9f\n", worstBass);
++    std::printf("Three-band LR4 magnitude error: %.9f\n", worstThreeBand);
++    const bool passed = worstBass < 1.0e-8 && worstThreeBand < 1.0e-8;
++    std::printf("image_lr4_check: %s\n", passed ? "PASS" : "FAIL");
++    return passed ? 0 : 1;
++}
+--- /dev/null
++++ b/docs/DSP-UI-FIXES-2026-12-22.md
+@@ -0,0 +1,26 @@
++# M4NU Master Channel — DSP/UI fixes (2026-12-22)
++
++## Implemented
++
++- Replaced the stereo-image low/mid/high subtraction split with complementary LR4 LP/HP pairs. The low branch is phase-aligned with a high-crossover all-pass; the three bands sum to the expected all-pass response.
++- Replaced the bass-mono high-pass/subtraction construction with a complementary LR4 low/high split. Bass mono attenuates the side component below the selected crossover while preserving a flat all-pass magnitude response.
++- Added the missing audio-thread smoother target updates for clipper mix/knee and all five multiband-image controls.
++- Made the true-peak limiter's release envelope follow the Auto/Manual release setting.
++- Scaled clipper idle memory by drive and made the shaping gate account for drive and knee.
++- Clamped rolling loudness sums after ring-buffer subtraction to prevent negative floating-point residue.
++- Reworked EQ graph caches and spectrum traces to fixed-size arrays and reusable preallocated paths; removed per-frame path/vector construction.
++- Added a visible CLIP enable control alongside DELTA in the expanded limiter/clipper panel; removed the ineffective saturation SET control.
++- Explicitly reset RMS blend, multiband image values/crossovers and clipper delta when applying factory presets. All slider origin-reset registrations remain automatic through the common knob setup.
++- Retained safe asynchronous editor callbacks and reduced the editor timer to 30 Hz.
++- Added JUCE GUI initialisation to the PDC impulse and realtime-allocation probes.
++
++## Validation
++
++- `image_lr4_check`: PASS; complementary bass split and three-band LR4 magnitude errors are below 1e-8 over 20 Hz–20 kHz.
++- Existing standalone `bass_lr4_check`: executes successfully.
++- Static check: EQ graph contains no `std::vector` cache or local per-paint trace `juce::Path`.
++- Full JUCE configure/build and JUCE-backed CTest suite were not executable in this environment: the archive contains generated Windows build output but not the JUCE source tree (`JUCE/CMakeLists.txt`). The project expects JUCE at `C:/safe/Juce/JUCE` on the user's Windows machine.
++
++## Not claimed
++
++No Windows VST3/Standalone build, FL Studio host validation, realtime-allocation test run, or complete JUCE DSP suite pass is claimed by this report.

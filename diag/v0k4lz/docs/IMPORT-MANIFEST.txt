@@ -1,0 +1,32 @@
+Fehlende Originaldateien aus M4NU_VOK4LZ_Realtime_Hardening_Source.zip
+
+Diese Dateien waren im geprüften GitLab-Baum nicht vorhanden. Inhalte wurden unverändert aus dem Archiv übernommen.
+
+Datei | Bytes | SHA-256
+V0K4LZ/Source/PluginProcessor.h | 14018 | da9cb87ee0c824e99705de7c3abc476e6664741570bc776047a98889159075cc
+V0K4LZ/Source/PluginEditor.h | 9328 | 81f8c989988e9a757bae9cc676eba80e21f4a847e9497859618caf3fb76c3f30
+V0K4LZ/Source/UiSupport.h | 5788 | a50daba79bd9c0c99c33e2f49247688c07fb247c6c7730d49cab829e27dff9c8
+V0K4LZ/Source/PluginEditor.cpp | 102280 | 79bbc17a1262e397bf53c1b327517c2c13f997f50923159f6c29b31cf07e4242
+V0K4LZ/Source/dsp/Reverb.h | 13183 | 64852b3578b083bbcd82d8435cfa8c5af7a0e7f0fea19df3632c22e0b9b5c644
+V0K4LZ/Source/dsp/DeEsser.h | 11285 | 7ce4b8122323b6dd69a935d39aebd6f6c538b6b6147d4fa3e6aa82bde9b85a28
+V0K4LZ/Source/dsp/Gate.h | 12707 | 3faeb400889f0d29327c73d6185c3f9c0b803b938d4de2bf1cd5c76f9d5a3609
+V0K4LZ/Source/PluginProcessor.cpp | 120548 | 4ef91770b6962b8a23fa60cd83e63e6cf6055caac60e92cc4a00f7488cd2170e
+V0K4LZ/Source/EqGraph.h | 24525 | 5da86743ff5c10b7381d9c4fe8b0806b1e0098292845531eb520d091aa7151ce
+V0K4LZ/Source/EqResponse.h | 5096 | c9828094a04dd501dda1eaf8c8a3e35cdbe31019d6e7546152878359a6c02d30
+V0K4LZ/Source/EditorLookAndFeel.h | 14443 | 61e2fec6d4158597726591234346de37b779c0b150e5ca82b62eaa6c27bdb1f1
+V0K4LZ/tests/engine_check.cpp | 20357 | 0a6c51835ed884ebd94ed5b28ca4ff2c236ee4cd85d0a974473408ef7f06b73b
+V0K4LZ/tests/chain_probe.cpp | 23267 | 2e6f38e1316db03037f44e79ee445a951dd7d0d800637f5ad76119ec007cafec
+V0K4LZ/tests/ui_eq_probe.cpp | 13420 | d60ca8a96943949b7e9473393d11fba71a45adcd4e586636f5c12f52b26f2cef
+V0K4LZ/tests/detail_check.cpp | 11303 | b2978fd1220be950f7af02aba33291bf6001ac47cf2baf03becde1837d8b5bc1
+V0K4LZ/tests/popup_probe.cpp | 4012 | cab25d443bdb4eec3137f131a686031e9247a247ce1c46da2e0a7c8357614ada
+V0K4LZ/tests/realtime_alloc_check.cpp | 1933 | 70992da581b19da243bca89ccf7c7f02f8fbe94c0178317e0252364366167d55
+V0K4LZ/tests/header_stereo_probe.cpp | 14422 | ecb4ccc3afe20c1aed8f4ccc505acfd6ec716e1e6439d5a3bc710baaba175724
+V0K4LZ/tests/clipper_check.cpp | 4229 | 88438bf02e29bd0184f72ea665def9e0fd192179a9056bbff9ae3faf4afca584
+V0K4LZ/tests/dsp_pro_check.cpp | 20334 | d95524171d26733455b99752ff2d8514e94ef004d56d4f4ef5b370460fb15884
+V0K4LZ/VST3 host validation is manual; no source probe is included in this import. | 2123 | f4e9cf0b4679b8da07a6175d41719b7fd60824dc8874637121b4e69c6a4da05a
+V0K4LZ/tests/dsp_probe.cpp | 12998 | d0ce335129c3616b3466b40ed83926765e3519c26de58ac64a3f3dcf92335696
+V0K4LZ/DSP-REALTIME-HARDENING.md | 2083 | 9c1ccb22a23faf569558c3805780a1caac41078b5744a023a8f5c5e63909c37b
+V0K4LZ/Assets/m4nu-engine-icon.png | 212435 | 87f18c4f6da4195d0ef61b35b2cb7c5fe21476d2b68a146a0f9bc5fe38a6192c
+V0K4LZ/Assets/m4nu-engine-logo.png | 770004 | c155f4cc9c19e7aeb32d19c2fdc3e8adf209ca190bdc65298a7864a4d7c79b7d
+
+Validation note: tests/vst3_load_probe.cpp was referenced by historical test notes but is absent from the imported source tree. CTest covers the checked-in engine, chain, DSP, clipper and realtime-allocation probes; VST3 host loading remains a separate validation step.

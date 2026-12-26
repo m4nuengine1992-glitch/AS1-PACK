@@ -1,0 +1,8 @@
+Build-Verzeichnis
+
+Das zuvor mitgelieferte build/ war ein generierter Visual-Studio/CMake-Ordner und enthielt einen veralteten absoluten JUCE-Pfad.
+Es wurde aus dieser bereinigten Projektmappe entfernt. build.cmd erzeugt die Lösung mit dem aktuellen JUCE-Pfad neu:
+C:\safe\juce\juce
+
+Release-Build: build.cmd
+Regressionstests: tools\run_checks.cmd
