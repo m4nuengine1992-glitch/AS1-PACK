@@ -147,10 +147,6 @@ void ArrangeView::rebuild()
             header->onFreeze = [this] (const auto& ids) { if (onFreeze) onFreeze (ids); };
             header->onMade = [this] (juce::int64 made) { select (made, 0); };
             header->setPlain (plainHeaders);
-
-            if (makeStrip)
-                header->setStrip (makeStrip (id));
-
             headerArea.addAndMakeVisible (*header);
         }
 
@@ -191,6 +187,7 @@ void ArrangeView::setPlainHeaders (bool shouldBePlain)
     if (std::exchange (plainHeaders, shouldBePlain) == shouldBePlain)
         return;
 
+    headerWidth = plainHeaders ? plainHeader : fullHeader;
     flowButton.setVisible (! plainHeaders); // no room
 
     for (auto& header : headers)
@@ -198,12 +195,6 @@ void ArrangeView::setPlainHeaders (bool shouldBePlain)
 
     resized();
     repaint();
-}
-
-void ArrangeView::setChannels (bool shouldShow)
-{
-    if (std::exchange (channels, shouldShow) != shouldShow)
-        resized();
 }
 
 juce::int64 ArrangeView::getCurrentPattern() const
@@ -373,7 +364,7 @@ void ArrangeView::updateScrollBars()
     {
         const auto* track = session.getSong().findTrack (header->getTrackID());
         const int takes = track != nullptr && shownTakes.count (track->id) > 0 ? (int) track->takes.size() : 0;
-        rowTops.push_back (rowTops.back() + (track != nullptr && session.getSong().isFolded (*track) ? 0 : (track != nullptr ? TrackHeader::getMainHeight (*track, showsChannels()) : TrackHeader::usualHeight) + takes * takeHeight));
+        rowTops.push_back (rowTops.back() + (track != nullptr && session.getSong().isFolded (*track) ? 0 : (track != nullptr ? TrackHeader::getMainHeight (*track) : TrackHeader::usualHeight) + takes * takeHeight));
     }
 
     const int contentHeight = rowTops.back();
@@ -391,17 +382,17 @@ void ArrangeView::updateScrollBars()
 int ArrangeView::getMainHeight (int row) const
 {
     const auto& tracks = session.getSong().tracks;
-    return juce::isPositiveAndBelow (row, (int) tracks.size()) ? TrackHeader::getMainHeight (tracks[(size_t) row], showsChannels()) : TrackHeader::usualHeight;
+    return juce::isPositiveAndBelow (row, (int) tracks.size()) ? TrackHeader::getMainHeight (tracks[(size_t) row]) : TrackHeader::usualHeight;
 }
 
 /** All audio tracks at once. */
 void ArrangeView::zoomTracks (double factor)
 {
-    session.edit ([this, factor] (Song& song)
+    session.edit ([factor] (Song& song)
     {
         for (auto& track : song.tracks)
             if (track.role == Track::Role::track && ! track.isInstrument())
-                track.height = juce::jlimit (TrackHeader::smallest, TrackHeader::highest, juce::roundToInt (TrackHeader::getMainHeight (track, showsChannels()) * factor));
+                track.height = juce::jlimit (TrackHeader::smallest, TrackHeader::highest, juce::roundToInt (TrackHeader::getMainHeight (track) * factor));
     }, "heights");
 }
 
@@ -438,9 +429,6 @@ void ArrangeView::scrollBarMoved (juce::ScrollBar* bar, double start)
 
 void ArrangeView::resized()
 {
-    // The channels lie in the headers as long as that leaves room for the clips.
-    headerWidth = plainHeaders ? plainHeader : channels && makeStrip && getWidth() >= wideHeader + 300 ? wideHeader : fullHeader;
-
     auto area = getLocalBounds();
     horizontal.setBounds (area.removeFromBottom (barSize).withTrimmedLeft (headerWidth).withTrimmedRight (barSize));
     vertical.setBounds (area.removeFromRight (barSize).withTrimmedTop (rulerHeight));

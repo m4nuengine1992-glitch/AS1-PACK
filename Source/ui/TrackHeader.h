@@ -40,25 +40,6 @@ struct LevelMeter
 
     void update (float left, float right) noexcept;
     void paint (juce::Graphics&, juce::Rectangle<int>) const;
-
-    /** Two rows of lamps behind glass. */
-    void paintLamps (juce::Graphics&, juce::Rectangle<int>) const;
-};
-
-/** A metal cap in a slot, lying or upright. Without `metal` it is a slider like all others. */
-struct MetalFader final : public juce::Slider
-{
-    MetalFader() : Slider (LinearHorizontal, NoTextBox) {}
-    void paint (juce::Graphics&) override;
-    bool metal = false;
-};
-
-/** Switches of a channel: raised, and pressed in with a light while they are on. */
-struct SwitchLook final : public juce::LookAndFeel_V4
-{
-    SwitchLook();
-    void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool isOver, bool isDown) override;
-    int getSliderThumbRadius (juce::Slider&) override;
 };
 
 /** What a kind of instrument is called on its track and its window. */
@@ -67,22 +48,14 @@ juce::String getKindName (Instrument::Type);
 /** Ways to give the pads of a drum track channels of their own in the mixer. */
 juce::PopupMenu getPadChannelMenu (Session&, juce::int64 drumID);
 
-/** The plugins of one channel, for its header. */
-class InsertStrip : public juce::Component
-{
-public:
-    virtual void refresh() = 0;
-};
-
 /** Name, mixer and input of one track. Below that, a row for each take if they are shown. */
 class TrackHeader final : public juce::Component, public juce::TooltipClient
 {
 public:
-    static constexpr int usualHeight = 78, audioHeight = 140, channelHeight = 64, smallest = 44, highest = 600, takeHeight = 30;
+    static constexpr int usualHeight = 78, audioHeight = 140, smallest = 44, highest = 600, takeHeight = 30;
 
-    /** Without the takes. Audio gets more room than patterns, unless the user has chosen something else. With a channel in the
-        header all get as much as that needs. */
-    static int getMainHeight (const Track&, bool withChannel = false);
+    /** Without the takes. Audio gets more room than patterns, unless the user has chosen something else. */
+    static int getMainHeight (const Track&);
 
     /** This track, or all of its kind. 0: back to the usual height. */
     void setTrackHeight (int height, bool all);
@@ -103,11 +76,6 @@ public:
     std::function<void (const std::set<juce::int64>&)> onFreeze;
     std::function<void (juce::PopupMenu&)> addPresetsTo;
     std::function<juce::StringArray()> getInputNames;
-
-    /** The plugins of the track, shown while the header is wide. */
-    void setStrip (std::unique_ptr<InsertStrip>);
-
-    static constexpr int wideWidth = 344;
 
     juce::int64 getTrackID() const noexcept     { return trackID; }
     void refresh (bool isSelected);
@@ -133,8 +101,6 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override;
 
 private:
-    bool isWide() const         { return strip != nullptr && ! plain && getWidth() >= wideWidth; }
-    void placeWide();
     int getMainHeight() const;
     bool isOnEdge (const juce::MouseEvent&) const;
     void editTrack (const std::function<void (Track&)>&, const juce::String& mergeKey);
@@ -143,7 +109,6 @@ private:
     void editTakes (const std::function<void (Track&, Song&)>&);
     juce::Rectangle<int> getTakeArea (int index) const  { return { 0, getMainHeight() + index * takeHeight, getWidth(), takeHeight }; }
 
-    juce::SharedResourcePointer<SwitchLook> look;   // outlives the buttons
     Session& session;
     PlaybackEngine& engine;
     const juce::int64 trackID;
@@ -166,9 +131,9 @@ private:
     juce::Label name;
     juce::TextButton mute { "M" }, solo { "S" }, arm { "R" }, automation { "A" }, takes, input, remove;
     juce::Label takeName;   // only there while it is being edited
-    std::unique_ptr<InsertStrip> strip;
     int renamedTake = -1;
-    MetalFader volume, pan;
+    juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
+    juce::Slider pan { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
     LevelMeter meter;
     juce::Rectangle<int> meterArea, gripArea;
 
