@@ -132,6 +132,10 @@ void MainComponent::updateStage()
     {
         elementButtons[i].setVisible (! classic);
         elementButtons[i].setToggleState (shows (elements[i].id), juce::dontSendNotification);
+
+        // The channels of the mixer have the plugins, so this window does not show them a second time.
+        if (juce::String (elements[i].id) == "slots")
+            elementButtons[i].setButtonText (shows ("channels") ? "Sends" : elements[i].name);
     }
 
     // The mixer has the fader of each track and of the master, so they are not shown twice.
@@ -158,6 +162,8 @@ void MainComponent::updateStage()
 
     audioEditor.setVisible (shows ("spectrum"));
     mixer.setDesk (true);
+    mixer.setSlotsShowPlugins (! shows ("channels"));
+    workspace.setTitle ("slots", shows ("channels") ? "Sends und Ausgang" : "Plugins und Sends");
     mixer.setVisible (shows ("channels"));
     updateNotes();
     resized();

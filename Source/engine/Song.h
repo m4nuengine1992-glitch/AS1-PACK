@@ -283,6 +283,9 @@ struct Track
     bool isBus() const noexcept             { return role != Role::track; }
     bool playsPlugin() const noexcept       { return instrument.type == Instrument::Type::plugin; }
     Insert* findInsert (juce::int64 insertID) noexcept;
+
+    /** To this place in the chain, counted without it. The plugin that is the instrument stays in front. False: nothing changed. */
+    bool moveInsert (juce::int64 insertID, int place);
     Send* findSend (juce::int64 target) noexcept;
 
     /** Null if there is no such curve (yet). */

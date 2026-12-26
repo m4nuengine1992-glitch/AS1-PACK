@@ -3598,6 +3598,19 @@ static void checkRoll (const juce::File& folder)
     const bool inFront = track.inserts.size() == 2 && track.inserts[0] == first && track.inserts[1] == effect && track.playsPlugin();
     kept.replaceInstrument (track.id, plugin, "Zwei", &second);
     const bool swapped = track.inserts.size() == 2 && track.inserts[0] == second && track.inserts[1] == effect;
+    Insert last;
+    last.id = kept.nextID++;
+    last.name = "Limiter";
+    track.inserts.push_back (last);
+    const auto order = [&] { juce::String names; for (const auto& i : track.inserts) names << i.name << " "; return names; };
+    const bool toFront = track.moveInsert (last.id, 0) && order() == "Zwei Limiter Hall ";
+    const bool toEnd = track.moveInsert (last.id, 9) && order() == "Zwei Hall Limiter ";
+    const bool stays = ! track.moveInsert (last.id, 2) && ! track.moveInsert (second.id, 2) && ! track.moveInsert (-1, 1) && order() == "Zwei Hall Limiter ";
+    track.instrument.type = Instrument::Type::none;
+    const bool anywhere = track.moveInsert (second.id, 1) && order() == "Hall Zwei Limiter " && track.moveInsert (second.id, 0) && order() == "Zwei Hall Limiter ";
+    track.instrument.type = Instrument::Type::plugin;
+    track.inserts.pop_back();
+    check (toFront && toEnd && stays && anywhere, "Plugins umsortieren: Reihenfolge stimmt, das Instrument bleibt vorn");
     kept.replaceInstrument (track.id, bass, "808");
     check (inFront && swapped && track.inserts.size() == 1 && track.inserts[0] == effect && track.name == "Hook", "Instrument wechseln: Plugins kommen und gehen, Effekte und eigener Name bleiben");
 
