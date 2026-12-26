@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUVOK4LZ VERSION 1.1.0 LANGUAGES C CXX)
+project(M4NUVOK4LZ VERSION 1.1.1 LANGUAGES C CXX)
 
 # Runtime fest ins Plugin linken: läuft ohne Visual C++ Redistributable.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -77,7 +77,7 @@ target_link_libraries(M4NUVOK4LZ
         M4NUVOK4LZData
         juce::juce_audio_utils
         juce::juce_dsp
-        juce::juce_opengl
+       
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
@@ -95,7 +95,7 @@ if(BUILD_TESTING)
             Source/PluginEditorFactory.cpp)
         target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source")
         target_compile_definitions(${target} PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="M4NN4M VOK4LZ")
-        target_link_libraries(${target} PRIVATE M4NUVOK4LZData juce::juce_audio_utils juce::juce_dsp juce::juce_opengl
+        target_link_libraries(${target} PRIVATE M4NUVOK4LZData juce::juce_audio_utils juce::juce_dsp
             juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
         # Tests keep whole processors on the stack, which overflows the 1 MB Windows default.
         if(MSVC)

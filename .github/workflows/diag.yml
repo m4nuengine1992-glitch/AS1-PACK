@@ -28,19 +28,13 @@ jobs:
         run: |
           cmake -S diag/v0k4lz -B b-v -G "Visual Studio 17 2022" -A ${{ matrix.arch }} -DM4NU_JUCE_DIR=C:/JUCE -DBUILD_TESTING=OFF
           cmake --build b-v --config Release --target M4NUVOK4LZ_VST3 --parallel
-          cmake -S diag/master-channel- -B b-m -G "Visual Studio 17 2022" -A ${{ matrix.arch }} -DM4NU_JUCE_DIR=C:/JUCE -DBUILD_TESTING=OFF
-          cmake --build b-m --config Release --target M4NUMasterChannel_VST3 --parallel
       - name: Laden wie in der DAW
         if: always()
         shell: pwsh
         run: |
           $daw = (Get-ChildItem b-daw -Recurse -Filter 'AS1 PACK.exe' | Select-Object -First 1).FullName
-          foreach ($n in 'V0K4LZ','Master-Channel') {
-            Invoke-WebRequest "https://m4nu-engine-six.vercel.app/M4NN4M-$n-1.1.0-Setup.exe" -OutFile "$n.exe"
-            Start-Process "./$n.exe" '/S /32BIT' -Wait
-          }
           $base = if ('${{ matrix.arch }}' -eq 'Win32') { ${env:CommonProgramFiles(x86)} } else { $env:CommonProgramFiles }
-          $list = @(Get-ChildItem "$base\VST3" -Directory -Filter 'M4NN4M*') + @(Get-ChildItem b-v,b-m -Recurse -Directory -Filter 'M4NN4M*.vst3' | Where-Object { $_.FullName -match 'VST3' })
+          $list = @(Get-Item 'b-v\M4NUVOK4LZ_artefacts\Release\VST3\*.vst3')
           $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\${{ matrix.w }}\cdb.exe"
           "cdb: $(Test-Path $cdb)"
           $i = 0
