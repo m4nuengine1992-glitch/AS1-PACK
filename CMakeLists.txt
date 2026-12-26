@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.66.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.67.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -219,6 +219,7 @@ if(M4NU_BUILD_APP)
         Source/ui/Elements.cpp
         Source/ui/Layout.cpp
         Source/ui/Layout.h
+        Source/ui/WindowLook.cpp
         Source/ui/Workspace.cpp
         Source/ui/Workspace.h
         Source/ui/MainComponent.h

@@ -1,5 +1,6 @@
 #include "PluginCheck.h"
 #include "ui/MainComponent.h"
+#include "ui/WindowLook.h"
 
 class DawApplication final : public juce::JUCEApplication
 {
@@ -25,6 +26,7 @@ public:
         options.folderName = "M4NU";
         options.osxLibrarySubFolder = "Application Support";
         settings = std::make_unique<juce::PropertiesFile> (options);
+        juce::LookAndFeel::setDefaultLookAndFeel (&look);
         juce::Desktop::getInstance().setGlobalScaleFactor (MainComponent::getViewScale (*settings)); // before the first window
         window = std::make_unique<Window> (*settings);
 
@@ -53,6 +55,7 @@ public:
         check.reset();
         window.reset();
         settings.reset();
+        juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     }
 
 private:
@@ -69,6 +72,7 @@ private:
             setResizeLimits (1240, 400, 10000, 10000);
             centreWithSize (getWidth(), getHeight());
             setVisible (true);
+            WindowLook::darkenTitleBar (*this);
             getMain().grabKeyboardFocus();
         }
 
@@ -78,6 +82,7 @@ private:
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Window)
     };
 
+    WindowLook look;
     std::unique_ptr<PluginCheck> check;
     std::unique_ptr<juce::PropertiesFile> settings;
     std::unique_ptr<Window> window;
