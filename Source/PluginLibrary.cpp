@@ -72,14 +72,15 @@ std::vector<PluginLibrary::Entry> PluginLibrary::getEntries() const
     std::vector<Entry> entries;
 
     for (const auto& plugin : getBuiltInPlugins())
-        entries.push_back ({ plugin.name, {}, plugin.group, plugin.description, "m4nu:" + plugin.key, plugin.isInstrument });
+        if (plugin.isListed)
+            entries.push_back ({ plugin.name, {}, plugin.description, "m4nu:" + plugin.key, plugin.isInstrument });
 
     const juce::ScopedLock guard (lock);
     const auto firstExternal = (std::ptrdiff_t) entries.size();
 
     for (const auto& [path, scanned] : files)
         for (const auto& description : scanned.plugins)
-            entries.push_back ({ description.name, description.manufacturerName.isEmpty() ? juce::String ("Andere") : description.manufacturerName, {}, {},
+            entries.push_back ({ description.name, description.manufacturerName.isEmpty() ? juce::String ("Andere") : description.manufacturerName, {},
                                  description.createXml()->toString (juce::XmlElement::TextFormat().singleLine().withoutHeader()), description.isInstrument, isOwn (path) });
 
     std::sort (entries.begin() + firstExternal, entries.end(), [] (const auto& a, const auto& b) { return a.name.compareIgnoreCase (b.name) < 0; });

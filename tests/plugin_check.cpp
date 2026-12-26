@@ -102,6 +102,17 @@ int main (int numArguments, char** arguments)
         check (inside, "Hall: Pre-Delay liest nicht hinter dem Pufferende");
     }
 
+    {
+        juce::StringArray listed;
+
+        for (const auto& entry : getBuiltInPlugins())
+            if (entry.isListed)
+                listed.add (entry.key);
+
+        check (listed.joinIntoString (" ") == "vok4lz master eq compressor limiter hall delay demon aw-Galactic3 aw-GrindAmp aw-Pockey2", "Plugin-Auswahl: " + listed.joinIntoString (", "));
+    }
+
+    // The ones that left the menu are checked too: older projects still need them.
     for (const auto& entry : getBuiltInPlugins())
     {
         const auto name = entry.name + ": ";

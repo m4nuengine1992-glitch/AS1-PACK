@@ -1,4 +1,4 @@
-// Pockey2 as an early sampler: a grey case, faders, and a coarse liquid crystal display with what was measured.
+// Pockey2 as an early sampler: a wine red case, faders, and a coarse liquid crystal display with what was measured.
 
 #include "MeasuredDisplay.h"
 #include "PluginFace.h"
@@ -9,7 +9,7 @@
 
 namespace
 {
-const juce::Colour ink { 0xff1d2022 }, wine { 0xff8d2f47 }, dark { 0xff202427 };
+const juce::Colour ink { 0xff1e1433 }, print { 0xfff0e6ea }, violet { 0xff9a7bd6 }, dark { 0xff202427 };
 
 juce::Font makeFont (float height, bool bold = false)
 {
@@ -24,11 +24,11 @@ public:
     SamplerLook()
     {
         for (const auto& [id, colour] : std::initializer_list<std::pair<int, juce::Colour>> {
-                 { juce::Label::textColourId, ink },                        { juce::Slider::textBoxTextColourId, ink },
+                 { juce::Label::textColourId, print },                      { juce::Slider::textBoxTextColourId, print },
                  { juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack }, { juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack },
-                 { juce::Slider::textBoxHighlightColourId, juce::Colour (0xff8b9296) },
+                 { juce::Slider::textBoxHighlightColourId, juce::Colour (0xff9a7bd6) },
                  { juce::TextEditor::backgroundColourId, juce::Colour (0xffd8dadb) }, { juce::TextEditor::textColourId, ink },
-                 { juce::TextEditor::highlightedTextColourId, ink },        { juce::TextEditor::focusedOutlineColourId, wine },
+                 { juce::TextEditor::highlightedTextColourId, ink },        { juce::TextEditor::focusedOutlineColourId, violet },
                  { juce::CaretComponent::caretColourId, ink } })
             setColour (id, colour);
     }
@@ -43,13 +43,13 @@ public:
         for (int i = 0; i <= 10; ++i)
         {
             const float at = bottom - (float) (height * i) / 10.0f, length = i % 5 == 0 ? 11.0f : 6.0f;
-            g.setColour (ink.withAlpha (0.75f));
+            g.setColour (print.withAlpha (0.7f));
             g.fillRect (centre - 22.0f - length, at - 0.6f, length, 1.2f);
             g.fillRect (centre + 22.0f, at - 0.6f, length, 1.2f);
         }
 
         const juce::Rectangle<float> slot (centre - 3.5f, top - 9.0f, 7.0f, bottom - top + 18.0f);
-        g.setColour (juce::Colours::white.withAlpha (0.45f));
+        g.setColour (juce::Colours::white.withAlpha (0.22f));
         g.fillRoundedRectangle (slot.translated (0.0f, 1.0f), 3.5f);
         g.setColour (juce::Colour (0xff0d0f10));
         g.fillRoundedRectangle (slot, 3.5f);
@@ -57,13 +57,13 @@ public:
         const auto cap = juce::Rectangle<float> (36.0f, 28.0f).withCentre ({ centre, position });
         g.setGradientFill ({ juce::Colours::black.withAlpha (0.45f), centre, position + 6.0f, juce::Colours::transparentBlack, centre, position + 26.0f, true });
         g.fillEllipse (cap.translated (0.0f, 4.0f).expanded (4.0f, 2.0f));
-        juce::ColourGradient hollow (juce::Colour (0xff5b6266), 0.0f, cap.getY(), juce::Colour (0xff4a5054), 0.0f, cap.getBottom(), false);
-        hollow.addColour (0.18, juce::Colour (0xff3a3f42));
-        hollow.addColour (0.5, juce::Colour (0xff17191b));
-        hollow.addColour (0.82, juce::Colour (0xff353a3d));
+        juce::ColourGradient hollow (juce::Colour (0xffe3e6e8), 0.0f, cap.getY(), juce::Colour (0xffa9afb3), 0.0f, cap.getBottom(), false);
+        hollow.addColour (0.18, juce::Colour (0xffc3c8cb));
+        hollow.addColour (0.5, juce::Colour (0xff7d8488));
+        hollow.addColour (0.82, juce::Colour (0xffb7bcc0));
         g.setGradientFill (hollow);
         g.fillRoundedRectangle (cap, 3.0f);
-        g.setColour (slider.isMouseOverOrDragging() ? juce::Colours::white : juce::Colour (0xffe4e7e8));
+        g.setColour (slider.isMouseOverOrDragging() ? violet : ink);
         g.fillRect (cap.withSizeKeepingCentre (cap.getWidth(), 2.4f));
     }
 };
@@ -79,7 +79,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto area = getLocalBounds().toFloat();
-        g.setGradientFill ({ juce::Colour (0xffb4bfc4), 0.0f, area.getY(), juce::Colour (0xff98a5ab), 0.0f, area.getBottom(), false });
+        g.setGradientFill ({ juce::Colour (0xffc4aaf2), 0.0f, area.getY(), juce::Colour (0xff9273cf), 0.0f, area.getBottom(), false });
         g.fillRect (area);
 
         for (int row = 0; row < rows; ++row)
@@ -192,20 +192,20 @@ private:
         juce::Graphics g (image);
         g.addTransform (juce::AffineTransform::scale (2.0f));
         const juce::Rectangle<float> all (780.0f, 372.0f);
-        g.setGradientFill ({ juce::Colour (0xffc3c6c7), 0.0f, 0.0f, juce::Colour (0xffa3a8aa), 0.0f, all.getHeight(), false });
+        g.setGradientFill ({ juce::Colour (0xff8a2f4d), 0.0f, 0.0f, juce::Colour (0xff561a31), 0.0f, all.getHeight(), false });
         g.fillAll();
         juce::Random random (9);
 
         for (int i = 0; i < 26000; ++i) // the texture of the plastic
         {
-            g.setColour ((random.nextBool() ? juce::Colours::white : juce::Colours::black).withAlpha (random.nextFloat() * 0.07f));
+            g.setColour ((random.nextBool() ? juce::Colours::white : juce::Colours::black).withAlpha (random.nextFloat() * 0.06f));
             g.fillRect (random.nextFloat() * all.getWidth(), random.nextFloat() * all.getHeight(), 1.0f, 1.0f);
         }
 
         // Head with the name
         g.setGradientFill ({ juce::Colour (0xff33393c), 0.0f, 0.0f, dark, 0.0f, 54.0f, false });
         g.fillRect (all.withHeight (54.0f));
-        g.setColour (wine);
+        g.setColour (violet);
         g.fillRect (0.0f, 54.0f, all.getWidth(), 5.0f);
         g.setColour (juce::Colours::black.withAlpha (0.22f));
         g.fillRect (0.0f, 59.0f, all.getWidth(), 2.0f);
@@ -220,7 +220,7 @@ private:
 
         // The frame of the display, sunk into the case
         const auto frame = crystalArea.expanded (16.0f, 16.0f).withBottom (crystalArea.getBottom() + 30.0f);
-        g.setColour (juce::Colours::white.withAlpha (0.55f));
+        g.setColour (juce::Colours::white.withAlpha (0.25f));
         g.fillRoundedRectangle (frame.translated (0.0f, 1.5f), 8.0f);
         g.setGradientFill ({ juce::Colour (0xff131517), 0.0f, frame.getY(), juce::Colour (0xff2b3033), 0.0f, frame.getBottom(), false });
         g.fillRoundedRectangle (frame, 8.0f);
