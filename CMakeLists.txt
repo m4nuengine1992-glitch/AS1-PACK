@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.69.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.70.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -219,6 +219,8 @@ if(M4NU_BUILD_APP)
         Source/ui/Elements.cpp
         Source/ui/Layout.cpp
         Source/ui/Layout.h
+        Source/ui/SteadyWindow.cpp
+        Source/ui/SteadyWindow.h
         Source/ui/WindowLook.cpp
         Source/ui/Workspace.cpp
         Source/ui/Workspace.h
@@ -362,6 +364,24 @@ if(BUILD_TESTING)
             juce::juce_dsp
             juce::juce_recommended_config_flags
             juce::juce_recommended_warning_flags)
+        # Not a test: films how plugin windows open and close.
+        if(WIN32)
+            juce_add_console_app(daw_window_check PRODUCT_NAME "daw_window_check")
+            set_target_properties(daw_window_check PROPERTIES EXCLUDE_FROM_ALL TRUE)
+            target_sources(daw_window_check PRIVATE ${M4NU_PLUGIN_SOURCES} Source/ui/SteadyWindow.cpp Source/ui/SteadyWindow.h tests/window_check.cpp)
+            target_include_directories(daw_window_check PRIVATE Source plugins plugins/shims plugins/signalsmith)
+            target_compile_definitions(daw_window_check PRIVATE
+                JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1 JUCE_MODAL_LOOPS_PERMITTED=1)
+            target_link_libraries(daw_window_check PRIVATE
+                M4NUAirwindows
+                M4NUVok4lzData
+                M4NUMasterData
+                M4NUBummbleData
+                juce::juce_audio_utils
+                juce::juce_dsp
+                juce::juce_recommended_config_flags
+                juce::juce_recommended_warning_flags)
+        endif()
         add_test(NAME DAW.Plugins COMMAND daw_plugin_check)
         set_tests_properties(DAW.Plugins PROPERTIES TIMEOUT 1200)
         if(NOT M4NU_ENABLE_ASIO)

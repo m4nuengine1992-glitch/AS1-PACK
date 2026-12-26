@@ -1,4 +1,5 @@
 #include "PluginRack.h"
+#include "SteadyWindow.h"
 
 struct PluginRack::Window final : public juce::DocumentWindow
 {
@@ -23,12 +24,12 @@ struct PluginRack::Window final : public juce::DocumentWindow
         const auto area = screen != nullptr ? screen->userBounds.toNearestInt() : juce::Rectangle<int> (0, 0, 1280, 720);
         setTopLeftPosition (juce::jmax (area.getX(), area.getCentreX() - getWidth() / 2 + step), juce::jmax (area.getY() + 30, area.getCentreY() - getHeight() / 2 + step));
         setAlwaysOnTop (true); // in front of the main window
-        setVisible (true);
-        toFront (true);
+        SteadyWindow::show (*this);
     }
 
     ~Window() override
     {
+        SteadyWindow::hide (*this);
         setConstrainer (nullptr);
         clearContentComponent();
     }
