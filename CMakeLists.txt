@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.58.1 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.59.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -139,8 +139,10 @@ if(M4NU_BUILD_APP)
         plugins/master/Assets/fonts/Inter-Regular.ttf
         plugins/master/Assets/fonts/Inter-Medium.ttf)
 
+    juce_add_binary_data(M4NUBummbleData HEADER_NAME BummbleData.h NAMESPACE BummbleData SOURCES
+        plugins/bummble/Assets/m4nn4m-logo.png)
     # Their source is the same as in the plugin projects, so our warnings do not apply to it.
-    set_source_files_properties(plugins/Vok4lz.cpp plugins/MasterChannel.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>")
+    set_source_files_properties(plugins/Vok4lz.cpp plugins/MasterChannel.cpp plugins/Bummble.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>")
 
     # Free effects by Airwindows. Built apart, so our warnings do not apply to them.
     file(GLOB M4NU_AIRWINDOWS_SOURCES CONFIGURE_DEPENDS plugins/airwindows/*.cpp plugins/airwindows/effects/*.cpp)
@@ -158,6 +160,7 @@ if(M4NU_BUILD_APP)
         plugins/Limiter.cpp
         plugins/MasterChannel.cpp
         plugins/Vok4lz.cpp
+        plugins/Bummble.cpp
         plugins/Mda.cpp
         plugins/AmpFace.cpp
         plugins/GalaxyFace.cpp
@@ -267,6 +270,7 @@ if(M4NU_BUILD_APP)
         M4NUAirwindows
         M4NUVok4lzData
         M4NUMasterData
+        M4NUBummbleData
         M4NUTexts
         juce::juce_audio_utils
         juce::juce_dsp
@@ -306,6 +310,7 @@ if(BUILD_TESTING)
             M4NUAirwindows
             M4NUVok4lzData
             M4NUMasterData
+            M4NUBummbleData
             juce::juce_audio_utils
             juce::juce_dsp
             juce::juce_recommended_config_flags
@@ -322,6 +327,7 @@ if(BUILD_TESTING)
             M4NUAirwindows
             M4NUVok4lzData
             M4NUMasterData
+            M4NUBummbleData
             juce::juce_audio_utils
             juce::juce_dsp
             juce::juce_recommended_config_flags
@@ -338,6 +344,7 @@ if(BUILD_TESTING)
             M4NUAirwindows
             M4NUVok4lzData
             M4NUMasterData
+            M4NUBummbleData
             juce::juce_audio_utils
             juce::juce_dsp
             juce::juce_recommended_config_flags
