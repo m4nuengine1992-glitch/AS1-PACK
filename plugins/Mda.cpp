@@ -3,7 +3,7 @@
 
 #include <JuceHeader.h>
 #include "BuiltInPlugins.h"
-#include "PlainEditor.h"
+#include "PluginFace.h"
 
 #if JUCE_MSVC
  #pragma warning (disable: 4100 4244 4267 4305 4456 4457 4458 4838 4996)
@@ -70,9 +70,9 @@ template <typename Original>
 class Mda final : public Original
 {
 public:
-    explicit Mda (juce::String d)  : description (std::move (d)) {}
+    explicit Mda (juce::String k)  : key (std::move (k)) {}
 
-    juce::AudioProcessorEditor* createEditor() override     { return new PlainEditor (*this, description, "mda"); }
+    juce::AudioProcessorEditor* createEditor() override     { return makePluginFace (*this, key); }
 
     void getStateInformation (juce::MemoryBlock& block) override
     {
@@ -95,7 +95,7 @@ public:
     }
 
 private:
-    const juce::String description;
+    const juce::String key;
 };
 }
 
@@ -103,9 +103,9 @@ void addMda (std::vector<BuiltInPlugin>& list)
 {
     auto add = [&list]<typename Original> (const char* key, const char* name, const char* description, const char* group, bool isInstrument)
     {
-        list.push_back ({ key, name, juce::String::fromUTF8 (description), group, isInstrument, [description]
+        list.push_back ({ key, name, juce::String::fromUTF8 (description), group, isInstrument, [key]
         {
-            return std::unique_ptr<juce::AudioProcessor> (std::make_unique<Mda<Original>> (juce::String::fromUTF8 (description)));
+            return std::unique_ptr<juce::AudioProcessor> (std::make_unique<Mda<Original>> (key));
         } });
     };
 

@@ -2,6 +2,7 @@
 
 #include "../Source/ui/Layout.h"
 #include "BuiltInPlugins.h"
+#include "PluginMeasurement.h"
 #include "engine/TruePeak.h"
 #include "ui/Shortcuts.h"
 
@@ -79,7 +80,7 @@ Result run (juce::AudioProcessor& plugin, double rate, double seconds)
 }
 }
 
-int main()
+int main (int numArguments, char** arguments)
 {
     const juce::ScopedJuceInitialiser_GUI juce;
     const juce::ScopedNoDenormals noDenormals;
@@ -136,6 +137,55 @@ int main()
         first->prepareToPlay (44100.0, blockSize);
         const auto wild = run (*first, 44100.0, 2.0);
         check (wild.valid, name + "wild verstellt ohne Aussetzer (Spitze " + juce::String (wild.peak, 2) + ")");
+    }
+
+    // Every window opens, shows its measurement and closes again. With a folder as argument, pictures are saved there.
+    const auto pictures = numArguments > 1 ? juce::File::getCurrentWorkingDirectory().getChildFile (juce::String::fromUTF8 (arguments[1])) : juce::File();
+
+    for (const auto& entry : getBuiltInPlugins())
+    {
+        const auto plugin = createBuiltInPlugin (entry.key);
+        plugin->setRateAndBufferSizeDetails (44100.0, blockSize);
+        plugin->prepareToPlay (44100.0, blockSize);
+        const std::unique_ptr<juce::AudioProcessorEditor> window (plugin->createEditorAndMakeActive());
+
+        if (window == nullptr)
+        {
+            check (false, entry.name + ": Fenster geht auf");
+            continue;
+        }
+
+        juce::Component* display = nullptr;
+
+        for (auto* child : window->getChildren())
+            if (child->getComponentID() == "measurement")
+                display = child;
+
+        for (int i = 0; i < 200 && display != nullptr && ! display->getProperties().contains ("ready"); ++i)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+
+        check (! window->getBounds().isEmpty() && (display == nullptr || display->getProperties().contains ("ready")),
+               entry.name + ": Fenster geht auf (" + juce::String (window->getWidth()) + " x " + juce::String (window->getHeight()) + (display != nullptr ? ", mit Messung)" : ")"));
+
+        if (pictures != juce::File())
+        {
+            pictures.createDirectory();
+            const auto file = pictures.getChildFile (entry.key + ".png");
+            file.deleteFile();
+            juce::FileOutputStream stream (file);
+            juce::PNGImageFormat().writeImageToStream (window->createComponentSnapshot (window->getLocalBounds(), true, 2.0f), stream);
+        }
+    }
+
+    // The displays tell the truth: 24 dB over at 4 to 1 leaves 6, and a clean effect changes no frequency.
+    {
+        const auto compressor = createBuiltInPlugin ("compressor"), equaliser = createBuiltInPlugin ("eq");
+        const auto curve = PluginMeasurement::measure (*compressor, PluginMeasurement::Kind::dynamics, 1000.0, [] { return false; });
+        check (std::abs (curve.out.back() + 18.0f) < 0.7f && std::abs (curve.out.front() + 60.0f) < 0.5f, "Anzeige: Kennlinie des Kompressors (0 dB werden " + juce::String (curve.out.back(), 2) + ")");
+        const auto flat = PluginMeasurement::measure (*equaliser, PluginMeasurement::Kind::response, 1000.0, [] { return false; });
+        const auto range = std::minmax_element (flat.out.begin(), flat.out.end());
+        check (*range.first > -0.5f && *range.second < 0.5f, "Anzeige: gerader Frequenzgang (" + juce::String (*range.first, 2) + " bis " + juce::String (*range.second, 2) + " dB)");
+        check (PluginMeasurement::measure (*compressor, PluginMeasurement::Kind::dynamics, 1000.0, [] { return true; }).out.empty(), "Anzeige: Messung bricht ab");
     }
 
     // The compressor: 12 dB over at 4 to 1 leaves 3. And its side chain decides alone.

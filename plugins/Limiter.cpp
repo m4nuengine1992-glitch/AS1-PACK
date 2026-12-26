@@ -2,7 +2,7 @@
 
 #include "BuiltInBase.h"
 #include "BuiltInPlugins.h"
-#include "PlainEditor.h"
+#include "PluginFace.h"
 #include "engine/TruePeak.h"
 
 #include <atomic>
@@ -10,8 +10,6 @@
 
 namespace
 {
-juce::String utf8 (const char* text)    { return juce::String::fromUTF8 (text); }
-
 class Limiter final : public BuiltInBase
 {
 public:
@@ -104,7 +102,7 @@ public:
             shown.store (most, std::memory_order_relaxed);
     }
 
-    juce::AudioProcessorEditor* createEditor() override     { return new MeteredEditor (*this, "Limiter", utf8 ("True-Peak-Limiter"), 12.0f, [this] { return readReduction(); }); }
+    juce::AudioProcessorEditor* createEditor() override     { return makePluginFace (*this, "limiter", [this] { return readReduction(); }); }
 
 private:
     struct Slot { juce::int64 time = 0; float gain = 1.0f; };

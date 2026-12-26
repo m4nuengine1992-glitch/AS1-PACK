@@ -138,7 +138,10 @@ if(M4NU_BUILD_APP)
         plugins/MasterChannel.cpp
         plugins/Vok4lz.cpp
         plugins/Mda.cpp
-        plugins/PlainEditor.h
+        plugins/PluginFace.cpp
+        plugins/PluginFace.h
+        plugins/PluginMeasurement.cpp
+        plugins/PluginMeasurement.h
         plugins/SpaceEffects.cpp)
 
     juce_add_binary_data(M4NUTexts HEADER_NAME TextData.h NAMESPACE TextData SOURCES README.md Lizenzen.txt)
@@ -263,7 +266,7 @@ if(BUILD_TESTING)
         target_sources(daw_plugin_check PRIVATE ${M4NU_PLUGIN_SOURCES} Source/ui/Shortcuts.cpp Source/ui/Shortcuts.h Source/ui/Layout.cpp Source/ui/Layout.h tests/plugin_check.cpp)
         target_include_directories(daw_plugin_check PRIVATE Source plugins plugins/shims plugins/signalsmith)
         target_compile_definitions(daw_plugin_check PRIVATE
-            JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
+            JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1 JUCE_MODAL_LOOPS_PERMITTED=1)
         target_link_libraries(daw_plugin_check PRIVATE
             M4NUAirwindows
             M4NUVok4lzData

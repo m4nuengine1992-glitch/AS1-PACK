@@ -2,7 +2,7 @@
 // The sound code is unchanged, this file puts it into plugins for the DAW.
 
 #include "BuiltInPlugins.h"
-#include "PlainEditor.h"
+#include "PluginFace.h"
 
 #if JUCE_MSVC
  #pragma warning (push, 0)
@@ -87,15 +87,17 @@ template <typename Effect>
 class Airwindow final : public juce::AudioProcessor
 {
 public:
-    Airwindow (juce::String n, juce::String d, int numParameters)
+    Airwindow (juce::String n, int numParameters)
         : AudioProcessor (BusesProperties().withInput ("In", juce::AudioChannelSet::stereo()).withOutput ("Out", juce::AudioChannelSet::stereo())),
-          name (std::move (n)), description (std::move (d)), shown (makeEffect (44100.0))
+          name (std::move (n)), shown (makeEffect (44100.0))
     {
         for (int i = 0; i < numParameters; ++i)
         {
             char text[256] {};
             shown->getParameterName (i, text);
             const float initially = shown->getParameter (i);
+            plain.push_back (isPlain (i));
+            shown->setParameter (i, initially);
             auto parameter = std::make_unique<juce::AudioParameterFloat> (juce::ParameterID ("p" + juce::String (i), 1), toGerman (juce::String (text).trim()),
                 juce::NormalisableRange<float> (0.0f, 1.0f), initially,
                 juce::AudioParameterFloatAttributes().withStringFromValueFunction ([this, i] (float v, int) { return getText (i, v); })
@@ -135,7 +137,7 @@ public:
     const juce::String getName() const override                     { return name; }
     double getTailLengthSeconds() const override                    { return 6.0; }
     void releaseResources() override                                {}
-    juce::AudioProcessorEditor* createEditor() override             { return new PlainEditor (*this, description, "Airwindows"); }
+    juce::AudioProcessorEditor* createEditor() override             { return makePluginFace (*this, "aw-" + name); }
     bool hasEditor() const override                                 { return true; }
     bool acceptsMidi() const override                               { return false; }
     bool producesMidi() const override                              { return false; }
@@ -170,9 +172,29 @@ private:
         return made;
     }
 
+    /** Whether the effect shows nothing but the position of the knob. Then per cent say more. */
+    bool isPlain (int index) const
+    {
+        for (const float value : { 0.25f, 0.75f })
+        {
+            char number[256] {}, unit[256] {};
+            shown->setParameter (index, value);
+            shown->getParameterDisplay (index, number);
+            shown->getParameterLabel (index, unit);
+
+            if (juce::String (unit).trim().isNotEmpty() || std::abs (juce::String (number).getFloatValue() - value) > 0.001f)
+                return false;
+        }
+
+        return true;
+    }
+
     // Message thread: the effect that plays is not touched for its texts.
     juce::String getText (int index, float value) const
     {
+        if (plain[(size_t) index])
+            return juce::String (value * 100.0f, 0) + " %";
+
         char number[256] {}, unit[256] {};
         shown->setParameter (index, value);
         shown->getParameterDisplay (index, number);
@@ -182,20 +204,25 @@ private:
         if (text.containsChar ('.') && text.containsOnly ("-0123456789."))
             text = juce::String (text.getDoubleValue(), 2).replaceCharacter ('.', ',');
 
-        return (text + " " + juce::String (unit).trim()).trim();
+        return (text + " " + juce::String (unit).trim().replace ("hz", "Hz")).trim();
     }
 
     float getValue (int index, const juce::String& entered) const
     {
         const auto text = entered.replaceCharacter (',', '.').retainCharacters ("-0123456789.");
         float value = 0.0f;
+
+        if (plain[(size_t) index])
+            return juce::jlimit (0.0f, 1.0f, text.getFloatValue() * 0.01f);
+
         return shown->parameterTextToValue (index, text.toRawUTF8(), value) ? juce::jlimit (0.0f, 1.0f, value) : juce::jlimit (0.0f, 1.0f, text.getFloatValue());
     }
 
-    const juce::String name, description;
+    const juce::String name;
     std::unique_ptr<Effect> shown, effect;
     std::vector<juce::AudioParameterFloat*> values;
     std::vector<float> used;
+    std::vector<bool> plain;
 };
 }
 
@@ -203,9 +230,9 @@ void addAirwindows (std::vector<BuiltInPlugin>& list)
 {
     auto add = [&list]<typename Effect> (const char* group, const char* name, const char* description, int numParameters)
     {
-        list.push_back ({ "aw-" + juce::String (name), name, utf8 (description), group, false, [name, description, numParameters]
+        list.push_back ({ "aw-" + juce::String (name), name, utf8 (description), group, false, [name, numParameters]
         {
-            return std::unique_ptr<juce::AudioProcessor> (std::make_unique<Airwindow<Effect>> (name, utf8 (description), numParameters));
+            return std::unique_ptr<juce::AudioProcessor> (std::make_unique<Airwindow<Effect>> (name, numParameters));
         } });
     };
 
