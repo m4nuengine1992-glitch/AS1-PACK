@@ -122,37 +122,18 @@ void PluginRack::update()
 //==============================================================================
 void PluginRack::addToMenu (juce::PopupMenu& menu, bool instruments, std::function<void (const PluginLibrary::Entry&)> chosen)
 {
-    std::vector<std::pair<juce::String, juce::PopupMenu>> groups; // in the order they come
     std::map<juce::String, juce::PopupMenu> makers;
 
     for (const auto& entry : library.getEntries())
     {
         const bool installed = entry.maker.isNotEmpty() && ! entry.isOwn;
 
-        if (entry.isInstrument != instruments || (installed && ! showsInstalled) || (entry.group.isNotEmpty() && ! showsAll))
+        if (entry.isInstrument != instruments || (installed && ! showsInstalled))
             continue;
 
         const auto text = entry.description.isEmpty() ? entry.name : entry.name + " - " + entry.description;
-        auto* target = &menu;
-
-        if (installed)
-        {
-            target = &makers[entry.maker];
-        }
-        else if (entry.group.isNotEmpty())
-        {
-            auto group = std::find_if (groups.begin(), groups.end(), [&] (const auto& g) { return g.first == entry.group; });
-            target = group != groups.end() ? &group->second : &groups.emplace_back (entry.group, juce::PopupMenu()).second;
-        }
-
-        target->addItem (text, [chosen, entry] { chosen (entry); });
+        (installed ? makers[entry.maker] : menu).addItem (text, [chosen, entry] { chosen (entry); });
     }
-
-    if (! groups.empty())
-        menu.addSeparator();
-
-    for (const auto& [name, plugins] : groups)
-        menu.addSubMenu (name, plugins);
 
     // What else is installed on the computer does not belong to the DAW. It only shows if asked for.
     if (! showsInstalled)
@@ -336,7 +317,7 @@ juce::int64 PluginRack::addEffectTrack (const juce::String& plugin, const juce::
         auto& track = song.addTrack (name, Track::Role::effect);
 
         if (plugin.isNotEmpty())
-            track.inserts.push_back (makeInsert ({ name, {}, {}, {}, plugin, false }, song));
+            track.inserts.push_back (makeInsert ({ name, {}, {}, plugin, false }, song));
 
         made = track.id;
     });

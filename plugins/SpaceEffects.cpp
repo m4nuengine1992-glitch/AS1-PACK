@@ -181,35 +181,21 @@ const std::vector<BuiltInPlugin>& getBuiltInPlugins()
     static const auto list = []
     {
         std::vector<BuiltInPlugin> made {
-            { "vok4lz", "V0K4LZ", "Vocal-Kette", {}, false, createVok4lz },
-            { "master", "Master Channel", "Mastering-Kette", {}, false, createMasterChannel },
-            { "eq", "EQ", utf8 ("parametrisch, 6 Bänder, mit Analyzer"), {}, false, createEqualiser },
-            { "compressor", "Kompressor", utf8 ("mit Sidechain-Eingang"), {}, false, createCompressor },
-            { "limiter", "Limiter", utf8 ("True Peak, für den Master"), {}, false, createLimiter },
-            { "hall", "Hall", utf8 ("algorithmisch"), {}, false, [] { return std::make_unique<Hall>(); } },
-            { "delay", "Delay", utf8 ("temposynchron"), {}, false, [] { return std::make_unique<Echo>(); } } };
-        made.push_back ({ "demon", utf8 ("Pitch & Formant"), utf8 ("Tonhöhe und Formanten unabhängig regelbar"), {}, false, createDemon });
+            { "vok4lz", "V0K4LZ", "Vocal-Kette", false, createVok4lz },
+            { "master", "Master Channel", "Mastering-Kette", false, createMasterChannel },
+            { "eq", "EQ", utf8 ("parametrisch, 6 Bänder, mit Analyzer"), false, createEqualiser },
+            { "compressor", "Kompressor", utf8 ("mit Sidechain-Eingang"), false, createCompressor },
+            { "limiter", "Limiter", utf8 ("True Peak, für den Master"), false, createLimiter },
+            { "hall", "Hall", utf8 ("algorithmisch"), false, [] { return std::make_unique<Hall>(); } },
+            { "delay", "Delay", utf8 ("temposynchron"), false, [] { return std::make_unique<Echo>(); } } };
+        made.push_back ({ "demon", utf8 ("Pitch & Formant"), utf8 ("Tonhöhe und Formanten unabhängig regelbar"), false, createDemon });
         addAirwindows (made);
         addMda (made);
 
-        // Some of them belong to the short selection. The keys stay, so older projects find them.
+        // The menu offers no plugin of others without a face of its own. The rest stays, so older projects find them.
         for (auto& plugin : made)
-        {
-            if (plugin.key == "aw-Density3")
-                plugin.name = utf8 ("Sättigung");
-            else if (plugin.key == "aw-DeBess")
-                plugin.name = "De-Esser";
-            else if (plugin.key == "aw-GrindAmp" || plugin.key == "aw-Galactic3" || plugin.key == "aw-Pockey2")
-            {
-                plugin.group = {};
-                continue;
-            }
-            else
-                continue;
-
-            plugin.description = {};
-            plugin.group = {};
-        }
+            if (plugin.key == "aw-GrindAmp" || plugin.key == "aw-Galactic3" || plugin.key == "aw-Pockey2")
+                plugin.isListed = true;
 
         return made;
     }();

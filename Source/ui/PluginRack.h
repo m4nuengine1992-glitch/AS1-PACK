@@ -26,9 +26,6 @@ public:
     /** Off at first: the DAW only offers its own plugins. Projects with others still open. */
     void setShowsInstalled (bool shows)         { showsInstalled = shows; }
 
-    /** Off at first: the many smaller plugins on board, in groups. Projects with them always open. */
-    void setShowsAll (bool shows)               { showsAll = shows; }
-
     /** Puts a plugin at the end of a track and opens it. */
     void add (juce::int64 trackID, const PluginLibrary::Entry&);
 
@@ -71,7 +68,7 @@ private:
     Session& session;
     PlaybackEngine& engine;
     PluginLibrary& library;
-    bool dialogOpen = false, showsInstalled = false, showsAll = false;
+    bool dialogOpen = false, showsInstalled = false;
     std::shared_ptr<int> lifetime = std::make_shared<int> (0);
     std::map<juce::int64, std::unique_ptr<Window>> windows;
 

@@ -7,9 +7,9 @@ struct BuiltInPlugin
 {
     juce::String key, name;
     juce::String description;       // a few words for the menu
-    juce::String group;             // submenu, empty: at the top
     bool isInstrument = false;
     std::function<std::unique_ptr<juce::AudioProcessor>()> create;
+    bool isListed = true;           // false: not in the menu, only for projects that already use it
 };
 
 const std::vector<BuiltInPlugin>& getBuiltInPlugins();

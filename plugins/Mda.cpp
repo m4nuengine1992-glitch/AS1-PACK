@@ -101,18 +101,18 @@ private:
 
 void addMda (std::vector<BuiltInPlugin>& list)
 {
-    auto add = [&list]<typename Original> (const char* key, const char* name, const char* description, const char* group, bool isInstrument)
+    auto add = [&list]<typename Original> (const char* key, const char* name, const char* description, bool isInstrument)
     {
-        list.push_back ({ key, name, juce::String::fromUTF8 (description), group, isInstrument, [key]
+        list.push_back ({ key, name, juce::String::fromUTF8 (description), isInstrument, [key]
         {
             return std::unique_ptr<juce::AudioProcessor> (std::make_unique<Mda<Original>> (key));
-        } });
+        }, false });
     };
 
-    add.operator()<mdaJX10::JX10AudioProcessor> ("mda-JX10", "JX10", "virtuell-analoger Synthesizer", "", true);
-    add.operator()<mdaDX10::DX10AudioProcessor> ("mda-DX10", "DX10", "FM-Synthesizer", "", true);
-    add.operator()<mdaEPiano::MDAEPianoAudioProcessor> ("mda-EPiano", "E-Piano", "elektrisches Piano", "", true);
-    add.operator()<mdaPiano::MDAPianoAudioProcessor> ("mda-Piano", "Klavier", "akustisches Klavier", "", true);
-    add.operator()<mdaSubSynth::MDASubSynthAudioProcessor> ("mda-SubSynth", "SubSynth", "Subbass-Generator", "Bass", false);
-    add.operator()<mdaShepard::MDAShepardAudioProcessor> ("mda-Shepard", "Shepard", "Shepard-Ton-Generator", "Klang und Mastering", false);
+    add.operator()<mdaJX10::JX10AudioProcessor> ("mda-JX10", "JX10", "virtuell-analoger Synthesizer", true);
+    add.operator()<mdaDX10::DX10AudioProcessor> ("mda-DX10", "DX10", "FM-Synthesizer", true);
+    add.operator()<mdaEPiano::MDAEPianoAudioProcessor> ("mda-EPiano", "E-Piano", "elektrisches Piano", true);
+    add.operator()<mdaPiano::MDAPianoAudioProcessor> ("mda-Piano", "Klavier", "akustisches Klavier", true);
+    add.operator()<mdaSubSynth::MDASubSynthAudioProcessor> ("mda-SubSynth", "SubSynth", "Subbass-Generator", false);
+    add.operator()<mdaShepard::MDAShepardAudioProcessor> ("mda-Shepard", "Shepard", "Shepard-Ton-Generator", false);
 }

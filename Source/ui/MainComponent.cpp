@@ -531,7 +531,6 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     instrumentPanel.onProblem = rack.onProblem = [this] (const juce::String& message) { showProblem (message); };
     instrumentPanel.onOpenPlugin = [this] (juce::int64 insertID) { rack.open (insertID); };
     rack.setShowsInstalled (settings.getBoolValue ("showInstalledPlugins"));
-    rack.setShowsAll (settings.getBoolValue ("showAllPlugins"));
     rack.onBusy = [this] (const juce::String& text)
     {
         busyNotice.setText (text, juce::dontSendNotification);
@@ -771,17 +770,12 @@ void MainComponent::showFileMenu()
     menu.addItem (keys.label ("Exportieren...", Action::exportAudio), [this] { showExport(); });
     menu.addItem ("Noten als MIDI speichern...", [this] { chooseMidiTarget (0); });
     menu.addSeparator();
-    const bool shows = settings.getBoolValue ("showInstalledPlugins"), showsAll = settings.getBoolValue ("showAllPlugins");
+    const bool shows = settings.getBoolValue ("showInstalledPlugins");
     juce::PopupMenu plugins;
     plugins.addItem (utf8 ("Plugin-Ordner öffnen"), [this] { openPluginFolder(); });
     plugins.addItem ("Plugin-Ordner neu einlesen", ! library.isSearching(), false, [this] { library.search (false); });
     rack.addFailedToMenu (plugins, true);
     plugins.addSeparator();
-    plugins.addItem ("Alle integrierten Plugins anzeigen", true, showsAll, [this, showsAll]
-    {
-        settings.setValue ("showAllPlugins", ! showsAll);
-        rack.setShowsAll (! showsAll);
-    });
     plugins.addItem ("Installierte VST3-Plugins anzeigen", true, shows, [this, shows]
     {
         settings.setValue ("showInstalledPlugins", ! shows);
@@ -1865,7 +1859,9 @@ void MainComponent::addInstrumentItems (juce::PopupMenu& menu, juce::int64 track
     {
         rack.addInstrumentTrack (entry, [this] (juce::int64 made) { arrange.select (made, 0); });
     });
-    menu.addSubMenu ("Weitere Instrumente", plugins);
+
+    if (plugins.getNumItems() > 0)
+        menu.addSubMenu ("Weitere Instrumente", plugins);
 }
 
 void MainComponent::showInstrumentMenu (juce::Component& target)
@@ -2002,7 +1998,9 @@ void MainComponent::showSoundMenu (juce::int64 trackID, juce::Component& target)
             });
         });
         menu.addSubMenu ("Eigene Sounds", own, own.getNumItems() > 0);
-        menu.addSubMenu ("Weitere Instrumente", plugins);
+
+        if (plugins.getNumItems() > 0)
+            menu.addSubMenu ("Weitere Instrumente", plugins);
     }
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withDeletionCheck (*this));
