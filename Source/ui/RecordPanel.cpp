@@ -1,5 +1,6 @@
 #include "RecordPanel.h"
 #include "Shortcuts.h"
+#include "../engine/AudioRepair.h"
 
 namespace
 {
@@ -31,7 +32,7 @@ RecordPanel::RecordPanel (Session& s, PlaybackEngine& e, DeviceIO& d, juce::Audi
     for (auto* label : { &latencyInfo, &roomInfo, &keepInfo })
         label->setJustificationType (juce::Justification::topLeft);
 
-    for (auto* label : { &input, &level, &latencyTitle, &delay, &latency, &latencyInfo, &roomTitle, &roomInfo, &keepTitle, &keepInfo, &space })
+    for (auto* label : { &input, &level, &cutTitle, &latencyTitle, &delay, &latency, &latencyInfo, &roomTitle, &roomInfo, &keepTitle, &keepInfo, &space })
     {
         label->setMinimumHorizontalScale (1.0f);
         label->setBorderSize ({ 0, 0, 0, 0 });
@@ -46,6 +47,25 @@ RecordPanel::RecordPanel (Session& s, PlaybackEngine& e, DeviceIO& d, juce::Audi
     monitoring.setClickingTogglesState (false);
     direct.onClick = [this] { if (onDirect) onDirect (direct.getToggleState()); };
     direct.setTooltip (utf8 ("Führt den Eingang direkt zum Ausgang. Die Latenz der Plugins entfällt, aufgenommen und abgemischt wird unverändert"));
+    cutTitle.setText ("Low Cut", juce::dontSendNotification);
+    lowCut.addItem ("Aus", 1);
+
+    for (const int hertz : { 60, 80, 100, 120 })
+        lowCut.addItem (juce::String (hertz) + " Hz", hertz);
+
+    lowCut.setTooltip (utf8 ("Entfernt tiefe Störungen wie Trittschall und Rumpeln am Eingang. Gilt für Pegel, Monitoring und Aufnahme"));
+    lowCut.onChange = [this]
+    {
+        output.getInputFilter().setLowCut (lowCut.getSelectedId() > 1 ? lowCut.getSelectedId() : 0);
+        changeFilter();
+    };
+    hum.setTooltip (utf8 ("Entfernt 50 Hz samt Obertönen am Eingang, nach Raum aufnehmen auch 60 Hz. Gilt für Pegel, Monitoring und Aufnahme"));
+    hum.onClick = [this]
+    {
+        output.getInputFilter().setHum (hum.getToggleState() ? mains : 0.0);
+        changeFilter();
+    };
+    showFilter();
     tuneButton.onClick = [this] { chooseMode(); };
     tuneButton.setTooltip (utf8 ("Sucht für das aktive Mikrofon und den aktiven Ausgang den kleinsten Puffer ohne Aussetzer"));
     Shortcuts::get().setTip (monitoring, utf8 ("Eingang der aufnahmebereiten Spuren durch deren Plugins abhören"), Action::monitor);
@@ -60,7 +80,7 @@ RecordPanel::RecordPanel (Session& s, PlaybackEngine& e, DeviceIO& d, juce::Audi
     correction.setTooltip (utf8 ("Korrektur zusätzlich zur Latenz des Treibers. Höhere Werte legen Aufnahmen früher."));
     correction.onValueChange = [this] { if (onCorrection) onCorrection ({ correction.getValue(), false }); };
 
-    for (auto* component : std::initializer_list<juce::Component*> { &deviceButton, &latencyButton, &tuneButton, &direct, &roomButton, &keepButton, &monitoring, &correction })
+    for (auto* component : std::initializer_list<juce::Component*> { &deviceButton, &latencyButton, &tuneButton, &direct, &hum, &lowCut, &roomButton, &keepButton, &monitoring, &correction })
     {
         component->setWantsKeyboardFocus (false);
         addAndMakeVisible (component);
@@ -68,7 +88,7 @@ RecordPanel::RecordPanel (Session& s, PlaybackEngine& e, DeviceIO& d, juce::Audi
 
     setWantsKeyboardFocus (true);
     showRoom();
-    setSize (520, 508);
+    setSize (520, 556);
 }
 
 RecordPanel::~RecordPanel()
@@ -208,6 +228,20 @@ void RecordPanel::finishRoom (const InputTest& done)
         roomInfo.setText (utf8 ("Einzelnes Geräusch in der Aufnahme, nicht gespeichert. Bitte wiederholen."), juce::dontSendNotification);
     else
     {
+        // The profile has to sound like the recordings, what to do about the room depends on the bare microphone.
+        const auto rumble = describeRumble (silence, done.rate);
+        const auto& used = output.getInputFilter();
+        InputFilter filter;
+        filter.setLowCut (used.getLowCut());
+        filter.setHum (used.getHum());
+        filter.prepare (done.rate, 1);
+
+        if (filter.update())
+        {
+            const juce::AudioBuffer<float> bare (silence);
+            filter.process (0, bare.getReadPointer (0), silence.getWritePointer (0), length);
+        }
+
         const juce::TemporaryFile temporary (room);
         bool written = room.getParentDirectory().createDirectory().wasOk();
 
@@ -222,10 +256,74 @@ void RecordPanel::finishRoom (const InputTest& done)
             written = false;
 
         if (written && temporary.overwriteTargetFileWithTemporary())
+        {
             showRoom();
+
+            if (rumble.isNotEmpty())
+                roomInfo.setText (roomInfo.getText() + " " + rumble, juce::dontSendNotification);
+        }
         else
             roomInfo.setText (utf8 ("Speichern fehlgeschlagen: ") + room.getFullPathName(), juce::dontSendNotification);
     }
+}
+
+juce::String RecordPanel::describeRumble (const juce::AudioBuffer<float>& bare, double rate)
+{
+    const auto found = AudioRepair::findHum ([&] (auto& piece, juce::int64 start) { piece.copyFrom (0, 0, bare, 0, (int) start, piece.getNumSamples()); }, 1, bare.getNumSamples(), rate);
+
+    if (! found.empty())
+    {
+        // All of them are overtones of the mains.
+        double off50 = 0.0, off60 = 0.0;
+
+        for (const double frequency : found)
+        {
+            off50 += std::abs (frequency / 50.0 - std::round (frequency / 50.0));
+            off60 += std::abs (frequency / 60.0 - std::round (frequency / 60.0));
+        }
+
+        mains = off60 < off50 ? 60.0 : 50.0;
+
+        if (hum.getToggleState())
+            output.getInputFilter().setHum (mains);
+
+        return "Netzbrummen bei " + juce::String (juce::roundToInt (mains)) + " Hz erkannt" + (hum.getToggleState() ? ", wird gefiltert." : utf8 (": Netzbrummen filtern einschalten."));
+    }
+
+    // How much of it is below the voice
+    InputFilter filter;
+    filter.setLowCut (80.0);
+    filter.prepare (rate, 1);
+    filter.update();
+    juce::AudioBuffer<float> rest (1, bare.getNumSamples());
+    filter.process (0, bare.getReadPointer (0), rest.getWritePointer (0), rest.getNumSamples());
+    const int from = rest.getNumSamples() / 4, count = rest.getNumSamples() - from;
+    const float all = bare.getRMSLevel (0, from, count);
+
+    if (all > 0.001f && rest.getRMSLevel (0, from, count) < 0.5f * all)
+        return output.getInputFilter().getLowCut() > 0.0 ? utf8 ("Tiefe Störungen erkannt, Low Cut ist aktiv.") : utf8 ("Tiefe Störungen erkannt: Low Cut auf 80 Hz stellen.");
+
+    return {};
+}
+
+void RecordPanel::changeFilter()
+{
+    if (room.existsAsFile())
+        roomInfo.setText (utf8 ("Filter geändert. Raum für das Rauschprofil erneut aufnehmen."), juce::dontSendNotification);
+
+    if (onFilter)
+        onFilter();
+}
+
+void RecordPanel::showFilter()
+{
+    const auto& filter = output.getInputFilter();
+    const int hertz = juce::roundToInt (filter.getLowCut());
+    lowCut.setSelectedId (hertz > 1 ? hertz : 1, juce::dontSendNotification);
+    hum.setToggleState (filter.getHum() > 0.0, juce::dontSendNotification);
+
+    if (filter.getHum() > 0.0)
+        mains = filter.getHum();
 }
 
 void RecordPanel::showRoom()
@@ -354,6 +452,8 @@ void RecordPanel::update (float inputPeak)
     keepInfo.setText (recording ? utf8 ("Während der Aufnahme nicht aktiv.")
                                 : utf8 ("Im Puffer: ") + juce::String ((int) kept) + utf8 (" s. War die Wiedergabe aktiv, liegt der Take an der gesungenen Stelle, sonst am Abspielkopf."), juce::dontSendNotification);
 
+    lowCut.setEnabled (! recording && ! testing);
+    hum.setEnabled (! recording && ! testing);
     deviceButton.setEnabled (! recording && ! testing);
     correction.setEnabled (! recording && ! testing);
     latencyButton.setEnabled (! recording && test != Test::room && ! tuner.isRunning());
@@ -425,6 +525,12 @@ void RecordPanel::resized()
     row = area.removeFromTop (24);
     monitoring.setBounds (row.removeFromLeft (130));
     direct.setBounds (row.removeFromLeft (240));
+    area.removeFromTop (6);
+    row = area.removeFromTop (26);
+    cutTitle.setBounds (row.removeFromLeft (62));
+    lowCut.setBounds (row.removeFromLeft (92));
+    row.removeFromLeft (16);
+    hum.setBounds (row.removeFromLeft (200));
     divide();
 
     row = area.removeFromTop (26);
@@ -447,7 +553,7 @@ void RecordPanel::resized()
     roomButton.setBounds (row.removeFromRight (130));
     roomTitle.setBounds (row);
     area.removeFromTop (4);
-    roomInfo.setBounds (area.removeFromTop (36));
+    roomInfo.setBounds (area.removeFromTop (54));
     divide();
 
     row = area.removeFromTop (26);

@@ -1,4 +1,5 @@
-// The own FET compressor (project BUMMBLE-G, WP17) as part of the DAW. Its source stays exactly as it came.
+// The own FET compressor (project BUMMBLE-G, WP17) as part of the DAW. Its source stays as it came, except for the window: no
+// input and output knobs.
 // Projects store the key "fet", so the name can change without harming them.
 
 #include <JuceHeader.h>

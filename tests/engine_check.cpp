@@ -1,5 +1,6 @@
 // Checks the core and the project handling without a window or an audio device.
 
+#include "engine/DeviceIO.h"
 #include "engine/InputCheck.h"
 #include "engine/InputTest.h"
 #include "engine/Loudness.h"
@@ -3004,52 +3005,52 @@ static void checkTiming (const juce::File& folder)
 
         // Far into a song, where everybody sings
         Song session;
-        const auto put = [&] (const char* name, Clip clip)
+        const auto put = [&] (const char* name, Clip one)
         {
-            clip.id = session.nextID++;
-            clip.warp.clear();
-            clip.moveBy (30.0);
+            one.id = session.nextID++;
+            one.warp.clear();
+            one.moveBy (30.0);
             const auto trackID = session.addTrack (name).id;
-            session.findTrack (trackID)->clips.push_back (clip);
-            return std::pair { trackID, clip.id };
+            session.findTrack (trackID)->clips.push_back (one);
+            return std::pair { trackID, one.id };
         };
         const auto front = put ("Lead", lead), behind = put ("Double", twin);
         const auto warps = AudioAnalysis::alignTo (session, { front.second, behind.second }, front.first, formats);
-        auto* moved = session.findClip (behind.second);
+        auto* follower = session.findClip (behind.second);
         worst = warps.size() == 1 && warps.count (behind.second) == 1 ? 0.0 : 1.0;
 
         if (worst == 0.0)
-            moved->warp = warps.at (behind.second);
+            follower->warp = warps.at (behind.second);
 
         for (size_t i = 0; i < words.size(); ++i)
-            worst = juce::jmax (worst, std::abs (moved->toTime (other[i].first) - words[i].first - 30.0));
+            worst = juce::jmax (worst, std::abs (follower->toTime (other[i].first) - words[i].first - 30.0));
 
         check (worst < 0.012, "Auch mitten im Song, die Lead-Spur selbst bleibt, wie sie ist");
     }
 
     // Which track is the lead
     {
-        Song song;
+        Song several;
         const auto add = [&] (const char* name, double from, double to)
         {
-            auto& track = song.addTrack (name);
-            Clip clip;
-            clip.id = song.nextID++;
-            clip.start = from;
-            clip.end = to;
-            track.clips.push_back (clip);
-            return std::pair { track.id, clip.id };
+            auto& track = several.addTrack (name);
+            Clip one;
+            one.id = several.nextID++;
+            one.start = from;
+            one.end = to;
+            track.clips.push_back (one);
+            return std::pair { track.id, one.id };
         };
         const auto beat = add ("Beat", 0.0, 60.0);
         const auto voice = add ("Vocals", 4.0, 20.0), first = add ("Double 1", 4.0, 20.0), second = add ("Double 2", 4.0, 20.0);
         add ("Hook", 30.0, 40.0);
-        const auto find = [&] (std::set<juce::int64> ids) { return AudioAnalysis::findLeads (song, ids); };
+        const auto find = [&] (std::set<juce::int64> ids) { return AudioAnalysis::findLeads (several, ids); };
         check (find ({ first.second, second.second }) == std::vector { voice.first } && find ({ first.second }) == std::vector { voice.first }, "Die Spur der Stimme ist die Lead-Spur, nicht Beat oder das andere Double");
         const auto more = add ("Stimme 2", 4.0, 20.0);
         check (find ({ first.second }).size() == 2, "Bei zweien wird gefragt");
-        song.findTrack (voice.first)->name = "Lead Vocals";
+        several.findTrack (voice.first)->name = "Lead Vocals";
         check (find ({ first.second }) == std::vector { voice.first } && find ({ voice.second, first.second, more.second }) == std::vector { voice.first }, "Der Name entscheidet, auch wenn alles ausgewaehlt ist");
-        song.findClip (voice.second)->muted = song.findClip (more.second)->muted = true;
+        several.findClip (voice.second)->muted = several.findClip (more.second)->muted = true;
         check (find ({ first.second }) == std::vector { beat.first, second.first }, "Stummes zaehlt nicht");
     }
 
@@ -7283,6 +7284,105 @@ struct TestDriver
     };
 };
 
+static void checkInputFilter()
+{
+    std::printf ("\nBrummen am Eingang\n");
+    const auto getLevelAfter = [] (InputFilter& filter, double rate, double frequency, float dc = 0.0f)
+    {
+        const int length = (int) rate * 4;
+        std::vector<float> in ((size_t) length), out (in.size());
+
+        for (size_t i = 0; i < in.size(); ++i)
+            in[i] = dc + 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * frequency * (double) i / rate);
+
+        filter.prepare (rate, 1);
+        inAudioCallback = true;
+
+        for (int at = 0, block = 1; at < length; at += block, block = block % 700 + 13)
+        {
+            filter.update();
+            filter.process (0, in.data() + at, out.data() + at, juce::jmin (block, length - at));
+        }
+
+        inAudioCallback = false;
+        double sum = 0.0;
+
+        for (size_t i = in.size() / 2; i < in.size(); ++i)
+            sum += (double) out[i] * out[i];
+
+        return 10.0 * std::log10 (sum / (double) (in.size() / 2) / 0.125 + 1.0e-12);
+    };
+
+    for (const double rate : { 44100.0, 96000.0 })
+    {
+        InputFilter filter;
+        filter.prepare (rate, 1);
+        check (! filter.update(), "Ausgeschaltet bleibt der Eingang unangetastet");
+        filter.setLowCut (80.0);
+        const double rumble = getLevelAfter (filter, rate, 25.0), edge = getLevelAfter (filter, rate, 80.0), voice = getLevelAfter (filter, rate, 200.0), dc = getLevelAfter (filter, rate, 1000.0, 0.3f);
+        std::cout << "      Low Cut 80 Hz: 25 Hz " << rumble << ", 80 Hz " << edge << ", 200 Hz " << voice << " dB" << std::endl;
+        check (rumble < -38.0 && std::abs (edge + 3.0) < 0.1 && std::abs (voice) < 0.1 && std::abs (dc) < 0.01, "Low Cut nimmt Rumpeln und Gleichspannung, nicht die Stimme");
+        filter.setLowCut (0.0);
+        filter.setHum (50.0);
+        const double mains = getLevelAfter (filter, rate, 50.02), overtone = getLevelAfter (filter, rate, 300.1), between = getLevelAfter (filter, rate, 125.0), high = getLevelAfter (filter, rate, 1000.0);
+        std::cout << "      Netzbrummen: 50 Hz " << mains << ", 300 Hz " << overtone << ", dazwischen " << between << " dB" << std::endl;
+        check (mains < -30.0 && overtone < -20.0 && std::abs (between) < 0.1 && std::abs (high) < 0.01, "Netzbrummen geht samt Obertoenen, die Stimme dazwischen bleibt");
+    }
+
+    {
+        InputFilter filter;
+        filter.setLowCut (80.0);
+        filter.prepare (48000.0, 1);
+        filter.update();
+        std::vector<float> in (480, std::numeric_limits<float>::quiet_NaN()), out (480);
+        filter.process (0, in.data(), out.data(), 480);
+        std::fill (in.begin(), in.end(), 0.1f);
+        filter.process (0, in.data(), out.data(), 480);
+        check (std::all_of (out.begin(), out.end(), [] (float x) { return std::isfinite (x); }), "Ein kaputter Block macht das Mikrofon nicht stumm");
+    }
+
+    // Through the device: meter, recording buffer and tests
+    TestDriver driver;
+    TestDriver::Device device (driver, { "Test", { 1500 }, 0, 0, true, { "iRig" } }, "Boxen", "iRig");
+    device.open (1, 3, 48000.0, 1500);
+    PlaybackEngine engine;
+    DeviceIO io (engine);
+    io.getInputFilter().setHum (50.0);
+    io.getInputFilter().setLowCut (80.0);
+    io.audioDeviceAboutToStart (&device);
+    juce::int64 frame = 0;
+    const auto run = [&] (float level, int blocks)
+    {
+        std::vector<float> in (1500), left (1500), right (1500);
+        const float* ins[] { in.data() };
+        float* outs[] { left.data(), right.data() };
+
+        for (int b = 0; b < blocks; ++b)
+        {
+            for (auto& x : in)
+                x = level * (float) std::sin (juce::MathConstants<double>::twoPi * 50.0 * (double) frame++ / 48000.0);
+
+            inAudioCallback = true;
+            io.audioDeviceIOCallbackWithContext (ins, 1, outs, 2, 1500, {});
+            inAudioCallback = false;
+        }
+    };
+    engine.keepInputs ({ 0 });
+    run (0.2f, 96);
+    io.readInputPeak();
+    run (0.2f, 32);
+    const float quiet = io.readInputPeak();
+    check (quiet < 0.002f, "Der Pegel schlaegt vom Brummen nicht mehr aus");
+    run (1.0f, 1);
+    check (io.readInputPeak() > 0.99f, "Uebersteuert das Mikrofon selbst, bleibt das sichtbar");
+    io.startTest (std::make_unique<InputTest> (std::vector<float> (48000, 0.0f), 0, 48000.0));
+    run (0.2f, 32);
+    const auto test = io.endTest();
+    const auto loudest = std::max_element (test->getRecorded().begin(), test->getRecorded().end());
+    check (test->isDone() && std::abs (*loudest - 0.2f) < 0.001f, "Messungen hoeren das Mikrofon ungefiltert");
+    check (engine.getKeptInputSeconds() > 3.0, "Der Puffer laeuft mit Filter weiter");
+}
+
 static void checkLatencyTuner()
 {
     std::printf ("\nMithoer-Latenz\n");
@@ -7410,6 +7510,7 @@ int main (int argc, char** argv)
     if (mine()) checkNoise (folder);
     if (mine()) checkVocalParts (folder);
     if (mine()) checkLatencyTuner();
+    if (mine()) checkInputFilter();
     {
         // Plugins from the very first block on, before there is anything to play
         Song song;
