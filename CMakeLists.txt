@@ -152,6 +152,7 @@ if(M4NU_BUILD_APP)
         plugins/MeasuredDisplay.cpp
         plugins/MeasuredDisplay.h
         plugins/PluginFace.cpp
+        plugins/SamplerFace.cpp
         plugins/PluginFace.h
         plugins/PluginMeasurement.cpp
         plugins/PluginMeasurement.h
