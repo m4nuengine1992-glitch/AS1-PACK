@@ -1,4 +1,4 @@
-# AS1 PACK
+# AS1 PAC
 
 Digital Audio Workstation für Windows 10 (ab Version 1607), 64 und 32 Bit. Aufnahme, Schnitt, Beat-Produktion, Mix und Export in einem Programm.
 
@@ -43,13 +43,13 @@ Den Installer für 64 und 32 Bit macht NSIS aus `tools/installer.nsi` (Aufruf st
 
 ### Projektstart
 
-AS1 PACK öffnet ein leeres Projekt, nur das Fenster `Spuren` ist zu sehen. Schnellster Weg zu einem Beat:
+AS1 PAC öffnet ein leeres Projekt, nur das Fenster `Spuren` ist zu sehen. Schnellster Weg zu einem Beat:
 
 1. `+ Spur`, `Drumpad`. Das Instrument öffnet sich, die Spur ist aufnahmebereit.
 2. `Aufnahme` oder `R`, dann die Pads mit der Maus oder der Computertastatur spielen.
 3. `Piano Roll` oder F3 zeigt die eingespielten Noten.
 
-Für Vocals: `+ Spur`, `Audio`, dann `Aufnahme`. Beim ersten Beat, der in ein Projekt ohne Spuren importiert wird, erkennt AS1 PACK das Tempo und richtet ihn am Raster aus. Rückgängig verwirft nur diese Anpassung.
+Für Vocals: `+ Spur`, `Audio`, dann `Aufnahme`. Beim ersten Beat, der in ein Projekt ohne Spuren importiert wird, erkennt AS1 PAC das Tempo und richtet ihn am Raster aus. Rückgängig verwirft nur diese Anpassung.
 
 ### Spuren
 
@@ -207,13 +207,13 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
 
 ### Projekte
 
-- **Eine Datei:** `Datei`, `Als eine Datei speichern` packt das Projekt mit allen Audiodateien in eine `.as1`-Datei, zum Archivieren oder Weitergeben. Beim Öffnen wird sie in einen neuen Ordner entpackt, vorhandene Ordner bleiben unberührt. Nicht enthalten sind Projektstände, der Referenztrack und Plugins. Obergrenze: 2 GB. Die Datei ist ein normales ZIP-Archiv und lässt sich auch ohne AS1 PACK entpacken.
+- **Eine Datei:** `Datei`, `Als eine Datei speichern` packt das Projekt mit allen Audiodateien in eine `.as1`-Datei, zum Archivieren oder Weitergeben. Beim Öffnen wird sie in einen neuen Ordner entpackt, vorhandene Ordner bleiben unberührt. Nicht enthalten sind Projektstände, der Referenztrack und Plugins. Obergrenze: 2 GB. Die Datei ist ein normales ZIP-Archiv und lässt sich auch ohne AS1 PAC entpacken.
 - **Verlauf:** `Datei`, `Verlauf` oder ein Rechtsklick auf `Undo` öffnet die Liste der letzten 500 Bearbeitungsschritte. Ein Klick stellt den Stand nach diesem Schritt her. Spätere Schritte bleiben erhalten, bis eine neue Änderung folgt. Der Verlauf gilt bis zum Schließen des Projekts.
 - **Projektstände:** Strg+Umschalt+S speichert den aktuellen Stand unter einem Namen. Vor dem Wiederherstellen wird der geöffnete Stand automatisch gesichert.
 - **Vorlagen:** Jedes Projekt lässt sich als Vorlage speichern, mit oder ohne Clips, und als Standardvorlage festlegen.
 - **Spur-Presets:** Speichern Instrument und Plugin-Kette einer Spur. Lautstärke, Pan, Sends und Automation sind nicht enthalten.
-- **Automatische Sicherung:** Einmal pro Minute. Nach einem Absturz bietet AS1 PACK die Wiederherstellung an.
-- **Plugin-Abstürze:** Ein Plugin, das beim Laden, Abspielen oder Speichern abstürzt, wird abgeschaltet und gemeldet. Die Spur läuft ohne das Plugin weiter, seine letzten bekannten Einstellungen bleiben im Projekt. Reißt ein Plugin AS1 PACK mit, nennt der nächste Start das Plugin, und das Projekt lässt sich ohne dieses Plugin wiederherstellen. Ein Klick auf den Plugin-Eintrag lädt es wieder. Nicht jeder Absturz lässt sich abfangen.
+- **Automatische Sicherung:** Einmal pro Minute. Nach einem Absturz bietet AS1 PAC die Wiederherstellung an.
+- **Plugin-Abstürze:** Ein Plugin, das beim Laden, Abspielen oder Speichern abstürzt, wird abgeschaltet und gemeldet. Die Spur läuft ohne das Plugin weiter, seine letzten bekannten Einstellungen bleiben im Projekt. Reißt ein Plugin AS1 PAC mit, nennt der nächste Start das Plugin, und das Projekt lässt sich ohne dieses Plugin wiederherstellen. Ein Klick auf den Plugin-Eintrag lädt es wieder. Nicht jeder Absturz lässt sich abfangen.
 - **Fehlende Dateien:** Beim Öffnen oder über `Datei` kann ein Ordner einschließlich Unterordnern durchsucht werden.
 - **Ansichtsgröße:** `Datei`, `Ansichtsgröße` skaliert die gesamte Oberfläche von 70 % bis 125 %, Standard sind 80 %.
 - **Tastenkürzel:** F1 zeigt alle Belegungen. Bereits vergebene Tasten werden der neuen Funktion zugewiesen, die bisherige Funktion wird angezeigt.
@@ -238,7 +238,7 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
 - `Source/ui/`: die Oberfläche. `Layout`: wo jedes Fenster liegt, als reine Daten. `Workspace`: die Fenster selbst. `Elements`: was in welchem Fenster steckt, dazu die beiden Leisten. `MixStage`, `ReferencePanel`, `SongOverview`: Kanäle, Referenztrack und Songübersicht. `HistoryPanel`: der Verlauf.
 - `Source/Session`: das offene Projekt mit Undo, Import, Aufnahme, Speichern. `SessionFiles`: Projektstände, Vorlagen und Presets. `ProjectPackage`: Projekt samt Audio in einer Datei.
 - `Source/Manual`: Anleitung und Lizenzen unter `Datei`, `Hilfe`. Die Anleitung entsteht aus den Abschnitten Bedienung und Dateien dieser README.
-- `Source/PluginLibrary`: sucht VST3-Plugins, jedes in einem eigenen Prozess, damit fehlerhafte Plugins AS1 PACK nicht beenden. `Source/BackupKeeper`: automatische Sicherung. `Source/CrashNote`: hält fest, in welchem Plugin AS1 PACK abgestürzt ist.
+- `Source/PluginLibrary`: sucht VST3-Plugins, jedes in einem eigenen Prozess, damit fehlerhafte Plugins AS1 PAC nicht beenden. `Source/BackupKeeper`: automatische Sicherung. `Source/CrashNote`: hält fest, in welchem Plugin AS1 PAC abgestürzt ist.
 - `Source/ui/`: Oberfläche. `Shortcuts`: Tastenbelegung.
 - `plugins/`: eigene Effekte, dazu V0K4LZ (`vok4lz/`) und Master Channel (`master/`) mit unverändertem Quellcode der Einzel-Plugins (V0K4LZ 1.1.1, Master Channel 1.1.0, beide ohne Werks-Presets). Außerdem freie Plugins anderer, alle unter MIT-Lizenz, die Lizenztexte stehen in `Lizenzen.txt` und müssen beim Weitergeben dabei sein: `airwindows/` (Chris Johnson, Paul Walker), `mda/` (Paul Kellett, M.I. Hollemans), `signalsmith/` (Geraint Luff, verwendet in Pitch & Formant).
 - `tests/engine_check.cpp`: prüft Kern und Projektverwaltung ohne Audiogerät. `tests/plugin_check.cpp`: prüft die eingebauten Plugins. `tests/load_check.cpp`: misst Ladezeiten, Speicher und Auslastung mit einem Projekt aus 58 Spuren (Ziel `daw_load_check`, wird nur auf Anforderung gebaut). `tools/check-plugins.ps1` lädt alle installierten VST3 einzeln und protokolliert Fehler.

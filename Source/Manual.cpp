@@ -164,12 +164,12 @@ juce::String Manual::makePage (const juce::String& readme)
     }
 
     closeList();
-    return makeFrame ("AS1 PACK - Anleitung", "<h1>AS1 PACK</h1>\n<p>Anleitung, Version " + juce::String (JUCE_APPLICATION_VERSION_STRING) + "</p>\n<nav>\n" + contents + "</nav>\n" + body);
+    return makeFrame ("AS1 PAC - Anleitung", "<h1>AS1 PAC</h1>\n<p>Anleitung, Version " + juce::String (JUCE_APPLICATION_VERSION_STRING) + "</p>\n<nav>\n" + contents + "</nav>\n" + body);
 }
 
 juce::String Manual::makeLicencePage (const juce::String& licences)
 {
-    return makeFrame ("AS1 PACK - Lizenzen", "<h1>AS1 PACK: Lizenzen</h1>\n<pre>" + escape (licences) + "</pre>\n");
+    return makeFrame ("AS1 PAC - Lizenzen", "<h1>AS1 PAC: Lizenzen</h1>\n<pre>" + escape (licences) + "</pre>\n");
 }
 
 juce::Result Manual::open (const juce::File& folder)

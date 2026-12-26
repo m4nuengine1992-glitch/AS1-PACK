@@ -693,7 +693,7 @@ void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
 
     if (auto* window = findParentComponentOfClass<juce::DocumentWindow>())
         window->setName ((session.getFile() == juce::File() ? juce::String ("Unbenannt") : session.getFile().getFileNameWithoutExtension())
-                         + (session.hasUnsavedChanges() ? "*" : "") + " - AS1 PACK " + (sizeof (void*) == 8 ? "(64 Bit)" : "(32 Bit)"));
+                         + (session.hasUnsavedChanges() ? "*" : "") + " - AS1 PAC " + (sizeof (void*) == 8 ? "(64 Bit)" : "(32 Bit)"));
 }
 
 juce::File MainComponent::getFolder (const char* key) const
@@ -719,7 +719,7 @@ void MainComponent::showProblem (const juce::String& message)
 {
     ask (juce::MessageBoxOptions()
         .withIconType (juce::MessageBoxIconType::NoIcon)
-        .withTitle ("AS1 PACK")
+        .withTitle ("AS1 PAC")
         .withMessage (message)
         .withButton ("OK", 1)
         .withAssociatedComponent (this),
@@ -801,7 +801,7 @@ void MainComponent::showFileMenu()
     help.addItem ("Anleitung", [tell] { tell (Manual::open (getDataFolder())); });
     help.addItem ("Lizenzen", [tell] { tell (Manual::openLicences (getDataFolder())); });
     help.addSeparator();
-    help.addItem (juce::String ("AS1 PACK ") + JUCE_APPLICATION_VERSION_STRING + (sizeof (void*) == 8 ? ", 64 Bit" : ", 32 Bit"), false, false, [] {});
+    help.addItem (juce::String ("AS1 PAC ") + JUCE_APPLICATION_VERSION_STRING + (sizeof (void*) == 8 ? ", 64 Bit" : ", 32 Bit"), false, false, [] {});
     menu.addSubMenu ("Hilfe", help);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (fileButton).withDeletionCheck (*this));
 }
@@ -2258,14 +2258,14 @@ bool MainComponent::offerBackup()
         if (culprit.isEmpty())
             return false;
 
-        showProblem (utf8 ("AS1 PACK wurde durch einen Absturz des Plugins ") + name + utf8 (" beendet.\n\nDas Plugin wird vorerst nicht geladen. Ein Klick auf den Plugin-Eintrag in der Spur lädt es wieder."));
+        showProblem (utf8 ("AS1 PAC wurde durch einen Absturz des Plugins ") + name + utf8 (" beendet.\n\nDas Plugin wird vorerst nicht geladen. Ein Klick auf den Plugin-Eintrag in der Spur lädt es wieder."));
         return true;
     }
 
     ask (juce::MessageBoxOptions()
         .withIconType (juce::MessageBoxIconType::NoIcon)
         .withTitle ("Sicherung gefunden")
-        .withMessage ((culprit.isEmpty() ? utf8 ("AS1 PACK wurde nicht ordnungsgemäß beendet.") : utf8 ("AS1 PACK wurde durch einen Absturz des Plugins ") + name + " beendet.") + utf8 (" Verfügbare Sicherung: ")
+        .withMessage ((culprit.isEmpty() ? utf8 ("AS1 PAC wurde nicht ordnungsgemäß beendet.") : utf8 ("AS1 PAC wurde durch einen Absturz des Plugins ") + name + " beendet.") + utf8 (" Verfügbare Sicherung: ")
                           + file.getLastModificationTime().formatted ("%d.%m.%Y, %H:%M") + " Uhr.\n\n"
                           + (culprit.isEmpty() ? utf8 ("Bei erneuten Problemen \"Ohne VST3\" wählen. Plugins können anschließend einzeln geladen werden.")
                                                : utf8 ("\"Ohne Plugin\" stellt das Projekt ohne ") + name + utf8 (" her. Ein Klick auf den Plugin-Eintrag in der Spur lädt es wieder.")))

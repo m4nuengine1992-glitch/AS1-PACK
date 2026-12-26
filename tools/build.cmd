@@ -35,7 +35,7 @@ echo === %2 Bit: Pruefung, dauert einige Minuten ===
 ctest --test-dir %BAU% -C Release --parallel 4 --progress --output-on-failure || exit /b 1
 if not exist %ZIEL% mkdir %ZIEL%
 copy /y Lizenzen.txt %ZIEL%\ >nul || exit /b 1
-copy /y "%BAU%\M4NUDAW_artefacts\Release\AS1 PACK.exe" "%ZIEL%\AS1 PACK %2 Bit.exe" >nul 2>nul && echo === %2 Bit: fertig, "%ZIEL%\AS1 PACK %2 Bit.exe" === && exit /b 0
-echo Die alte DAW laeuft noch. Die neue heisst deshalb "AS1 PACK %2 Bit neu.exe".
-copy /y "%BAU%\M4NUDAW_artefacts\Release\AS1 PACK.exe" "%ZIEL%\AS1 PACK %2 Bit neu.exe" >nul || exit /b 1
+copy /y "%BAU%\M4NUDAW_artefacts\Release\AS1 PAC.exe" "%ZIEL%\AS1 PAC %2 Bit.exe" >nul 2>nul && echo === %2 Bit: fertig, "%ZIEL%\AS1 PAC %2 Bit.exe" === && exit /b 0
+echo Die alte DAW laeuft noch. Die neue heisst deshalb "AS1 PAC %2 Bit neu.exe".
+copy /y "%BAU%\M4NUDAW_artefacts\Release\AS1 PAC.exe" "%ZIEL%\AS1 PAC %2 Bit neu.exe" >nul || exit /b 1
 exit /b 0
