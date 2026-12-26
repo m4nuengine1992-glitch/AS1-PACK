@@ -342,6 +342,29 @@ Insert* Track::findInsert (juce::int64 insertID) noexcept
     return it != inserts.end() ? &*it : nullptr;
 }
 
+bool Track::moveInsert (juce::int64 insertID, int place)
+{
+    const int first = playsPlugin() ? 1 : 0;
+    const auto from = (int) (std::find_if (inserts.begin(), inserts.end(), [=] (const auto& i) { return i.id == insertID; }) - inserts.begin());
+
+    if (from < first || from >= (int) inserts.size())
+        return false;
+
+    place = juce::jlimit (first, (int) inserts.size() - 1, place);
+
+    if (place == from)
+        return false;
+
+    const auto begin = inserts.begin();
+
+    if (place > from)
+        std::rotate (begin + from, begin + from + 1, begin + place + 1);
+    else
+        std::rotate (begin + place, begin + from, begin + from + 1);
+
+    return true;
+}
+
 Send* Track::findSend (juce::int64 target) noexcept
 {
     const auto it = std::find_if (sends.begin(), sends.end(), [=] (const auto& s) { return s.target == target; });
