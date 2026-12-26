@@ -1,5 +1,6 @@
 #pragma once
 
+#include "InputTest.h"
 #include "PlaybackEngine.h"
 
 #include <juce_audio_devices/juce_audio_devices.h>
@@ -19,11 +20,19 @@ public:
     /** The loudest moment of all inputs since the last call. Message thread. */
     float readInputPeak() noexcept      { return inputPeak.exchange (0.0f); }
 
+    /** Runs in place of the song until endTest(). Message thread. */
+    void startTest (std::unique_ptr<InputTest>);
+    const InputTest* getTest() const noexcept   { return currentTest.get(); }
+    std::unique_ptr<InputTest> endTest();
+
 private:
     static constexpr int scratchSize = 1024;
 
     PlaybackEngine& engine;
     std::atomic<float> inputPeak { 0.0f };
+    std::unique_ptr<InputTest> currentTest;     // message thread
+    std::atomic<InputTest*> test { nullptr };
+    std::atomic<bool> busy { false };           // the callback may be using the test
     std::array<std::array<float, scratchSize>, 2> scratch {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DeviceIO)

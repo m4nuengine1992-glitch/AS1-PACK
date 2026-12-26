@@ -794,9 +794,32 @@ double Session::findPause (double around, double within, juce::int64 trackID) co
     return juce::jmax (0.0, best < 0 ? around : around + (best - steps) * step);
 }
 
+juce::File Session::makeTakeFile (const Track& track, const juce::String& stamp, const std::vector<juce::File>& others) const
+{
+    const auto name = juce::File::createLegalFileName (track.name).trim();
+    const auto target = getAudioFolder().getNonexistentChildFile ((name.isEmpty() ? "Spur" : name) + " " + stamp, ".wav", true);
+
+    // Two tracks of the same name would otherwise get the same file.
+    return std::find (others.begin(), others.end(), target) == others.end() ? target
+        : target.getSiblingFile (target.getFileNameWithoutExtension() + " " + juce::String ((int) others.size() + 1) + ".wav");
+}
+
+Clip Session::makeTakeClip (const juce::File& recorded, double fileStart, double fileLength) const
+{
+    Clip clip;
+    clip.file = recorded;
+    clip.fileStart = clip.start = fileStart;
+    clip.fileLength = fileLength;
+    clip.end = fileStart + fileLength;
+    clip.fadeIn = clip.fadeOut = Song::shortFade;
+    clip.followsTempo = song.allClipsFollowTempo();
+    return clip;
+}
+
 juce::Result Session::recordAudio (double playFrom, double countInEnd)
 {
     std::vector<Recording::Input> inputs;
+    std::vector<juce::File> files;
     auto playing = song;
     const auto stamp = juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S");
 
@@ -805,16 +828,8 @@ juce::Result Session::recordAudio (double playFrom, double countInEnd)
         if (! track.armed || track.isInstrument())
             continue;
 
-        const auto name = juce::File::createLegalFileName (track.name).trim();
-        inputs.push_back ({ track.id, track.inputLeft, track.inputRight,
-                            getAudioFolder().getNonexistentChildFile ((name.isEmpty() ? "Spur" : name) + " " + stamp, ".wav", true) });
-
-        // Two tracks of the same name would otherwise get the same file.
-        for (size_t i = 0; i + 1 < inputs.size(); ++i)
-            if (inputs[i].file == inputs.back().file)
-                inputs.back().file = inputs.back().file.getSiblingFile (inputs.back().file.getFileNameWithoutExtension()
-                                                                         + " " + juce::String ((int) inputs.size()) + ".wav");
-
+        files.push_back (makeTakeFile (track, stamp, files));
+        inputs.push_back ({ track.id, track.inputLeft, track.inputRight, files.back() });
         track.eraseRange (recordFrom, recordTo, playing.nextID);
     }
 
@@ -1059,14 +1074,9 @@ juce::Result Session::stopRecording()
 
     for (const auto& take : takes)
     {
-        Clip clip;
-        clip.file = take.file;
-        clip.fileStart = take.fileStart;
-        clip.fileLength = take.length;
+        auto clip = makeTakeClip (take.file, take.fileStart, take.length);
         clip.start = juce::jmax (recordFrom, take.fileStart);
         clip.end = juce::jmin (recordTo, take.fileStart + take.length);
-        clip.fadeIn = clip.fadeOut = Song::shortFade;
-        clip.followsTempo = song.allClipsFollowTempo();
 
         if (take.writeFailed)
             warnings << utf8 ("Aufnahme unvollständig gespeichert, möglicherweise fehlt Speicherplatz: ") << take.file.getFullPathName() << "\n";
@@ -1120,6 +1130,102 @@ juce::Result Session::stopRecording()
     }
 
     return warnings.isEmpty() ? juce::Result::ok() : juce::Result::fail (warnings.trim());
+}
+
+//==============================================================================
+void Session::updateInputHistory()
+{
+    std::vector<int> channels;
+
+    if (! engine.isRecording())
+        for (const auto& track : song.tracks)
+            if (track.armed && ! track.isInstrument())
+                for (const int channel : { track.inputLeft, track.inputRight })
+                    if (channel >= 0)
+                        channels.push_back (channel);
+
+    std::sort (channels.begin(), channels.end());
+    channels.erase (std::unique (channels.begin(), channels.end()), channels.end());
+    engine.keepInputs (channels);
+}
+
+juce::Result Session::keepLastInput()
+{
+    constexpr double shortest = 1.0;
+
+    if (isRecording())
+        return juce::Result::fail (utf8 ("Während der Aufnahme nicht möglich."));
+
+    if (std::none_of (song.tracks.begin(), song.tracks.end(), [] (const auto& t) { return t.armed && ! t.isInstrument(); }))
+        return juce::Result::fail (utf8 ("Keine Spur aufnahmebereit. Spur über R aktivieren."));
+
+    updateInputHistory();
+
+    if (engine.getKeptInputSeconds() < shortest)
+        return juce::Result::fail (utf8 ("Noch kein Eingangssignal im Puffer."));
+
+    const double playhead = juce::jmax (0.0, engine.getPositionSeconds());
+    auto kept = engine.takeKeptInputs();
+    const double rate = kept->getRate(), length = kept->getSeconds();
+    const auto stamp = juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S");
+    std::vector<std::pair<juce::int64, juce::File>> targets;
+    std::vector<juce::File> files;
+
+    for (const auto& track : song.tracks)
+    {
+        if (! track.armed || track.isInstrument())
+            continue;
+
+        files.push_back (makeTakeFile (track, stamp, files));
+        targets.emplace_back (track.id, files.back());
+
+        if (! kept->write (files.back(), track.inputLeft, track.inputRight))
+        {
+            for (const auto& unfinished : files)
+                unfinished.deleteFile();
+
+            engine.exchangeKeptInputs (std::move (kept)); // so that it can be tried again
+            return juce::Result::fail (utf8 ("Speichern fehlgeschlagen: ") + files.back().getFullPathName());
+        }
+    }
+
+    // The file is the same for all passes, it only lies at another place each time.
+    std::vector<Clip> passes;
+    size_t best = 0;
+
+    for (const auto& run : kept->getRuns())
+    {
+        const double start = (double) run.songFrame / rate, end = (double) (run.songFrame + run.length) / rate;
+
+        if (! run.plays || end - juce::jmax (0.0, start) < shortest)
+            continue;
+
+        auto clip = makeTakeClip ({}, (double) (run.songFrame - run.start) / rate, length);
+        clip.start = juce::jmax (0.0, start);
+        clip.end = end;
+        passes.push_back (clip);
+
+        // The last one counts, unless it only just began.
+        if (clip.getLength() > passes[best].getLength() * 0.5)
+            best = passes.size() - 1;
+    }
+
+    if (passes.empty())
+        passes.push_back (makeTakeClip ({}, playhead, length));
+
+    thawArmedTracks();
+    edit ([&] (Song& s)
+    {
+        for (const auto& [trackID, target] : targets)
+        {
+            for (auto& clip : passes)
+                clip.file = target;
+
+            if (auto* track = s.findTrack (trackID))
+                track->addRecording (passes, best, s.nextID);
+        }
+    });
+    return juce::Result::ok();
 }
 
 //==============================================================================

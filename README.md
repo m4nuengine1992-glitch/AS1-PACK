@@ -71,7 +71,7 @@ Spuren, Piano Roll, Instrument, Mixer, Plugins und Sends, Browser, Audio-Editor 
 - **Anordnen:** `Ansicht`, `Fenster nebeneinander` verteilt alle offenen Fenster ohne Überlappung. `Zurücksetzen, nur Spuren` schließt alle anderen.
 - **Speichern:** `Ansicht speichern` sichert die Anordnung unter einem Namen, `Gespeicherte Ansichten` lädt oder löscht sie. Die Dateien liegen in `Musik\M4NU DAW\Ansichten`. Die letzte Anordnung ist beim nächsten Start wieder da.
 
-`Optionen` in der oberen Leiste enthält Vorzähler, Punch, Monitoring, Retake, Raster, Tastatur als MIDI, Groove, Lyrics, MIDI-Controller und das Audiogerät.
+`Optionen` in der oberen Leiste enthält Vorzähler, Punch, Monitoring, Retake, Letzte 30 s sichern, Pegel, Latenz und Raum, Raster, Tastatur als MIDI, Groove, Lyrics, MIDI-Controller und das Audiogerät.
 
 `Datei`, `Aufbau`, `Klassisch` schaltet auf die feste Ansicht mit Arrangement, Editor und Mixer um. Neue Projekte beginnen in C-Moll, die Tonart steht in der Piano Roll.
 
@@ -79,6 +79,12 @@ Spuren, Piano Roll, Instrument, Mixer, Plugins und Sends, Browser, Audio-Editor 
 
 - **Takes:** Jede Aufnahme bleibt erhalten. Im Loop entsteht je Durchgang ein Take. `T` im Spurkopf öffnet die Takes: Ziehen über einen Bereich übernimmt ihn in den Comp, ein Doppelklick den ganzen Take, ein Rechtsklick öffnet das Menü.
 - **Retake (P):** Beendet die laufende Aufnahme als Take, springt zum betroffenen Takt zurück und nimmt nach einem Pre-Roll neu auf. Der Einstieg wird in die nächste Sprechpause gelegt. Erneutes Auslösen im Pre-Roll springt einen Takt weiter zurück. Bei gestoppter Wiedergabe beginnt Retake am Abspielkopf. `Optionen` stellt den Pre-Roll auf 1, 2 oder 4 Takte.
+- **Letzte 30 s sichern (Strg+Umschalt+R):** Solange eine Audiospur aufnahmebereit ist, bleiben die letzten 30 Sekunden des Eingangs im Arbeitsspeicher, auch ohne laufende Aufnahme. Die Funktion legt sie als Take auf die Spur. War die Wiedergabe aktiv, liegt der Take genau an der gesungenen Stelle, im Loop mit einem Take je Durchgang, sonst am Abspielkopf. Die Datei enthält immer das gesamte Material, der Clip lässt sich an den Rändern aufziehen. Eine normale Aufnahme leert den Puffer.
+- **Aufnahme-Fenster (Umschalt+R):** Auch über `Optionen`, `Pegel, Latenz und Raum`.
+  - Pegel: Der helle Bereich der Anzeige von −18 bis −6 dB ist der Zielbereich. Darunter steht, ob die Eingangsverstärkung angepasst werden muss. Übersteuerung lässt sich nachträglich nicht beheben.
+  - `Latenz messen`: Kopfhörer direkt an das Mikrofon halten. Drei kurze Testsignale bestimmen die Verzögerung, ab dann liegen Aufnahmen samplegenau. Weichen die Messungen um mehr als 1 ms voneinander ab, wird nichts gespeichert. Der Wert gilt je Audiogerät, Samplerate und Puffergröße und lässt sich von Hand ändern. Manche Treiber ändern ihre Latenz bei jedem Start, dann ist eine neue Messung nötig.
+  - `Raum aufnehmen`: Drei Sekunden Stille als Rauschprofil, mit Anzeige des Grundrauschens.
+  - Monitoring und die freie Aufnahmezeit für die aufnahmebereiten Spuren.
 - **Punch:** Aufnahme nur im markierten Bereich. Der Bereich wird mit der rechten Maustaste im Lineal festgelegt und gilt auch für den Loop.
 - **Lyrics (F7):** Eine Zeile je Takt. Mehrzeiliger Text wird beim Einfügen auf die Takte verteilt. Bei Wiedergabe und Aufnahme werden die aktuelle und die folgende Zeile angezeigt. Die Zeilen sind an ihren Songteil gebunden.
 - **Überwachung:** Fehlendes Eingangssignal, Übersteuerung und fehlender Speicherplatz werden in der Statuszeile gemeldet. Bei vollem Datenträger stoppt die Aufnahme, bereits aufgenommenes Material bleibt erhalten.
@@ -214,7 +220,7 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
 
 ## Dateien
 
-`Name.m4nu` ist die Projektdatei, `Name Audio` enthält die verwendeten Audiodateien, `Name Stände` die Projektstände. Zum Sichern oder Weitergeben alles gemeinsam kopieren. Aufnahmen aus nicht gespeicherten Projekten liegen in `Musik\M4NU DAW\Aufnahmen`, Vorlagen und Spur-Presets in `Vorlagen` und `Spur-Presets` im selben Ordner.
+`Name.m4nu` ist die Projektdatei, `Name Audio` enthält die verwendeten Audiodateien, `Name Stände` die Projektstände. Zum Sichern oder Weitergeben alles gemeinsam kopieren. Aufnahmen aus nicht gespeicherten Projekten liegen in `Musik\M4NU DAW\Aufnahmen`, Vorlagen und Spur-Presets in `Vorlagen` und `Spur-Presets` im selben Ordner. Das Rauschprofil liegt als `Raumprofil.wav` in `%APPDATA%\M4NU`.
 
 ## Aufbau
 
@@ -228,7 +234,7 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
   - `SongStream`: ein Durchlauf durch den Song ab einer Stelle, alle Spuren vorausberechnet.
   - `VocalWords`: ordnet die Wörter einer Zeile der Aufnahme zu.
   - `PluginHost`: besitzt die laufenden Plugins. `Mixer`: Plugins, Sends, Gruppen, Automation und Latenzausgleich.
-  - `PlaybackEngine`: tauscht Streams, Metronom, Mithören. `Recording`: schreibt Aufnahmen. `Exporter`: Mix, Stems und eingefrorene Spuren. `Mp3Writer`: MP3 über Windows.
+  - `PlaybackEngine`: tauscht Streams, Metronom, Mithören. `Recording`: schreibt Aufnahmen. `InputHistory`: die letzten 30 Sekunden des Eingangs. `InputTest`: Latenzmessung und Raumaufnahme. `Exporter`: Mix, Stems und eingefrorene Spuren. `Mp3Writer`: MP3 über Windows.
 - `Source/ui/`: die Oberfläche. `Layout`: wo jedes Fenster liegt, als reine Daten. `Workspace`: die Fenster selbst. `Elements`: was in welchem Fenster steckt, dazu die beiden Leisten. `MixStage`, `ReferencePanel`, `SongOverview`: Kanäle, Referenztrack und Songübersicht. `HistoryPanel`: der Verlauf.
 - `Source/Session`: das offene Projekt mit Undo, Import, Aufnahme, Speichern. `SessionFiles`: Projektstände, Vorlagen und Presets. `ProjectPackage`: Projekt samt Audio in einer Datei.
 - `Source/Manual`: Anleitung und Lizenzen unter `Datei`, `Hilfe`. Die Anleitung entsteht aus den Abschnitten Bedienung und Dateien dieser README.

@@ -8,7 +8,7 @@
 /** Everything that can have a key. */
 enum class Action
 {
-    play, record, again, toStart, loop, punch, metronome, countIn, monitor,
+    play, record, again, keepInput, recordPanel, toStart, loop, punch, metronome, countIn, monitor,
     undo, redo, history, copy, cut, paste, selectAll, duplicate, remove, closeGap, split, marker, mute, glue, normalise, reverse,
     earlier, later, muchEarlier, muchLater, sampleEarlier, sampleLater,
     trackUp, trackDown, addTrack, trackMute, trackSolo, trackArm, duplicateTrack, freezeTrack,
