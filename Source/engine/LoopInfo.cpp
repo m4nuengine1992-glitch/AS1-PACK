@@ -171,6 +171,7 @@ struct Word
 
 /** The first one in the list counts, so "808 Kick" is a kick and "Bass Guitar" a bass. */
 constexpr Word words[] {
+    { "komplett", Category::sets }, { "komplette", Category::sets }, { "fullmix", Category::sets },
     { "vocal", Category::vocals }, { "vocals", Category::vocals }, { "vox", Category::vocals }, { "acapella", Category::vocals }, { "adlib", Category::vocals }, { "adlibs", Category::vocals },
     { "fx", Category::effects }, { "sfx", Category::effects }, { "riser", Category::effects }, { "sweep", Category::effects }, { "downlifter", Category::effects }, { "transition", Category::effects }, { "laser", Category::effects },
     { "kick", Category::drums, 0 }, { "kicks", Category::drums, 0 }, { "bassdrum", Category::drums, 0 },

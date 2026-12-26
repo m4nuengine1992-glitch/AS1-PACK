@@ -159,7 +159,16 @@ Regler, Fader und Knöpfe zuweisen:
 6. Loop-Aufnahmen ergänzen das Pattern bei jedem Durchgang. `Eingabequantisierung` richtet eingespielte Noten am Raster aus.
 7. `A` bis `D` in der Piano Roll wählen die Pattern-Variante des Clips. Alle Clips einer Spur mit derselben Variante teilen ihren Inhalt, eine unbenutzte Variante beginnt als Kopie. Rechtsklick kopiert, leert oder löst eine Variante.
 8. Patterns werden durch Ziehen am rechten Rand wiederholt. Audio-Clips lassen sich in einen Sampler laden oder auf 16 Pads aufteilen.
-9. Der Browser (F8) durchsucht Samples, Kits und Sounds, mit Vorhören und Favoriten.
+9. Der Browser (F8) durchsucht Samples, MIDI, Kits und Sounds, mit Vorhören und Favoriten.
+
+Datenbank im Browser:
+
+- **Seiten:** `Samples` zeigt Audiodateien, `MIDI` MIDI-Dateien und die mitgelieferten Patterns, `Sounds` Kits und Presets. `+ Ordner` bindet eigene Ordner ein, Unterordner eingeschlossen. Die Dateien bleiben an ihrem Platz.
+- **Filter:** Art, Tonart und Tempo lassen sich mit der Suche kombinieren. `Passend zum Song` zeigt bei der Tonart auch die Paralleltonart und beim Tempo auch halbes und doppeltes Tempo, jeweils bis 5 % Abweichung. Drums passen zu jeder Tonart.
+- **Dateinamen:** Art, Tonart und Tempo stammen aus dem Dateinamen, sonst aus den beiden Ordnern darüber, zum Beispiel `Piano Dm 140BPM.mid` oder `Drill 142BPM Am\Kick.mid`. Was dort nicht steht, bleibt leer und erscheint bei gesetztem Filter nicht.
+- **Mitgelieferte MIDI-Patterns:** 24 Themen in den Stilen Horrorcore, Trap, Drill, Boom Bap und Memphis, jeweils als Drums, Bass oder 808, Akkorde, Melodie und `Komplett` mit allen vier Spuren. Dazu 24 Drum-Loops und 10 Hi-Hat-Loops. Alle sind eigens für AS1 PACK geschrieben.
+- **Einfügen:** Doppelklick, Eingabetaste oder Ziehen auf die Spuren. In einem leeren Projekt übernimmt der Song Tempo und Tonart. `In Song-Tonart einfügen` im Kontextmenü transponiert.
+- **Passender Sound:** MIDI-Dateien mit einem einzelnen Drum-Sound erhalten diesen Sound als eigene Spur oder landen auf dem passenden Pad der ausgewählten Drumpad-Spur. 808 und Bass werden oktavweise in die Basslage gesetzt.
 
 Piano Roll im Einzelnen:
 
@@ -211,6 +220,7 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
 - `Source/engine/`: der Kern. Kennt weder Fenster noch Audiogerät (Ausnahme: `DeviceIO`).
   - `Song`: das Projekt als reine Daten. Undo ist eine Kopie davon.
   - `Notes`: Noten, Pattern und Instrumente als Daten. `Sounds`: Werksounds, Samples und die Stimmen, die daraus Ton machen.
+  - `LoopInfo`: liest Art, Tonart und Tempo aus Dateinamen und filtert danach. `FactoryMidi`: die mitgelieferten MIDI-Patterns als Text. `SoundLibrary`: Sounds, Index der eigenen Ordner und Vorhören.
   - `SongVariants`: Pattern-Varianten einer Spur.
   - `SongMixes`: Mix A bis D.
   - `SongChanges`: benennt den Unterschied zwischen zwei Ständen für den Verlauf.
