@@ -223,19 +223,17 @@ Faceplate::Faceplate(BummbleGAudioProcessor& p) : processor_(p)
     setSize(plateW, plateH);
     setOpaque(true);
 
-    meter.setBounds(310, 120, 380, 210);
+    meter.setBounds(260, 120, 480, 210);
     addAndMakeVisible(meter);
 
-    addKnob(input_, "input", " dB", { 80, 138, 180, 196 });
-    addKnob(output_, "output", " dB", { 740, 138, 180, 196 });
-    addKnob(threshold_, "threshold", " dB", { 40, 386, 140, 156 });
-    addKnob(attack_, "attack", " ms", { 191, 386, 140, 156 });
-    addKnob(release_, "release", " ms", { 342, 386, 140, 156 });
-    addKnob(sidechain_, "schpf", "", { 493, 386, 140, 156 });
-    addKnob(mix_, "mix", " %", { 820, 386, 140, 156 });
+    addKnob(threshold_, "threshold", " dB", { 55, 138, 180, 196 });
+    addKnob(attack_, "attack", " ms", { 80, 386, 140, 156 });
+    addKnob(release_, "release", " ms", { 310, 386, 140, 156 });
+    addKnob(sidechain_, "schpf", "", { 550, 386, 140, 156 });
+    addKnob(mix_, "mix", " %", { 780, 386, 140, 156 });
 
     autoRelease_.setClickingTogglesState(true);
-    autoRelease_.setBounds(366, 546, 92, 24);
+    autoRelease_.setBounds(334, 546, 92, 24);
     addAndMakeVisible(autoRelease_);
     autoReleaseAttachment_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         processor_.parameters, "autorelease", autoRelease_);
@@ -247,7 +245,7 @@ Faceplate::Faceplate(BummbleGAudioProcessor& p) : processor_(p)
         b.setButtonText(names[i]);
         b.setRadioGroupId(1);
         b.setClickingTogglesState(true);
-        b.setBounds(644 + (i % 2) * 86, 392 + (i / 2) * 50, i == bummble::allButtonsIndex ? 164 : 78, 42);
+        b.setBounds(763 + (i % 2) * 86, 144 + (i / 2) * 50, i == bummble::allButtonsIndex ? 164 : 78, 42);
         b.onClick = [this, i] {
             if (ratioButtons_[i].getToggleState())
                 ratioAttachment_->setValueAsCompleteGesture(static_cast<float>(i));
@@ -258,6 +256,24 @@ Faceplate::Faceplate(BummbleGAudioProcessor& p) : processor_(p)
         ratioButtons_[juce::jlimit(0, bummble::allButtonsIndex, juce::roundToInt(value))].setToggleState(true, juce::dontSendNotification);
     });
     ratioAttachment_->sendInitialUpdate();
+
+    bool turned = false;
+    for (const char* id : { "input", "output" }) {
+        auto* gain = processor_.parameters.getParameter(id);
+        turned = turned || std::abs(gain->convertFrom0to1(gain->getValue())) > 0.05f;
+    }
+    resetGains_.onClick = [this] {
+        for (const char* id : { "input", "output" }) {
+            auto* gain = processor_.parameters.getParameter(id);
+            gain->beginChangeGesture();
+            gain->setValueNotifyingHost(gain->convertTo0to1(0.0f));
+            gain->endChangeGesture();
+        }
+        resetGains_.setVisible(false);
+    };
+    resetGains_.setBounds(775, 306, 140, 26);
+    addChildComponent(resetGains_);
+    resetGains_.setVisible(turned);
     drawBackground();
 }
 
@@ -349,14 +365,12 @@ void Faceplate::drawBackground()
         g.setFont(slant(size));
         g.drawText(text, area, juce::Justification::centred);
     };
-    label("INPUT", { 80, 114, 180, 22 }, 22.0f);
-    label("OUTPUT", { 740, 114, 180, 22 }, 22.0f);
-    label("THRESHOLD", { 40, 363, 140, 22 }, 18.0f);
-    label("ATTACK", { 191, 363, 140, 22 }, 18.0f);
-    label("RELEASE", { 342, 363, 140, 22 }, 18.0f);
-    label("SC LOW CUT", { 493, 363, 140, 22 }, 18.0f);
-    label("RATIO", { 644, 363, 164, 22 }, 18.0f);
-    label("MIX", { 820, 363, 140, 22 }, 18.0f);
+    label("THRESHOLD", { 55, 114, 180, 22 }, 22.0f);
+    label("RATIO", { 755, 114, 180, 22 }, 22.0f);
+    label("ATTACK", { 80, 363, 140, 22 }, 18.0f);
+    label("RELEASE", { 310, 363, 140, 22 }, 18.0f);
+    label("SC LOW CUT", { 550, 363, 140, 22 }, 18.0f);
+    label("MIX", { 780, 363, 140, 22 }, 18.0f);
 }
 
 void Faceplate::paint(juce::Graphics& g)

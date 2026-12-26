@@ -202,7 +202,7 @@ Piano Roll im Einzelnen:
 - **Bitbreite:** Die 64-Bit-Version lädt 64-Bit-Plugins, die 32-Bit-Version 32-Bit-Plugins.
 - **EQ:** Punkte ziehen ändert Frequenz und Pegel, das Mausrad die Güte, ein Doppelklick setzt zurück.
 - **Smooth Comp:** Weicher Kompressor für Vocals, Bus und Pads. Er misst den mittleren Pegel statt der Spitzen, setzt über einen Bereich von 18 dB allmählich ein und lässt nach kurzen Spitzen schnell, nach längerer Kompression langsam los. Projekte mit dem früheren Kompressor klingen unverändert.
-- **Bummble-G:** Eigener FET-Feedback-Kompressor mit den Ratios 4, 8, 12, 20 und ALL, Sidechain-Hochpass, Auto-Release und Mix. Prototyp, nie gegen Hardware gemessen. Er braucht deutlich mehr Rechenleistung als die anderen Effekte.
+- **Bummble-G:** Eigener FET-Feedback-Kompressor mit den Ratios 4, 8, 12, 20 und ALL, Sidechain-Hochpass, Auto-Release und Mix. Input und Output haben keine Regler mehr; wurden sie in einem älteren Projekt verstellt, setzt `IN/OUT AUF 0` sie zurück. Prototyp, nie gegen Hardware gemessen. Er braucht deutlich mehr Rechenleistung als die anderen Effekte.
 - **Limiter:** True-Peak-Limiter mit Gain, Ceiling und Release, vorgesehen als letztes Plugin auf dem Master.
 - **Routing:** `+ Send` sendet an eine Effektspur, wahlweise Pre-Fader (Rechtsklick auf den Send), der Ausgang wählt Master oder Gruppe. `Einzelausgänge für Pads` legt Mixerkanäle für einzelne Pads oder Drum-Gruppen an.
 - **Sidechain:** Rechtsklick auf das Plugin, `Sidechain-Quelle`. Das Signal wird vor dem Fader abgegriffen. `SC-Tiefpass` im Smooth Comp begrenzt die Auswertung auf tiefe Frequenzen.
