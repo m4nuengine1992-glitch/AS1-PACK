@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.62.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.63.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -74,6 +74,8 @@ set(M4NU_ENGINE_SOURCES
     Source/engine/PluginHost.h
     Source/engine/InputHistory.cpp
     Source/engine/InputHistory.h
+    Source/engine/InputFilter.cpp
+    Source/engine/InputFilter.h
     Source/engine/InputTest.cpp
     Source/engine/InputTest.h
     Source/engine/VocalParts.cpp
@@ -288,7 +290,7 @@ endif()
 include(CTest)
 if(BUILD_TESTING)
     juce_add_console_app(daw_engine_check PRODUCT_NAME "daw_engine_check")
-    target_sources(daw_engine_check PRIVATE ${M4NU_ENGINE_SOURCES} Source/engine/LatencyTuner.cpp Source/engine/LatencyTuner.h tests/engine_check.cpp)
+    target_sources(daw_engine_check PRIVATE ${M4NU_ENGINE_SOURCES} Source/engine/DeviceIO.cpp Source/engine/DeviceIO.h Source/engine/LatencyTuner.cpp Source/engine/LatencyTuner.h tests/engine_check.cpp)
     target_include_directories(daw_engine_check PRIVATE Source plugins plugins/signalsmith)
     target_compile_definitions(daw_engine_check PRIVATE
         JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
