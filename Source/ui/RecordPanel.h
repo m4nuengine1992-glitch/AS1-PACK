@@ -20,6 +20,7 @@ public:
     std::function<void()> onDevice, onKeep, onMonitoring;
     std::function<bool()> isMonitoring, isDirect;           // direct: past the plugins
     std::function<void (bool)> onDirect;
+    std::function<void()> onFilter;                         // the filter of the inputs is to be kept
     std::function<void()> onSwitched;                       // another mode or buffer is to be kept
     std::function<bool (const juce::KeyPress&)> onKey;
 
@@ -38,6 +39,9 @@ private:
     void finishLatency (const InputTest&);
     void finishRoom (const InputTest&);
     void showRoom();
+    juce::String describeRumble (const juce::AudioBuffer<float>&, double rate);
+    void showFilter();
+    void changeFilter();
     void chooseMode();
     void showTuned (const LatencyTuner::Result&);
     juce::String describeLevel (bool hasInput) const;
@@ -56,12 +60,14 @@ private:
     Test test = Test::none;
     double testEnd = 0.0;                                   // when the device must have given up
     int ticks = 0;
+    double mains = 50.0;                                    // 60 in some countries
     juce::Rectangle<int> meterArea;
     std::vector<juce::Rectangle<int>> lines;                // between the sections
 
-    juce::Label input, level, latencyTitle, delay, latency, latencyInfo, roomTitle, roomInfo, keepTitle, keepInfo, space;
+    juce::Label input, level, cutTitle, latencyTitle, delay, latency, latencyInfo, roomTitle, roomInfo, keepTitle, keepInfo, space;
     juce::TextButton deviceButton { utf8 ("Audiogerät...") }, latencyButton { "Latenz messen" }, tuneButton { "Latenz verringern" }, roomButton { "Raum aufnehmen" }, keepButton { "Letzte 30 s sichern" };
-    juce::ToggleButton monitoring { "Monitoring" }, direct { "Monitoring ohne Plugins" };
+    juce::ToggleButton monitoring { "Monitoring" }, direct { "Monitoring ohne Plugins" }, hum { "Netzbrummen filtern" };
+    juce::ComboBox lowCut;
     juce::Slider correction { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (RecordPanel)

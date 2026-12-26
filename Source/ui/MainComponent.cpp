@@ -366,6 +366,8 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     setUp (monitorButton, "Monitoring", "Eingangssignal aufnahmebereiter Spuren ausgeben. Zur Vermeidung von Rückkopplungen Kopfhörer verwenden", [this] { engine.setMonitoring (monitorButton.getToggleState()); });
     monitorButton.setClickingTogglesState (true);
     engine.setMonitoringDirect (settings.getBoolValue ("directMonitoring"));
+    output.getInputFilter().setLowCut (juce::jlimit (0.0, 120.0, settings.getDoubleValue ("inputLowCut")));
+    output.getInputFilter().setHum (juce::jlimit (0.0, 60.0, settings.getDoubleValue ("inputHum")));
 
     setUp (punchButton, "Punch", "Nur im markierten Bereich aufnehmen. Bereich mit rechter Maustaste im Lineal festlegen", [this]
     {
@@ -1577,6 +1579,11 @@ void MainComponent::showRecordPanel()
             engine.setMonitoringDirect (isDirect);
         };
         panel->isDirect = [this] { return settings.getBoolValue ("directMonitoring"); };
+        panel->onFilter = [this]
+        {
+            settings.setValue ("inputLowCut", output.getInputFilter().getLowCut());
+            settings.setValue ("inputHum", output.getInputFilter().getHum());
+        };
         panel->onSwitched = [this]
         {
             openMidiInputs(); // the manager closes them along with the device
