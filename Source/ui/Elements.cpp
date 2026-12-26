@@ -211,6 +211,7 @@ void MainComponent::hideDoubles (bool showsMixer)
     arrange.setPlainHeaders (showsMixer);
     volumeLabel.setVisible (! showsMixer);
     volume.setVisible (! showsMixer);
+    masterPlugins->setVisible (! showsMixer && ! classic);
 }
 
 void MainComponent::updateNotes()
@@ -325,7 +326,10 @@ void MainComponent::placeStage (juce::Rectangle<int> area)
     if (volume.isVisible())
     {
         auto master = bottom.removeFromRight (juce::jmin (500, bottom.getWidth()));
+        const int room = juce::jmin (300, bottom.getWidth());
+        master = master.withLeft (master.getX() - room);
         volumeLabel.setBounds (master.removeFromLeft (60));
+        masterPlugins->setBounds (master.removeFromLeft (room).withSizeKeepingCentre (room, 22));
         volume.setBounds (master.removeFromLeft (230));
         master.removeFromLeft (12);
         meterArea = master.withSizeKeepingCentre (master.getWidth(), 14);

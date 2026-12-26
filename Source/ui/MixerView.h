@@ -9,6 +9,9 @@ void showPluginMenu (juce::Component& button, PluginRack&, juce::int64 trackID);
 /** Bypass on or off. */
 void switchInsert (Session&, PluginRack&, juce::int64 trackID, juce::int64 insertID);
 
+/** For the header of a track, or without sends and in one line for the master. */
+std::unique_ptr<InsertStrip> makeInsertStrip (Session&, PlaybackEngine&, PluginRack&, juce::int64 trackID);
+
 /** All channels next to each other: plugins, sends, output, pan and fader.
     On a desk the channels are narrow, with their plugins side by side in front of the fader, from left to right as the
     sound runs through them. The sends of the selected channel are a component of their own. */

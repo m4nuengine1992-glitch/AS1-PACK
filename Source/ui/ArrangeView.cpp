@@ -147,6 +147,10 @@ void ArrangeView::rebuild()
             header->onFreeze = [this] (const auto& ids) { if (onFreeze) onFreeze (ids); };
             header->onMade = [this] (juce::int64 made) { select (made, 0); };
             header->setPlain (plainHeaders);
+
+            if (makeStrip)
+                header->setStrip (makeStrip (id));
+
             headerArea.addAndMakeVisible (*header);
         }
 
@@ -187,7 +191,6 @@ void ArrangeView::setPlainHeaders (bool shouldBePlain)
     if (std::exchange (plainHeaders, shouldBePlain) == shouldBePlain)
         return;
 
-    headerWidth = plainHeaders ? plainHeader : fullHeader;
     flowButton.setVisible (! plainHeaders); // no room
 
     for (auto& header : headers)
@@ -429,6 +432,9 @@ void ArrangeView::scrollBarMoved (juce::ScrollBar* bar, double start)
 
 void ArrangeView::resized()
 {
+    // The channels lie in the headers as long as that leaves the clips more than half of the room.
+    headerWidth = plainHeaders ? plainHeader : makeStrip && getWidth() >= 2 * wideHeader ? wideHeader : fullHeader;
+
     auto area = getLocalBounds();
     horizontal.setBounds (area.removeFromBottom (barSize).withTrimmedLeft (headerWidth).withTrimmedRight (barSize));
     vertical.setBounds (area.removeFromRight (barSize).withTrimmedTop (rulerHeight));

@@ -51,7 +51,7 @@ struct InsertRow final : public juce::Component,
         g.setColour (isMouseOver() ? Colours::key.brighter (0.1f) : Colours::key);
         g.fillRoundedRectangle (area.toFloat(), 3.0f);
 
-        if (upright) // the selected channel is as light as they are
+        if (movable) // the selected channel is as light as they are
         {
             g.setColour (Colours::outline.withAlpha (0.6f));
             g.drawRoundedRectangle (area.toFloat().reduced (0.5f), 3.0f, 1.0f);
@@ -91,7 +91,7 @@ struct InsertRow final : public juce::Component,
 
     void mouseDrag (const juce::MouseEvent& e) override
     {
-        if (! upright || ! onDrag || e.mods.isPopupMenu() || ! (dragged || e.getDistanceFromDragStart() > 5))
+        if (! movable || ! onDrag || e.mods.isPopupMenu() || ! (dragged || e.getDistanceFromDragStart() > 5))
             return;
 
         dragged = true;
@@ -121,7 +121,7 @@ struct InsertRow final : public juce::Component,
 
     juce::int64 id = 0;
     juce::String name;
-    bool bypass = false, failed = false, upright = false, dragged = false;
+    bool bypass = false, failed = false, upright = false, movable = false, dragged = false;
     std::function<void()> onOpen, onSwitch, onMenu, onDrop;
     std::function<void (const juce::MouseEvent&)> onDrag;
 };
@@ -261,6 +261,250 @@ void showInsertMenu (juce::Component& parent, Session& session, PlaybackEngine& 
 }
 
 //==============================================================================
+namespace
+{
+void showSendMenuFor (juce::Component& button, Session& session, PluginRack& rack, juce::int64 trackID)
+{
+    const auto add = [&session, trackID] (juce::int64 target)
+    {
+        session.edit ([=] (Song& s) { if (auto* t = s.findTrack (trackID); t != nullptr && t->findSend (target) == nullptr) t->sends.push_back ({ target, -12.0f, {} }); });
+    };
+    juce::PopupMenu menu;
+
+    for (const auto& track : session.getSong().tracks)
+        if (track.role == Track::Role::effect)
+            menu.addItem (track.name, [add, id = track.id] { add (id); });
+
+    menu.addSeparator();
+    menu.addItem (utf8 ("Neue Effektspur mit Hall"), [add, &rack] { add (rack.addEffectTrack ("m4nu:hall", "Hall")); });
+    menu.addItem (utf8 ("Neue Effektspur mit Delay"), [add, &rack] { add (rack.addEffectTrack ("m4nu:delay", "Delay")); });
+    menu.addItem (utf8 ("Neue leere Effektspur"), [add, &rack] { add (rack.addEffectTrack ({}, "Effekt")); });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (button).withDeletionCheck (button));
+}
+
+void showSendRowMenu (juce::Component& row, Session& session, juce::int64 trackID, juce::int64 target)
+{
+    const auto edit = [&session, trackID] (std::function<void (Track&)> change)
+    {
+        session.finishGesture();
+        session.edit ([&] (Song& s) { if (auto* t = s.findTrack (trackID)) change (*t); });
+    };
+    const auto* owner = session.getSong().findTrack (trackID);
+    const bool isBefore = owner != nullptr && std::any_of (owner->sends.begin(), owner->sends.end(), [=] (const auto& s) { return s.target == target && s.preFader; });
+    juce::PopupMenu menu;
+    menu.addItem (utf8 ("Pre-Fader (unabhängig von Pegel und Pan)"), true, isBefore, [=] { edit ([=] (Track& t) { if (auto* send = t.findSend (target)) send->preFader = ! isBefore; }); });
+    menu.addItem ("Send entfernen", ! session.isRecording(), false, [=] { edit ([=] (Track& t) { std::erase_if (t.sends, [=] (const auto& s) { return s.target == target; }); }); });
+    menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (row));
+}
+
+class TrackStrip final : public InsertStrip
+{
+public:
+    TrackStrip (Session& s, PlaybackEngine& e, PluginRack& r, juce::int64 id)  : session (s), engine (e), rack (r), trackID (id)
+    {
+        addPlugin.upright = true; // only a plus
+        addPlugin.setTooltip (utf8 ("Plugin hinzufügen"));
+        addPlugin.onClick = [this] { ::showPluginMenu (addPlugin, rack, trackID); };
+        addSend.setTooltip (utf8 ("Signalanteil an eine Effektspur senden"));
+        addSend.onClick = [this] { showSendMenuFor (addSend, session, rack, trackID); };
+        addPlugin.setWantsKeyboardFocus (false);
+        addSend.setWantsKeyboardFocus (false);
+        addAndMakeVisible (addPlugin);
+        addChildComponent (addSend);
+        addChildComponent (dropLine);
+        setInterceptsMouseClicks (false, true); // what is free belongs to the header
+    }
+
+    void refresh() override
+    {
+        const auto& song = session.getSong();
+        const auto* track = song.findTrack (trackID);
+
+        if (track == nullptr)
+            return;
+
+        const bool idle = ! session.isRecording();
+        hasSends = track->role == Track::Role::track || track->role == Track::Role::group || track->role == Track::Role::pads;
+        addPlugin.setEnabled (idle);
+        addSend.setEnabled (idle);
+
+        // Rows are only made anew when their number changes, so none disappears under the mouse.
+        while (inserts.size() > track->inserts.size())
+            inserts.pop_back();
+
+        while (inserts.size() < track->inserts.size())
+        {
+            auto& row = *inserts.emplace_back (std::make_unique<InsertRow>());
+            row.movable = true;
+            row.onOpen = [this, &row] { rack.open (row.id); };
+            row.onSwitch = [this, &row] { switchInsert (session, rack, trackID, row.id); };
+            row.onMenu = [this, &row] { showInsertMenu (*this, session, engine, rack, trackID, row.id); };
+            row.onDrag = [this, &row] (const juce::MouseEvent& e) { dragInsert (row, e.getEventRelativeTo (this).getPosition()); };
+            row.onDrop = [this, &row] { dropInsert (row.id); };
+            addAndMakeVisible (row);
+        }
+
+        for (size_t i = 0; i < inserts.size(); ++i)
+        {
+            const auto& insert = track->inserts[i];
+            const auto slot = engine.getPlugins().find (insert.id);
+            const auto* source = insert.sidechain != 0 ? song.findTrack (insert.sidechain) : nullptr;
+            auto& row = *inserts[i];
+            row.id = insert.id;
+            row.name = (source != nullptr ? source->name + utf8 (" → ") : juce::String()) + insert.name;
+            row.bypass = insert.bypass || track->isFrozen();
+            row.failed = slot != nullptr && slot->getProcessor() == nullptr;
+            row.setTooltip (insert.name + utf8 (". Punkt: Bypass, Name: Plugin-Fenster, Rechtsklick: Menü") + (i > 0 || ! track->playsPlugin() ? utf8 (", Ziehen: Reihenfolge") : juce::String()));
+            row.repaint();
+        }
+
+        while (sends.size() > track->sends.size())
+            sends.pop_back();
+
+        while (sends.size() < track->sends.size())
+        {
+            auto& row = *sends.emplace_back (std::make_unique<SendRow>());
+            row.setColour (juce::Slider::trackColourId, Colours::clipSelected);
+            row.onDragStart = row.onDragEnd = [this] { session.finishGesture(); };
+            row.onValueChange = [this, &row]
+            {
+                session.edit ([&] (Song& s) { if (auto* t = s.findTrack (trackID)) if (auto* send = t->findSend (row.target)) send->level = (float) row.getValue(); },
+                              "send" + juce::String (row.target) + "/" + juce::String (trackID));
+            };
+            row.onMenu = [this, &row] { showSendRowMenu (row, session, trackID, row.target); };
+            addAndMakeVisible (row);
+        }
+
+        for (size_t i = 0; i < sends.size(); ++i)
+        {
+            const auto& send = track->sends[i];
+            const auto* target = song.findTrack (send.target);
+            sends[i]->target = send.target;
+            sends[i]->name = (send.preFader ? "Pre: " : "") + (target != nullptr ? target->name : juce::String());
+            sends[i]->setEnabled (send.automation.isEmpty());
+            sends[i]->setValue (send.level, juce::dontSendNotification);
+            sends[i]->updateText();
+            sends[i]->setTooltip (send.automation.isEmpty() ? utf8 ("Ziehen: Send-Pegel, Rechtsklick: Pre-Fader, entfernen") : juce::String ("Automatisiert"));
+        }
+
+        resized();
+    }
+
+    void resized() override
+    {
+        const int lines = juce::jmax (1, getHeight() / lineHeight), plusWidth = 22;
+        const bool showsSends = hasSends && lines > 1;
+        const int pluginLines = showsSends ? lines - 1 : lines;
+        const juce::Font font (juce::FontOptions (12.5f));
+        std::vector<int> widths;
+
+        for (const auto& row : inserts)
+            widths.push_back (juce::jmin (getWidth(), 30 + juce::GlyphArrangement::getStringWidthInt (font, row->name)));
+
+        // As wide as their names, or all the same if that does not fit
+        const auto place = [&]
+        {
+            int x = 0, line = 0;
+            const auto put = [&] (juce::Component& c, int w)
+            {
+                if (x > 0 && x + w > getWidth())
+                {
+                    x = 0;
+                    ++line;
+                }
+
+                c.setBounds (x, line * lineHeight, w, lineHeight - 1);
+                x += w + gap;
+            };
+
+            for (size_t i = 0; i < inserts.size(); ++i)
+                put (*inserts[i], widths[i]);
+
+            put (addPlugin, plusWidth);
+            return line < pluginLines;
+        };
+
+        if (! place())
+        {
+            const int perLine = ((int) inserts.size() + pluginLines) / pluginLines;
+            std::fill (widths.begin(), widths.end(), juce::jmax (16, (getWidth() - (pluginLines == 1 ? plusWidth + gap : 0)) / juce::jmax (1, pluginLines == 1 ? (int) inserts.size() : perLine) - gap));
+            place();
+        }
+
+        // Right below the plugins
+        const int sendLine = addPlugin.getBottom() + 1;
+        addSend.setVisible (showsSends);
+        const int sendWidth = juce::jmin (112, sends.empty() ? 0 : (getWidth() - 56) / (int) sends.size() - gap);
+        int x = 0;
+
+        for (auto& row : sends)
+        {
+            row->setVisible (showsSends);
+            row->setBounds (std::exchange (x, x + sendWidth + gap), sendLine, sendWidth, lineHeight - 2);
+        }
+
+        addSend.setBounds (x, sendLine, 56, lineHeight - 2);
+    }
+
+private:
+    void dragInsert (const InsertRow& row, juce::Point<int> at)
+    {
+        const auto* track = session.getSong().findTrack (trackID);
+        dropPlace = -1;
+
+        if (track != nullptr && ! session.isRecording() && ! (track->playsPlugin() && &row == inserts.front().get()))
+        {
+            const int line = juce::jlimit (0, juce::jmax (0, inserts.back()->getY() / lineHeight), at.y / lineHeight);
+            size_t place = track->playsPlugin() ? 1 : 0;
+
+            while (place < inserts.size() && (inserts[place]->getY() / lineHeight < line || (inserts[place]->getY() / lineHeight == line && at.x > inserts[place]->getBounds().getCentreX())))
+                ++place;
+
+            const auto own = (size_t) (std::find_if (inserts.begin(), inserts.end(), [&] (const auto& i) { return i.get() == &row; }) - inserts.begin());
+            dropPlace = (int) (place > own ? place - 1 : place);
+
+            if (dropPlace == (int) own)
+                dropPlace = -1;
+
+            // At the end of the line that the mouse is on, not at the start of the next one
+            const bool before = place < inserts.size() && inserts[place]->getY() / lineHeight == line;
+            const auto edge = before ? inserts[place]->getBounds().getTopLeft().translated (-2, 0) : inserts[place - 1]->getBounds().getTopRight().translated (1, 0);
+            dropLine.setBounds (juce::jmax (0, edge.x), edge.y, 2, lineHeight - 1);
+        }
+
+        dropLine.setVisible (dropPlace >= 0);
+        dropLine.toFront (false);
+    }
+
+    void dropInsert (juce::int64 insertID)
+    {
+        dropLine.setVisible (false);
+
+        if (const int place = std::exchange (dropPlace, -1); place >= 0 && ! session.isRecording())
+            session.edit ([=, id = trackID] (Song& s) { if (auto* t = s.findTrack (id)) t->moveInsert (insertID, place); });
+    }
+
+    static constexpr int lineHeight = 22, gap = 3;
+    Session& session;
+    PlaybackEngine& engine;
+    PluginRack& rack;
+    const juce::int64 trackID;
+    bool hasSends = false;
+    int dropPlace = -1;
+    std::vector<std::unique_ptr<InsertRow>> inserts;
+    std::vector<std::unique_ptr<SendRow>> sends;
+    AddButton addPlugin;
+    juce::TextButton addSend { "+ Send" };
+    DropLine dropLine;
+};
+}
+
+std::unique_ptr<InsertStrip> makeInsertStrip (Session& session, PlaybackEngine& engine, PluginRack& rack, juce::int64 trackID)
+{
+    return std::make_unique<TrackStrip> (session, engine, rack, trackID);
+}
+
+//==============================================================================
 class MixerView::Channel final : public juce::Component
 {
 public:
@@ -312,10 +556,10 @@ public:
         arm.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
         arm.onClick = [this]
         {
-            const auto id = trackID;
+            const auto own = trackID;
             const bool several = juce::ModifierKeys::currentModifiers.isCtrlDown();
-            session.edit ([=] (Song& s) { s.toggleArmed (id, several); });
-            view.select (id);
+            session.edit ([=] (Song& s) { s.toggleArmed (own, several); });
+            view.select (own);
         };
         automation.setTooltip ("Automation anzeigen und bearbeiten");
         automation.onClick = [this] { if (view.onAutomation) view.onAutomation (trackID, automation); };
@@ -754,7 +998,7 @@ private:
     /** On a desk the plugins are in the channel itself, elsewhere in the list with the sends. */
     void putPlugin (InsertRow& row)
     {
-        row.upright = look == Look::narrow;
+        row.upright = row.movable = look == Look::narrow;
         (row.upright ? static_cast<juce::Component&> (*this) : list).addChildComponent (row);
         row.setVisible (showsPlugins);
     }

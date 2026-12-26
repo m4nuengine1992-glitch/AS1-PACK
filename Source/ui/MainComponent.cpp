@@ -292,6 +292,8 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     setUp (recordButton, "Aufnahme", "", [this] { toggleRecord(); });
     setUp (pocketButton, "Groove", "", [this] { showPocket(); });
     setUp (lyricsButton, "Lyrics", "", [this] { showLyrics(); });
+    arrange.makeStrip = [this] (juce::int64 id) { return makeInsertStrip (session, engine, rack, id); };
+    addChildComponent (*masterPlugins);
     arrange.onLyrics = [this] (int bar) { showLyrics (bar); };
     setUp (againButton, "Retake", "", [this] { punchAgain(); });
     againButton.onMenu = [this] { showRunUpMenu(); };
@@ -681,6 +683,7 @@ void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
     const bool recording = session.isRecording();
     showTempo();
     browser.songChanged();
+    masterPlugins->refresh();
     volume.setEnabled (song.master.volumeCurve.isEmpty());
 
     if (volume.isEnabled())

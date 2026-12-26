@@ -184,6 +184,7 @@ private:
     PluginRack rack { session, engine, library };
     juce::Label busyNotice;
     MixerView mixer { session, engine, rack };
+    std::unique_ptr<InsertStrip> masterPlugins { makeInsertStrip (session, engine, rack, Song::masterID) };
 
     /** Between two areas: dragging it changes their sizes. */
     struct Divider final : public juce::Component

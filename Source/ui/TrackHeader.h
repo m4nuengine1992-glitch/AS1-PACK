@@ -48,6 +48,13 @@ juce::String getKindName (Instrument::Type);
 /** Ways to give the pads of a drum track channels of their own in the mixer. */
 juce::PopupMenu getPadChannelMenu (Session&, juce::int64 drumID);
 
+/** Plugins and sends of one channel, each part from left to right as the sound runs through it. In lines, if there is height for them. */
+class InsertStrip : public juce::Component
+{
+public:
+    virtual void refresh() = 0;
+};
+
 /** Name, mixer and input of one track. Below that, a row for each take if they are shown. */
 class TrackHeader final : public juce::Component, public juce::TooltipClient
 {
@@ -77,6 +84,11 @@ public:
     std::function<void (juce::PopupMenu&)> addPresetsTo;
     std::function<juce::StringArray()> getInputNames;
 
+    /** Plugins and sends, on the right of a wide header. */
+    void setStrip (std::unique_ptr<InsertStrip>);
+
+    static constexpr int wideWidth = 540;
+
     juce::int64 getTrackID() const noexcept     { return trackID; }
     void refresh (bool isSelected);
 
@@ -101,6 +113,8 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override;
 
 private:
+    bool isWide() const         { return strip != nullptr && ! plain && getWidth() >= wideWidth; }
+    void placeWide();
     int getMainHeight() const;
     bool isOnEdge (const juce::MouseEvent&) const;
     void editTrack (const std::function<void (Track&)>&, const juce::String& mergeKey);
@@ -131,8 +145,18 @@ private:
     juce::Label name;
     juce::TextButton mute { "M" }, solo { "S" }, arm { "R" }, automation { "A" }, takes, input, remove;
     juce::Label takeName;   // only there while it is being edited
+    std::unique_ptr<InsertStrip> strip;
+    juce::Label decibels;
     int renamedTake = -1;
-    juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
+    /** On a wide header it has the cap of a mixer, lying on its side. */
+    struct Fader final : public juce::Slider
+    {
+        Fader() : Slider (LinearHorizontal, NoTextBox) {}
+        void paint (juce::Graphics&) override;
+        bool hasCap = false;
+    };
+
+    Fader volume;
     juce::Slider pan { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
     LevelMeter meter;
     juce::Rectangle<int> meterArea, gripArea;

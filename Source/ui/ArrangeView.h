@@ -22,6 +22,7 @@ public:
 
     std::function<void (const juce::String&)> onProblem;
     std::function<void (juce::PopupMenu&, juce::int64 trackID)> addPresetsTo;
+    std::function<std::unique_ptr<InsertStrip> (juce::int64 trackID)> makeStrip;    // set it before there are tracks
     std::function<void()> onSpectrum, onFlow;
     std::function<void (const std::set<juce::int64>&)> onFreeze;
     std::function<void (juce::int64 trackID)> onInstrument;                     // to be shown
@@ -155,7 +156,7 @@ private:
         Drag action = Drag::none;
     };
 
-    static constexpr int fullHeader = 280, plainHeader = 184, sectionHeight = 22, rulerEnd = sectionHeight + 30, tempoHeight = 62, lyricsHeight = 22, // the ruler is below the sections, then the tempo, then the lyrics
+    static constexpr int fullHeader = 280, wideHeader = TrackHeader::wideWidth, plainHeader = 184, sectionHeight = 22, rulerEnd = sectionHeight + 30, tempoHeight = 62, lyricsHeight = 22, // the ruler is below the sections, then the tempo, then the lyrics
                           takeHeight = TrackHeader::takeHeight, barSize = 12;
 
     int rulerHeight = rulerEnd;                              // with all lanes that are there
