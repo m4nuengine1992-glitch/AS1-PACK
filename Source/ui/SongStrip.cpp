@@ -1,4 +1,5 @@
 #include "ArrangeView.h"
+#include "SongOverview.h"
 
 // The strip above the ruler: the parts of the song as blocks. Moving a block moves the music below it.
 
@@ -264,10 +265,10 @@ void ArrangeView::paintSections (juce::Graphics& g)
 
     for (const auto& section : song.sections)
         if (! moving || drag == Drag::sectionMove || section.id != draggedSection.id)
-            paintSection (section, moving && section.id == draggedSection.id ? Colours::clipSelected : Colours::clip);
+            paintSection (section, Colours::clipBody (Stage::getTint (song, section), moving && section.id == draggedSection.id));
 
     if (moving && drag != Drag::sectionMove && draggedSection.end > draggedSection.start)
-        paintSection (draggedSection, Colours::clipSelected);
+        paintSection (draggedSection, Colours::clipBody (Stage::getTint (song, draggedSection), true));
 
     if (drag == Drag::sectionMove && (copiesSection || sectionTarget < draggedSection.start - 1.0e-6 || sectionTarget > draggedSection.end + 1.0e-6))
     {

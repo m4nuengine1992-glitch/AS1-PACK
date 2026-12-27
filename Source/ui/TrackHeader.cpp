@@ -1,4 +1,5 @@
 #include "TrackHeader.h"
+#include "SongOverview.h"
 
 void LevelMeter::update (float left, float right) noexcept
 {
@@ -6,7 +7,7 @@ void LevelMeter::update (float left, float right) noexcept
     levels[1] = juce::jmax (right, levels[1] * 0.85f);
 }
 
-void LevelMeter::paint (juce::Graphics& g, juce::Rectangle<int> area) const
+void LevelMeter::paint (juce::Graphics& g, juce::Rectangle<int> area, juce::Colour colour) const
 {
     const int barHeight = juce::jmax (1, (area.getHeight() - 1) / 2);
 
@@ -14,11 +15,11 @@ void LevelMeter::paint (juce::Graphics& g, juce::Rectangle<int> area) const
     {
         const auto bar = area.removeFromTop (barHeight);
         area.removeFromTop (1);
-        g.setColour (juce::Colour (0xff101214));
+        g.setColour (Colours::lane.darker (0.5f));
         g.fillRect (bar);
 
         const float dB = juce::Decibels::gainToDecibels (level, -60.0f);
-        g.setColour (dB >= 0.0f ? Colours::red : dB > -6.0f ? Colours::accent : Colours::wave);
+        g.setColour (dB >= 0.0f ? Colours::red : dB > -6.0f ? colour.brighter (0.5f) : colour);
         g.fillRect (bar.withWidth (juce::roundToInt ((float) bar.getWidth() * juce::jlimit (0.0f, 1.0f, (dB + 60.0f) / 60.0f))));
     }
 }
@@ -184,6 +185,7 @@ void TrackHeader::refresh (bool isSelected)
         pan.setValue (track->pan, juce::dontSendNotification);
 
     colour = track->colour;
+    tint = Stage::getTint (*track);
     folded = track->folded;
     fold.setToggleState (folded, juce::dontSendNotification);
     const auto& all = session.getSong();
@@ -445,7 +447,7 @@ void TrackHeader::showTrackMenu()
     });
 
     juce::PopupMenu colours, groups;
-    colours.addItem ("Keine", true, colour == 0, [this] { editTrack ([] (Track& t) { t.colour = 0; }, {}); });
+    colours.addItem ("Automatisch", true, colour == 0, [this] { editTrack ([] (Track& t) { t.colour = 0; }, {}); });
 
     for (int i = 1; i <= (int) Colours::tracks.size(); ++i)
     {
@@ -718,7 +720,7 @@ void TrackHeader::FoldButton::paintButton (juce::Graphics& g, bool isOver, bool)
 
 void TrackHeader::paint (juce::Graphics& g)
 {
-    g.fillAll (selected ? Colours::panel.brighter (0.08f) : Colours::panel);
+    g.fillAll (Colours::tinted (Colours::panel, tint, selected ? 0.5f : 0.24f));
 
     const int left = level * (indent - 4);
 
@@ -728,22 +730,19 @@ void TrackHeader::paint (juce::Graphics& g)
         g.fillRect (0, 0, left, getHeight());
     }
 
-    if (colour > 0)
-    {
-        g.setColour (Colours::forTrack (colour));
-        g.fillRect (left, 0, 5, getHeight() - 1);
-    }
+    g.setColour (tint);
+    g.fillRect (left, 0, 5, getHeight() - 1);
 
     if (selected)
     {
-        g.setColour (Colours::accent);
-        g.fillRect (left + (colour > 0 ? 5 : 0), 0, colour > 0 ? 2 : 3, getHeight());
+        g.setColour (Colours::text);
+        g.fillRect (left + 5, 0, 2, getHeight());
     }
 
     g.setColour (Colours::line);
     g.fillRect (0, getHeight() - 1, getWidth(), 1);
 
-    meter.paint (g, plain ? juce::Rectangle<int>() : meterArea);
+    meter.paint (g, plain ? juce::Rectangle<int>() : meterArea, Colours::clipContent (tint));
 
     // Under the button, which has no colour of its own
     if (remove.isVisible())

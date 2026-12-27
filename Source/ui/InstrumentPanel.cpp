@@ -617,7 +617,7 @@ void InstrumentPanel::paint (juce::Graphics& g)
             const auto& p = instrument->pads[(size_t) i];
             const int slot = getSlot (i);
             const auto colour = getPadColour (slot);
-            g.setColour (i == soundingPad ? Colours::clipSelected : i == pad ? Colours::clip : Colours::line);
+            g.setColour (i == soundingPad ? Colours::clipBody (colour, true) : Colours::tinted (Colours::line, colour, i == pad ? 0.6f : 0.28f));
             g.fillRoundedRectangle (bounds.toFloat(), 4.0f);
             g.setColour (colour.withAlpha (0.8f));
 

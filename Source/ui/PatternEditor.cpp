@@ -261,7 +261,7 @@ void StepGrid::paint (juce::Graphics& g)
         for (int step = 0; step < numSteps; ++step)
         {
             const auto base = step / 4 % 2 == 0 ? Colours::key : Colours::panel;
-            g.setColour (selected ? base.brighter (0.08f) : base);
+            g.setColour (Colours::tinted (base, getPadColour (row), selected ? 0.24f : 0.1f));
             g.fillRoundedRectangle (shape (row, step).toFloat(), 3.0f);
         }
 
@@ -793,7 +793,7 @@ void PianoGrid::paintRuler (juce::Graphics& g)
     const juce::Graphics::ScopedSaveState state (g);
     g.reduceClipRegion (ruler);
     const int end = toX (pattern);
-    g.setColour (Colours::clip);
+    g.setColour (Colours::clipBody (getTrack() != nullptr ? Stage::getTint (*getTrack()) : Colours::clip, false));
     g.fillRect (ruler.withLeft (toX (0.0)).withRight (end).withTrimmedBottom (1));
     g.setFont (juce::FontOptions (11.0f));
 

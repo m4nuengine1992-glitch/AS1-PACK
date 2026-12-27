@@ -8,14 +8,14 @@ juce::Colour Stage::getTint (const Track& track)
     if (track.colour > 0)
         return Colours::forTrack (track.colour);
 
-    if (track.isBus())
-        return Colours::outline;
+    if (track.role != Track::Role::track)
+        return track.role == Track::Role::group ? Colours::plum : track.role == Track::Role::effect ? Colours::slate : track.role == Track::Role::pads ? Colours::wine : Colours::outline;
 
     if (track.instrument.type == Instrument::Type::drums)
         return Colours::wine;
 
     if (! track.isInstrument())
-        return Colours::plum;
+        return Colours::smoke;
 
     const auto name = track.name.toLowerCase();
     return name.contains ("808") || name.contains ("bass") ? Colours::berry : Colours::violet;
@@ -29,6 +29,18 @@ void Stage::ArrowButton::paintButton (juce::Graphics& g, bool isOver, bool isDow
     triangle.addTriangle (area.getTopLeft(), area.getTopRight(), { area.getCentreX(), area.getBottom() });
     g.setColour (findColour (getToggleState() ? textColourOnId : textColourOffId));
     g.fillPath (triangle);
+}
+
+juce::Colour Stage::getTint (const Song& song, const Section& section)
+{
+    static const std::array<juce::Colour, 6> tints { Colours::plum, Colours::wine, Colours::smoke, Colours::berry, Colours::slate, Colours::violet };
+    juce::StringArray names;
+
+    for (const auto& other : song.sections)
+        names.addIfNotAlreadyThere (other.name.trim(), true);
+
+    names.addIfNotAlreadyThere (section.name.trim(), true);
+    return tints[(size_t) names.indexOf (section.name.trim(), true) % tints.size()];
 }
 
 void Stage::paintWave (juce::Graphics& g, juce::AudioThumbnail& thumbnail, const Clip& clip, juce::Rectangle<int> area, double pixelsPerSecond, double startSeconds)
@@ -110,7 +122,8 @@ void Stage::setUp (juce::Button& button, const juce::String& text, const juce::S
     button.setWantsKeyboardFocus (false);
 }
 
-//==============================================================================
+//=======================================================================}
+
 SongOverview::SongOverview (Session& s, PlaybackEngine& e)  : session (s), engine (e)
 {
     addAndMakeVisible (picture);
@@ -231,7 +244,7 @@ void SongOverview::paintSong (juce::Graphics& g)
     {
         const auto block = juce::Rectangle<int>::leftTopRightBottom (toX (song.toSeconds (section.start)), 2, toX (song.toSeconds (section.end)) - gap, headHeight).toFloat();
         const bool current = position >= song.toSeconds (section.start) - 0.001 && position < song.toSeconds (section.end) - 0.001;
-        g.setColour (current && ! engine.isPlaying() ? Colours::accent : Colours::key);
+        g.setColour (current && ! engine.isPlaying() ? Colours::accent : Colours::clipBody (Stage::getTint (song, section), false));
         g.fillRoundedRectangle (block, 4.0f);
         g.setColour (current && ! engine.isPlaying() ? Colours::onAccent : Colours::text);
         g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
@@ -248,7 +261,7 @@ void SongOverview::paintSong (juce::Graphics& g)
         const auto tint = Stage::getTint (track);
         const bool heard = song.isAudible (track);
         const auto area = row.withTrimmedLeft (nameWidth);
-        g.setColour (track.id == selected ? Colours::laneSelected.brighter (0.06f) : Colours::lane);
+        g.setColour (Colours::tinted (Colours::lane, tint, track.id == selected ? 0.3f : 0.12f));
         g.fillRoundedRectangle (area.toFloat(), 3.0f);
 
         if (row.getHeight() >= 10)
@@ -264,9 +277,9 @@ void SongOverview::paintSong (juce::Graphics& g)
         const auto paintBlock = [&] (double from, double to, bool muted)
         {
             const auto block = juce::Rectangle<int>::leftTopRightBottom (toX (from), area.getY(), juce::jmax (toX (from) + 2, toX (to) - 1), area.getBottom());
-            g.setColour (tint.withAlpha (muted || ! heard ? 0.1f : 0.3f));
+            g.setColour (tint.withAlpha (muted || ! heard ? 0.15f : 0.5f));
             g.fillRoundedRectangle (block.toFloat(), 3.0f);
-            g.setColour (tint.brighter (0.25f).withAlpha (muted || ! heard ? 0.35f : 1.0f));
+            g.setColour (Colours::clipContent (tint).withAlpha (muted || ! heard ? 0.35f : 1.0f));
             return block;
         };
 

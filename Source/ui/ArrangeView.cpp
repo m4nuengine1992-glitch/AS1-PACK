@@ -1,5 +1,6 @@
 #include "ArrangeView.h"
 #include "Shortcuts.h"
+#include "SongOverview.h"
 
 ArrangeView::ArrangeView (Session& s, PlaybackEngine& e)  : session (s), engine (e)
 {
@@ -2022,6 +2023,7 @@ void ArrangeView::paintWave (juce::Graphics& g, const Clip& clip, juce::Rectangl
 void ArrangeView::paintTakes (juce::Graphics& g, const Track& track, int row)
 {
     const int count = (getRowHeight (row) - getMainHeight (row)) / takeHeight;
+    const auto tint = Stage::getTint (track);
 
     for (int i = 0; i < juce::jmin (count, (int) track.takes.size()); ++i)
     {
@@ -2053,11 +2055,11 @@ void ArrangeView::paintTakes (juce::Graphics& g, const Track& track, int row)
             // What is heard of it is bright.
             for (const auto& clip : track.clips)
                 if (take.findSource (clip) == &source)
-                    paintPart (source, juce::jmax (clip.start, source.start), juce::jmin (clip.end, source.end), Colours::clip, Colours::wave);
+                    paintPart (source, juce::jmax (clip.start, source.start), juce::jmin (clip.end, source.end), Colours::clipBody (tint, false), Colours::clipContent (tint));
 
             if (drag == Drag::take && row == dragTrack && i == dragIndex && ! swiped.isEmpty())
                 if (const auto part = swiped.getIntersectionWith ({ source.start, source.end }); ! part.isEmpty())
-                    paintPart (source, part.getStart(), part.getEnd(), Colours::clipSelected, Colours::text);
+                    paintPart (source, part.getStart(), part.getEnd(), Colours::clipBody (tint, true), Colours::text);
         }
     }
 }
@@ -2094,9 +2096,10 @@ void ArrangeView::paintCrossfade (juce::Graphics& g, const Clip& left, const Cli
 
     const juce::Graphics::ScopedSaveState state (g);
     g.reduceClipRegion (visible);
-    g.setColour (isSelected (left.id) || isSelected (right.id) ? Colours::clipSelected : Colours::clip);
+    const auto tint = Stage::getTint (session.getSong().tracks[(size_t) row]);
+    g.setColour (Colours::clipBody (tint, isSelected (left.id) || isSelected (right.id)));
     g.fillRect (bounds);
-    g.setColour (Colours::wave.withAlpha (0.35f));
+    g.setColour (Colours::clipContent (tint).withAlpha (0.35f));
     paintWave (g, left, bounds.withTrimmedBottom (1), visible);
     paintWave (g, right, bounds.withTrimmedBottom (1), visible);
 
@@ -2110,7 +2113,16 @@ void ArrangeView::paintCrossfade (juce::Graphics& g, const Clip& left, const Cli
     g.drawVerticalLine (bounds.getRight() - 1, (float) bounds.getY(), (float) bounds.getBottom());
 }
 
-void ArrangeView::paintClip (juce::Graphics& g, const Clip& clip, juce::Rectangle<int> bounds)
+/** What a clip lies on. The strip on top is for its name. */
+static void paintBody (juce::Graphics& g, juce::Rectangle<int> bounds, juce::Colour tint, bool isSelected, bool isMuted)
+{
+    g.setColour (isMuted ? Colours::panel : Colours::clipBody (tint, isSelected));
+    g.fillRect (bounds);
+    g.setColour (isMuted ? Colours::tinted (Colours::panel, tint, 0.3f) : isSelected ? tint.interpolatedWith (Colours::lane, 0.15f) : tint);
+    g.fillRect (bounds.withHeight (15));
+}
+
+void ArrangeView::paintClip (juce::Graphics& g, const Clip& clip, juce::Rectangle<int> bounds, juce::Colour tint)
 {
     const bool selected = isSelected (clip.id);
     const auto visible = bounds.getIntersection (getLanes()).getIntersection (g.getClipBounds());
@@ -2120,10 +2132,8 @@ void ArrangeView::paintClip (juce::Graphics& g, const Clip& clip, juce::Rectangl
 
     const juce::Graphics::ScopedSaveState state (g);
     g.reduceClipRegion (visible);
-    g.setColour (clip.muted ? Colours::panel : selected ? Colours::clipSelected : Colours::clip);
-    g.fillRect (bounds);
-
-    g.setColour (clip.muted ? Colours::outline : Colours::wave);
+    paintBody (g, bounds, tint, selected, clip.muted);
+    g.setColour (clip.muted ? Colours::outline : Colours::clipContent (tint));
     paintWave (g, clip, bounds.withTrimmedTop (14).withTrimmedBottom (2), visible);
     auto& thumbnail = getThumbnail (clip.file);
 
@@ -2187,7 +2197,7 @@ void ArrangeView::paintClip (juce::Graphics& g, const Clip& clip, juce::Rectangl
         g.fillEllipse (juce::Rectangle<float> (7.0f, 7.0f).withCentre ({ juce::jmin (outX, right - 5.0f), top + 6.0f }));
     }
 
-    g.setColour (selected ? Colours::text : Colours::line);
+    g.setColour (selected ? Colours::text : Colours::lane);
     g.drawRect (bounds);
 }
 
@@ -2201,8 +2211,8 @@ void ArrangeView::paintPattern (juce::Graphics& g, const Track& track, const Not
     const bool selected = isSelected (clip.id);
     const juce::Graphics::ScopedSaveState state (g);
     g.reduceClipRegion (visible);
-    g.setColour (clip.muted ? Colours::panel : Colours::clip.interpolatedWith (Colours::violet, selected ? 0.22f : 0.1f));
-    g.fillRect (bounds);
+    const auto tint = Stage::getTint (track);
+    paintBody (g, bounds, tint, selected, clip.muted);
 
     // The notes as the audience hears them, squeezed into the pitch range that is used
     int low = 127, high = 0;
@@ -2235,7 +2245,7 @@ void ArrangeView::paintPattern (juce::Graphics& g, const Track& track, const Not
                 g.fillRect (edge, bounds.getY(), 1, bounds.getHeight());
             }
 
-            g.setColour (clip.muted ? Colours::outline : Colours::text);
+            g.setColour (clip.muted ? Colours::outline : Colours::clipContent (tint));
 
             for (const auto& note : clip.notes)
             {
@@ -2254,7 +2264,7 @@ void ArrangeView::paintPattern (juce::Graphics& g, const Track& track, const Not
     g.setColour (Colours::text);
     g.setFont (juce::FontOptions (12.0f));
     g.drawText (clip.variant != 0 ? juce::String::charToString ((juce::juce_wchar) ('A' + clip.variant - 1)) + "  " + track.name : track.name, nameX, bounds.getY() + 1, bounds.getRight() - nameX - 4, 14, juce::Justification::centredLeft);
-    g.setColour (selected ? Colours::text : Colours::line);
+    g.setColour (selected ? Colours::text : Colours::lane);
     g.drawRect (bounds);
 }
 
@@ -2348,7 +2358,9 @@ void ArrangeView::paint (juce::Graphics& g)
     for (int i = 0; i < (int) headers.size(); ++i)
     {
         const juce::Rectangle<int> lane (lanes.getX(), getRowY (i), lanes.getWidth(), getRowHeight (i));
-        g.setColour (headers[(size_t) i]->getTrackID() == selectedTrack ? Colours::laneSelected : Colours::lane);
+        const auto* track = song.findTrack (headers[(size_t) i]->getTrackID());
+        const bool selected = headers[(size_t) i]->getTrackID() == selectedTrack;
+        g.setColour (Colours::tinted (selected ? Colours::laneSelected : Colours::lane, track != nullptr ? Stage::getTint (*track) : Colours::lane, selected ? 0.24f : 0.12f));
         g.fillRect (lane.withTrimmedBottom (1));
     }
 
@@ -2393,7 +2405,7 @@ void ArrangeView::paint (juce::Graphics& g)
             paintGroup (g, track, i);
 
         for (const auto& clip : track.clips)
-            paintClip (g, clip, getClipBounds (clip.start, clip.end, i));
+            paintClip (g, clip, getClipBounds (clip.start, clip.end, i), Stage::getTint (track));
 
         for (const auto& clip : track.clips)
             for (const auto& other : track.clips)
@@ -2402,17 +2414,6 @@ void ArrangeView::paint (juce::Graphics& g)
 
         for (const auto& clip : track.noteClips)
             paintPattern (g, track, clip, getClipBounds (song.toSeconds (clip.start), song.toSeconds (clip.end), i));
-
-        if (track.colour > 0)
-        {
-            g.setColour (Colours::forTrack (track.colour));
-
-            for (const auto& clip : track.clips)
-                g.fillRect (getClipBounds (clip.start, clip.end, i).withHeight (3));
-
-            for (const auto& clip : track.noteClips)
-                g.fillRect (getClipBounds (song.toSeconds (clip.start), song.toSeconds (clip.end), i).withHeight (3));
-        }
 
         if (track.isFrozen())
         {
@@ -2478,7 +2479,7 @@ void ArrangeView::paintGroup (juce::Graphics& g, const Track& group, int row)
     {
         const auto& track = *members[i];
         const float y = (float) lane.getY() + (float) i * height;
-        g.setColour (track.colour > 0 ? Colours::forTrack (track.colour).withAlpha (0.75f) : Colours::clipSelected);
+        g.setColour (Stage::getTint (track));
         const auto paintBar = [&] (double from, double to)
         {
             const float x = (float) toX (from);

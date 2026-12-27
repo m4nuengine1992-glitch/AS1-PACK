@@ -9,6 +9,9 @@ namespace Stage
 /** The colour of what is on a track: the one it was given, or one for its kind. */
 juce::Colour getTint (const Track&);
 
+/** Parts with the same name have the same colour. */
+juce::Colour getTint (const Song&, const Section&);
+
 /** The sound of a clip as upright bars, the way it is heard. toX is for seconds on the timeline. */
 void paintWave (juce::Graphics&, juce::AudioThumbnail&, const Clip&, juce::Rectangle<int> area, double pixelsPerSecond, double startSeconds);
 
