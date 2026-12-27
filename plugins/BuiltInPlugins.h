@@ -10,6 +10,7 @@ struct BuiltInPlugin
     bool isInstrument = false;
     std::function<std::unique_ptr<juce::AudioProcessor>()> create;
     bool isListed = true;           // false: not in the menu, only for projects that already use it
+    bool isOurs = false;            // made for AS1 PAC, not taken over from others. The menu shows the name of the program before it
 };
 
 const std::vector<BuiltInPlugin>& getBuiltInPlugins();

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.72.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.73.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -185,8 +185,9 @@ if(M4NU_BUILD_APP)
     juce_add_binary_data(M4NUTexts HEADER_NAME TextData.h NAMESPACE TextData SOURCES README.md Lizenzen.txt)
 
     juce_add_gui_app(M4NUDAW
-        COMPANY_NAME "M4NN4M"
-        COMPANY_COPYRIGHT "(c) 2026 M4NN4M"
+        COMPANY_NAME "Manuel Steinke"
+        BUNDLE_ID "com.M4NU.M4NUDAW"
+        COMPANY_COPYRIGHT "(c) 2026 Manuel Steinke"
         PRODUCT_NAME "AS1 PAC"
         ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.png"
         NEEDS_WEB_BROWSER FALSE
