@@ -207,6 +207,8 @@ if(M4NU_BUILD_APP)
         Source/PluginCheck.h
         Source/PluginLibrary.cpp
         Source/PluginLibrary.h
+        Source/UpdateCheck.cpp
+        Source/UpdateCheck.h
         Source/engine/DeviceIO.cpp
         Source/engine/DeviceIO.h
         Source/engine/DeviceKeeper.cpp
@@ -312,6 +314,18 @@ if(BUILD_TESTING)
         add_test(NAME DAW.Engine.${part} COMMAND daw_engine_check ${part}/4)
         set_tests_properties(DAW.Engine.${part} PROPERTIES TIMEOUT 1200)
     endforeach()
+
+    juce_add_console_app(daw_update_check PRODUCT_NAME "daw_update_check")
+    target_sources(daw_update_check PRIVATE Source/UpdateCheck.cpp Source/UpdateCheck.h tests/update_check.cpp)
+    target_include_directories(daw_update_check PRIVATE Source)
+    target_compile_definitions(daw_update_check PRIVATE
+        JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
+    target_link_libraries(daw_update_check PRIVATE
+        juce::juce_events
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags)
+    add_test(NAME DAW.Update COMMAND daw_update_check)
+    set_tests_properties(DAW.Update PROPERTIES TIMEOUT 120)
 
     if(M4NU_BUILD_APP)
         juce_add_console_app(daw_plugin_check PRODUCT_NAME "daw_plugin_check")
