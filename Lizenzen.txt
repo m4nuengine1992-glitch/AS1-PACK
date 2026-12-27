@@ -1,9 +1,14 @@
 Freie Bestandteile von AS1 PAC und ihre Lizenzen. Dieser Text wird mit AS1 PAC weitergegeben.
 
-AS1 PAC verwendet das JUCE-Framework (juce.com). VST ist eine Marke der Steinberg Media Technologies GmbH.
+AS1 PAC verwendet das JUCE-Framework, Copyright (c) Raw Material Software Limited, unter der JUCE-9-Lizenz (https://juce.com/legal/juce-9-licence/).
+
+VST is a registered trademark of Steinberg Media Technologies GmbH.
+
+Alle anderen genannten Marken gehören ihren jeweiligen Inhabern. Sie dienen nur der Beschreibung, es besteht keine Verbindung zu den Inhabern.
 
 ==== Airwindows (Chris Johnson), Fassung von Paul Walker. Airwindows uses the MIT license. ====
 
+Copyright (c) 2016 airwindows (Chris Johnson)
 Copyright 2019-2026, Paul Walker
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
@@ -269,6 +274,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 ==== libjpeg ====
 
 This software is based in part on the work of the Independent JPEG Group.
+Copyright (C) 1991-2026, Thomas G. Lane, Guido Vollbeding. Für JUCE angepasst.
 
 ==== VST3 SDK ====
 
