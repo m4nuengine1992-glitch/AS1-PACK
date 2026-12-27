@@ -184,6 +184,7 @@ const std::vector<BuiltInPlugin>& getBuiltInPlugins()
             { "vok4lz", "V0K4LZ", "Vocal-Kette", false, createVok4lz },
             { "master", "Master Channel", "Mastering-Kette", false, createMasterChannel },
             { "eq", "EQ", utf8 ("parametrisch, 7 Bänder, mit Analyzer"), false, createEqualiser },
+            { "as1eq", "Auto EQ", utf8 ("4 Bänder, Einstellung per Analyse"), false, createAs1Eq },
             { "smooth", "Smooth Comp", utf8 ("weicher Kompressor mit Sidechain-Eingang"), false, createSmoothComp },
             { "fet", "Bummble-G", utf8 ("FET-Kompressor"), false, createFetCompressor },
             { "compressor", "Kompressor", {}, false, createCompressor, false },

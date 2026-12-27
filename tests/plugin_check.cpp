@@ -1,6 +1,7 @@
 // Runs the effects on board without a window: sound, settings, latency and load.
 
 #include "BuiltInPlugins.h"
+#include "as1eq/Source/EqAdvice.h"
 #include "PluginMeasurement.h"
 #include "engine/TruePeak.h"
 #include "space/Reverb.h"
@@ -108,7 +109,7 @@ int main (int numArguments, char** arguments)
             if (entry.isListed)
                 listed.add (entry.key);
 
-        check (listed.joinIntoString (" ") == "vok4lz master eq smooth fet limiter hall delay", "Plugin-Auswahl: " + listed.joinIntoString (", "));
+        check (listed.joinIntoString (" ") == "vok4lz master eq as1eq smooth fet limiter hall delay", "Plugin-Auswahl: " + listed.joinIntoString (", "));
     }
 
     // The ones that left the menu are checked too: older projects still need them.
@@ -432,6 +433,229 @@ int main (int numArguments, char** arguments)
         juce::Graphics g (picture);
         editor->paintEntireComponent (g, true);
         check (editor->getWidth() > 0, "EQ: Fenster geht auf");
+    }
+
+    // Four bands: untouched nothing changes, what is heard is what the filter says, and the strength scales it.
+    for (const double rate : { 44100.0, 96000.0 })
+    {
+        const auto plugin = createBuiltInPlugin ("as1eq");
+        plugin->setRateAndBufferSizeDetails (rate, blockSize);
+        const auto set = [&] (const juce::String& id, float v)
+        {
+            for (auto* parameter : plugin->getParameters())
+                if (auto* p = dynamic_cast<juce::AudioParameterFloat*> (parameter); p != nullptr && p->paramID == id)
+                    p->setValueNotifyingHost (p->convertTo0to1 (v));
+        };
+        const auto measure = [&] (double hz, bool prepare = true)
+        {
+            if (prepare)
+                plugin->prepareToPlay (rate, blockSize);
+
+            juce::AudioBuffer<float> block (2, blockSize);
+            juce::MidiBuffer midi;
+            double in = 0.0, out = 0.0;
+
+            for (int position = 0; position < (int) rate; position += blockSize)
+            {
+                for (int i = 0; i < blockSize; ++i)
+                    for (int c = 0; c < 2; ++c)
+                        block.setSample (c, i, 0.1f * (float) std::sin (juce::MathConstants<double>::twoPi * hz * (position + i) / rate));
+
+                const double before = std::pow (block.getRMSLevel (0, 0, blockSize), 2.0);
+                plugin->processBlock (block, midi);
+
+                if (position >= (int) rate / 2)
+                {
+                    in += before;
+                    out += std::pow (block.getRMSLevel (0, 0, blockSize), 2.0);
+                }
+            }
+
+            return 10.0 * std::log10 (juce::jmax (1.0e-20, out / in));
+        };
+        const auto text = " bei " + juce::String (rate / 1000.0, 1) + " kHz";
+        check (juce::exactlyEqual (measure (1000.0), 0.0) && juce::exactlyEqual (measure (60.0), 0.0), "Auto EQ: unberuehrt aendert er nichts" + text);
+        set ("freq2", 1000.0f); set ("gain2", 8.0f); set ("q2", 2.0f);
+        check (std::abs (measure (1000.0) - 8.0) < 0.1 && std::abs (measure (60.0)) < 0.1, "Auto EQ: Glocke" + text);
+        set ("amount", 50.0f);
+        check (std::abs (measure (1000.0, false) - 4.0) < 0.1, "Auto EQ: halbe Staerke, im Lauf verstellt" + text);
+        set ("on2", 0.0f);
+        check (juce::exactlyEqual (measure (1000.0, false), 0.0), "Auto EQ: Band aus" + text);
+        set ("amount", 100.0f); set ("type1", 3.0f); set ("freq1", 100.0f);
+        check (std::abs (measure (100.0) + 3.0) < 0.15 && measure (50.0) < -11.5 && std::abs (measure (2000.0)) < 0.1, "Auto EQ: Low Cut" + text);
+    }
+
+    // The analysis: it finds what sticks out, leaves alone what fits, and with its settings less sticks out.
+    {
+        using namespace EqAdvice;
+        const auto bump = [] (float hz, float centre, float dB, float octaves) { return dB * std::exp (-0.5f * std::pow (std::log2 (hz / centre) / octaves, 2.0f)); };
+        const auto describe = [] (const Suggestion& s)
+        {
+            juce::String text;
+
+            for (const auto& b : s.bands)
+                text << juce::roundToInt (b.frequency) << " Hz " << juce::String (b.gain, 1) << " dB Q " << juce::String (b.q, 1) << "  ";
+
+            return text;
+        };
+        const auto rests = [] (const Suggestion& s) { return std::all_of (s.bands.begin(), s.bands.end(), [] (const Band& b) { return juce::exactlyEqual (b.gain, 0.0f); }); };
+
+        for (const auto profile : { neutral, vocal, mix })
+        {
+            Levels fitting {}, honky {};
+
+            for (int i = 0; i < numPoints; ++i)
+            {
+                const float hz = getFrequency (i);
+                fitting[(size_t) i] = -30.0f + (profile == neutral ? -4.0f * std::log2 (hz / 1000.0f) : getTarget (profile, hz));
+                honky[(size_t) i] = fitting[(size_t) i] + bump (hz, 400.0f, 9.0f, 0.3f);
+            }
+
+            const auto calm = suggest (fitting, profile), found = suggest (honky, profile);
+            check (rests (calm), "Analyse: was passt, bleibt (Profil " + juce::String ((int) profile) + ") " + (rests (calm) ? juce::String() : describe (calm)));
+            check (found.bands[1].gain < -2.0f && found.bands[1].frequency > 330.0f && found.bands[1].frequency < 480.0f, "Analyse: 9 dB zu viel bei 400 Hz gefunden: " + describe (found));
+        }
+
+        // Too dull and far too much around 250 Hz: more top, and the limits hold.
+        Levels dull {};
+
+        for (int i = 0; i < numPoints; ++i)
+            dull[(size_t) i] = -30.0f + getTarget (vocal, getFrequency (i)) - juce::jmax (0.0f, 5.0f * std::log2 (getFrequency (i) / 1500.0f)) + bump (getFrequency (i), 250.0f, 25.0f, 0.5f);
+
+        const auto bright = suggest (dull, vocal);
+        check (bright.bands[2].gain + bright.bands[3].gain > 1.0f && std::all_of (bright.bands.begin(), bright.bands.end(), [] (const Band& b) { return b.gain <= 4.0f && b.gain >= -8.0f; }), "Analyse: dumpfe Stimme bekommt Hoehen, Grenzen gelten: " + describe (bright));
+        Levels silent;
+        silent.fill (-200.0f);
+        check (rests (suggest (silent, vocal)), "Analyse: Stille aendert nichts");
+
+        // With sound: pink noise through a resonance, the same answer at every rate, and silence does not count.
+        for (const double rate : { 44100.0, 48000.0, 96000.0 })
+        {
+            const auto plugin = createBuiltInPlugin ("as1eq"); // still flat, changes nothing
+            plugin->setRateAndBufferSizeDetails (rate, 1024);
+            plugin->prepareToPlay (rate, 1024);
+            juce::MidiBuffer midi;
+            Listener listener (rate), again (rate);
+            juce::Random random (5);
+            std::array<std::array<double, 7>, 2> pink {};
+            juce::dsp::IIR::Filter<float> peaks[2];
+
+            for (auto& p : peaks)
+                p.coefficients = juce::dsp::IIR::Coefficients<float>::makePeakFilter (rate, 700.0f, 2.0f, 2.8f);
+
+            juce::AudioBuffer<float> block (2, 1024);
+            block.clear();
+
+            for (int i = 0; i < 50; ++i)
+                listener.add (block.getReadPointer (0), block.getReadPointer (1), 1024);
+
+            check (juce::exactlyEqual (listener.getProgress(), 0.0f) && ! listener.isHearing(), "Analyse: Stille zaehlt nicht mit");
+            int blocks = 0;
+
+            const auto play = [&]
+            {
+                for (int c = 0; c < 2; ++c)
+                    for (int i = 0; i < 1024; ++i)
+                    {
+                        auto& b = pink[(size_t) c];
+                        const double white = random.nextDouble() * 2.0 - 1.0; // the filter by Paul Kellet
+                        b[0] = 0.99886 * b[0] + white * 0.0555179; b[1] = 0.99332 * b[1] + white * 0.0750759; b[2] = 0.96900 * b[2] + white * 0.1538520;
+                        b[3] = 0.86650 * b[3] + white * 0.3104856; b[4] = 0.55000 * b[4] + white * 0.5329522; b[5] = -0.7616 * b[5] - white * 0.0168980;
+                        const double sum = b[0] + b[1] + b[2] + b[3] + b[4] + b[5] + b[6] + white * 0.5362;
+                        b[6] = white * 0.115926;
+                        block.setSample (c, i, peaks[c].processSample ((float) sum * 0.05f));
+                    }
+
+                plugin->processBlock (block, midi);
+            };
+
+            for (; listener.getProgress() < 1.0f && blocks < 2000; ++blocks)
+            {
+                play();
+                listener.add (block.getReadPointer (0), block.getReadPointer (1), 1024);
+            }
+
+            const auto found = suggest (listener.getLevels(), neutral);
+            const double seconds = blocks * 1024.0 / rate;
+            check (seconds > 6.0 && seconds < 10.0 && found.bands[1].gain < -2.0f && std::abs (std::log2 (found.bands[1].frequency / 700.0f)) < 0.2f,
+                   "Analyse: Resonanz bei 700 Hz in Rauschen, " + juce::String (rate / 1000.0, 1) + " kHz, " + juce::String (seconds, 1) + " s: " + describe (found));
+
+            for (auto* parameter : plugin->getParameters())
+                if (auto* p = dynamic_cast<juce::AudioParameterFloat*> (parameter))
+                    for (int b = 0; b < numBands; ++b)
+                        for (const auto& [id, value] : { std::pair { "type", (float) found.bands[(size_t) b].type }, std::pair { "freq", found.bands[(size_t) b].frequency }, std::pair { "gain", found.bands[(size_t) b].gain }, std::pair { "q", found.bands[(size_t) b].q } })
+                            if (p->paramID == id + juce::String (b + 1))
+                                *p = value;
+
+            while (again.getProgress() < 1.0f)
+            {
+                play();
+                again.add (block.getReadPointer (0), block.getReadPointer (1), 1024);
+            }
+
+            const auto deviation = [] (const Suggestion& s) { float sum = 0.0f; for (const float w : s.wish) sum += w * w; return std::sqrt (sum / (float) numPoints); };
+            const float before = deviation (found), after = deviation (suggest (again.getLevels(), neutral));
+            check (after < 0.75f * before, // it goes 60 % of the way, and eight seconds of noise are never quite even
+                   "Analyse: danach weicht weniger ab (" + juce::String (before, 2) + " auf " + juce::String (after, 2) + " dB)");
+        }
+    }
+
+    // The whole way: the button in the window listens to what plays and sets the bands, and the other one goes back.
+    {
+        const auto plugin = createBuiltInPlugin ("as1eq");
+        plugin->setRateAndBufferSizeDetails (44100.0, blockSize);
+        plugin->prepareToPlay (44100.0, blockSize);
+        const std::unique_ptr<juce::AudioProcessorEditor> window (plugin->createEditorAndMakeActive());
+        const auto press = [&] (const juce::String& text)
+        {
+            for (auto* child : window->getChildren())
+                if (auto* button = dynamic_cast<juce::TextButton*> (child); button != nullptr && button->getButtonText() == text && button->isEnabled())
+                {
+                    button->onClick();
+                    return true;
+                }
+
+            return false;
+        };
+        const auto getGains = [&]
+        {
+            float sum = 0.0f;
+
+            for (auto* parameter : plugin->getParameters())
+                if (auto* p = dynamic_cast<juce::AudioParameterFloat*> (parameter); p->paramID.startsWith ("gain"))
+                    sum += std::abs (p->get());
+
+            return sum;
+        };
+        check (! press ("Vorher") && press ("Analyse"), "Auto EQ: Analyse startet");
+        juce::AudioBuffer<float> block (2, blockSize);
+        juce::MidiBuffer midi;
+        juce::Random random (9);
+        juce::int64 position = 0;
+
+        for (int i = 0; i < 400 && juce::exactlyEqual (getGains(), 0.0f); ++i)
+        {
+            for (int n = 0; n < 40; ++n, position += blockSize) // faster than real time, within what the window can take
+            {
+                fill (block, position, 44100.0, random);
+                plugin->processBlock (block, midi);
+            }
+
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (40);
+        }
+
+        const float after = getGains();
+        check (after > 1.0f, "Auto EQ: Analyse im Fenster setzt die Baender (Summe " + juce::String (after, 1) + " dB)");
+
+        if (pictures != juce::File())
+        {
+            const auto file = pictures.getChildFile ("as1eq-analyse.png");
+            file.deleteFile();
+            juce::FileOutputStream stream (file);
+            juce::PNGImageFormat().writeImageToStream (window->createComponentSnapshot (window->getLocalBounds(), true, 2.0f), stream);
+        }
+
+        check (press ("Vorher") && juce::exactlyEqual (getGains(), 0.0f) && press ("Nachher") && std::abs (getGains() - after) < 0.01f, "Auto EQ: Vorher und nachher");
     }
 
     // The voice changer has to hit the pitch, and undo its delay for the original.
