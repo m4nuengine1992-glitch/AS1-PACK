@@ -128,6 +128,7 @@ public:
 
     /** A double click on a clip. */
     std::function<void (juce::int64 trackID, juce::int64 clipID)> onOpenClip;
+    std::function<void (juce::int64 trackID)> onOpenEmpty;      // double click on a track with nothing on it
     int getPlayheadX() const                        { return toX (engine.getPositionSeconds()); }
 
     void paint (juce::Graphics&) override;

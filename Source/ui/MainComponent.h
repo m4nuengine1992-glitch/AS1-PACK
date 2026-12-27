@@ -75,6 +75,9 @@ private:
     void replaceInstrument (juce::int64 trackID, const juce::String& name, Instrument);
     void loadIntoRoll (juce::int64 trackID, const juce::File&);
     void loadIntoRoll (juce::int64 trackID, const NamedSound&);
+    void loadIntoRoll (juce::int64 trackID, const MidiFiles::Content&, const LoopInfo&);
+    bool readMidi (const juce::File&, MidiFiles::Content&, LoopInfo&);
+    juce::int64 getRollTrack() const;       // also an empty one that is open
     void addInstrumentItems (juce::PopupMenu&, juce::int64 trackID = 0);    // for a new track, or an empty one
     void addAudioTrack();
 
@@ -202,6 +205,7 @@ private:
     Divider dockDivider;
     int dockHeight = 0, heightBefore = 0;           // of the editor below the song. 0: as it fits
 
+    juce::int64 openEmpty = 0;                      // the empty track the piano roll is open for
     std::set<juce::int64> openInstruments;          // tracks that have it beside the piano roll
     MixStage mixStage { session, engine };
     Browser browser;

@@ -14,6 +14,46 @@ juce::Path getStar (juce::Rectangle<float> area)
     star.addStar (area.getCentre(), 5, area.getWidth() * 0.22f, area.getWidth() * 0.5f);
     return star;
 }
+
+/** One level of folders, and those below it. True if something in it is ticked. */
+bool addFolderTo (juce::PopupMenu& menu, const std::vector<NamedSound>& sounds, size_t& next, const juce::String& path,
+                  const std::function<bool (const NamedSound&)>& isTicked, const std::function<void (const NamedSound&)>& onPick)
+{
+    bool any = false;
+
+    while (next < sounds.size())
+    {
+        const auto& sound = sounds[next];
+        const auto folder = sound.getFolder() + "/";
+
+        if (! folder.startsWith (path))
+            break;
+
+        if (folder == path)
+        {
+            const bool ticked = isTicked != nullptr && isTicked (sound);
+            any = any || ticked;
+            menu.addItem (sound.name, true, ticked, [onPick, sound] { onPick (sound); });
+            ++next;
+            continue;
+        }
+
+        juce::PopupMenu below;
+        const auto name = folder.substring (path.length()).upToFirstOccurrenceOf ("/", false, false);
+        const bool ticked = addFolderTo (below, sounds, next, path + name + "/", isTicked, onPick);
+        any = any || ticked;
+        menu.addSubMenu (name, below, true, nullptr, ticked);
+    }
+
+    return any;
+}
+}
+
+void addSoundsTo (juce::PopupMenu& menu, const std::vector<NamedSound>& sounds, const std::function<bool (const NamedSound&)>& isTicked,
+                  const std::function<void (const NamedSound&)>& onPick)
+{
+    size_t next = 0;
+    addFolderTo (menu, sounds, next, {}, isTicked, onPick);
 }
 
 /** Up, down and Enter belong to the list, everything else goes on: space stays play. */
@@ -268,6 +308,7 @@ void Browser::refresh()
     const auto keyOf = [this] (int row) { return juce::isPositiveAndBelow (row, (int) items.size()) ? items[(size_t) row].key : juce::String(); };
     const auto selected = keyOf (list->getSelectedRow());
     items.clear();
+    groups.clear();
 
     const auto& song = session.getSong();
     shownSong = { song.scaleRoot, song.scale, song.bpm };
@@ -370,16 +411,68 @@ void Browser::startScan()
         startTimer (400);
 }
 
+bool Browser::isFlat() const
+{
+    return starButton.getToggleState() || search.getText().trim().isNotEmpty() || (getPage() != Page::sounds && getFilter().isActive());
+}
+
+bool Browser::isInOpenFolder (const juce::String& folder)
+{
+    const auto& open = getPage() == Page::midi ? openMidi : openSounds;
+
+    if (folder == open)
+        return true;
+
+    if (open.isEmpty() || folder.startsWith (open + "/"))
+        ++groups[(open.isEmpty() ? folder : folder.substring (open.length() + 1)).upToFirstOccurrenceOf ("/", false, false)];
+
+    return false;
+}
+
+/** The way back and the folders, in front of what is in the open one. */
+void Browser::addGroups()
+{
+    const auto& open = getPage() == Page::midi ? openMidi : openSounds;
+    std::vector<Item> found;
+
+    for (const auto& [name, number] : groups)
+    {
+        Item item;
+        item.kind = Item::Kind::folder;
+        item.name = name;
+        item.detail = juce::String (number);
+        item.folder = open.isEmpty() ? name : open + "/" + name;
+        found.push_back (std::move (item));
+    }
+
+    std::sort (found.begin(), found.end(), [] (const auto& a, const auto& b) { return SoundLibrary::compareFolders (a.name, b.name) < 0; });
+
+    if (open.isNotEmpty())
+    {
+        Item up;
+        up.kind = Item::Kind::up;
+        up.name = open.fromLastOccurrenceOf ("/", false, false);
+        up.folder = open.contains ("/") ? open.upToLastOccurrenceOf ("/", false, false) : juce::String();
+        found.insert (found.begin(), std::move (up));
+    }
+
+    std::stable_sort (items.begin(), items.end(), [] (const auto& a, const auto& b) { return a.name.compareNatural (b.name) < 0; });
+    items.insert (items.begin(), std::make_move_iterator (found.begin()), std::make_move_iterator (found.end()));
+}
+
 void Browser::addMidi()
 {
     startScan();
     const auto filter = getFilter();
-    const bool onlyFavourites = starButton.getToggleState();
+    const bool onlyFavourites = starButton.getToggleState(), flat = isFlat();
     auto words = juce::StringArray::fromTokens (search.getText(), " ", "");
     words.removeEmptyStrings();
 
-    for (const auto& match : index.search (search.getText(), filter, true, onlyFavourites ? SampleIndex::maxFiles : maxResults))
+    for (const auto& match : index.search (search.getText(), filter, true, onlyFavourites || ! flat ? SampleIndex::maxFiles : maxResults))
     {
+        if (! flat && ! isInOpenFolder (SoundLibrary::getMidiFolder (match.info)))
+            continue;
+
         Item item;
         item.file = match.file;
         item.key = "file:" + match.file.getFullPathName();
@@ -396,7 +489,8 @@ void Browser::addMidi()
     for (const auto& midi : FactoryMidi::getAll())
     {
         if (! filter.matches (midi.info) || (onlyFavourites && ! favourites.contains (midi.getKey()))
-             || std::any_of (words.begin(), words.end(), [&] (const auto& word) { return ! midi.name.containsIgnoreCase (word); }))
+             || std::any_of (words.begin(), words.end(), [&] (const auto& word) { return ! midi.name.containsIgnoreCase (word); })
+             || (! flat && ! isInOpenFolder (SoundLibrary::getMidiFolder (midi.info))))
             continue;
 
         Item item;
@@ -408,22 +502,32 @@ void Browser::addMidi()
         item.detail = midi.info.getText();
         items.push_back (std::move (item));
     }
+
+    if (! flat && ! folders.empty())
+        addGroups();
 }
 
 void Browser::addSounds()
 {
     auto words = juce::StringArray::fromTokens (search.getText(), " ", "");
     words.removeEmptyStrings();
+    const bool flat = isFlat();
 
     for (auto& sound : library.getSounds())
     {
+        const auto folder = sound.getFolder();
+
+        if (! flat && ! isInOpenFolder (folder))
+            continue;
+
         Item item;
         item.kind = Item::Kind::sound;
         item.name = sound.name;
-        item.detail = (sound.file != juce::File() ? "Eigen, " : "") + juce::String (sound.getKind());
+        const juce::String kind (sound.getKind());
+        item.detail = flat ? folder.fromLastOccurrenceOf ("/", false, false) : kind == "Drum" ? juce::String ("One-Shot") : kind;
         item.key = sound.getKey();
         item.file = sound.file;
-        const auto text = item.name + " " + item.detail;
+        const auto text = item.name + " " + folder + " " + kind;
 
         if ((starButton.getToggleState() && ! favourites.contains (item.key))
              || std::any_of (words.begin(), words.end(), [&] (const auto& word) { return ! text.containsIgnoreCase (word); }))
@@ -432,6 +536,9 @@ void Browser::addSounds()
         item.sound = std::move (sound);
         items.push_back (std::move (item));
     }
+
+    if (! flat)
+        addGroups();
 }
 
 void Browser::addFiles()
@@ -540,7 +647,7 @@ void Browser::paintListBoxItem (int row, juce::Graphics& g, int width, int heigh
     const auto starArea = area.removeFromRight (starWidth);
     const bool isFolder = item.kind == Item::Kind::folder;
 
-    if (item.kind != Item::Kind::up)
+    if (item.key.isNotEmpty())
     {
         const auto star = getStar (starArea.toFloat().withSizeKeepingCentre (13.0f, 13.0f));
         const bool marked = favourites.contains (item.key);
@@ -595,7 +702,7 @@ void Browser::listBoxItemClicked (int row, const juce::MouseEvent& e)
 
     if (e.mods.isPopupMenu())
         showMenu (row);
-    else if (e.x >= list->getVisibleRowWidth() - starWidth && kind != Item::Kind::up)
+    else if (e.x >= list->getVisibleRowWidth() - starWidth && items[(size_t) row].key.isNotEmpty())
         toggleFavourite (row);
     else if (kind == Item::Kind::folder || kind == Item::Kind::up)
         open (row);
@@ -648,8 +755,16 @@ void Browser::open (int row)
 
     if (item.kind == Item::Kind::folder || item.kind == Item::Kind::up)
     {
-        const bool isRoot = std::find (folders.begin(), folders.end(), item.file) != folders.end();
-        current = item.kind == Item::Kind::folder ? item.file : isRoot ? juce::File() : item.file.getParentDirectory();
+        if (getPage() == Page::samples)
+        {
+            const bool isRoot = std::find (folders.begin(), folders.end(), item.file) != folders.end();
+            current = item.kind == Item::Kind::folder ? item.file : isRoot ? juce::File() : item.file.getParentDirectory();
+        }
+        else
+        {
+            (getPage() == Page::midi ? openMidi : openSounds) = item.folder;
+        }
+
         search.setText ({}, false);
         starButton.setToggleState (false, juce::dontSendNotification);
 
@@ -691,7 +806,7 @@ void Browser::showMenu (int row)
     const auto item = items[(size_t) row];
     juce::PopupMenu menu;
 
-    if (item.kind == Item::Kind::up)
+    if (item.key.isEmpty())
         return;
 
     if (item.kind != Item::Kind::folder)
@@ -828,6 +943,7 @@ void Browser::saveSound()
         safe->soundsButton.setToggleState (true, juce::sendNotificationSync);
         safe->starButton.setToggleState (false, juce::dontSendNotification);
         safe->search.setText ({}, false);
+        safe->openSounds = saved.getFolder();
         safe->resized();
         safe->refresh();
     }), true);

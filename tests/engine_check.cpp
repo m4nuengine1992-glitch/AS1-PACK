@@ -3425,6 +3425,32 @@ static void checkLoops (const juce::File& folder)
     check (low.parts[0].notes[0].pitch == 40 && low.parts[0].notes[3].pitch == 38 && low.parts[0].instrument->synth == synthPreset (0).synth, "MIDI: 808 kommt in die Basslage");
     MidiFiles::insert (song, low, 4.0, kitID);
     check (song.tracks.size() == 2 && song.tracks[1].instrument.type == Instrument::Type::synth, "MIDI: Bass landet nicht auf dem Drumpad");
+
+    {
+        Song made;
+        const auto empty = made.addTrack ("Spur 1").id;
+        const auto pattern = MidiFiles::insert (made, low, 0.0, empty);
+        check (made.tracks.size() == 1 && made.findTrack (empty)->instrument.type == Instrument::Type::synth && made.findNoteClip (pattern) != nullptr && made.findTrack (empty)->name != "Spur 1", "MIDI: leere Audiospur wird zur Instrumentenspur");
+        check (MidiFiles::fillPattern (made, low, pattern) && made.findNoteClip (pattern)->notes.size() == 4 && ! MidiFiles::fillPattern (made, hat, pattern), "MIDI: ersetzt die Noten im offenen Pattern, ein Hat gehoert nicht auf den Bass");
+
+        auto& piano = made.addTrack ("Upright Piano");
+        const auto pianoID = piano.id;
+        piano.instrument = RecordedInstrument::make (0);
+        MidiFiles::insert (made, hat, 0.0, pianoID);
+        check (made.tracks.size() == 2 && made.findTrack (pianoID)->instrument.sampler.builtIn == Instrument::makeDrums (0).pads[6].builtIn, "MIDI: neue Instrumentenspur nimmt den passenden Sound");
+        MidiFiles::insert (made, low, 8.0, pianoID);
+        check (made.findTrack (pianoID)->instrument.sampler.builtIn == Instrument::makeDrums (0).pads[6].builtIn, "MIDI: belegte Spur behaelt ihren Sound");
+
+        const auto beat = made.addTrack ("Kit").id;
+        made.findTrack (beat)->instrument = Instrument::makeDrums (0);
+        const auto kick = oneDrum (60);
+        auto kicks = kick;
+        MidiFiles::chooseSounds (kicks, LoopInfo::fromPath ("Kick 140.mid"));
+        const auto drumsClip = MidiFiles::insert (made, kicks, 0.0, beat);
+        const bool twice = MidiFiles::fillPattern (made, hat, drumsClip) && MidiFiles::fillPattern (made, hat, drumsClip);
+        check (twice && made.findNoteClip (drumsClip)->notes.size() == 8, "MIDI: einzelner Drum im offenen Pattern ersetzt nur sich selbst");
+    }
+
     MidiFiles::transpose (low, 3);
     MidiFiles::transpose (hat, 3);
     check (low.parts[0].notes[0].pitch == 43 && hat.parts[0].notes[0].pitch == 60, "MIDI: Transponieren laesst Drums in Ruhe");
@@ -3492,6 +3518,41 @@ static void checkBrowser (const juce::File& folder)
     }
 
     check (drums == Instrument::numKits * Instrument::numPads && (size_t) keys.size() == sounds.size(), "Jeder Drum-Sound steht einzeln zur Wahl");
+
+    {
+        bool sorted = true;
+        std::map<juce::String, std::set<juce::String>> kinds;
+        const auto folderOf = [&] (const char* name)
+        {
+            const auto sound = std::find_if (sounds.begin(), sounds.end(), [&] (const auto& s) { return s.name == name; });
+            return sound != sounds.end() ? sound->getFolder() : juce::String();
+        };
+
+        for (size_t i = 0; i < sounds.size(); ++i)
+        {
+            kinds[sounds[i].getFolder()].insert (sounds[i].getKind());
+
+            if (i > 0)
+            {
+                const int step = SoundLibrary::compareFolders (sounds[i - 1].getFolder(), sounds[i].getFolder());
+                sorted = sorted && (step < 0 || (step == 0 && sounds[i - 1].name.compareNatural (sounds[i].name) <= 0));
+            }
+
+            if (const auto& s = sounds[i]; juce::String (s.getKind()) == "Drum" || juce::String (s.getKind()) == "One-Shot")
+                sorted = sorted && Instrument::makeSampler (SoundLibrary::makePad (s.instrument.sampler.builtIn)) == s.instrument;
+        }
+
+        check (sorted && sounds.front().getFolder() == "Eigene Sounds" && kinds.count ({}) == 0, "Sounds: nach Gruppen und darin nach Namen sortiert");
+        bool together = true;
+
+        for (const auto* name : { "Kicks", "Snares", "Claps", "808", "Hi-Hats/Closed Hats", "Hi-Hats/Open Hats" })
+            together = together && kinds[name].count ("Drum") == 1 && kinds[name].count ("One-Shot") == 1;
+
+        check (together && folderOf ("Closed Hat 01 Sharp") == "Hi-Hats/Closed Hats" && folderOf ("Tight Hat Punch") == "Hi-Hats/Closed Hats" && folderOf ("Open Hat 808") == "Hi-Hats/Open Hats"
+                && folderOf ("808 Glide") == "808" && folderOf ("Dusty Keys C") == "Synths" && folderOf ("Harp") == "Instrumente" && folderOf ("Rim Lo-Fi") == "Snares", "One-Shots und Kit-Sounds stehen in denselben Ordnern");
+        check (SoundLibrary::getMidiFolder (LoopInfo::fromPath ("PJB_174BPM_Kick_Dm.mid")) == "Kicks" && SoundLibrary::getMidiFolder (LoopInfo::fromPath ("Open Hat 140.mid")) == "Hi-Hats/Open Hats"
+                && SoundLibrary::getMidiFolder (LoopInfo::fromPath ("Hihat 140.mid")) == "Hi-Hats/Closed Hats" && SoundLibrary::getMidiFolder (LoopInfo::fromPath ("xyz.mid")) == "Unsortiert", "MIDI-Dateien haben dieselben Ordner");
+    }
 
     {
         Song song;
