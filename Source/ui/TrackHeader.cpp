@@ -86,6 +86,7 @@ TrackHeader::TrackHeader (Session& s, PlaybackEngine& e, juce::int64 id)  : sess
     automation.setColour (juce::TextButton::buttonOnColourId, Colours::clipSelected);
     automation.onClick = [this] { if (onAutomation) onAutomation (automation); };
     input.setTooltip ("Eingang");
+    input.setColour (juce::TextButton::buttonOnColourId, Colours::clipSelected);
     takes.setTooltip ("Takes anzeigen und Comp erstellen");
     takes.setColour (juce::TextButton::buttonOnColourId, Colours::clipSelected);
     takes.onClick = [this] { if (onTakes) onTakes(); };
@@ -215,7 +216,7 @@ void TrackHeader::refresh (bool isSelected)
     remove.setEnabled (! session.isRecording());
     remove.setTooltip (utf8 (isGroup ? "Gruppe auflösen, Spuren bleiben erhalten" : track->role == Track::Role::pads ? "Kanal auflösen, Pads bleiben erhalten" : "Spur löschen. Undo holt sie zurück"));
     input.setTooltip (utf8 (track->isFrozen() ? "Spur eingefroren, Plugins sind entladen. Klicken zum Reaktivieren"
-                            : track->isInstrument() ? "Instrument öffnen" : "Eingang oder Instrument wählen"));
+                            : track->isInstrument() ? "Instrument ein- oder ausblenden" : "Eingang oder Instrument wählen"));
     input.setButtonText (track->isFrozen() ? juce::String ("Eingefroren")
                        : track->role == Track::Role::group ? juce::String ("Gruppe")
                        : track->role == Track::Role::pads ? juce::String ("Pads")
@@ -275,7 +276,7 @@ void TrackHeader::showInputMenu()
     }
 
     if (names.isEmpty())
-        menu.addItem (utf8 ("Kein Eingang aktiv. Bitte unter Optionen, Audiogerät ein Mikrofon auswählen."), false, false, nullptr);
+        menu.addItem (utf8 ("Kein Eingang aktiv. Bitte im Aufnahme-Menü unter Audiogerät ein Mikrofon auswählen."), false, false, nullptr);
 
     for (int i = 0; i < names.size(); ++i)
         menu.addItem (juce::String (i + 1) + ": " + names[i] + " (Mono)",
@@ -430,6 +431,10 @@ void TrackHeader::showTrackMenu()
 
     const bool idle = ! session.isRecording(), isPads = session.getSong().findTrack (trackID)->role == Track::Role::pads;
     juce::PopupMenu menu;
+
+    if (const auto* track = session.getSong().findTrack (trackID); track->isInstrument() && ! track->isFrozen())
+        menu.addItem (getKindName (track->instrument.type) + " anzeigen", true, input.getToggleState(), [this] { if (onInstrument) onInstrument(); });
+
     menu.addItem ("Umbenennen", [this] { name.showEditor(); });
     menu.addItem (isGroup ? "Mit allen Spuren duplizieren" : "Duplizieren", idle && ! isPads, false, [this]
     {

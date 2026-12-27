@@ -32,6 +32,12 @@ struct MenuButton final : juce::TextButton
     std::function<void()> onMenu;
 };
 
+/** Opens a menu. */
+struct ArrowButton final : juce::TextButton
+{
+    void paintButton (juce::Graphics&, bool isOver, bool isDown) override;
+};
+
 void setUp (juce::Button&, const juce::String& text, const juce::String& tooltip, std::function<void()> action);
 }
 

@@ -21,6 +21,16 @@ juce::Colour Stage::getTint (const Track& track)
     return name.contains ("808") || name.contains ("bass") ? Colours::berry : Colours::violet;
 }
 
+void Stage::ArrowButton::paintButton (juce::Graphics& g, bool isOver, bool isDown)
+{
+    TextButton::paintButton (g, isOver, isDown);
+    const auto area = getLocalBounds().toFloat().withSizeKeepingCentre (9.0f, 5.0f);
+    juce::Path triangle;
+    triangle.addTriangle (area.getTopLeft(), area.getTopRight(), { area.getCentreX(), area.getBottom() });
+    g.setColour (findColour (getToggleState() ? textColourOnId : textColourOffId));
+    g.fillPath (triangle);
+}
+
 void Stage::paintWave (juce::Graphics& g, juce::AudioThumbnail& thumbnail, const Clip& clip, juce::Rectangle<int> area, double pixelsPerSecond, double startSeconds)
 {
     if (thumbnail.getTotalLength() <= 0.0)

@@ -66,8 +66,7 @@ void MainComponent::setUpWorkspace()
     {
         makeLayoutMenu().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (layoutButton).withDeletionCheck (*this));
     });
-    Stage::setUp (optionsButton, "Optionen", utf8 ("Vorzähler, Punch, Monitoring, Retake, Pegel, Latenz, Raster, Tastatur als MIDI, Groove, Lyrics, MIDI-Controller, Audiogerät"), [this] { showOptions(); });
-    optionsButton.setColour (juce::TextButton::buttonOnColourId, Colours::red);
+    Stage::setUp (optionsButton, "Optionen", utf8 ("Raster, Tastatur als MIDI, Groove, Lyrics, MIDI-Controller"), [this] { showOptions(); });
     addChildComponent (layoutButton);
     addChildComponent (optionsButton);
 }
@@ -99,8 +98,6 @@ void MainComponent::setClassic (bool shouldBeClassic)
     if (std::exchange (classic, shouldBeClassic) == shouldBeClassic)
         return;
 
-    settings.setValue ("classicLayout", classic);
-
     if (classic)
         workspace.release (*this);
     else
@@ -109,6 +106,13 @@ void MainComponent::setClassic (bool shouldBeClassic)
     updateStage();
     updateDock();
     resized();
+}
+
+void MainComponent::startClassic()
+{
+    openInstruments.clear();
+    setClassic (true);
+    updateDock();
 }
 
 void MainComponent::updateStage()
@@ -124,8 +128,8 @@ void MainComponent::updateStage()
              { &overview, shows ("overview") }, { &mixStage, shows ("channels") },  { &mixer.getSlots(), shows ("slots") },
              { &arrange, classic || shows ("tracks") }, { &clipTools, classic || shows ("tracks") },
              { &dockButton, classic },          { &mixerButton, classic },          { &browserButton, classic },        { &typingButton, classic },
-             { &snapButton, false },            { &pocketButton, classic },         { &lyricsButton, classic },         { &monitorButton, classic },
-             { &againButton, classic },         { &punchButton, classic },          { &countInButton, classic },        { &deviceButton, classic } })
+             { &snapButton, false },            { &pocketButton, classic },         { &lyricsButton, classic },         { &monitorButton, false },
+             { &punchButton, false },           { &countInButton, false } }) // in the menu for recording
         component->setVisible (visible);
 
     for (size_t i = 0; i < elements.size(); ++i)
@@ -239,27 +243,55 @@ void MainComponent::updateNotes()
 
     if (pads)
         instrumentPanel.setTrack (notesTrack);
+
+    arrange.setOpenInstrument (pads ? notesTrack : 0);
 }
 
 void MainComponent::openInstrument (juce::int64 trackID)
 {
-    arrange.select (trackID, 0);
-
     if (! classic)
+    {
+        arrange.select (trackID, 0);
         workspace.show ("pads", true);
-    else if (! dockButton.getToggleState())
+        return;
+    }
+
+    if (instrumentPanel.isVisible() && instrumentPanel.getTrackID() == trackID)
+        openInstruments.erase (trackID);
+    else
+        openInstruments.insert (trackID);
+
+    openNotes (trackID);
+}
+
+void MainComponent::openNotes (juce::int64 trackID)
+{
+    if (! classic)
+    {
+        openInstrument (trackID);
+        return;
+    }
+
+    // The pattern that is open stays open if it is the same track.
+    if (arrange.getSelectedTrack() != trackID)
+        arrange.select (trackID, 0);
+
+    if (dockButton.getToggleState())
+        updateDock();
+    else
         dockButton.triggerClick();
 }
 
-void MainComponent::showOptions()
+static void addToggle (juce::PopupMenu& menu, const char* name, Action action, juce::TextButton& button)
+{
+    menu.addItem (Shortcuts::get().label (utf8 (name), action), button.isEnabled(), button.getToggleState(), [&button] { button.triggerClick(); });
+}
+
+void MainComponent::showRecordMenu()
 {
     juce::PopupMenu menu, preRoll;
     const auto& keys = Shortcuts::get();
-    const auto add = [&] (const char* name, Action action, juce::TextButton& button)
-    {
-        menu.addItem (keys.label (utf8 (name), action), button.isEnabled(), button.getToggleState(), [&button] { button.triggerClick(); });
-    };
-    menu.addSectionHeader ("Aufnahme");
+    const auto add = [&] (const char* name, Action action, juce::TextButton& button) { addToggle (menu, name, action, button); };
     add ("Vorzähler", Action::countIn, countInButton);
     add ("Punch", Action::punch, punchButton);
     add ("Monitoring", Action::monitor, monitorButton);
@@ -271,14 +303,21 @@ void MainComponent::showOptions()
 
     menu.addSubMenu (utf8 ("Pre-Roll für Retake"), preRoll);
     menu.addItem (keys.label ("Pegel, Latenz und Raum...", Action::recordPanel), [this] { showRecordPanel(); });
-    menu.addSectionHeader ("Bearbeiten");
-    add ("Raster", Action::snap, snapButton);
-    add ("Tastatur als MIDI", Action::typing, typingButton);
+    menu.addSeparator();
+    menu.addItem (utf8 ("Audiogerät..."), ! session.isRecording(), false, [this] { showDeviceSettings(); });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (recordMenuButton).withDeletionCheck (*this));
+}
+
+void MainComponent::showOptions()
+{
+    juce::PopupMenu menu;
+    const auto& keys = Shortcuts::get();
+    addToggle (menu, "Raster", Action::snap, snapButton);
+    addToggle (menu, "Tastatur als MIDI", Action::typing, typingButton);
     menu.addItem (keys.label ("Groove...", Action::pocket), [this] { showPocket(); });
     menu.addItem (keys.label ("Lyrics...", Action::lyrics), [this] { showLyrics(); });
     menu.addSeparator();
     menu.addItem (keys.label ("MIDI-Controller...", Action::controllers), [this] { showControllers(); });
-    menu.addItem (utf8 ("Audiogerät..."), ! session.isRecording(), false, [this] { showDeviceSettings(); });
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (optionsButton).withDeletionCheck (*this));
 }
 
@@ -295,7 +334,8 @@ void MainComponent::placeStage (juce::Rectangle<int> area)
     place (top, fileButton, 62, 16);
     place (top, startButton, 34);
     place (top, playButton, 66);
-    place (top, recordButton, 88, 12);
+    place (top, recordButton, 88, 1);
+    place (top, recordMenuButton, 24, 12);
     place (top, timeLabel, 212, 8);
     place (top, tempo, 108, 0);
     place (top, tempoLabel, 42, 4);

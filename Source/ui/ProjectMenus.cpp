@@ -221,6 +221,9 @@ void MainComponent::openVersion (const Session::Version& version, bool asNewProj
         return;
     }
 
+    if (asNewProject)
+        startClassic();
+
     arrange.zoomToFit();
     tell (asNewProject ? "\"" + version.name + utf8 ("\" als neues Projekt geöffnet.")
                        : utf8 ("Wiederhergestellt: \"") + version.name + utf8 ("\". Der vorherige Stand wurde unter Projektstände gespeichert."));
@@ -261,6 +264,7 @@ void MainComponent::startFrom (const juce::File& source)
         return;
     }
 
+    startClassic();
     arrange.zoomToFit();
 
     if (const auto& tracks = session.getSong().tracks; ! tracks.empty())
@@ -278,6 +282,7 @@ void MainComponent::startNewProject()
 
     engine.stop();
     session.newProject();
+    startClassic();
 }
 
 juce::PopupMenu MainComponent::makeTemplateMenu()

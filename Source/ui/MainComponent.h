@@ -64,15 +64,18 @@ private:
     void showSpectrum (bool);
 
     void openFromSong (juce::int64 trackID, juce::int64 clipID);
-    void setClassic (bool);         // everything in one window, as before 0.38
+    void setClassic (bool);         // everything in one window. Every project starts like that
+    void startClassic();            // for a project that was just opened or made
     void updateStage();
     void hideDoubles (bool showsMixer);
     void updateNotes();             // which tracks piano roll and pads show
 
     void setUpWorkspace();
     void showPanel (const juce::String& id, bool);     // to the front if others hide it
-    void openInstrument (juce::int64 trackID);
+    void openInstrument (juce::int64 trackID);          // from its track. In the classic layout the same button closes it
+    void openNotes (juce::int64 trackID);               // of a track that is new
     void showOptions();
+    void showRecordMenu();
     juce::PopupMenu makeLayoutMenu();
     juce::int64 findPatternOf (juce::int64 trackID) const;     // the selected one or the one at the playhead
     void playOn (juce::int64 trackID);          // the next notes sound on this track
@@ -138,7 +141,6 @@ private:
     void showRecordPanel();     // opens or closes it
     void updateLatency (bool force = false);    // the correction for the device that is open
     juce::String getDeviceKey() const;
-    void showRunUpMenu();
     void setViewScale (int percent);
     void stopRecording();
     void seekToStart();
@@ -166,9 +168,10 @@ private:
     ControlOverlay controlOverlay { controls };
     juce::StringArray openedInputs;         // identifiers of MIDI devices
 
-    Stage::MenuButton againButton, undoButton, redoButton;
-    juce::TextButton fileButton, startButton, playButton, recordButton,
-                     metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, mixerButton, pocketButton, lyricsButton, browserButton, snapButton, monitorButton, addTrackButton, deviceButton;
+    Stage::MenuButton recordButton, undoButton, redoButton;
+    juce::TextButton fileButton, startButton, playButton,
+                     metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, mixerButton, pocketButton, lyricsButton, browserButton, snapButton, monitorButton, addTrackButton;
+    Stage::ArrowButton recordMenuButton;            // everything about recording, beside the button that starts it
     juce::Slider tempo { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
     juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::ComboBox metre;
@@ -221,7 +224,8 @@ private:
 
     std::array<juce::TextButton, elements.size()> elementButtons;
     juce::TextButton layoutButton, optionsButton;
-    bool classic = false;
+    bool classic = true;
+    std::set<juce::int64> openInstruments;          // tracks that have it beside the piano roll in the classic layout
     SongOverview overview { session, engine };
     MixStage mixStage { session, engine };
     Browser browser;

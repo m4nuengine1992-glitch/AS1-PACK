@@ -156,6 +156,7 @@ void ArrangeView::rebuild()
     for (auto& header : headers)
     {
         header->setAutomationShown (shownCurves.find (header->getTrackID()) != shownCurves.end());
+        header->setInstrumentShown (header->getTrackID() == openInstrument);
         header->setTakesShown (shownTakes.count (header->getTrackID()) > 0);
         header->refresh (header->getTrackID() == selectedTrack);
     }
@@ -195,6 +196,15 @@ void ArrangeView::setPlainHeaders (bool shouldBePlain)
 
     resized();
     repaint();
+}
+
+void ArrangeView::setOpenInstrument (juce::int64 trackID)
+{
+    if (std::exchange (openInstrument, trackID) == trackID)
+        return;
+
+    for (auto& header : headers)
+        header->setInstrumentShown (header->getTrackID() == openInstrument);
 }
 
 juce::int64 ArrangeView::getCurrentPattern() const

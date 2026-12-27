@@ -83,6 +83,7 @@ public:
     /** Only what a mixer channel does not have: name, takes and input. */
     void setPlain (bool);
     void setAutomationShown (bool shown)        { automation.setToggleState (shown, juce::dontSendNotification); }
+    void setInstrumentShown (bool shown)        { input.setToggleState (shown, juce::dontSendNotification); }
     void setTakesShown (bool shown)             { takes.setToggleState (shown, juce::dontSendNotification); }
     void updateMeters();
 

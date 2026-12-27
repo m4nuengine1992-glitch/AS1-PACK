@@ -36,19 +36,19 @@ Den Installer für 64 und 32 Bit macht NSIS aus `tools/installer.nsi` (Aufruf st
 | Strg+S / Strg+O / Strg+I / Strg+E | Speichern / Öffnen / Importieren / Exportieren |
 | Alt+Pfeil hoch / runter | Ausgewählte Spur verschieben |
 | F1 | Tastenkürzel anzeigen und ändern |
-| F2 / F3 / F4 | Fenster Spuren / Piano Roll / Instrument |
-| F5 / F6 / F8 | Fenster Mixer / Plugins und Sends / Browser |
+| F2 / F3 / F4 | Spuren (nur freie Fenster) / Editor / Instrument |
+| F5 / F6 / F8 | Mixer / Plugins und Sends (nur freie Fenster) / Browser |
 | F7 | Lyrics |
 | F | Gesamten Song anzeigen (auf Audiospuren) |
 | Strg+Mausrad / Umschalt+Mausrad | Zoom / horizontal scrollen |
 
 ### Projektstart
 
-AS1 PAC öffnet ein leeres Projekt, nur das Fenster `Spuren` ist zu sehen. Schnellster Weg zu einem Beat:
+AS1 PAC öffnet ein leeres Projekt. Jedes Projekt beginnt in der klassischen Ansicht: Spuren oben, darunter Editor oder Mixer. Schnellster Weg zu einem Beat:
 
-1. `+ Spur`, `Drumpad`. Das Instrument öffnet sich, die Spur ist aufnahmebereit.
+1. `+ Spur`, `Drumpad`. Der Step-Sequencer öffnet sich, die Spur ist aufnahmebereit. `Drumpad` im Spurkopf blendet die Pads dazu ein.
 2. `Aufnahme` oder `R`, dann die Pads mit der Maus oder der Computertastatur spielen.
-3. `Piano Roll` oder F3 zeigt die eingespielten Noten.
+3. Der Editor unter den Spuren zeigt die eingespielten Noten, F3 blendet ihn ein und aus.
 
 Für Vocals: `+ Spur`, `Audio`, dann `Aufnahme`. Beim ersten Beat, der in ein Projekt ohne Spuren importiert wird, erkennt AS1 PAC das Tempo und richtet ihn am Raster aus. Rückgängig verwirft nur diese Anpassung.
 
@@ -61,11 +61,11 @@ Für Vocals: `+ Spur`, `Audio`, dann `Aufnahme`. Beim ersten Beat, der in ein Pr
 - **Verschieben:** Den Spurkopf am Griff links, am Namen oder an einer freien Stelle nach oben oder unten ziehen. Eine Linie zeigt die neue Position, am Rand scrollt die Liste mit. Auf eine Gruppe gezogen kommt die Spur in die Gruppe, eine Gruppe nimmt ihre Spuren mit. Die Kanäle im Mixer folgen derselben Reihenfolge. Mit der Tastatur: Alt+Pfeil hoch / runter.
 - **Löschen:** `×` im Spurkopf, oder den Spurkopf anklicken und Entf drücken. Rückgängig stellt die Spur wieder her.
 - **Höhe:** An der Unterkante des Spurkopfs ziehen, mit Umschalt für alle Spuren dieser Art, ein Doppelklick dort setzt sie zurück. Alt+Mausrad ändert alle Audiospuren zusammen.
-- **Instrument öffnen:** Die Schaltfläche mit dem Namen des Instruments im Spurkopf, oder F4. Ein Doppelklick auf ein Pattern öffnet die Piano Roll, auf einer freien Stelle legt er ein neues an.
+- **Instrument einblenden:** Drumpad, Synth und Sampler sind zunächst ausgeblendet. Die Schaltfläche mit dem Namen des Instruments im Spurkopf blendet es neben der Piano Roll ein und wieder aus, ebenso F4 und das Kontextmenü der Spur. Die Einstellung gilt je Spur, bis ein anderes Projekt geöffnet wird. Ein Doppelklick auf ein Pattern öffnet die Piano Roll, auf einer freien Stelle legt er ein neues an.
 
-### Fenster
+### Freie Fenster
 
-Spuren, Piano Roll, Instrument, Mixer, Plugins und Sends, Browser, Audio-Editor und Songübersicht sind eigene Fenster. Sie dürfen sich überlappen, und keines verschiebt ein anderes. Die Schaltflächen in der unteren Leiste öffnen und schließen sie oder holen ein verdecktes Fenster nach vorn. Unter `Ansicht` stehen die übrigen.
+`Datei`, `Aufbau`, `Freie Fenster` ersetzt die klassische Ansicht bis zum nächsten Projekt durch einzelne Fenster. Spuren, Piano Roll, Instrument, Mixer, Plugins und Sends, Browser, Audio-Editor und Songübersicht sind eigene Fenster. Sie dürfen sich überlappen, und keines verschiebt ein anderes. Die Schaltflächen in der unteren Leiste öffnen und schließen sie oder holen ein verdecktes Fenster nach vorn. Unter `Ansicht` stehen die übrigen.
 
 - **Verschieben:** Titelleiste ziehen. Kanten rasten an anderen Fenstern und am Rand ein.
 - **Größe:** An einer Kante oder Ecke ziehen. `□` oder ein Doppelklick auf die Titelleiste füllt die Arbeitsfläche, noch einmal stellt die alte Größe her.
@@ -73,16 +73,17 @@ Spuren, Piano Roll, Instrument, Mixer, Plugins und Sends, Browser, Audio-Editor 
 - **Anordnen:** `Ansicht`, `Fenster nebeneinander` verteilt alle offenen Fenster ohne Überlappung. `Zurücksetzen, nur Spuren` schließt alle anderen.
 - **Speichern:** `Ansicht speichern` sichert die Anordnung unter einem Namen, `Gespeicherte Ansichten` lädt oder löscht sie. Die Dateien liegen in `Musik\M4NU DAW\Ansichten`. Die letzte Anordnung ist beim nächsten Start wieder da.
 
-`Optionen` in der oberen Leiste enthält Vorzähler, Punch, Monitoring, Retake, Letzte 30 s sichern, Pegel, Latenz und Raum, Raster, Tastatur als MIDI, Groove, Lyrics, MIDI-Controller und das Audiogerät.
+`Optionen` in der oberen Leiste enthält Raster, Tastatur als MIDI, Groove, Lyrics und MIDI-Controller. `Datei`, `Aufbau`, `Klassisch` schaltet zurück.
 
-`Datei`, `Aufbau`, `Klassisch` schaltet auf die feste Ansicht mit Arrangement, Editor und Mixer um. Neue Projekte beginnen in C-Moll, die Tonart steht in der Piano Roll.
+Neue Projekte beginnen in C-Moll, die Tonart steht in der Piano Roll.
 
 ### Aufnahme
 
+- **Aufnahme-Menü:** Der Pfeil neben `Aufnahme` oder ein Rechtsklick auf die Schaltfläche öffnet Vorzähler, Punch, Monitoring, Retake, Pre-Roll, Letzte 30 s sichern, Pegel, Latenz und Raum und das Audiogerät. Der Pfeil ist rot, solange Punch oder Monitoring eingeschaltet ist.
 - **Takes:** Jede Aufnahme bleibt erhalten. Im Loop entsteht je Durchgang ein Take. `T` im Spurkopf öffnet die Takes: Ziehen über einen Bereich übernimmt ihn in den Comp, ein Doppelklick den ganzen Take, ein Rechtsklick öffnet das Menü.
-- **Retake (P):** Beendet die laufende Aufnahme als Take, springt zum betroffenen Takt zurück und nimmt nach einem Pre-Roll neu auf. Der Einstieg wird in die nächste Sprechpause gelegt. Erneutes Auslösen im Pre-Roll springt einen Takt weiter zurück. Bei gestoppter Wiedergabe beginnt Retake am Abspielkopf. `Optionen` stellt den Pre-Roll auf 1, 2 oder 4 Takte.
+- **Retake (P):** Beendet die laufende Aufnahme als Take, springt zum betroffenen Takt zurück und nimmt nach einem Pre-Roll neu auf. Der Einstieg wird in die nächste Sprechpause gelegt. Erneutes Auslösen im Pre-Roll springt einen Takt weiter zurück. Bei gestoppter Wiedergabe beginnt Retake am Abspielkopf. Das Aufnahme-Menü stellt den Pre-Roll auf 1, 2 oder 4 Takte.
 - **Letzte 30 s sichern (Strg+Umschalt+R):** Solange eine Audiospur aufnahmebereit ist, bleiben die letzten 30 Sekunden des Eingangs im Arbeitsspeicher, auch ohne laufende Aufnahme. Die Funktion legt sie als Take auf die Spur. War die Wiedergabe aktiv, liegt der Take genau an der gesungenen Stelle, im Loop mit einem Take je Durchgang, sonst am Abspielkopf. Die Datei enthält immer das gesamte Material, der Clip lässt sich an den Rändern aufziehen. Eine normale Aufnahme leert den Puffer.
-- **Aufnahme-Fenster (Umschalt+R):** Auch über `Optionen`, `Pegel, Latenz und Raum`.
+- **Aufnahme-Fenster (Umschalt+R):** Auch über das Aufnahme-Menü, `Pegel, Latenz und Raum`.
   - Pegel: Der helle Bereich der Anzeige von −18 bis −6 dB ist der Zielbereich. Darunter steht, ob die Eingangsverstärkung angepasst werden muss. Übersteuerung lässt sich nachträglich nicht beheben.
   - `Low Cut` (60 bis 120 Hz) entfernt Trittschall und Rumpeln, `Netzbrummen filtern` 50 Hz samt Obertönen. Beide wirken am Eingang, also auf Pegel, Monitoring und Aufnahme, und lassen sich aus einem fertigen Take nicht wieder herausnehmen. Bei tiefen Stimmen den Low Cut auf 60 oder 80 Hz lassen. Für vorhandene Aufnahmen gibt es `De-Hum` im Audio-Editor.
   - `Latenz messen`: Kopfhörer direkt an das Mikrofon halten. Drei kurze Testsignale bestimmen die Verzögerung, ab dann liegen Aufnahmen samplegenau. Weichen die Messungen um mehr als 1 ms voneinander ab, wird nichts gespeichert. Der Wert gilt je Audiogerät, Samplerate und Puffergröße und lässt sich von Hand ändern. Manche Treiber ändern ihre Latenz bei jedem Start, dann ist eine neue Messung nötig.
@@ -154,7 +155,7 @@ Controller werden beim Anschließen erkannt, auch im laufenden Programm. Tasten,
 
 Regler, Fader und Knöpfe zuweisen:
 
-1. `Optionen`, `MIDI-Controller` öffnen und `Zuweisen` einschalten. Zuweisbare Elemente sind umrandet.
+1. `Datei`, `MIDI-Controller` öffnen und `Zuweisen` einschalten. Zuweisbare Elemente sind umrandet.
 2. Das Element im Hauptfenster anklicken. `Funktion` listet auch alles, was gerade nicht zu sehen ist. Bei Plugins den Regler im Plugin-Fenster bewegen.
 3. Den Regler am Controller nach rechts drehen oder die Taste drücken. Die Zuweisung erscheint in der Liste.
 4. `Zuweisen` ausschalten.

@@ -68,6 +68,7 @@ public:
 
     /** Without pan, fader, mute and solo in the headers: they are on the channels of a mixer next to it. */
     void setPlainHeaders (bool);
+    void setOpenInstrument (juce::int64 trackID);       // whose instrument is in sight, 0: none
 
     /** Time range of the selected clip, empty if there is none. */
     juce::Range<double> getSelectedRange() const;
@@ -171,6 +172,7 @@ private:
 
     int headerWidth = fullHeader;
     bool plainHeaders = false;
+    juce::int64 openInstrument = 0;
     double toTime (int x) const                 { return scrollSeconds + (x - headerWidth) / pixelsPerSecond; }
     int toX (double seconds) const              { return headerWidth + juce::roundToInt (juce::jlimit (-2.0e4, 4.0e4, (seconds - scrollSeconds) * pixelsPerSecond)); } // far outside is far enough, drawing cannot handle millions of pixels
     int trackAt (int y) const;
