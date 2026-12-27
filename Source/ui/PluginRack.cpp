@@ -169,8 +169,7 @@ void PluginRack::addToMenu (juce::PopupMenu& menu, bool instruments, std::functi
         if (entry.isInstrument != instruments || (installed && ! showsInstalled))
             continue;
 
-        const auto text = entry.description.isEmpty() ? entry.name : entry.name + " - " + entry.description;
-        (installed ? makers[entry.maker] : menu).addItem (text, [chosen, entry] { chosen (entry); });
+        (installed ? makers[entry.maker] : menu).addItem (entry.getMenuText(), [chosen, entry] { chosen (entry); });
     }
 
     // What else is installed on the computer does not belong to the DAW. It only shows if asked for.

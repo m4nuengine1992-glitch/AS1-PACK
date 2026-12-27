@@ -35,11 +35,11 @@ BrandingText "AS1 PAC ${VERSION}"
 
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey /LANG=1031 ProductName "${APP}"
-VIAddVersionKey /LANG=1031 CompanyName "M4NN4M"
+VIAddVersionKey /LANG=1031 CompanyName "Manuel Steinke"
 VIAddVersionKey /LANG=1031 FileDescription "AS1 PAC Setup"
 VIAddVersionKey /LANG=1031 FileVersion "${VERSION}"
 VIAddVersionKey /LANG=1031 ProductVersion "${VERSION}"
-VIAddVersionKey /LANG=1031 LegalCopyright "(c) 2026 M4NN4M"
+VIAddVersionKey /LANG=1031 LegalCopyright "(c) 2026 Manuel Steinke"
 
 !define MUI_ICON "..\assets\icon.ico"
 !define MUI_UNICON "..\assets\icon.ico"
@@ -134,7 +134,7 @@ Section "AS1 PAC" SecMain
 
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "AS1 PAC"
   WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${UNKEY}" "Publisher" "M4NN4M"
+  WriteRegStr HKCU "${UNKEY}" "Publisher" "Manuel Steinke"
   WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\AS1 PAC.exe"
   WriteRegStr HKCU "${UNKEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNKEY}" "UninstallString" '"$INSTDIR\Entfernen.exe"'
