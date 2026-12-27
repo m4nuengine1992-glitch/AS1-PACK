@@ -45,6 +45,9 @@ public:
     // Disk thread. Returns true if something was written.
     bool drain();
 
+    /** What there is so far, with a length of 0. Empty until the first sound has arrived. Any thread. */
+    std::vector<RecordedTake> getRunning() const;
+
     // Once neither the audio nor the disk thread can reach this object any more.
     std::vector<RecordedTake> finish();
 

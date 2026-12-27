@@ -57,6 +57,9 @@ public:
                                  double startSeconds, double countInEnd);
     std::vector<RecordedTake> stopRecording();
 
+    /** The takes being recorded right now, see Recording::getRunning(). */
+    std::vector<RecordedTake> getRunningTakes() const   { return currentRecording != nullptr ? currentRecording->getRunning() : std::vector<RecordedTake>(); }
+
     /** Plays from startSeconds with clicks before countInEnd and keeps the notes that are played live. */
     void startNoteRecording (double startSeconds, double countInEnd);
 

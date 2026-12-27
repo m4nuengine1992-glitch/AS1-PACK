@@ -110,6 +110,23 @@ public:
     /** Ends the recording and puts the takes on their tracks. The result carries warnings. */
     juce::Result stopRecording();
 
+    /** A take of a recording that was cut off by a crash, or could be. */
+    struct RunningTake
+    {
+        juce::File file;
+        int trackIndex = 0;                 // ids are not the same after loading
+        juce::String trackName;
+        double fileStart = 0.0;             // on the timeline
+        double from = 0.0, to = 0.0;        // the range that was to be recorded
+        bool loops = false;
+    };
+
+    /** What is being recorded right now. The files are readable up to the last few seconds at any time. */
+    std::vector<RunningTake> getRunningTakes() const;
+
+    /** Puts takes like these on their tracks, as one step. Those that are there already or have no sound are left out. Returns how many were. */
+    int addTakes (const std::vector<RunningTake>&);
+
     /** Call regularly: remembers the inputs of the armed tracks, for keepLastInput(). */
     void updateInputHistory();
 
@@ -240,6 +257,9 @@ private:
 
     /** A take with everything a clip needs, still without a place. */
     Clip makeTakeClip (const juce::File&, double fileStart, double fileLength) const;
+
+    /** The clips of a recording from one time to another, one for each pass of a loop. */
+    std::vector<Clip> makePasses (const juce::File&, double fileStart, double fileLength, double from, double to, bool loops, double rate) const;
 
     /** For a new take of a track, next to those in others. */
     juce::File makeTakeFile (const Track&, const juce::String& stamp, const std::vector<juce::File>& others) const;

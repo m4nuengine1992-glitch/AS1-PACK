@@ -4,6 +4,7 @@
 
 #include <juce_audio_processors_headless/juce_audio_processors_headless.h>
 #include <atomic>
+#include <limits>
 #include <map>
 #include <memory>
 
@@ -121,6 +122,9 @@ public:
 
         std::atomic<bool> bypass { false };
 
+        /** True while there is nothing for it to do and it is left out. Any thread. */
+        bool isResting() const noexcept                         { return resting.load (std::memory_order_relaxed); }
+
         /** Audio thread. dry is needed if the plugin has latency, side is stereo or null. Never returns anything but numbers. */
         void process (float* left, float* right, int numFrames, juce::MidiBuffer&, DelayLine* dry, int dryDelay, const float* const* side = nullptr) noexcept;
 
@@ -134,14 +138,22 @@ public:
         void audioProcessorParameterChangeGestureBegin (juce::AudioProcessor*, int) override;
         void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override;
 
+        /** Leaves out a plugin that has had silence at its inputs and output for long enough. */
+        bool canSkip (const float* left, const float* right, const float* const* side, int numFrames) noexcept;
+
         const juce::int64 id;
         const bool listens;     // its second input is open
+        const bool mayRest;     // known to do nothing but answer to its input
         const juce::String error;
         std::unique_ptr<juce::AudioProcessor> processor;
         juce::AudioBuffer<float> work;
         std::array<std::array<float, blockSize>, 2> dryCopy {};
         float wet = 1.0f;       // audio thread
         int latency = 0;        // as last told to the mixer
+        juce::int64 restAfter = std::numeric_limits<juce::int64>::max(), silentFrames = 0;     // the second one: audio thread
+        std::atomic<bool> resting { false };
+        std::atomic<juce::int64> busyTicks { 0 };   // spent in the plugin, only ever goes up. Written by the audio thread
+        juce::int64 lastBusyTicks = 0;              // message thread
         bool prepared = false;
         std::atomic<bool> latencyChanged { false }, touched { false };
         std::atomic<int> lastParameter { -1 };
@@ -183,6 +195,9 @@ public:
     /** Gives plugins these settings, now or when they get loaded again. Those that have them already are left alone. */
     void setStates (const States&);
 
+    /** The share of the time each plugin has kept the audio thread busy since the last call, the heaviest first. */
+    std::vector<std::pair<juce::int64, double>> readLoads();
+
     /** Plugins that have crashed since the last call. */
     std::vector<juce::int64> takeCrashed();
 
@@ -210,6 +225,7 @@ private:
     std::vector<std::shared_ptr<Slot>> unused;
     States keptStates;
     std::pair<juce::int64, juce::String> lastTouched;
+    juce::int64 lastLoadTicks = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginHost)
 };
