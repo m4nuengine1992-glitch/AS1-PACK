@@ -1,4 +1,5 @@
 #include "MixerView.h"
+#include "SongOverview.h"
 
 namespace
 {
@@ -382,7 +383,7 @@ public:
         setControlTarget (mute, channel + "mute");
         setControlTarget (solo, channel + "solo");
         setControlTarget (arm, track->isBus() ? juce::String() : channel + "arm");
-        colour = track->colour;
+        tint = Stage::getTint (*track);
         automatedVolume = ! track->volumeCurve.isEmpty();
         automatedPan = ! track->panCurve.isEmpty();
         name.setText (track->name, juce::dontSendNotification);
@@ -516,16 +517,10 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto area = getLocalBounds().withTrimmedRight (4);
-        g.setColour (selected ? Colours::panel.brighter (0.08f) : Colours::panel);
+        g.setColour (Colours::tinted (Colours::panel, tint, selected ? 0.42f : 0.18f));
         g.fillRect (area);
-        g.setColour (selected ? Colours::accent : role == Track::Role::track ? Colours::line : Colours::outline);
-        g.fillRect (area.withHeight (role == Track::Role::track && ! selected ? 1 : 2));
-
-        if (colour > 0)
-        {
-            g.setColour (Colours::forTrack (colour));
-            g.fillRect (area.withHeight (4));
-        }
+        g.setColour (tint);
+        g.fillRect (area.withHeight (4));
 
         if (isTall())
         {
@@ -536,7 +531,7 @@ public:
                 g.drawText (dB == -60 ? juce::String (juce::CharPointer_UTF8 ("-\xe2\x88\x9e")) : juce::String (std::abs (dB)), 4, volume.getY() + (int) volume.getPositionOfValue (dB) - 6, 20, 12, juce::Justification::centredRight, false);
 
             // The strip for the name at the bottom, like on a desk
-            g.setColour (selected ? Colours::accent : colour > 0 ? Colours::forTrack (colour).darker (0.3f) : Colours::key);
+            g.setColour (selected ? Colours::accent : tint.darker (0.2f));
             g.fillRect (name.getBounds().withX (0).withWidth (area.getWidth()));
         }
 
@@ -560,7 +555,7 @@ public:
             const float dB = juce::Decibels::gainToDecibels (value, -60.0f);
             g.setColour (Colours::lane);
             g.fillRect (bar);
-            g.setColour (dB >= 0.0f ? Colours::red : Colours::wave);
+            g.setColour (dB >= 0.0f ? Colours::red : Colours::clipContent (tint));
             g.fillRect (bar.withTop (bar.getBottom() - juce::roundToInt ((float) bar.getHeight() * juce::jlimit (0.0f, 1.0f, (dB + 60.0f) / 60.0f))));
         }
     }
@@ -892,7 +887,7 @@ private:
     juce::int64 trackID;
     Look look;
     Track::Role role = Track::Role::track;
-    int colour = 0;
+    juce::Colour tint { Colours::outline };
     bool selected = false, automatedVolume = false, automatedPan = false, showsPlugins = true, showsInput = false;
     int dropPlace = -1;
     juce::Rectangle<int> chainArea;

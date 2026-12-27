@@ -223,7 +223,7 @@ private:
     Hit hitTestClip (juce::Point<int>) const;
 
     void paintRuler (juce::Graphics&);
-    void paintClip (juce::Graphics&, const Clip&, juce::Rectangle<int>);
+    void paintClip (juce::Graphics&, const Clip&, juce::Rectangle<int>, juce::Colour tint);
     bool paintSamples (juce::Graphics&, const Clip&, juce::Rectangle<int> area, double from, double to); // false: not close enough
     void addFade (juce::Path&, const Clip&, bool atStart, juce::Rectangle<int> area) const;     // the line, as far as it can be seen
 

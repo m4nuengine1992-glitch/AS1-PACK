@@ -16,21 +16,30 @@ void setControlTarget (juce::Component&, const juce::String& target);
 
 inline juce::String utf8 (const char* text)     { return juce::String::fromUTF8 (text); }
 
-// Gunmetal like the V0K4LZ faceplate. Controls are steel, without any colour. Only notes have one, between
-// wine red and plum and half transparent. Bright red is for recording and clipping only.
+// The ground is ink blue, controls are blue steel. The colour is in the tracks, their clips and the notes: from wine red over plum
+// to a dusty blue. Bright red is for recording and clipping only.
 namespace Colours
 {
-const juce::Colour background { 0xff2b3237 }, panel { 0xff384046 }, lane { 0xff20262a }, laneSelected { 0xff2b3237 },
-                   line { 0xff454e54 }, text { 0xffe2e6e8 }, dim { 0xffa6aeb3 }, key { 0xff49535a }, outline { 0xff717c83 },
-                   clip { 0xff566168 }, clipSelected { 0xff778590 }, wave { 0xffc3ced3 },
-                   wine { 0xffb03a58 }, berry { 0xff9d3f7c }, violet { 0xff8a50aa }, plum { 0xff6a589c },
-                   accent { 0xffb0babf }, onAccent { 0xff14181a }, red { 0xffd92f35 };
+const juce::Colour background { 0xff273044 }, panel { 0xff333e57 }, lane { 0xff1e2535 }, laneSelected { 0xff29344b },
+                   line { 0xff424e69 }, text { 0xffe6eaf2 }, dim { 0xffa5b0c5 }, key { 0xff465370 }, outline { 0xff7382a0 },
+                   clip { 0xff526180 }, clipSelected { 0xff7689ac }, wave { 0xffc6d1e4 },
+                   wine { 0xffb03a58 }, berry { 0xff9d3f7c }, violet { 0xff8a50aa }, plum { 0xff6a589c }, smoke { 0xff4a78a8 }, slate { 0xff3f8097 },
+                   accent { 0xffb6c3da }, onAccent { 0xff14181a }, red { 0xffd92f35 };
 
-// For narrow stripes only. Track::colour counts from 1.
+// To choose from. Track::colour counts from 1, without one a track has the colour of its kind, see Stage::getTint().
 const std::array<std::pair<const char*, juce::Colour>, 8> tracks { { { "Weinrot", wine }, { "Beere", berry }, { "Violett", violet }, { "Pflaume", plum },
     { "Dunkles Weinrot", juce::Colour (0xff7d2f42) }, { "Altrosa", juce::Colour (0xffa8788a) }, { "Rauchblau", juce::Colour (0xff566a86) }, { "Stahl", juce::Colour (0xff7f8a90) } } };
 
 inline juce::Colour forTrack (int colour)       { return colour > 0 ? tracks[(size_t) juce::jlimit (1, 8, colour) - 1].second : juce::Colours::transparentBlack; }
+
+/** A surface that belongs to something with a colour. */
+inline juce::Colour tinted (juce::Colour surface, juce::Colour tint, float amount)     { return surface.interpolatedWith (tint, amount); }
+
+/** The body of a clip, dark enough for what is drawn on it. */
+inline juce::Colour clipBody (juce::Colour tint, bool isSelected)       { return isSelected ? tint.interpolatedWith (juce::Colours::white, 0.12f) : tint.interpolatedWith (lane, 0.42f); }
+
+/** Waves and notes on it. */
+inline juce::Colour clipContent (juce::Colour tint)                     { return tint.interpolatedWith (juce::Colours::white, 0.74f); }
 }
 
 /** A level bar. Falls back slowly so short peaks stay visible. */
@@ -39,7 +48,7 @@ struct LevelMeter
     std::array<float, 2> levels {};
 
     void update (float left, float right) noexcept;
-    void paint (juce::Graphics&, juce::Rectangle<int>) const;
+    void paint (juce::Graphics&, juce::Rectangle<int>, juce::Colour = Colours::wave) const;
 };
 
 /** What a kind of instrument is called on its track and its window. */
@@ -115,6 +124,7 @@ private:
     static constexpr int grip = 13;                 // to drag it by, in front of the name
     static constexpr int indent = 14;               // of tracks in a group
     int colour = 0;
+    juce::Colour tint { Colours::outline };         // that colour, or the one for its kind
     bool isGroup = false, folded = false, dragging = false, gripLit = false, resizing = false;
     int heightBefore = 0;
     int level = 0;      // how deep it lies in groups and drum tracks
