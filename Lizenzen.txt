@@ -3,8 +3,9 @@ Urheberrecht, Echtheit und Lizenzen von AS1 PAC. Dieser Text wird mit AS1 PAC we
 ==== AS1 PAC: Copyright and Intellectual Property Notice ====
 
 Product: AS1 PAC - Digital Audio Workstation
-Label: M4NN4M
-Copyright (c) 2026 M4NN4M. All rights reserved, except for the third-party components listed below.
+Name in the Microsoft Store: AS1-PAC by M4NN4M
+Developer and publisher: Manuel Steinke (M4NN4M)
+Copyright (c) 2026 Manuel Steinke (M4NN4M). All rights reserved, except for the third-party components listed below.
 
 1. Copyright ownership
 AS1 PAC, including its own software code, architecture, graphical user interface, visual elements, original designs and documentation, is protected by applicable copyright and intellectual property laws. All rights remain with their respective rights holders.

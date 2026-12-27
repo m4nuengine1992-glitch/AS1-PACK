@@ -183,21 +183,24 @@ const std::vector<BuiltInPlugin>& getBuiltInPlugins()
         std::vector<BuiltInPlugin> made {
             { "vok4lz", "V0K4LZ", "Vocal-Kette", false, createVok4lz },
             { "master", "Master Channel", "Mastering-Kette", false, createMasterChannel },
-            { "eq", "EQ", utf8 ("parametrisch, 6 Bänder, mit Analyzer"), false, createEqualiser },
+            { "eq", "EQ", utf8 ("parametrisch, 7 Bänder, mit Analyzer"), false, createEqualiser },
             { "smooth", "Smooth Comp", utf8 ("weicher Kompressor mit Sidechain-Eingang"), false, createSmoothComp },
             { "fet", "Bummble-G", utf8 ("FET-Kompressor"), false, createFetCompressor },
             { "compressor", "Kompressor", {}, false, createCompressor, false },
             { "limiter", "Limiter", utf8 ("True Peak, für den Master"), false, createLimiter },
             { "hall", "Hall", utf8 ("algorithmisch"), false, [] { return std::make_unique<Hall>(); } },
             { "delay", "Delay", utf8 ("temposynchron"), false, [] { return std::make_unique<Echo>(); } } };
+
+        for (auto& plugin : made)
+            plugin.isOurs = true;
+
         made.push_back ({ "demon", utf8 ("Pitch & Formant"), utf8 ("Tonhöhe und Formanten unabhängig regelbar"), false, createDemon });
         addAirwindows (made);
         addMda (made);
 
-        // The menu offers no plugin of others without a face of its own. The rest stays, so older projects find them.
+        // The menu only offers our own. Those of others stay, so older projects find them.
         for (auto& plugin : made)
-            if (plugin.key == "aw-GrindAmp" || plugin.key == "aw-Galactic3" || plugin.key == "aw-Pockey2")
-                plugin.isListed = true;
+            plugin.isListed = plugin.isListed && plugin.isOurs;
 
         return made;
     }();

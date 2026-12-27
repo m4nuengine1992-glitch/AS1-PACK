@@ -5,8 +5,10 @@ They are not signed: the Store does that. Needs Pillow, cmake and either makeapp
 
   package.py --exe64 "AS1 PAC 64 Bit.exe" --exe32 "AS1 PAC 32 Bit.exe" --out <folder> --tool <makeappx or makemsix>
              --name <Package/Identity/Name> --publisher <Package/Identity/Publisher> --publisher-name <PublisherDisplayName>
+             --display-name <reserved app name>
 
-The last three are shown in Partner Center under Product identity and have to match it to the letter."""
+Name, publisher and publisher name are shown in Partner Center under Product identity, the reserved app name under Manage app names.
+All four have to match it to the letter."""
 import argparse, pathlib, re, shutil, struct, subprocess, sys, tempfile
 from xml.sax.saxutils import escape
 from PIL import Image
@@ -26,7 +28,7 @@ def machine(exe):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for name in ('exe64', 'exe32', 'out', 'tool', 'name', 'publisher', 'publisher-name'):
+    for name in ('exe64', 'exe32', 'out', 'tool', 'name', 'publisher', 'publisher-name', 'display-name'):
         p.add_argument('--' + name, required=True)
     a = p.parse_args()
 
@@ -58,7 +60,7 @@ def main():
                 icon.resize((size, size), Image.LANCZOS).save(content / f'Assets/{name}.png')
 
             manifest = (HERE / 'AppxManifest.xml').read_text(encoding='utf-8')
-            for key, value in (('NAME', a.name), ('PUBLISHER', a.publisher), ('PUBLISHER_NAME', a.publisher_name),
+            for key, value in (('NAME', a.name), ('PUBLISHER', a.publisher), ('PUBLISHER_NAME', a.publisher_name), ('DISPLAY_NAME', a.display_name),
                                ('VERSION', store_version(version)), ('ARCH', arch)):
                 manifest = manifest.replace(f'@{key}@', escape(value, {'"': '&quot;'}))
             (content / 'AppxManifest.xml').write_text(manifest, encoding='utf-8')

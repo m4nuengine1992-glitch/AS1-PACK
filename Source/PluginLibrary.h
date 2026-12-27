@@ -22,6 +22,9 @@ public:
         juce::String plugin;        // for Insert::plugin
         bool isInstrument = false;
         bool isOwn = false;         // a VST3 file from the folder of the DAW
+        juce::String prefix {};     // stands before the name in the menu
+
+        juce::String getMenuText() const    { return prefix + name + (description.isEmpty() ? juce::String() : " (" + description + ")"); }
     };
 
     /** The ones on board come first. */

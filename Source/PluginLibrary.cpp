@@ -73,7 +73,8 @@ std::vector<PluginLibrary::Entry> PluginLibrary::getEntries() const
 
     for (const auto& plugin : getBuiltInPlugins())
         if (plugin.isListed)
-            entries.push_back ({ plugin.name, {}, plugin.description, "m4nu:" + plugin.key, plugin.isInstrument });
+            entries.push_back ({ plugin.name, {}, plugin.description, "m4nu:" + plugin.key, plugin.isInstrument, false,
+                                 plugin.isOurs ? "AS1 PAC - " : "" });
 
     const juce::ScopedLock guard (lock);
     const auto firstExternal = (std::ptrdiff_t) entries.size();

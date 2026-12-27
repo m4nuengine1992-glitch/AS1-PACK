@@ -350,11 +350,6 @@ void Faceplate::drawBackground()
 
     hazard(g, { 0.0f, 576.0f, static_cast<float>(plateW), 24.0f });
     g.setColour(ink);
-    g.fillRect(360, 576, 280, 24);
-    g.setColour(accent);
-    g.setFont(slant(11.0f));
-    g.drawText("PROTOTYPE  /  NOT YET HARDWARE-MEASURED", 360, 576, 280, 24, juce::Justification::centred);
-    g.setColour(ink);
     g.fillPath(polygon({ { 40.0f, 354.0f }, { 960.0f, 354.0f }, { 950.0f, 360.0f }, { 50.0f, 360.0f } }));
 
     for (auto p : { juce::Point<float> { 30.0f, 35.0f }, { 970.0f, 35.0f }, { 26.0f, 552.0f }, { 974.0f, 552.0f } })
