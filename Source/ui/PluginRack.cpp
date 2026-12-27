@@ -1,22 +1,18 @@
 #include "PluginRack.h"
+#include "PluginEditors.h"
 #include "SteadyWindow.h"
 
 struct PluginRack::Window final : public juce::DocumentWindow
 {
-    Window (PluginRack& r, juce::int64 id, const juce::String& title, juce::AudioProcessor& processor)
+    Window (PluginRack& r, juce::int64 id, const juce::String& title, juce::AudioProcessor& processor, bool isOnBoard)
         : DocumentWindow (title, Colours::panel, closeButton), rack (r), insertID (id)
     {
         // Its own title bar: that of Windows is white and does not know the shape a plugin wants to keep.
         setTitleBarHeight (26);
         setTitleBarTextCentred (false);
-        juce::AudioProcessorEditor* editor = nullptr;
-        PluginGuard::run ([&] { editor = processor.createEditorAndMakeActive(); });
-
-        if (editor == nullptr)
-            editor = new juce::GenericAudioProcessorEditor (processor);
-
+        editor = PluginEditors::make (processor);
         setResizable (editor->isResizable(), false);
-        setContentOwned (editor, true);
+        setContentOwned (isOnBoard ? PluginEditors::fit (editor) : editor, true);
         setConstrainer (&constrainer);
 
         const int step = (int) (rack.windows.size() % 6) * 28;
@@ -31,6 +27,7 @@ struct PluginRack::Window final : public juce::DocumentWindow
     {
         SteadyWindow::hide (*this);
         setConstrainer (nullptr);
+        PluginEditors::tellClosing (*editor);
         clearContentComponent();
     }
 
@@ -68,7 +65,7 @@ struct PluginRack::Window final : public juce::DocumentWindow
     {
         explicit Constrainer (Window& w) : window (w) {}
 
-        juce::AudioProcessorEditor* getEditor() const                           { return dynamic_cast<juce::AudioProcessorEditor*> (window.getContentComponent()); }
+        juce::AudioProcessorEditor* getEditor() const                           { return window.getContentComponent() != nullptr ? window.editor : nullptr; }
         juce::ComponentBoundsConstrainer* getWrappedConstrainer() const override { auto* e = getEditor(); return e != nullptr ? e->getConstrainer() : nullptr; }
         juce::BorderSize<int> getAdditionalBorder() const override              { return window.getContentComponentBorder(); }
 
@@ -88,6 +85,7 @@ struct PluginRack::Window final : public juce::DocumentWindow
 
     PluginRack& rack;
     const juce::int64 insertID;
+    juce::AudioProcessorEditor* editor = nullptr;   // lives in the content
     Constrainer constrainer { *this };
 };
 
@@ -382,12 +380,6 @@ void PluginRack::open (juce::int64 insertID)
 
     const auto title = getTitle (insertID);
 
-    if (slot->getProcessor() != nullptr)
-    {
-        windows[insertID] = std::make_unique<Window> (*this, insertID, title, *slot->getProcessor());
-        return;
-    }
-
     juce::String plugin;
     session.getSong().forEachChannel ([&] (const Track& track)
     {
@@ -395,6 +387,12 @@ void PluginRack::open (juce::int64 insertID)
             if (insert.id == insertID)
                 plugin = insert.plugin;
     });
+
+    if (slot->getProcessor() != nullptr)
+    {
+        windows[insertID] = std::make_unique<Window> (*this, insertID, title, *slot->getProcessor(), plugin.startsWith ("m4nu:"));
+        return;
+    }
 
     if (! library.isExternalAllowed() || library.isBlocked (plugin))
     {
