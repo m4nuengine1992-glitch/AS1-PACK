@@ -1,0 +1,188 @@
+cmake_minimum_required(VERSION 3.22)
+
+project(M4NUDAW VERSION 0.21.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# One self-contained .exe: no separate Visual C++ runtime needed on the target PC.
+if(MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    add_compile_options(/utf-8)
+endif()
+
+option(M4NU_BUILD_APP "Build the DAW application" ON)
+option(M4NU_ENABLE_ASIO "Use the ASIO headers bundled with JUCE (Windows only)" ON)
+
+# JUCE: a local checkout wins, otherwise the pinned release is downloaded.
+set(M4NU_JUCE_DIR "" CACHE PATH "Path to a JUCE source tree")
+if(M4NU_JUCE_DIR STREQUAL "" AND DEFINED ENV{JUCE_DIR})
+    set(M4NU_JUCE_DIR "$ENV{JUCE_DIR}")
+endif()
+if(M4NU_JUCE_DIR STREQUAL "" AND EXISTS "C:/safe/Juce/JUCE/CMakeLists.txt")
+    set(M4NU_JUCE_DIR "C:/safe/Juce/JUCE")
+endif()
+
+if(NOT M4NU_JUCE_DIR STREQUAL "")
+    message(STATUS "Using JUCE from ${M4NU_JUCE_DIR}")
+    add_subdirectory("${M4NU_JUCE_DIR}" "${CMAKE_BINARY_DIR}/juce" EXCLUDE_FROM_ALL)
+else()
+    include(FetchContent)
+    FetchContent_Declare(juce
+        URL https://codeload.github.com/juce-framework/JUCE/tar.gz/ae9ad0d7bc5f7a96d11c69b23c1560132aadb99a # 9.0.7
+        URL_HASH SHA256=3c9aff1431b167a504db8d1723a535eb6a8179058505eaa619f6043a715a3235)
+    FetchContent_MakeAvailable(juce)
+endif()
+
+set(M4NU_ENGINE_SOURCES
+    Source/Session.cpp
+    Source/Session.h
+    Source/engine/Exporter.cpp
+    Source/engine/Exporter.h
+    Source/engine/Mixer.cpp
+    Source/engine/Mixer.h
+    Source/engine/Notes.h
+    Source/engine/NoteTools.cpp
+    Source/engine/NoteTools.h
+    Source/engine/PlaybackEngine.cpp
+    Source/engine/PlaybackEngine.h
+    Source/engine/PluginHost.cpp
+    Source/engine/PluginHost.h
+    Source/engine/Recording.cpp
+    Source/engine/Recording.h
+    Source/engine/Resampler.cpp
+    Source/engine/Resampler.h
+    Source/engine/Song.cpp
+    Source/engine/AudioAnalysis.cpp
+    Source/engine/BeatMap.cpp
+    Source/engine/BeatMap.h
+    Source/engine/FlowGrid.cpp
+    Source/engine/FlowGrid.h
+    Source/engine/AudioRepair.cpp
+    Source/engine/AudioRepair.h
+    Source/engine/SongClips.cpp
+    Source/engine/SongParts.cpp
+    Source/engine/SongTracks.cpp
+    Source/engine/Song.h
+    Source/engine/SongStream.cpp
+    Source/engine/SongStream.h
+    Source/engine/Sounds.cpp
+    Source/engine/SoundLibrary.cpp
+    Source/engine/SoundLibrary.h
+    Source/engine/Sounds.h
+    Source/engine/Stretcher.cpp
+    Source/engine/Stretcher.h)
+
+if(M4NU_BUILD_APP)
+    # Free effects by Airwindows. Built apart, so our warnings do not apply to them.
+    file(GLOB M4NU_AIRWINDOWS_SOURCES CONFIGURE_DEPENDS plugins/airwindows/*.cpp plugins/airwindows/effects/*.cpp)
+    add_library(M4NUAirwindows STATIC ${M4NU_AIRWINDOWS_SOURCES})
+    target_compile_options(M4NUAirwindows PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>)
+    target_compile_definitions(M4NUAirwindows PRIVATE _USE_MATH_DEFINES)
+
+    set(M4NU_PLUGIN_SOURCES
+        plugins/Airwindows.cpp
+        plugins/Demon.cpp
+        plugins/BuiltInPlugins.h
+        plugins/Mda.cpp
+        plugins/PlainEditor.h
+        plugins/SpaceEffects.cpp)
+
+    juce_add_gui_app(M4NUDAW
+        COMPANY_NAME "M4NU"
+        PRODUCT_NAME "AS1"
+        NEEDS_WEB_BROWSER FALSE
+        NEEDS_CURL FALSE)
+
+    target_sources(M4NUDAW PRIVATE
+        ${M4NU_ENGINE_SOURCES}
+        ${M4NU_PLUGIN_SOURCES}
+        Source/BackupKeeper.cpp
+        Source/BackupKeeper.h
+        Source/Main.cpp
+        Source/PluginCheck.cpp
+        Source/PluginCheck.h
+        Source/PluginLibrary.cpp
+        Source/PluginLibrary.h
+        Source/engine/DeviceIO.cpp
+        Source/engine/DeviceIO.h
+        Source/ui/Automation.cpp
+        Source/ui/Browser.cpp
+        Source/ui/Browser.h
+        Source/ui/Automation.h
+        Source/ui/MainComponent.cpp
+        Source/ui/MainComponent.h
+        Source/ui/ArrangeView.cpp
+        Source/ui/ClipGain.cpp
+        Source/ui/ClipTiming.cpp
+        Source/ui/SongStrip.cpp
+        Source/ui/ArrangeView.h
+        Source/ui/TrackHeader.cpp
+        Source/ui/TrackHeader.h
+        Source/ui/InstrumentPanel.cpp
+        Source/ui/InstrumentPanel.h
+        Source/ui/PatternEditor.cpp
+        Source/ui/MixerView.cpp
+        Source/ui/MixerView.h
+        Source/ui/SpectrumEditor.cpp
+    Source/ui/TempoLane.cpp
+    Source/ui/FlowPanel.cpp
+    Source/ui/FlowPanel.h
+        Source/ui/SpectrumEditor.h
+        Source/ui/PatternEditor.h
+        Source/ui/PluginRack.cpp
+        Source/ui/PluginRack.h)
+    target_include_directories(M4NUDAW PRIVATE Source plugins plugins/shims plugins/signalsmith)
+
+    target_compile_definitions(M4NUDAW PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_PLUGINHOST_VST3=1
+        $<$<AND:$<PLATFORM_ID:Windows>,$<BOOL:${M4NU_ENABLE_ASIO}>>:JUCE_ASIO=1>
+        JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:M4NUDAW,JUCE_PRODUCT_NAME>"
+        JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:M4NUDAW,JUCE_VERSION>")
+
+    target_link_libraries(M4NUDAW PRIVATE
+        M4NUAirwindows
+        juce::juce_audio_utils
+        juce::juce_dsp
+        juce::juce_opengl
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags)
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    juce_add_console_app(daw_engine_check PRODUCT_NAME "daw_engine_check")
+    target_sources(daw_engine_check PRIVATE ${M4NU_ENGINE_SOURCES} tests/engine_check.cpp)
+    target_include_directories(daw_engine_check PRIVATE Source plugins plugins/signalsmith)
+    target_compile_definitions(daw_engine_check PRIVATE
+        JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
+    target_link_libraries(daw_engine_check PRIVATE
+        juce::juce_audio_formats
+        juce::juce_audio_processors_headless
+        juce::juce_dsp
+        juce::juce_events
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags)
+    add_test(NAME DAW.Engine COMMAND daw_engine_check)
+    set_tests_properties(DAW.Engine PROPERTIES TIMEOUT 120)
+
+    if(M4NU_BUILD_APP)
+        juce_add_console_app(daw_plugin_check PRODUCT_NAME "daw_plugin_check")
+        target_sources(daw_plugin_check PRIVATE ${M4NU_PLUGIN_SOURCES} tests/plugin_check.cpp)
+        target_include_directories(daw_plugin_check PRIVATE Source plugins plugins/shims plugins/signalsmith)
+        target_compile_definitions(daw_plugin_check PRIVATE
+            JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
+        target_link_libraries(daw_plugin_check PRIVATE
+            M4NUAirwindows
+                    juce::juce_audio_utils
+            juce::juce_dsp
+            juce::juce_opengl
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags)
+        add_test(NAME DAW.Plugins COMMAND daw_plugin_check)
+        set_tests_properties(DAW.Plugins PROPERTIES TIMEOUT 120)
+    endif()
+endif()

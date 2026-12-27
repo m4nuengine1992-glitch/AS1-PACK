@@ -1,0 +1,360 @@
+#include "PluginHost.h"
+
+#include <cmath>
+
+DelayLine::DelayLine (int longestDelay)  : ring (2, juce::nextPowerOfTwo (longestDelay + maxBlock))
+{
+    ring.clear();
+}
+
+void DelayLine::process (const float* const* in, float* const* out, int numFrames, int delay) noexcept
+{
+    const int mask = ring.getNumSamples() - 1;
+
+    for (int channel = 0; channel < 2; ++channel)
+    {
+        float* memory = ring.getWritePointer (channel);
+
+        for (int i = 0; i < numFrames; ++i)
+        {
+            memory[(writeIndex + i) & mask] = in[channel][i];
+            out[channel][i] = memory[(writeIndex + i - delay) & mask];
+        }
+    }
+
+    writeIndex = (writeIndex + numFrames) & mask;
+}
+
+//==============================================================================
+PluginHost::Slot::Slot (const Insert& insert, std::unique_ptr<juce::AudioProcessor> p, const juce::String& e)
+    : id (insert.id), error (e), processor (std::move (p))
+{
+    bypass = insert.bypass;
+    wet = insert.bypass ? 0.0f : 1.0f;
+
+    if (processor == nullptr)
+        return;
+
+    // Stereo in and out if the plugin can, and nothing on extra buses such as a side chain.
+    processor->disableNonMainBuses();
+    auto layout = processor->getBusesLayout();
+
+    if (! layout.inputBuses.isEmpty())
+        layout.inputBuses.getReference (0) = juce::AudioChannelSet::stereo();
+
+    if (! layout.outputBuses.isEmpty())
+        layout.outputBuses.getReference (0) = juce::AudioChannelSet::stereo();
+
+    processor->setBusesLayout (layout);
+
+    if (! insert.state.isEmpty())
+        processor->setStateInformation (insert.state.getData(), (int) insert.state.getSize());
+}
+
+PluginHost::Slot::~Slot()
+{
+    if (processor == nullptr)
+        return;
+
+    processor->removeListener (this);
+    processor->setPlayHead (nullptr);
+
+    if (prepared)
+        processor->releaseResources();
+}
+
+void PluginHost::Slot::prepare (double rate, bool offline)
+{
+    if (processor == nullptr)
+        return;
+
+    processor->removeListener (this);
+
+    if (prepared)
+        processor->releaseResources();
+
+    processor->setNonRealtime (offline);
+    processor->setRateAndBufferSizeDetails (rate, blockSize);
+    processor->prepareToPlay (rate, blockSize);
+    prepared = true;
+    work.setSize (juce::jmax (2, processor->getTotalNumInputChannels(), processor->getTotalNumOutputChannels()), blockSize);
+    work.clear();
+    latency = juce::jlimit (0, 1 << 20, processor->getLatencySamples());
+    latencyChanged = false;
+    processor->addListener (this);
+}
+
+juce::String PluginHost::Slot::getKey (const juce::AudioProcessorParameter& parameter)
+{
+    if (const auto* hosted = dynamic_cast<const juce::HostedAudioProcessorParameter*> (&parameter))
+        return hosted->getParameterID();
+
+    return "#" + juce::String (parameter.getParameterIndex());
+}
+
+juce::AudioProcessorParameter* PluginHost::Slot::findParameter (const juce::String& key) const
+{
+    if (processor != nullptr)
+        for (auto* parameter : processor->getParameters())
+            if (getKey (*parameter) == key)
+                return parameter;
+
+    return nullptr;
+}
+
+void PluginHost::Slot::process (float* left, float* right, int numFrames, juce::MidiBuffer& midi,
+                                DelayLine* dry, int dryDelay) noexcept
+{
+    jassert (numFrames <= blockSize && processor != nullptr);
+    const float* const in[] { left, right };
+    float* const dryOut[] { dryCopy[0].data(), dryCopy[1].data() };
+
+    if (dry != nullptr)
+    {
+        dry->process (in, dryOut, numFrames, dryDelay);
+    }
+    else
+    {
+        juce::FloatVectorOperations::copy (dryOut[0], left, numFrames);
+        juce::FloatVectorOperations::copy (dryOut[1], right, numFrames);
+    }
+
+    const int inputs = processor->getMainBusNumInputChannels(), outputs = processor->getMainBusNumOutputChannels();
+
+    for (int channel = 2; channel < work.getNumChannels(); ++channel)
+        work.clear (channel, 0, numFrames);
+
+    if (inputs == 1)
+    {
+        for (int i = 0; i < numFrames; ++i)
+            work.setSample (0, i, 0.5f * (left[i] + right[i]));
+
+        work.clear (1, 0, numFrames);
+    }
+    else
+    {
+        work.copyFrom (0, 0, left, numFrames);
+        work.copyFrom (1, 0, right, numFrames);
+    }
+
+    bool working = false;
+
+    {
+        const juce::ScopedLock lock (processor->getCallbackLock());
+
+        if (! processor->isSuspended())
+        {
+            juce::AudioBuffer<float> view (work.getArrayOfWritePointers(), work.getNumChannels(), numFrames);
+            processor->processBlock (view, midi);
+            working = outputs > 0;
+        }
+    }
+
+    // One bad number would silence everything after it for good.
+    const float* wetSignal[] { work.getReadPointer (0), work.getReadPointer (outputs == 1 ? 0 : 1) };
+    float sum = 0.0f;
+
+    for (int i = 0; i < numFrames; ++i)
+        sum += wetSignal[0][i] * 0.0f + wetSignal[1][i] * 0.0f;
+
+    if (! juce::exactlyEqual (sum, 0.0f))
+        working = false;
+
+    const float target = working && ! bypass.load (std::memory_order_relaxed) ? 1.0f : 0.0f;
+    float* const out[] { left, right };
+
+    if (! working)
+        wet = 0.0f; // nothing usable to fade out from
+
+    if (juce::exactlyEqual (wet, target))
+    {
+        for (size_t channel = 0; channel < 2; ++channel)
+            juce::FloatVectorOperations::copy (out[channel], target > 0.0f ? wetSignal[channel] : dryOut[channel], numFrames);
+
+        return;
+    }
+
+    const float step = juce::jlimit (-1.0f / 256.0f, 1.0f / 256.0f, target - wet);
+
+    for (int i = 0; i < numFrames; ++i)
+    {
+        wet = step > 0.0f ? juce::jmin (target, wet + step) : juce::jmax (target, wet + step);
+
+        for (size_t channel = 0; channel < 2; ++channel)
+            out[channel][i] = dryOut[channel][i] + wet * (wetSignal[channel][i] - dryOut[channel][i]);
+    }
+}
+
+void PluginHost::Slot::audioProcessorParameterChanged (juce::AudioProcessor* p, int index, float)
+{
+    // Automation comes from the audio thread, and plugins also move parameters while loading.
+    if (juce::MessageManager::existsAndIsCurrentThread() && p->getActiveEditor() != nullptr
+         && juce::isPositiveAndBelow (index, p->getParameters().size()) && p->getParameters()[index]->isAutomatable())
+    {
+        lastParameter = index;
+        touched = true;
+    }
+}
+
+void PluginHost::Slot::audioProcessorParameterChangeGestureBegin (juce::AudioProcessor*, int index)
+{
+    lastParameter = index;
+    touched = true;
+}
+
+void PluginHost::Slot::audioProcessorChanged (juce::AudioProcessor* p, const ChangeDetails& details)
+{
+    if (details.latencyChanged)
+        latencyChanged = true;
+
+    if (details.programChanged && juce::MessageManager::existsAndIsCurrentThread() && p->getActiveEditor() != nullptr)
+        touched = true;
+}
+
+//==============================================================================
+PluginHost::PluginHost (Factory f)  : factory (std::move (f)) {}
+
+PluginHost::~PluginHost()
+{
+    if (onRelease)
+        for (const auto& [id, slot] : slots)
+            onRelease (id);
+}
+
+std::shared_ptr<PluginHost::Slot> PluginHost::load (const Insert& insert)
+{
+    juce::String error = "Unbekanntes Plugin";
+    auto copy = insert;
+
+    if (const auto kept = keptStates.find (insert.id); kept != keptStates.end())
+        copy.state = kept->second;
+
+    auto processor = factory ? factory (copy, rate, blockSize, error) : nullptr;
+    auto slot = std::make_shared<Slot> (copy, std::move (processor), error);
+
+    if (slot->processor != nullptr)
+        slot->processor->setPlayHead (&playHead);
+
+    slot->prepare (rate, offline);
+    return slot;
+}
+
+bool PluginHost::update (const Song& song)
+{
+    std::map<juce::int64, std::shared_ptr<Slot>> next;
+    bool changed = false;
+
+    song.forEachChannel ([&] (const Track& track)
+    {
+        for (const auto& insert : track.inserts)
+        {
+            if (const auto existing = slots.find (insert.id); existing != slots.end())
+            {
+                next[insert.id] = existing->second;
+                existing->second->bypass = insert.bypass;
+                slots.erase (existing);
+            }
+            else
+            {
+                next[insert.id] = load (insert);
+                changed = true;
+            }
+        }
+    });
+
+    for (auto& [id, slot] : slots)
+    {
+        unused.push_back (slot);
+        changed = true;
+    }
+
+    slots = std::move (next);
+    return changed;
+}
+
+void PluginHost::releaseUnused()
+{
+    for (auto& slot : unused)
+    {
+        if (onRelease)
+            onRelease (slot->id);
+
+        if (slot->processor != nullptr)
+            slot->processor->getStateInformation (keptStates[slot->id]);
+    }
+
+    unused.clear();
+}
+
+void PluginHost::retryFailed (const Song& song)
+{
+    song.forEachChannel ([&] (const Track& track)
+    {
+        for (const auto& insert : track.inserts)
+            if (auto& slot = slots[insert.id]; slot == nullptr || slot->processor == nullptr)
+                slot = load (insert);
+    });
+}
+
+void PluginHost::prepare (double newRate, bool isOffline)
+{
+    rate = newRate;
+    offline = isOffline;
+
+    for (auto& [id, slot] : slots)
+        slot->prepare (rate, offline);
+}
+
+std::shared_ptr<PluginHost::Slot> PluginHost::find (juce::int64 insertID) const
+{
+    const auto it = slots.find (insertID);
+    return it != slots.end() ? it->second : nullptr;
+}
+
+void PluginHost::storeStates (Song& song) const
+{
+    song.forEachChannel ([this] (Track& track)
+    {
+        for (auto& insert : track.inserts)
+            if (const auto slot = find (insert.id); slot != nullptr && slot->processor != nullptr)
+            {
+                insert.state.reset();
+                slot->processor->getStateInformation (insert.state);
+            }
+    });
+}
+
+bool PluginHost::updateLatencies()
+{
+    bool changed = false;
+
+    for (auto& [id, slot] : slots)
+    {
+        if (slot->processor == nullptr || ! slot->latencyChanged.exchange (false))
+            continue;
+
+        const int latest = juce::jlimit (0, 1 << 20, slot->processor->getLatencySamples());
+        changed = std::exchange (slot->latency, latest) != latest || changed;
+    }
+
+    return changed;
+}
+
+bool PluginHost::wasTouched()
+{
+    bool any = false;
+
+    for (auto& [id, slot] : slots)
+    {
+        if (! slot->touched.exchange (false))
+            continue;
+
+        any = true;
+        const auto& parameters = slot->processor->getParameters();
+
+        if (const int index = slot->lastParameter.exchange (-1); juce::isPositiveAndBelow (index, parameters.size()))
+            lastTouched = { id, Slot::getKey (*parameters[index]) };
+    }
+
+    return any;
+}

@@ -1,0 +1,127 @@
+#pragma once
+
+#include "ArrangeView.h"
+#include "BackupKeeper.h"
+#include "Browser.h"
+#include "InstrumentPanel.h"
+#include "MixerView.h"
+#include "SpectrumEditor.h"
+#include "FlowPanel.h"
+#include "engine/DeviceIO.h"
+#include "engine/Exporter.h"
+
+class MainComponent final : public juce::Component,
+                            public juce::DragAndDropContainer,
+                            private juce::ChangeListener,
+                            private juce::MidiInputCallback,
+                            private juce::Timer
+{
+public:
+    explicit MainComponent (juce::PropertiesFile&);
+    ~MainComponent() override;
+
+    /** A project or an audio file. */
+    void openFile (const juce::File&);
+
+    /** Asks about unsaved changes first, then calls the function unless the user cancels. */
+    void whenSafeToLeave (std::function<void()>);
+
+    /** After a crash: asks what to do with the backup. */
+    void offerBackup();
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    bool keyPressed (const juce::KeyPress&) override;
+    bool keyStateChanged (bool isKeyDown) override;
+
+private:
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    void timerCallback() override;
+    void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage&) override;
+    void openMidiInputs();
+
+    void showTrackMenu();
+    void addInstrumentTrack (const juce::String& name, Instrument);
+    void showBusTrack (juce::int64 trackID);
+    void useFile (const juce::File&, juce::int64 trackID, double seconds);
+    void useSound (const NamedSound&, juce::int64 trackID);
+    void toggleLoop();
+    void updateDock();
+    void showSpectrum (bool);
+
+    /** Letter keys as a small keyboard, if the selected track has an instrument. */
+    bool canTypeNotes() const;
+    void updateTypedNotes();
+    void releaseTypedNotes();
+
+    void launchChooser (int flags, std::function<void (const juce::FileChooser&)>);
+    void showFileMenu();
+    void openProject (const juce::File&);
+    void chooseProject();
+    void chooseImport (bool onlyMidi);
+    void importMidi (const juce::File&, juce::int64 trackID, double seconds);
+    void chooseMidiTarget (juce::int64 clipID);      // 0: the whole song
+    void importFiles (const juce::StringArray&, juce::int64 trackID, double seconds);
+    void save (bool askForName, std::function<void()> afterwards = {});
+    void chooseExport (ExportSettings);
+
+    void togglePlay();
+    void toggleRecord();
+    void stopRecording();
+    void seekToStart();
+
+    void showDeviceSettings();
+    void openAudioDevice();
+    void saveDeviceSettings();
+    juce::StringArray getInputNames() const;
+    juce::String describeDevice() const;
+    void ask (const juce::MessageBoxOptions&, std::function<void (int)> answered);
+    void showProblem (const juce::String&);
+    juce::File getFolder (const char* key) const;
+
+    juce::PropertiesFile& settings;
+    juce::AudioDeviceManager devices;
+    std::unique_ptr<juce::XmlElement> standInDevice; // open because the chosen one is missing
+    juce::String missingDevice;
+    bool deviceWasOpened = false;
+    bool notesCopied = false;               // and not clips
+    PluginLibrary library;
+    PlaybackEngine engine;
+    DeviceIO output { engine };
+    Session session;
+
+    juce::TextButton fileButton, startButton, playButton, recordButton, undoButton, redoButton,
+                     metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, mixerButton, browserButton, snapButton, monitorButton, addTrackButton, deviceButton;
+    juce::Slider tempo { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
+    juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+    juce::ComboBox metre;
+    juce::Label timeLabel, tempoLabel, volumeLabel, statusLabel, clipLabel;
+    ArrangeView arrange { session, engine };
+    InstrumentPanel instrumentPanel;
+    PatternEditor patternEditor { session, engine };
+    SpectrumEditor spectrum { session, engine };
+    FlowPanel flow { session, engine };
+    PluginRack rack { session, engine, library };
+    juce::Label busyNotice;
+    MixerView mixer { session, engine, rack };
+    Browser browser;
+    BackupKeeper backups;
+    LevelMeter meter;
+    juce::Rectangle<int> meterArea;
+    std::array<int, 16> typedNotes;     // pitch each letter key is holding, -1: none
+    void showFlow (bool);
+    void startWithVocals();
+    void showTempo();                                        // at the playhead
+    bool showsSpectrum = false;
+    int typingBase = 48;
+    bool typingDrums = false;
+    juce::MidiDeviceListConnection midiConnection;
+    juce::TooltipWindow tooltips { this };
+
+    double recordingRate = 0.0;
+    int lastDeviceXRuns = 0, deviceXRuns = 0;
+    std::unique_ptr<juce::FileChooser> chooser;
+    std::unique_ptr<juce::ThreadWithProgressWindow> exporter;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
+};

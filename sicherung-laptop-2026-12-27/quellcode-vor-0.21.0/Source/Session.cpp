@@ -1,0 +1,815 @@
+#include "Session.h"
+#include "engine/Exporter.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace
+{
+constexpr double openEnd = 1.0e6; // seconds
+constexpr size_t maxUndoSteps = 500;
+
+juce::String utf8 (const char* text)    { return juce::String::fromUTF8 (text); }
+}
+
+Session::Session (PlaybackEngine& e, const juce::File& scratch)  : engine (e), scratchFolder (scratch)
+{
+    formats.registerBasicFormats();
+    newProject();
+}
+
+//==============================================================================
+void Session::edit (const std::function<void (Song&)>& change, const juce::String& mergeKey)
+{
+    if (engine.isRecording() && mergeKey.isEmpty())
+        return; // the take in progress relies on the arrangement staying as it is
+
+    auto before = song;
+    change (song);
+
+    // While recording only the mixer may move. Keep the engine's own version of the clips.
+    if (engine.isRecording())
+    {
+        for (auto& track : song.tracks)
+            if (const auto* old = before.findTrack (track.id))
+            {
+                track.clips = old->clips;
+                track.takes = old->takes;
+                track.noteClips = old->noteClips;
+            }
+
+        auto playing = song;
+
+        for (auto& track : playing.tracks)
+            if (track.armed)
+                track.eraseRange (recordFrom, recordTo, playing.nextID);
+
+        playing.loop = recordsLoop;
+        engine.setSong (playing);
+    }
+    else
+    {
+        engine.setSong (song);
+    }
+
+    if (mergeKey.isEmpty() || mergeKey != lastMergeKey)
+    {
+        past.push_back (std::move (before));
+
+        if (past.size() > maxUndoSteps)
+            past.erase (past.begin());
+    }
+
+    lastMergeKey = mergeKey;
+    future.clear();
+    dirty = true;
+    ++changeCount;
+    sendChangeMessage();
+}
+
+void Session::markAsChanged()
+{
+    ++changeCount;
+
+    if (! std::exchange (dirty, true))
+        sendChangeMessage();
+}
+
+void Session::undo()
+{
+    if (past.empty() || isRecording())
+        return;
+
+    future.push_back (std::move (song));
+    auto previous = std::move (past.back());
+    past.pop_back();
+    replaceSong (std::move (previous), false);
+}
+
+void Session::redo()
+{
+    if (future.empty() || isRecording())
+        return;
+
+    past.push_back (std::move (song));
+    auto next = std::move (future.back());
+    future.pop_back();
+    replaceSong (std::move (next), false);
+}
+
+void Session::replaceSong (Song next, bool resetHistory)
+{
+    song = std::move (next);
+    lastMergeKey.clear();
+    dirty = ! resetHistory;
+    ++changeCount;
+
+    if (resetHistory)
+    {
+        past.clear();
+        future.clear();
+
+        // Ids start over in every project. No plugin of the old one may be taken for one of the new.
+        engine.setSong (Song());
+        engine.getPlugins().forget();
+    }
+
+    engine.setSong (song);
+    sendChangeMessage();
+}
+
+//==============================================================================
+juce::File Session::getAudioFolderFor (const juce::File& projectFile) const
+{
+    return projectFile.getSiblingFile (projectFile.getFileNameWithoutExtension() + " Audio");
+}
+
+juce::File Session::getAudioFolder() const
+{
+    return file == juce::File() ? scratchFolder : getAudioFolderFor (file);
+}
+
+juce::Result Session::importAudio (const juce::File& source, juce::int64 trackID, double startSeconds)
+{
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (source));
+
+    if (reader == nullptr)
+        return juce::Result::fail ("Diese Datei kann ich nicht lesen: " + source.getFileName());
+
+    if (reader->lengthInSamples <= 0 || reader->sampleRate <= 0.0 || reader->numChannels == 0)
+        return juce::Result::fail ("In dieser Datei ist kein Ton: " + source.getFileName());
+
+    auto audio = source;
+
+    // MP3 and the like cannot be entered at an exact sample, so they become a WAV first.
+    if (! source.hasFileExtension ("wav;aif;aiff;flac"))
+    {
+        const auto folder = getAudioFolder();
+
+        if (const auto created = folder.createDirectory(); created.failed())
+            return created;
+
+        audio = folder.getNonexistentChildFile (source.getFileNameWithoutExtension(), ".wav", true);
+        std::unique_ptr<juce::OutputStream> stream = audio.createOutputStream();
+        std::unique_ptr<juce::AudioFormatWriter> writer;
+
+        if (stream != nullptr)
+            writer = juce::WavAudioFormat().createWriterFor (stream, juce::AudioFormatWriterOptions{}
+                                                                         .withSampleRate (reader->sampleRate)
+                                                                         .withNumChannels (juce::jmin (2, (int) reader->numChannels))
+                                                                         .withBitsPerSample (32)
+                                                                         .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+
+        const bool written = writer != nullptr && writer->writeFromAudioReader (*reader, 0, reader->lengthInSamples);
+        writer.reset();
+
+        if (! written)
+        {
+            audio.deleteFile();
+            return juce::Result::fail ("Umwandeln in WAV hat nicht geklappt: " + source.getFileName());
+        }
+
+        reader.reset (formats.createReaderFor (audio));
+
+        if (reader == nullptr)
+            return juce::Result::fail ("Umwandeln in WAV hat nicht geklappt: " + source.getFileName());
+    }
+
+    const double length = (double) reader->lengthInSamples / reader->sampleRate;
+
+    edit ([&] (Song& s)
+    {
+        auto* track = s.findTrack (trackID);
+
+        if (track == nullptr || track->isInstrument() || track->isBus())
+            track = &s.addTrack (source.getFileNameWithoutExtension());
+
+        Clip clip;
+        clip.id = s.nextID++;
+        clip.file = audio;
+        clip.fileStart = clip.start = juce::jmax (0.0, startSeconds);
+        clip.fileLength = length;
+        clip.end = clip.start + length;
+        track->clips.push_back (clip);
+    });
+
+    return juce::Result::ok();
+}
+
+void Session::normalise (const std::set<juce::int64>& clipIDs, float peakDb)
+{
+    std::map<juce::int64, float> gains;
+
+    for (const auto& track : song.tracks)
+        for (const auto& clip : track.clips)
+        {
+            if (clipIDs.count (clip.id) == 0)
+                continue;
+
+            const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (clip.file));
+
+            if (reader == nullptr)
+                continue;
+
+            const auto range = std::minmax ({ clip.toFileTime (clip.start), clip.toFileTime (clip.end) });
+            const auto first = (juce::int64) std::floor (range.first * reader->sampleRate), last = (juce::int64) std::ceil (range.second * reader->sampleRate);
+            juce::AudioBuffer<float> block (2, clip.gainCurve.isEmpty() ? 65536 : 64);
+            float peak = 0.0f;
+
+            for (auto frame = first; frame < last; frame += block.getNumSamples())
+            {
+                const int count = (int) juce::jmin (last - frame, (juce::int64) block.getNumSamples());
+                reader->read (&block, 0, count, frame, true, true);
+                const float line = clip.gainCurve.getValue ((double) frame / reader->sampleRate, 0.0f);
+                peak = juce::jmax (peak, block.getMagnitude (0, count) * (line <= Clip::lowestLineGain ? 0.0f : juce::Decibels::decibelsToGain (line, -200.0f)));
+            }
+
+            if (peak > 1.0e-5f) // silence stays silence
+                gains[clip.id] = juce::jlimit (Clip::minGain, Clip::maxGain, peakDb - juce::Decibels::gainToDecibels (peak, -120.0f));
+        }
+
+    if (gains.empty())
+        return;
+
+    finishGesture();
+    edit ([&] (Song& s)
+    {
+        for (const auto& [id, gain] : gains)
+            if (auto* clip = s.findClip (id))
+                clip->gain = gain;
+    });
+}
+
+juce::Result Session::glue (std::set<juce::int64>& clipIDs)
+{
+    struct Made { juce::int64 trackID; std::set<juce::int64> old; Clip clip; };
+    std::vector<Made> made;
+    std::vector<juce::int64> noteTracks;
+
+    for (const auto& track : song.tracks)
+    {
+        if (std::count_if (track.noteClips.begin(), track.noteClips.end(), [&] (const auto& c) { return clipIDs.count (c.id) > 0; }) > 1)
+            noteTracks.push_back (track.id);
+
+        Made whole { track.id, {}, {} };
+        Song alone;
+        static_cast<BeatMap&> (alone) = song;
+        alone.tracks.clear();
+        auto& only = alone.addTrack (track.name);
+        double start = 1.0e12, end = 0.0, rate = 0.0;
+
+        for (const auto& clip : track.clips)
+        {
+            if (clipIDs.count (clip.id) == 0)
+                continue;
+
+            const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (clip.file));
+
+            if (reader == nullptr)
+                return juce::Result::fail ("Datei fehlt: " + clip.file.getFileName());
+
+            only.clips.push_back (clip);
+            whole.old.insert (clip.id);
+            start = juce::jmin (start, clip.start);
+            end = juce::jmax (end, clip.end);
+            rate = juce::jmax (rate, reader->sampleRate);
+            whole.clip.followsTempo = clip.followsTempo;
+        }
+
+        if (only.clips.size() < 2)
+            continue;
+
+        for (auto& clip : only.clips)
+            clip.moveBy (-start);
+
+        const auto target = getAudioFolder();
+
+        if (const auto created = target.createDirectory(); created.failed())
+            return created;
+
+        whole.clip.file = target.getNonexistentChildFile (juce::File::createLegalFileName (track.name) + " verklebt", ".wav", true);
+        PluginHost none;
+        none.prepare (rate, true);
+
+        if (const auto report = exportSong (alone, whole.clip.file, { rate, 32 }, none, [] (double) { return true; }); report.result.failed())
+            return report.result;
+
+        whole.clip.fileStart = whole.clip.start = start;
+        whole.clip.fileLength = end - start;
+        whole.clip.end = end;
+        made.push_back (std::move (whole));
+    }
+
+    if (made.empty() && noteTracks.empty())
+        return juce::Result::fail ("Zum Zusammenkleben braucht es mindestens zwei Clips auf einer Spur.");
+
+    finishGesture();
+    edit ([&] (Song& s)
+    {
+        std::set<juce::int64> result;
+
+        for (auto& whole : made)
+        {
+            for (const auto id : whole.old)
+                s.removeClip (id);
+
+            whole.clip.id = s.nextID++;
+            result.insert (whole.clip.id);
+            s.findTrack (whole.trackID)->clips.push_back (whole.clip);
+        }
+
+        for (const auto id : noteTracks)
+            result.insert (s.glueNoteClips (id, clipIDs));
+
+        s.updateCrossfades ({});
+        clipIDs = std::move (result);
+    });
+    return juce::Result::ok();
+}
+
+juce::Result Session::repair (const juce::File& original, const std::function<bool (juce::AudioBuffer<float>&, double rate)>& change)
+{
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (original));
+
+    if (reader == nullptr || reader->lengthInSamples <= 0)
+        return juce::Result::fail ("Datei fehlt: " + original.getFileName());
+
+    if (reader->lengthInSamples > (juce::int64) (reader->sampleRate * 60.0 * 30.0))
+        return juce::Result::fail (juce::String::fromUTF8 ("Die Aufnahme ist länger als eine halbe Stunde. Kleb erst das Stück, um das es geht, zu einer eigenen Datei zusammen."));
+
+    const double rate = reader->sampleRate;
+    juce::AudioBuffer<float> audio (juce::jlimit (1, 2, (int) reader->numChannels), (int) reader->lengthInSamples);
+    reader->read (&audio, 0, audio.getNumSamples(), 0, true, audio.getNumChannels() > 1);
+    reader.reset();
+
+    if (! change (audio, rate))
+        return juce::Result::ok();
+
+    const auto folder = getAudioFolder();
+
+    if (const auto created = folder.createDirectory(); created.failed())
+        return created;
+
+    const juce::String suffix (" repariert");
+    const auto name = original.getFileNameWithoutExtension();
+    const auto target = folder.getNonexistentChildFile ((name.contains (suffix) ? name.upToLastOccurrenceOf (suffix, false, false) : name) + suffix, ".wav", true);
+    {
+        std::unique_ptr<juce::OutputStream> stream = target.createOutputStream();
+
+        if (stream == nullptr)
+            return juce::Result::fail ("Kann nicht schreiben: " + target.getFullPathName());
+
+        const auto writer = juce::WavAudioFormat().createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (audio.getNumChannels()).withBitsPerSample (32));
+
+        if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples()) || ! writer->flush())
+            return juce::Result::fail ("Kann nicht schreiben: " + target.getFullPathName());
+    }
+
+    finishGesture();
+    edit ([&] (Song& s)
+    {
+        for (auto& track : s.tracks)
+        {
+            for (auto& clip : track.clips)
+                if (clip.file == original)
+                    clip.file = target;
+
+            for (auto& take : track.takes)
+                for (auto& clip : take.clips)
+                    if (clip.file == original)
+                        clip.file = target;
+        }
+    });
+    return juce::Result::ok();
+}
+
+//==============================================================================
+juce::Result Session::startRecording (double startSeconds, bool countIn, juce::int64 preferredTrack)
+{
+    const Track* liveTarget = nullptr;
+
+    for (const auto& track : song.tracks)
+        if (track.armed && track.isInstrument() && (liveTarget == nullptr || track.id == preferredTrack))
+            liveTarget = &track;
+
+    const bool withAudio = std::any_of (song.tracks.begin(), song.tracks.end(), [] (const auto& t) { return t.armed && ! t.isInstrument(); });
+
+    if (liveTarget != nullptr && ! withAudio)
+    {
+        startSeconds = juce::jmax (0.0, startSeconds);
+
+        if (song.hasLoop() && (startSeconds < song.punchIn || startSeconds >= song.punchOut))
+            startSeconds = song.punchIn;
+
+        recordFrom = startSeconds;
+        recordTo = openEnd;
+        noteTrack = liveTarget->id;
+        played.clear();
+        lastPosition = -openEnd;
+        engine.setLiveTrack (noteTrack);
+        engine.startNoteRecording (countIn ? startSeconds + song.getBarsLength (startSeconds, -1) : startSeconds, countIn ? startSeconds : -openEnd);
+        finishGesture();
+        sendChangeMessage();
+        return juce::Result::ok();
+    }
+
+    const bool punching = song.punch && song.punchOut > song.punchIn;
+    startSeconds = juce::jmax (0.0, startSeconds);
+    double playFrom = startSeconds, countInEnd = -openEnd;
+    recordFrom = startSeconds;
+    recordTo = openEnd;
+    recordsLoop = song.hasLoop() && ! punching;
+
+    if (recordsLoop)
+    {
+        recordFrom = song.punchIn;
+        recordTo = song.punchOut;
+        playFrom = countIn ? recordFrom + song.getBarsLength (recordFrom, -1) : recordFrom;
+        countInEnd = countIn ? recordFrom : -openEnd;
+    }
+    else if (punching)
+    {
+        recordFrom = song.punchIn;
+        recordTo = song.punchOut;
+
+        // Always some run-up to get into it.
+        if (startSeconds >= song.punchIn)
+        {
+            playFrom = song.punchIn + song.getBarsLength (song.punchIn, -1);
+            countInEnd = song.punchIn;
+        }
+    }
+    else if (countIn)
+    {
+        playFrom = startSeconds + song.getBarsLength (startSeconds, -1);
+        countInEnd = startSeconds;
+    }
+
+    std::vector<Recording::Input> inputs;
+    auto playing = song;
+    const auto stamp = juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S");
+
+    for (auto& track : playing.tracks)
+    {
+        if (! track.armed || track.isInstrument())
+            continue;
+
+        const auto name = juce::File::createLegalFileName (track.name).trim();
+        inputs.push_back ({ track.id, track.inputLeft, track.inputRight,
+                            getAudioFolder().getNonexistentChildFile ((name.isEmpty() ? "Spur" : name) + " " + stamp, ".wav", true) });
+
+        // Two tracks of the same name would otherwise get the same file.
+        for (size_t i = 0; i + 1 < inputs.size(); ++i)
+            if (inputs[i].file == inputs.back().file)
+                inputs.back().file = inputs.back().file.getSiblingFile (inputs.back().file.getFileNameWithoutExtension()
+                                                                         + " " + juce::String ((int) inputs.size()) + ".wav");
+
+        track.eraseRange (recordFrom, recordTo, playing.nextID);
+    }
+
+    if (inputs.empty())
+        return juce::Result::fail (utf8 ("Keine Spur ist scharf. Klick bei der Spur, auf die du aufnehmen willst, auf R."));
+
+    playing.loop = recordsLoop;
+    const auto result = engine.startRecording (playing, inputs, playFrom, countInEnd);
+    sendChangeMessage();
+    return result;
+}
+
+void Session::updateRecording()
+{
+    if (noteTrack == 0)
+        return;
+
+    const auto fresh = engine.readPlayedNotes();
+    played.insert (played.end(), fresh.begin(), fresh.end());
+    const double position = engine.getPositionSeconds();
+
+    if (std::exchange (lastPosition, position) > position + 0.01)
+        addPlayedNotes (false);
+}
+
+void Session::addPlayedNotes (bool finishHeldNotes)
+{
+    const double rate = engine.getSampleRate();
+    const auto toBeat = [&] (juce::int64 frame) { return song.toBeats ((double) frame / rate); };
+    const double startBeat = song.toBeats (recordFrom);
+    std::vector<Note> notes;        // start is still a place in the song here
+    std::vector<PlaybackEngine::PlayedNote> held;
+
+    for (size_t i = 0; i < played.size(); ++i)
+    {
+        if (played[i].velocity <= 0.0f)
+            continue;
+
+        const auto off = std::find_if (played.begin() + (std::ptrdiff_t) i + 1, played.end(), [&] (const auto& p) { return p.pitch == played[i].pitch; });
+
+        if (off == played.end() && ! finishHeldNotes)
+        {
+            held.push_back (played[i]);
+            continue;
+        }
+
+        Note note;
+        note.pitch = played[i].pitch;
+        note.velocity = played[i].velocity;
+        note.start = toBeat (played[i].songFrame);
+        note.length = off == played.end() ? 0.25 : juce::jmax (0.05, toBeat (played[i].songFrame + off->position - played[i].position) - note.start);
+
+        // Hitting the first beat a little early is normal, playing through the count-in is not.
+        if (toBeat (played[i].position) >= startBeat - 0.125)
+        {
+            note.start = juce::jmax (note.start, song.hasLoop() ? song.toBeats (song.punchIn) : startBeat);
+            notes.push_back (note);
+        }
+    }
+
+    played = std::move (held);
+
+    if (notes.empty())
+        return;
+
+    edit ([&] (Song& s)
+    {
+        auto* track = s.findTrack (noteTrack);
+
+        if (track == nullptr)
+            return;
+
+        for (auto note : notes)
+        {
+            if (recordGrid > 0.0)
+                note.start = std::round (note.start / recordGrid) * recordGrid;
+
+            auto clip = std::find_if (track->noteClips.begin(), track->noteClips.end(),
+                                      [&] (const auto& c) { return note.start >= c.start - 1.0e-6 && note.start < c.end - 1.0e-6; });
+
+            // In a loop, the last hit of a pass can be the first beat of the next one.
+            if (clip == track->noteClips.end() && s.hasLoop() && note.start >= s.toBeats (s.punchOut) - 1.0e-6)
+            {
+                note.start -= s.toBeats (s.punchOut) - s.toBeats (s.punchIn);
+                clip = std::find_if (track->noteClips.begin(), track->noteClips.end(),
+                                     [&] (const auto& c) { return note.start >= c.start - 1.0e-6 && note.start < c.end - 1.0e-6; });
+            }
+
+            if (clip == track->noteClips.end())
+            {
+                const auto bar = s.getBar (note.start);
+                const bool inLoop = s.hasLoop() && note.start >= s.toBeats (s.punchIn) - 1.0e-6;
+                s.addPattern (*track, inLoop ? s.toBeats (s.punchIn) : bar.start, inLoop ? s.toBeats (s.punchOut) : bar.start + bar.length, note.start);
+                clip = track->noteClips.end() - 1;
+            }
+
+            const double offset = note.start - clip->contentStart;
+            note.start = offset - std::floor (offset / clip->patternLength + 1.0e-9) * clip->patternLength;
+            note.start = juce::jmax (0.0, note.start);
+            note.id = s.nextID++;
+            std::erase_if (clip->notes, [&] (const auto& n) { return n.pitch == note.pitch && std::abs (n.start - note.start) < 0.02; });
+            clip->notes.push_back (note);
+        }
+    }, "noteRecording");
+}
+
+juce::Result Session::stopRecording()
+{
+    if (noteTrack != 0)
+    {
+        updateRecording();
+        engine.stop();
+        addPlayedNotes (true);
+        noteTrack = 0;
+        finishGesture();
+        sendChangeMessage();
+        return juce::Result::ok();
+    }
+
+    const auto takes = engine.stopRecording();
+    juce::String warnings;
+    std::vector<std::pair<juce::int64, std::vector<Clip>>> recorded;
+
+    for (const auto& take : takes)
+    {
+        Clip clip;
+        clip.file = take.file;
+        clip.fileStart = take.fileStart;
+        clip.fileLength = take.length;
+        clip.start = juce::jmax (recordFrom, take.fileStart);
+        clip.end = juce::jmin (recordTo, take.fileStart + take.length);
+        clip.fadeIn = clip.fadeOut = Song::shortFade;
+        clip.followsTempo = song.allClipsFollowTempo();
+
+        if (take.writeFailed)
+            warnings << utf8 ("Die Festplatte hat die Aufnahme nicht ganz angenommen (voll?): ") << take.file.getFullPathName() << "\n";
+        else if (take.lostFrames > 0)
+            warnings << utf8 ("Die Festplatte war zu langsam, in der Aufnahme fehlen ")
+                     << juce::roundToInt (1000.0 * (double) take.lostFrames / engine.getSampleRate()) << " ms: " << take.file.getFileName() << "\n";
+
+        std::vector<Clip> passes;
+
+        // In a loop, the file runs straight on. Every pass is the same file, moved back to the start of the loop.
+        const double rate = engine.getSampleRate();
+        const double loopLength = (double) (std::llround (recordTo * rate) - std::llround (recordFrom * rate)) / rate;
+
+        do
+        {
+            if (clip.end - clip.start > (passes.empty() ? 0.01 : juce::jmin (0.5, loopLength * 0.5))) // the last one is often just the way to the stop button
+                passes.push_back (clip);
+
+            clip.fileStart -= loopLength;
+            clip.start = juce::jmax (recordFrom, clip.fileStart);
+            clip.end = juce::jmin (recordTo, clip.fileStart + take.length);
+        }
+        while (recordsLoop && clip.end > clip.start);
+
+        if (! passes.empty())
+            recorded.emplace_back (take.trackID, std::move (passes));
+    }
+
+    if (recorded.empty())
+    {
+        engine.setSong (song); // brings back what was muted for the recording
+        sendChangeMessage();
+    }
+    else
+    {
+        edit ([&] (Song& s)
+        {
+            for (const auto& [trackID, passes] : recorded)
+            {
+                // The last complete pass plays, usually it is the one after which the singer was content.
+                size_t best = 0;
+
+                for (size_t i = 1; i < passes.size(); ++i)
+                    if (passes[i].getLength() > passes[best].getLength() - 0.05)
+                        best = i;
+
+                if (auto* track = s.findTrack (trackID))
+                    track->addRecording (passes, best, s.nextID);
+            }
+        });
+    }
+
+    return warnings.isEmpty() ? juce::Result::ok() : juce::Result::fail (warnings.trim());
+}
+
+//==============================================================================
+juce::int64 Session::duplicateTrack (juce::int64 trackID)
+{
+    auto now = song;
+    engine.getPlugins().storeStates (now);
+    juce::int64 made = 0;
+    edit ([&] (Song& s)
+    {
+        if (const auto* track = now.findTrack (trackID))
+            for (const auto& t : now.tracks)
+                if (t.id == trackID || (track->role == Track::Role::group && t.output == trackID))
+                    if (auto* target = s.findTrack (t.id))
+                        target->inserts = t.inserts;
+
+        made = s.duplicateTrack (trackID);
+    });
+    return made;
+}
+
+void Session::newProject (Start start)
+{
+    Song empty;
+
+    if (start == Start::beat)
+        empty.addTrack ("Beat");
+
+    empty.addTrack ("Vocals").armed = true;
+
+    if (start == Start::vocals)
+    {
+        empty.bpm = 90.0;
+        empty.addTrack ("Drums").instrument = Instrument::makeDrums (3);
+
+        for (const auto& [name, preset] : { std::pair { "808", "808 Glide" }, std::pair { "Synth", "Düstere Tasten" } })
+        {
+            auto& instrument = empty.addTrack (name).instrument;
+            instrument.type = Instrument::Type::synth;
+
+            for (const auto& [title, patch] : SynthPatch::getPresets())
+                if (juce::String::fromUTF8 (title) == juce::String::fromUTF8 (preset))
+                    instrument.synth = patch;
+        }
+    }
+
+    file = juce::File();
+    replaceSong (std::move (empty), true);
+    engine.seek (0.0);
+}
+
+juce::Result Session::open (const juce::File& projectFile)
+{
+    const auto xml = juce::parseXML (projectFile);
+
+    if (xml == nullptr)
+        return juce::Result::fail ("Dieses Projekt kann ich nicht lesen: " + projectFile.getFileName());
+
+    Song loaded;
+
+    if (const auto result = Song::fromXml (*xml, projectFile.getParentDirectory(), loaded); result.failed())
+        return result;
+
+    file = projectFile;
+    replaceSong (std::move (loaded), true);
+    engine.seek (0.0);
+    return juce::Result::ok();
+}
+
+juce::Result Session::save (const juce::File& projectFile)
+{
+    const auto folder = getAudioFolderFor (projectFile);
+    std::map<juce::String, juce::File> moved;
+    auto next = song;
+    engine.getPlugins().storeStates (next);
+
+    auto result = juce::Result::ok();
+
+    next.forEachFile ([&] (juce::File& used)
+    {
+        if (result.failed() || used.isAChildOf (folder) || ! used.existsAsFile())
+            return;
+
+        auto& copy = moved[used.getFullPathName()];
+
+        if (copy == juce::File())
+        {
+            if (result = folder.createDirectory(); result.failed())
+                return;
+
+            copy = folder.getChildFile (used.getFileName());
+
+            // The same file from an earlier save is reused, another one of that name is not touched.
+            if (copy.existsAsFile() && ! copy.hasIdenticalContentTo (used))
+                copy = copy.getNonexistentSibling();
+
+            if (! copy.existsAsFile() && ! used.copyFileTo (copy))
+            {
+                copy.deleteFile();
+                result = juce::Result::fail ("Kann nicht kopieren (Platte voll?): " + used.getFullPathName());
+                return;
+            }
+        }
+
+        used = copy;
+    });
+
+    if (result.failed())
+        return result;
+
+    if (! next.toXml (projectFile.getParentDirectory())->writeTo (projectFile)) // replaces the old file in one step
+        return juce::Result::fail ("Kann nicht speichern: " + projectFile.getFullPathName());
+
+    file = projectFile;
+    song = std::move (next);
+    dirty = false;
+    engine.setSong (song);
+    sendChangeMessage();
+    return juce::Result::ok();
+}
+
+bool Session::writeBackup (const juce::File& backup) const
+{
+    auto copy = song;
+    engine.getPlugins().storeStates (copy);
+    const auto xml = copy.toXml ({}); // full paths, so it can lie anywhere
+    xml->setAttribute ("backupOf", file.getFullPathName());
+    return backup.getParentDirectory().createDirectory().wasOk() && xml->writeTo (backup);
+}
+
+juce::Result Session::openBackup (const juce::File& backup)
+{
+    const auto xml = juce::parseXML (backup);
+
+    if (xml == nullptr)
+        return juce::Result::fail (utf8 ("Die Sicherung ist nicht lesbar: ") + backup.getFullPathName());
+
+    Song loaded;
+
+    if (const auto result = Song::fromXml (*xml, backup.getParentDirectory(), loaded); result.failed())
+        return result;
+
+    const auto original = xml->getStringAttribute ("backupOf");
+    file = original.isEmpty() ? juce::File() : juce::File (original);
+    replaceSong (std::move (loaded), true);
+    engine.seek (0.0);
+    markAsChanged();
+    return juce::Result::ok();
+}
+
+juce::StringArray Session::getMissingFiles() const
+{
+    juce::StringArray missing;
+
+    auto copy = song;
+    copy.forEachFile ([&] (juce::File& used)
+    {
+        if (! used.existsAsFile())
+            missing.addIfNotAlreadyThere (used.getFullPathName());
+    });
+
+    return missing;
+}

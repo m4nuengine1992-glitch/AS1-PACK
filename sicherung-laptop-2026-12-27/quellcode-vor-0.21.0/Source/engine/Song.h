@@ -1,0 +1,429 @@
+#pragma once
+
+#include "BeatMap.h"
+#include "Notes.h"
+
+#include <functional>
+#include <set>
+
+/** A line of automation. Times are seconds. Volumes are in dB, plugin values go from 0 to 1. */
+struct Curve
+{
+    struct Point
+    {
+        double time = 0.0;
+        float value = 0.0f;
+
+        bool operator== (const Point&) const = default;
+    };
+
+    std::vector<Point> points;      // in order
+
+    bool isEmpty() const noexcept   { return points.empty(); }
+
+    /** Straight lines between the points, flat before the first and after the last. */
+    float getValue (double time, float fallback) const noexcept;
+
+    /** Returns the index of the new point. */
+    size_t add (Point);
+
+    bool operator== (const Curve&) const = default;
+};
+
+/** A piece of an audio file on a track. All times are seconds on the timeline.
+
+    fileStart is where the first sample of the file would sit. Trimming and splitting never
+    touch it, so both halves of a cut stay on exactly the same samples. A stretched file counts as
+    a longer or shorter one, so only what reads the file has to know.
+*/
+struct Clip
+{
+    juce::int64 id = 0;
+    juce::File file;
+    double fileStart = 0.0, fileLength = 0.0;
+    double start = 0.0, end = 0.0;
+    double fadeIn = 0.0, fadeOut = 0.0;
+    float fadeInCurve = 0.0f, fadeOutCurve = 0.0f;              // see getFadeGain()
+    bool autoFadeIn = false, autoFadeOut = false;               // comes from an overlap and goes with it
+    double stretch = 1.0;           // seconds on the timeline for each second of the file
+    float pitch = 0.0f;             // semitones
+    bool followsTempo = false;
+    float gain = 0.0f;              // dB, on top of the fades and before the track
+    Curve gainCurve;                // dB on top of that. Its times are seconds in the file, so it sticks to the sound
+    bool muted = false;
+    bool reversed = false;          // the whole file runs backwards
+    bool inverted = false;          // polarity
+
+    /** A moment of the file that was moved. Both in seconds of the file, place is where it would be if nothing had been moved. */
+    struct WarpPoint
+    {
+        double file = 0.0, place = 0.0;
+        bool isEnd = false;         // of a word. Comes with the others, so the word keeps its length
+
+        bool operator== (const WarpPoint&) const = default;
+    };
+
+    std::vector<WarpPoint> warp;    // in order. Between them the sound gives way, the ends of the file always stay
+    static constexpr double minWarp = 0.25, maxWarp = 4.0;      // how much a piece may be squeezed or drawn out
+
+    static constexpr float lowestLineGain = -60.0f, highestLineGain = 12.0f;    // for gainCurve. At the bottom it is silent
+    static constexpr float minGain = -36.0f, maxGain = 36.0f;
+    static constexpr double minStretch = 0.25, maxStretch = 4.0;
+
+    double getLength() const noexcept       { return end - start; }
+    double toFileTime (double time) const noexcept          { return fromPlace (toPlace (time)); }
+    double toTime (double fileTime) const noexcept
+    {
+        const double place = getPlace (fileTime) * stretch;
+        return reversed ? fileStart + fileLength - place : fileStart + place;
+    }
+
+    /** Where a moment of the file would be without stretching, and the other way round. */
+    double getPlace (double fileTime) const noexcept;
+    double fromPlace (double place) const noexcept;
+    double toPlace (double time) const noexcept             { return (reversed ? fileStart + fileLength - time : time - fileStart) / stretch; }
+
+    /** The length of the file as it is, in seconds. */
+    double getFileLength() const noexcept                   { return fileLength / stretch; }
+
+    /** Moves one moment of the file, as far as its neighbours let it. Returns the index of its point. */
+    size_t setWarpPoint (double fileTime, double place);
+
+    /** What gain and line make of the sound at a time on the timeline, as a factor. */
+    float getGainAt (double time) const noexcept;
+
+    /** Makes a piece louder or softer, with steep ends. Returns the number of the first of the two points on top. */
+    size_t addGainStep (double fromFileTime, double toFileTime);
+
+    /** Plays the same piece the other way round, in the same place. */
+    void reverse() noexcept;
+
+    static constexpr float equalPower = 0.5f;
+
+    /** How loud it is on the way from silence (0) to full level (1). Curve 0 is a straight line, 1 comes up fast, -1 late.
+        Two different sounds keep their loudness with equalPower on both sides. */
+    static float getFadeGain (float proportion, float curve) noexcept;
+
+    /** Sets a fade that belongs to nobody but this clip. */
+    void setFadeIn (double length) noexcept     { fadeIn = length; fadeInCurve = 0.0f; autoFadeIn = false; }
+    void setFadeOut (double length) noexcept    { fadeOut = length; fadeOutCurve = 0.0f; autoFadeOut = false; }
+
+    /** Makes everything longer, keeping one moment in place. Never beyond the limits. */
+    void stretchBy (double factor, double fixedTime) noexcept;
+
+    /** True if both take their sound from the same recording at the same place. */
+    bool hasSameSource (const Clip&) const noexcept;
+
+    /** True if there is nothing to hear where one goes over into the other. */
+    bool soundsLike (const Clip&) const noexcept;
+    void moveBy (double seconds) noexcept   { fileStart += seconds; start += seconds; end += seconds; }
+
+    /** Keeps the edges inside the file and the fades inside the clip. */
+    void constrain() noexcept;
+
+    bool operator== (const Clip&) const = default;
+};
+
+/** Puts a clip where move sends its moments, and lets its sound keep up. breaks are the times where the speed of move changes. */
+void retime (Clip&, const std::function<double (double)>& move, const std::vector<double>& breaks);
+
+/** A lane of recordings, kept whole whatever happens to the clips that play. They never overlap and lie where they were sung. */
+struct Take
+{
+    juce::String name;
+    std::vector<Clip> clips;
+
+    /** The recording this clip plays, if it plays it at the place where it was sung. */
+    const Clip* findSource (const Clip&) const noexcept;
+    bool isPlayedBy (const std::vector<Clip>&) const noexcept;
+
+    bool operator== (const Take&) const = default;
+};
+
+/** A plugin on a track. The running plugin itself lives in the PluginHost. */
+struct Insert
+{
+    struct Parameter
+    {
+        juce::String key, name;
+        Curve curve;
+
+        bool operator== (const Parameter&) const = default;
+    };
+
+    juce::int64 id = 0;
+    juce::String plugin;            // "m4nu:..." for the ones on board, otherwise a juce::PluginDescription as XML
+    juce::String name;
+    bool bypass = false;
+    juce::MemoryBlock state;        // as last loaded or saved
+    std::vector<Parameter> automation;
+
+    bool operator== (const Insert&) const = default;
+};
+
+/** A copy of a track's signal, after its fader, for an effect track. */
+struct Send
+{
+    juce::int64 target = 0;
+    float level = -12.0f;           // dB
+    Curve automation;
+
+    bool operator== (const Send&) const = default;
+};
+
+/** Says which curve is meant. */
+struct CurveID
+{
+    enum class Kind { none, volume, pan, send, parameter };
+
+    Kind kind = Kind::none;
+    juce::int64 target = 0;         // the effect track of a send, or the insert of a parameter
+    juce::String parameter;
+
+    bool operator== (const CurveID&) const = default;
+};
+
+/** A part of the song with a name, like a verse. In beats. */
+struct Section
+{
+    juce::int64 id = 0;
+    juce::String name;
+    double start = 0.0, end = 0.0;
+
+    bool operator== (const Section&) const = default;
+};
+
+struct Track
+{
+    /** Tracks feed the master or a group, groups the master. Effect tracks get their signal from sends. */
+    enum class Role { track, group, effect, master };
+
+    juce::int64 id = 0;
+    Role role = Role::track;
+    juce::String name;
+    float volume = 0.0f;    // dB, -60 and below is silent
+    float pan = 0.0f;       // -1 left, 0 centre, 1 right
+    bool mute = false, solo = false, armed = false;
+    int inputLeft = 0, inputRight = -1; // -1: mono input
+    int colour = 0;                     // 0: none, then one of Colours::tracks
+    bool folded = false;                // groups: their tracks are out of sight
+    std::vector<Clip> clips;            // audio tracks
+    std::vector<Take> takes;            // what the clips can be put together from, oldest first
+    Instrument instrument;
+    std::vector<NoteClip> noteClips;    // instrument tracks
+
+    juce::int64 output = 0;             // the group this track feeds, 0: the master
+    std::vector<Insert> inserts;        // with a plugin instrument, the first one is the instrument
+    std::vector<Send> sends;
+    Curve volumeCurve, panCurve;
+
+    bool isBus() const noexcept             { return role != Role::track; }
+    bool playsPlugin() const noexcept       { return instrument.type == Instrument::Type::plugin; }
+    Insert* findInsert (juce::int64 insertID) noexcept;
+    Send* findSend (juce::int64 target) noexcept;
+
+    /** Null if there is no such curve (yet). */
+    const Curve* findCurve (const CurveID&) const noexcept;
+
+    /** Creates the entry if needed. Null if the send or insert is gone. parameterName is for a new entry. */
+    Curve* getCurve (const CurveID&, const juce::String& parameterName = {});
+
+    bool isInstrument() const noexcept      { return instrument.type != Instrument::Type::none; }
+
+    /** Removes everything in a time range, cutting clips that reach into it. */
+    void eraseRange (double from, double to, juce::int64& nextID);
+
+    /** Keeps a recording, below everything else that was sung there. Returns its number in takes. */
+    size_t addTake (Clip, juce::int64& nextID);
+
+    /** Lets a take play in a time range instead of what was there. */
+    void useTake (size_t index, double from, double to, juce::int64& nextID);
+
+    /** Blends clips into each other where one runs into the next. Only looks at pairs with one of these clips,
+        and at the fades of earlier overlaps that are gone. */
+    void updateCrossfades (const std::set<juce::int64>& ids);
+
+    /** Puts one of several passes through a loop into place, and keeps all of them. What played there before is kept too. */
+    void addRecording (const std::vector<Clip>& passes, size_t passToPlay, juce::int64& nextID);
+};
+
+/** The whole project as plain data. Copying it is how undo works. */
+struct Song : BeatMap // the tempo and its changes
+{
+    static constexpr float silentDb = -60.0f;
+    static constexpr double shortFade = 0.005;
+    static constexpr juce::int64 masterID = -1;
+
+    Song();
+
+    std::vector<Track> tracks;              // groups and effect tracks too
+    Track master;                           // only its mixer side is used
+    int scaleRoot = 0, scale = 0;           // what the piano roll holds notes to, see NoteTools::getScales()
+    std::vector<Section> sections;          // in order, without overlaps
+    bool punch = false, loop = false;
+    bool autoCrossfade = true;              // where audio clips overlap
+    double punchIn = 0.0, punchOut = 0.0;   // the marked range, used by punch and loop
+    juce::int64 nextID = 1;
+
+    Track& addTrack (const juce::String& name, Track::Role = Track::Role::track);
+
+    /** Also undoes everything that leads to it. */
+    void removeTrack (juce::int64 trackID);
+
+    /** With everything on it, right below. A group takes copies of its tracks along. Returns the new one. */
+    juce::int64 duplicateTrack (juce::int64 trackID);
+
+    /** In front of another one (0: to the end) and into a group (0: none). A group takes its tracks along. */
+    void moveTrack (juce::int64 trackID, juce::int64 beforeID, juce::int64 groupID);
+
+    /** One place up (-1) or down (1), among its neighbours in the group or outside. */
+    void stepTrack (juce::int64 trackID, int direction);
+
+    /** Puts the tracks of every group right below it. */
+    void gatherGroups();
+
+    /** In a group that is folded up. */
+    bool isFolded (const Track&) const noexcept;
+
+    Track* findTrack (juce::int64 trackID) noexcept;     // masterID works too
+    const Track* findTrack (juce::int64 trackID) const noexcept;
+    Clip* findClip (juce::int64 clipID, Track** owner = nullptr) noexcept;
+
+    /** For a clip and the takes it comes from. 0: everything. */
+    void setFollowsTempo (juce::int64 clipID, bool follows);
+    bool allClipsFollowTempo() const noexcept;
+
+    /** Cuts a clip in two. Returns the id of the right half, or 0 if the time is outside. */
+    juce::int64 splitClip (juce::int64 clipID, double time);
+    void removeClip (juce::int64 clipID);   // audio or notes
+
+    /** If all of these are muted they come back, otherwise all go silent. */
+    void toggleMute (const std::set<juce::int64>& ids);
+
+    /** Makes one pattern out of several on a track, without repetitions. Returns its id, or 0 if there are less than two. */
+    juce::int64 glueNoteClips (juce::int64 trackID, const std::set<juce::int64>& ids);
+
+    NoteClip* findNoteClip (juce::int64 clipID, Track** owner = nullptr) noexcept;
+
+    /** An empty pattern from one beat to another, made smaller where neighbours are in the way.
+        inside is a beat it has to contain. */
+    NoteClip& addPattern (Track&, double from, double to, double inside);
+
+    /** Cuts a pattern clip in two at a beat. Returns the id of the right half, or 0. */
+    juce::int64 splitNoteClip (juce::int64 clipID, double beat);
+
+    /** Moves note starts onto the grid (in beats). Without ids: all notes. */
+    void quantise (NoteClip&, double grid, const std::vector<juce::int64>& noteIDs = {}) const;
+
+    /** Moves the beats. The marked range keeps its bars. So do notes and the audio clips that follow, all others keep their seconds. */
+    void setBeats (const BeatMap&);
+
+    /** Makes a clip as long as so many bars from its start on, along with every change of the tempo. */
+    void fitToBeats (Clip&, int bars) const;
+
+    /** One tempo for the whole song. */
+    void setTempo (double newBpm);
+
+    /** Everything on the timeline between two beats, on all tracks. */
+    struct Part
+    {
+        struct Channel
+        {
+            std::vector<Clip> clips;
+            std::vector<std::vector<Clip>> takes;
+            std::vector<NoteClip> noteClips;
+            std::vector<Curve> curves;
+        };
+
+        double length = 0.0;
+        std::vector<Tempo> tempos;
+        std::vector<Metre> metres;
+        std::vector<Channel> channels;
+    };
+
+    Part copyPart (double fromBeat, double toBeat) const;
+    void insertPart (const Part&, double atBeat);           // what comes later moves back
+    void insertTime (double atBeat, double beats, std::vector<Tempo> = {}, std::vector<Metre> = {});     // without any: the tempo before it goes on
+    void removeTime (double fromBeat, double toBeat);       // what comes later moves up
+
+    /** Clips from any tracks, to be put down elsewhere. Times count from the first one on. */
+    struct Clips
+    {
+        struct Row
+        {
+            juce::int64 trackID = 0;
+            juce::String trackName;
+            Instrument instrument;
+            int index = 0;                  // of the track they come from
+            std::vector<Clip> clips;
+            std::vector<NoteClip> noteClips;
+        };
+
+        BeatMap beats;                                      // of the song they come from
+        double start = 0.0, length = 0.0;                   // seconds, there
+        std::vector<Row> rows;                              // from top to bottom, none is empty
+
+        bool isEmpty() const noexcept   { return rows.empty(); }
+
+        /** The end of the last one, or of a number of repeats, counted in beats if notes need it. */
+        double getEnd (int repeats = 1) const noexcept;
+    };
+
+    Clips copyClips (const std::set<juce::int64>& ids) const;
+
+    /** Puts copies down from a time on, the first row on a track and the others below. Each row looks for a track of its
+        kind, a new one if there is none. Without a track everything goes back to where it came from. Returns the new ids. */
+    std::set<juce::int64> pasteClips (Clips, double time, juce::int64 trackID = 0);
+
+    /** Call after moving, trimming or adding clips. Does nothing if autoCrossfade is off. */
+    void updateCrossfades (const std::set<juce::int64>& ids);
+
+    /** Moves the clips themselves, so that the first one starts at a time. All change the track, or none. */
+    void moveClips (const Clips& original, double time, int rowsDown);
+
+    Section* findSection (juce::int64 sectionID) noexcept;
+    juce::int64 addSection (const juce::String& name, double fromBeat, double toBeat);
+
+    /** Changes or adds a section. Others make room, the music stays where it is. */
+    void setSection (const Section&);
+
+    /** These move the music along. */
+    juce::int64 copySection (juce::int64 sectionID, double toBeat);
+    void moveSection (juce::int64 sectionID, double toBeat);
+    void removeSection (juce::int64 sectionID, bool withContent);
+
+    /** Every audio file the song needs, clips and instruments. */
+    void forEachFile (const std::function<void (juce::File&)>&);
+
+    double getLength() const noexcept;
+    bool hasLoop() const noexcept           { return loop && punchOut - punchIn > 0.05; }
+
+    /** Seconds from one moment to another so many bars later. */
+    double getBarsLength (double seconds, int bars) const noexcept;
+
+    /** False if the track is muted, or another one is on solo. Groups and effects stay open for what feeds them. */
+    bool isAudible (const Track&) const noexcept;
+
+    /** Calls the function for every track and the master. */
+    void forEachChannel (const std::function<void (Track&)>&);
+    void forEachChannel (const std::function<void (const Track&)>&) const;
+
+    /** True if both would play the same audio, whatever the mixer says. */
+    bool hasSameClips (const Song&) const noexcept;
+
+    /** True if the signal takes the same way through the same plugins with the same automation. */
+    bool hasSameRouting (const Song&) const noexcept;
+
+    /** Files are stored relative to the project folder where possible. */
+    std::unique_ptr<juce::XmlElement> toXml (const juce::File& projectFolder) const;
+    static juce::Result fromXml (const juce::XmlElement&, const juce::File& projectFolder, Song& result);
+
+private:
+    Clip place (const Clips&, Clip, double time) const;     // where a picked up clip lies if the first one starts at a time
+    void cutAt (double beat);
+    void healCuts();
+};
+
+/** The instrument as part of a project or on its own. Paths are relative to the folder if the file is inside. */
+void writeInstrument (juce::XmlElement& parent, const Instrument&, const juce::File& folder);
+Instrument readInstrument (const juce::XmlElement& parent, const juce::File& folder);

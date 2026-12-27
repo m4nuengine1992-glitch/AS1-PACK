@@ -1,0 +1,82 @@
+#include "PluginCheck.h"
+#include "ui/MainComponent.h"
+
+class DawApplication final : public juce::JUCEApplication
+{
+public:
+    const juce::String getApplicationName() override       { return JUCE_APPLICATION_NAME_STRING; }
+    const juce::String getApplicationVersion() override    { return JUCE_APPLICATION_VERSION_STRING; }
+    bool moreThanOneInstanceAllowed() override             { return true; }
+
+    void initialise (const juce::String& commandLine) override
+    {
+        if (PluginLibrary::handleCommandLine (getCommandLineParameterArray()))
+        {
+            quit();
+            return;
+        }
+
+        if (check = PluginCheck::make (getCommandLineParameterArray(), [] { quit(); }); check != nullptr)
+            return;
+
+        juce::PropertiesFile::Options options;
+        options.applicationName = "M4NU DAW";
+        options.filenameSuffix = ".settings";
+        options.folderName = "M4NU";
+        options.osxLibrarySubFolder = "Application Support";
+        settings = std::make_unique<juce::PropertiesFile> (options);
+        window = std::make_unique<Window> (*settings);
+
+        if (const auto path = commandLine.unquoted().trim(); juce::File::isAbsolutePath (path))
+            window->getMain().openFile (juce::File (path));
+
+        window->getMain().offerBackup();
+    }
+
+    void systemRequestedQuit() override
+    {
+        if (window == nullptr)
+        {
+            quit();
+            return;
+        }
+
+        window->getMain().whenSafeToLeave ([] { quit(); });
+    }
+
+    void shutdown() override
+    {
+        check.reset();
+        window.reset();
+        settings.reset();
+    }
+
+private:
+    struct Window final : public juce::DocumentWindow
+    {
+        explicit Window (juce::PropertiesFile& s)
+            : DocumentWindow (juce::String ("AS1 ") + (sizeof (void*) == 8 ? "(64 Bit)" : "(32 Bit)"),
+                              juce::Desktop::getInstance().getDefaultLookAndFeel().findColour (ResizableWindow::backgroundColourId),
+                              allButtons)
+        {
+            setUsingNativeTitleBar (true);
+            setContentOwned (new MainComponent (s), true);
+            setResizable (true, false);
+            setResizeLimits (1240, 400, 10000, 10000);
+            centreWithSize (getWidth(), getHeight());
+            setVisible (true);
+            getMain().grabKeyboardFocus();
+        }
+
+        MainComponent& getMain()            { return *static_cast<MainComponent*> (getContentComponent()); }
+        void closeButtonPressed() override  { getInstance()->systemRequestedQuit(); }
+
+        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Window)
+    };
+
+    std::unique_ptr<PluginCheck> check;
+    std::unique_ptr<juce::PropertiesFile> settings;
+    std::unique_ptr<Window> window;
+};
+
+START_JUCE_APPLICATION (DawApplication)
