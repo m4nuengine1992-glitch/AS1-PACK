@@ -2,7 +2,7 @@
 
 #include "MixerView.h"
 #include "ReferencePanel.h"
-#include "SongOverview.h"
+#include "Stage.h"
 
 /** A bar above the mixer with the four mixes and the reference track. */
 class MixStage final : public juce::Component,

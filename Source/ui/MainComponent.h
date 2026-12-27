@@ -5,7 +5,6 @@
 #include "ClipToolbar.h"
 #include "ControlPanel.h"
 #include "MixStage.h"
-#include "Workspace.h"
 #include "Browser.h"
 #include "InstrumentPanel.h"
 #include "MixerView.h"
@@ -64,23 +63,12 @@ private:
     void updateDock();
     void showSpectrum (bool);
 
-    void openFromSong (juce::int64 trackID, juce::int64 clipID);
-    void setClassic (bool);         // everything in one window. Every project starts like that
-    void startClassic();            // for a project that was just opened or made
-    void updateStage();
-    void hideDoubles (bool showsMixer);
-    void updateNotes();             // which tracks piano roll and pads show
-
-    void setUpWorkspace();
-    void showPanel (const juce::String& id, bool);     // to the front if others hide it
-    void openInstrument (juce::int64 trackID);          // from its track. In the classic layout the same button closes it
+    void openClip (juce::int64 trackID, juce::int64 clipID);
+    void closeInstruments();        // for a project that was just opened or made
+    void openInstrument (juce::int64 trackID);          // from its track, beside the piano roll. The same button closes it
     void openNotes (juce::int64 trackID);               // of a track that is new
-    void showOptions();
     void showRecordMenu();
-    juce::PopupMenu makeLayoutMenu();
-    juce::int64 findPatternOf (juce::int64 trackID) const;     // the selected one or the one at the playhead
     void playOn (juce::int64 trackID);          // the next notes sound on this track
-    void placeStage (juce::Rectangle<int>);
     void showInstrumentMenu (juce::Component& target);
     void showSoundMenu (juce::int64 trackID, juce::Component& target);      // another instrument for the notes of a track
     void replaceInstrument (juce::int64 trackID, const juce::String& name, Instrument);
@@ -207,33 +195,11 @@ private:
     };
 
     Divider dockDivider;
-    juce::int64 notesTrack = 0;                     // that piano roll and instrument show
     int dockHeight = 0, heightBefore = 0;           // of the editor below the song. 0: as it fits
 
-    /** The windows with a button in the bar below. An instrument opens from its track. */
-    struct Element
-    {
-        const char* id;
-        const char* name;
-        Action action;
-        const char* tip;
-    };
-
-    static constexpr std::array<Element, 5> elements { {
-        { "tracks", "Spuren", Action::tracks, "Spuren und Clips" },
-        { "roll", "Piano Roll", Action::editor, "Piano Roll und Step-Sequencer der ausgewählten Spur" },
-        { "channels", "Mixer", Action::mixer, "Mixerkanäle, Mix A bis D und Referenztrack" },
-        { "slots", "Plugins", Action::plugins, "Plugins, Sends und Ausgang der ausgewählten Spur" },
-        { "browser", "Browser", Action::browser, "Samples, MIDI, Kits und Sounds durchsuchen" } } };
-
-    std::array<juce::TextButton, elements.size()> elementButtons;
-    juce::TextButton layoutButton, optionsButton;
-    bool classic = true;
-    std::set<juce::int64> openInstruments;          // tracks that have it beside the piano roll in the classic layout
-    SongOverview overview { session, engine };
+    std::set<juce::int64> openInstruments;          // tracks that have it beside the piano roll
     MixStage mixStage { session, engine };
     Browser browser;
-    Workspace workspace;
     BackupKeeper backups;
     juce::String crashedPlugin;         // took the last session down
     LevelMeter meter;

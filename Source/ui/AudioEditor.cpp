@@ -323,12 +323,6 @@ void AudioEditor::setTarget (juce::int64 newClipID)
     repaint();
 }
 
-void AudioEditor::setClosable (bool shouldBe)
-{
-    close.setVisible (shouldBe);
-    resized();
-}
-
 void AudioEditor::updateButtons()
 {
     const bool idle = ! session.isRecording() && getTrack() != nullptr, marked = idle && selection.has_value();
@@ -1233,11 +1227,8 @@ void AudioEditor::resized()
 {
     auto bar = getLocalBounds().removeFromTop (28).reduced (4, 2), foot = getLocalBounds().removeFromBottom (28).reduced (4, 3);
 
-    if (close.isVisible())
-    {
-        close.setBounds (bar.removeFromRight (26));
-        bar.removeFromRight (6);
-    }
+    close.setBounds (bar.removeFromRight (26));
+    bar.removeFromRight (6);
 
     for (const auto& [button, width] : std::initializer_list<std::pair<juce::TextButton*, int>> { { &erase, 64 }, { &closeGap, 76 }, { &silence, 54 }, { &trim, 86 }, { &fade, 50 }, { &gain, 54 }, { &repairs, 78 }, { &vocals, 58 }, { &marker, 58 } })
     {

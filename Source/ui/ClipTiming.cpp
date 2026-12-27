@@ -45,9 +45,6 @@ const std::vector<AudioAnalysis::Onset>* ArrangeView::findOnsets (const juce::Fi
 
                 view->onsets[path] = found;
                 view->repaint();
-
-                if (view->onSounds)
-                    view->onSounds();
             });
         });
 

@@ -73,11 +73,9 @@ Shortcuts::Shortcuts()
         { Action::duplicateTrack, "duplicateTrack", tracks, "Spur duplizieren", {} },
         { Action::freezeTrack, "freezeTrack", tracks, "Spur einfrieren / auftauen", {} },
 
-        { Action::tracks, "tracks", view, "Spuren", { k (Key::F2Key) }, true },
-        { Action::editor, "editor", view, "Piano Roll", { k (Key::F3Key) }, true },
+        { Action::editor, "editor", view, "Editor", { k (Key::F3Key) }, true },
         { Action::instrument, "instrument", view, "Instrument der Spur", { k (Key::F4Key) }, true },
         { Action::mixer, "mixer", view, "Mixer", { k (Key::F5Key), k (Key::F9Key) }, true },
-        { Action::plugins, "plugins", view, "Plugins und Sends", { k (Key::F6Key) }, true },
         { Action::browser, "browser", view, "Browser", { k (Key::F8Key) }, true },
         { Action::zoomIn, "zoomIn", view, "Vergrößern", { k ('+'), k (Key::numberPadAdd) } },
         { Action::zoomOut, "zoomOut", view, "Verkleinern", { k ('-'), k (Key::numberPadSubtract) } },

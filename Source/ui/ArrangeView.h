@@ -122,10 +122,9 @@ public:
     void zoom (double factor, int aroundX);
     void zoomToFit();
 
-    /** Shared with the other views. onSounds: one of them has more to show now. */
+    /** Shared with the other views. */
     juce::AudioThumbnail& getThumbnail (const juce::File&);
-    const std::vector<AudioAnalysis::Onset>* findOnsets (const juce::File&);     // null: not known yet, onSounds follows
-    std::function<void()> onSounds;
+    const std::vector<AudioAnalysis::Onset>* findOnsets (const juce::File&);     // null: not known yet
 
     /** A double click on a clip. */
     std::function<void (juce::int64 trackID, juce::int64 clipID)> onOpenClip;

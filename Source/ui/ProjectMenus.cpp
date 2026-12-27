@@ -11,8 +11,6 @@ juce::File getStoreFolder (const char* name)
 }
 
 juce::File getTemplateFolder()      { return getStoreFolder ("Vorlagen"); }
-juce::File getLayoutFolder()        { return getStoreFolder ("Ansichten"); }
-const char* const layoutExtension = ".as1view";
 juce::File getPresetFolder()        { return getStoreFolder ("Spur-Presets"); }
 
 juce::Array<juce::File> findStored (const juce::File& folder, const juce::String& extension)
@@ -222,7 +220,7 @@ void MainComponent::openVersion (const Session::Version& version, bool asNewProj
     }
 
     if (asNewProject)
-        startClassic();
+        closeInstruments();
 
     arrange.zoomToFit();
     tell (asNewProject ? "\"" + version.name + utf8 ("\" als neues Projekt geöffnet.")
@@ -264,7 +262,7 @@ void MainComponent::startFrom (const juce::File& source)
         return;
     }
 
-    startClassic();
+    closeInstruments();
     arrange.zoomToFit();
 
     if (const auto& tracks = session.getSong().tracks; ! tracks.empty())
@@ -282,7 +280,7 @@ void MainComponent::startNewProject()
 
     engine.stop();
     session.newProject();
-    startClassic();
+    closeInstruments();
 }
 
 juce::PopupMenu MainComponent::makeTemplateMenu()
@@ -319,62 +317,6 @@ juce::PopupMenu MainComponent::makeTemplateMenu()
         menu.addSubMenu (name, one);
     }
 
-    return menu;
-}
-
-//==============================================================================
-juce::PopupMenu MainComponent::makeLayoutMenu()
-{
-    juce::PopupMenu menu, stored;
-    menu.addSectionHeader ("Weitere Fenster");
-
-    for (const auto& [id, action] : std::initializer_list<std::pair<const char*, Action>> { { "pads", Action::instrument }, { "spectrum", Action::spectrum } })
-        menu.addItem (Shortcuts::get().label (workspace.getName (id), action), true, workspace.shows (id), [this, window = juce::String (id)] { workspace.toggle (window); });
-
-    menu.addItem (workspace.getName ("overview"), true, workspace.shows ("overview"), [this] { workspace.toggle ("overview"); });
-    menu.addSectionHeader ("Anordnung");
-    menu.addItem ("Fenster nebeneinander", [this] { workspace.tidy(); });
-    menu.addItem (utf8 ("Zurücksetzen, nur Spuren"), [this] { workspace.setLayout (Layout::getUsual()); });
-    menu.addSeparator();
-    menu.addItem ("Ansicht speichern...", [this]
-    {
-        askForName ("Ansicht speichern", utf8 ("Speichert Auswahl, Position und Größe der Fenster. Name:"), "Meine Ansicht", {}, [this] (const juce::String& name, int)
-        {
-            const auto target = getLayoutFolder().getChildFile (name + layoutExtension);
-            whenFree (target, [this, target, name]
-            {
-                if (target.getParentDirectory().createDirectory().failed() || ! target.replaceWithText (workspace.getLayout().toString()))
-                    showProblem (utf8 ("Speichern fehlgeschlagen: ") + target.getFullPathName());
-                else
-                    tell ("Ansicht \"" + name + "\" gespeichert.");
-            });
-        });
-    });
-
-    const auto files = findStored (getLayoutFolder(), layoutExtension);
-
-    for (const auto& file : files)
-    {
-        const auto name = file.getFileNameWithoutExtension();
-        juce::PopupMenu one;
-        one.addItem ("Laden", [this, file]
-        {
-            auto loaded = Layout::fromString (file.loadFileAsString(), workspace.getWindows());
-
-            if (loaded.isEmpty())
-            {
-                showProblem (utf8 ("Diese Ansicht ist nicht lesbar: ") + file.getFullPathName());
-                return;
-            }
-
-            workspace.setLayout (std::move (loaded));
-        });
-        one.addSeparator();
-        one.addItem (utf8 ("Löschen..."), [this, file, name] { askToDelete (file, name); });
-        stored.addSubMenu (name, one);
-    }
-
-    menu.addSubMenu ("Gespeicherte Ansichten", stored, ! files.isEmpty());
     return menu;
 }
 

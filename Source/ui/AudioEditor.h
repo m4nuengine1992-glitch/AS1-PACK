@@ -24,7 +24,6 @@ public:
     juce::int64 getClipID() const noexcept      { return clipID; }
 
     /** A button of its own, where no window brings one. */
-    void setClosable (bool);
 
     /** Call regularly, even while it is hidden: moves the playhead and takes over finished repairs. */
     void update();

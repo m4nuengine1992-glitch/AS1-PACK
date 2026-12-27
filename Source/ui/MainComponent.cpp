@@ -462,11 +462,8 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         addAndMakeVisible (component);
 
     addChildComponent (mixer);
+    addChildComponent (mixStage);
     addChildComponent (audioEditor);
-
-    for (auto* component : std::initializer_list<juce::Component*> { &overview, &mixStage })
-        addChildComponent (component);
-
     addChildComponent (flow);
     addChildComponent (browser);
 
@@ -544,30 +541,16 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     addChildComponent (busyNotice);
     rack.onKey = [this] (const juce::KeyPress& key) { return keyPressed (key); };
     rack.onKeyState = [this] { updateTypedNotes(); };
-    overview.getThumbnail = [this] (const juce::File& file) -> juce::AudioThumbnail& { return arrange.getThumbnail (file); };
-    arrange.onSounds = [this]
-    {
-        if (overview.isVisible())
-            overview.refresh();
-    };
-    arrange.onOpenClip = [this] (juce::int64 trackID, juce::int64 clipID) { if (! classic) openFromSong (trackID, clipID); };
+    arrange.onOpenClip = [this] (juce::int64 trackID, juce::int64 clipID) { openClip (trackID, clipID); };
     arrange.onInstrument = [this] (juce::int64 trackID) { openInstrument (trackID); };
     arrange.addInstrumentsTo = [this] (juce::PopupMenu& menu, juce::int64 trackID) { addInstrumentItems (menu, trackID); };
     arrange.onTrackDeleted = [this] (const juce::String& name) { tell ("\"" + name + utf8 ("\" gelöscht. Undo holt die Spur zurück.")); };
     instrumentPanel.onChoose = [this] (juce::Component& button) { showInstrumentMenu (button); };
-    overview.onSeek = [this] (double seconds) { engine.seek (seconds); arrange.select (arrange.getSelectedTrack(), 0); };
-    overview.onOpen = [this] (juce::int64 trackID, juce::int64 clipID, double seconds)
-    {
-        if (seconds >= 0.0)
-            engine.seek (seconds);
-
-        openFromSong (trackID, clipID);
-    };
     mixStage.onHeight = [this] { resized(); };
-    setUpWorkspace();
 
-    workspace.release (*this); // the classic layout
-    updateStage();
+    // In the menu for recording and above the tracks
+    for (auto* button : { &countInButton, &punchButton, &monitorButton, &snapButton })
+        button->setVisible (false);
 
     dockHeight = settings.getIntValue ("dockHeight");
     dockDivider.onStart = [this] { heightBefore = patternEditor.getHeight(); };
@@ -585,7 +568,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     };
     addChildComponent (dockDivider);
     mixer.onSelect = [this] (juce::int64 trackID) { arrange.select (trackID, 0); };
-    mixer.onAutomation = [this] (juce::int64 trackID, juce::Component& button) { showPanel ("tracks", true); arrange.chooseAutomation (trackID, button); };
+    mixer.onAutomation = [this] (juce::int64 trackID, juce::Component& button) { arrange.chooseAutomation (trackID, button); };
 
     setUpControllers();
     setWantsKeyboardFocus (true);
@@ -778,14 +761,6 @@ void MainComponent::showFileMenu()
         sizes.addItem (juce::String (percent) + " %", true, percent == juce::roundToInt (getViewScale (settings) * 100.0f), [this, percent] { setViewScale (percent); });
 
     menu.addSubMenu (utf8 ("Ansichtsgröße"), sizes);
-    juce::PopupMenu kinds;
-    kinds.addItem ("Freie Fenster", true, ! classic, [this] { setClassic (false); });
-    kinds.addItem ("Klassisch", true, classic, [this] { setClassic (true); });
-    menu.addSubMenu ("Aufbau", kinds);
-
-    if (! classic)
-        menu.addSubMenu ("Ansicht", makeLayoutMenu());
-
     menu.addItem (keys.label (utf8 ("Tastenkürzel..."), Action::shortcuts), [this] { showShortcuts(); });
     menu.addItem (keys.label ("MIDI-Controller...", Action::controllers), [this] { showControllers(); });
     juce::PopupMenu help;
@@ -861,7 +836,7 @@ void MainComponent::openProject (const juce::File& file)
 
     settings.setValue ("projectFolder", file.getParentDirectory().getFullPathName());
     rememberProject (file);
-    startClassic();
+    closeInstruments();
     arrange.zoomToFit();
 
     showMissingFiles();
@@ -1802,16 +1777,13 @@ void MainComponent::timerCallback()
     if (patternEditor.isVisible())
     {
         // Without a selection the pattern at the playhead is shown, so it changes while playing.
-        if (findPatternOf (patternEditor.getTrackID()) != patternEditor.getClipID() && ! isMouseButtonDownAnywhere())
+        if (arrange.getCurrentPattern() != patternEditor.getClipID() && ! isMouseButtonDownAnywhere())
             updateDock();
 
         patternEditor.update();
     }
 
     audioEditor.update();
-
-    if (overview.isVisible())
-        overview.update();
 
     if (mixStage.isVisible())
         mixStage.update();
@@ -1836,12 +1808,6 @@ void MainComponent::resized()
 {
     controlOverlay.setBounds (getLocalBounds());
     repaint (meterArea); // where it was
-
-    if (! classic)
-    {
-        placeStage (getLocalBounds().reduced (10));
-        return;
-    }
 
     auto area = getLocalBounds().reduced (10);
     auto top = area.removeFromTop (30);
@@ -1935,6 +1901,8 @@ void MainComponent::resized()
     if (mixer.isVisible())
     {
         mixer.setBounds (area.removeFromBottom (juce::jlimit (210, 340, area.getHeight() * 50 / 100)));
+        area.removeFromBottom (6);
+        mixStage.setBounds (area.removeFromBottom (mixStage.getIdealHeight()));
         area.removeFromBottom (8);
     }
 
@@ -2211,7 +2179,6 @@ void MainComponent::addAudioTrack()
         made = track.id;
     });
     arrange.select (made, 0);
-    showPanel ("tracks", true);
 }
 
 void MainComponent::showTrackMenu()
@@ -2291,7 +2258,7 @@ void MainComponent::useFile (const juce::File& file, juce::int64 trackID, double
         instrumentPanel.setTrack (trackID);
 
         // It goes on the chosen pad, so that has to be in sight.
-        if (classic && track->instrument.type == Instrument::Type::drums)
+        if (track->instrument.type == Instrument::Type::drums)
         {
             openInstruments.insert (trackID);
             openNotes (trackID);
@@ -2309,9 +2276,7 @@ void MainComponent::showBusTrack (juce::int64 trackID)
     // It is of no use without the mixer.
     arrange.select (trackID, 0);
 
-    if (! classic)
-        showPanel ("channels", true);
-    else if (! mixerButton.getToggleState())
+    if (! mixerButton.getToggleState())
         mixerButton.triggerClick();
 }
 
@@ -2405,9 +2370,6 @@ void MainComponent::toggleLoop()
 
 void MainComponent::showFlow (bool shouldShow)
 {
-    if (shouldShow)
-        showPanel ("tracks", true);
-
     flow.setVisible (shouldShow);
 
     if (shouldShow)
@@ -2423,7 +2385,7 @@ void MainComponent::startWithVocals()
 {
     engine.stop();
     session.newProject (Session::Start::vocals);
-    startClassic();
+    closeInstruments();
 
     // Nothing that gives a tempo while recording
     for (auto* button : { &metronomeButton, &countInButton })
@@ -2448,12 +2410,6 @@ void MainComponent::showTempo()
 
 void MainComponent::showSpectrum (bool shouldShow)
 {
-    if (! classic)
-    {
-        workspace.show ("spectrum", shouldShow);
-        return;
-    }
-
     showsSpectrum = shouldShow;
 
     if (shouldShow && mixerButton.getToggleState())
@@ -2479,14 +2435,10 @@ void MainComponent::updateDock()
     if (! session.isRecording())
         engine.setLiveTrack (instrument ? track->id : 0);
 
-    if (! classic)
-    {
-        updateStage();
-        return;
-    }
-
-    mixer.setDesk (false);
-    hideDoubles (showMixer);
+    // The mixer has the fader of each track and of the master, so they are not shown twice.
+    arrange.setPlainHeaders (showMixer);
+    volumeLabel.setVisible (! showMixer);
+    volume.setVisible (! showMixer);
 
     if (showInstrument)
         instrumentPanel.setTrack (track->id);
@@ -2494,9 +2446,7 @@ void MainComponent::updateDock()
     arrange.setOpenInstrument (showInstrument ? track->id : 0);
 
     if (show)
-    {
         patternEditor.setTarget (track->id, arrange.getCurrentPattern());
-    }
 
     if (showPicture)
         audioEditor.setTarget (picked);
@@ -2504,6 +2454,7 @@ void MainComponent::updateDock()
     if (showPicture != audioEditor.isVisible() || show != patternEditor.isVisible() || showInstrument != instrumentPanel.isVisible() || showMixer != mixer.isVisible())
     {
         mixer.setVisible (showMixer);
+        mixStage.setVisible (showMixer);
         audioEditor.setVisible (showPicture);
         instrumentPanel.setVisible (showInstrument);
         patternEditor.setVisible (show);
@@ -2571,9 +2522,6 @@ void MainComponent::setUpControllers()
              { &snapButton, Action::snap }, { &dockButton, Action::editor }, { &mixerButton, Action::mixer }, { &browserButton, Action::browser }, { &addTrackButton, Action::addTrack },
              { &lyricsButton, Action::lyrics }, { &pocketButton, Action::pocket } })
         setControlTarget (*button, "action/" + juce::String (Shortcuts::get().getEntry (action).id));
-
-    for (size_t i = 0; i < elements.size(); ++i)
-        setControlTarget (elementButtons[i], "action/" + juce::String (Shortcuts::get().getEntry (elements[i].action).id));
 
     controls.onAction = [this] (const juce::String& id)
     {
@@ -2744,38 +2692,6 @@ bool MainComponent::perform (Action action)
     if (audioEditor.isActive() && audioEditor.perform (action))
         return true;
 
-    // What cannot be seen is not to be changed: these are for the clips in the arrangement or for notes.
-    if (! arrange.isVisible())
-    {
-        const auto is = [action] (std::initializer_list<Action> list) { return std::find (list.begin(), list.end(), action) != list.end(); };
-
-        if (is ({ Action::copy, Action::cut }) && patternEditor.isVisible() && patternEditor.copyNotes (action == Action::cut))
-        {
-            notesCopied = true;
-            return true;
-        }
-
-        if (action == Action::paste)
-            return patternEditor.isVisible() && notesCopied && patternEditor.pasteNotes();
-
-        if (action == Action::selectAll)
-            return patternEditor.isVisible() && patternEditor.selectAllNotes();
-
-        if (action == Action::duplicate)
-            return patternEditor.isVisible() && patternEditor.duplicateNotes();
-
-        if (action == Action::remove)
-            return patternEditor.isVisible() && patternEditor.deleteNotes();
-
-        if (is ({ Action::copy, Action::cut, Action::split, Action::mute, Action::glue, Action::normalise, Action::reverse, Action::earlier, Action::later, Action::muchEarlier, Action::muchLater,
-                  Action::sampleEarlier, Action::sampleLater, Action::zoomIn, Action::zoomOut, Action::zoomToFit, Action::gainLines, Action::timing,
-                  Action::toolSelect, Action::toolDraw, Action::toolSplit, Action::toolErase, Action::toolGlue, Action::toolMute, Action::toolSlip, Action::toolStretch, Action::toolFade }))
-            return true;
-
-        if (action == Action::tempo)
-            showPanel ("tracks", true);
-    }
-
     switch (action)
     {
         case Action::play:              togglePlay(); break;
@@ -2866,18 +2782,10 @@ bool MainComponent::perform (Action action)
         case Action::editor:
         case Action::mixer:
         case Action::browser:
-            if (classic)
-                click (action == Action::editor ? dockButton : action == Action::mixer ? mixerButton : browserButton);
-            else
-                workspace.toggle (action == Action::editor ? "roll" : action == Action::mixer ? "channels" : "browser");
-
+            click (action == Action::editor ? dockButton : action == Action::mixer ? mixerButton : browserButton);
             break;
-        case Action::tracks:            if (! classic) workspace.toggle ("tracks"); break;
-        case Action::plugins:           if (! classic) workspace.toggle ("slots"); break;
         case Action::instrument:
-            if (! classic)
-                workspace.toggle ("pads");
-            else if (const auto* track = session.getSong().findTrack (arrange.getSelectedTrack()); track != nullptr && track->isInstrument())
+            if (const auto* track = session.getSong().findTrack (arrange.getSelectedTrack()); track != nullptr && track->isInstrument())
                 openInstrument (track->id);
 
             break;

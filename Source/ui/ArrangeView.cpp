@@ -1,6 +1,6 @@
 #include "ArrangeView.h"
 #include "Shortcuts.h"
-#include "SongOverview.h"
+#include "Stage.h"
 
 ArrangeView::ArrangeView (Session& s, PlaybackEngine& e)  : session (s), engine (e)
 {
@@ -61,8 +61,6 @@ void ArrangeView::changeListenerCallback (juce::ChangeBroadcaster* source)
 {
     if (source == &session)
         rebuild();
-    else if (onSounds)
-        onSounds();
 
     repaint(); // thumbnails report here too
 }

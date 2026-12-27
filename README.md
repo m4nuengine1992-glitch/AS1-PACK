@@ -36,15 +36,15 @@ Den Installer für 64 und 32 Bit macht NSIS aus `tools/installer.nsi` (Aufruf st
 | Strg+S / Strg+O / Strg+I / Strg+E | Speichern / Öffnen / Importieren / Exportieren |
 | Alt+Pfeil hoch / runter | Ausgewählte Spur verschieben |
 | F1 | Tastenkürzel anzeigen und ändern |
-| F2 / F3 / F4 | Spuren (nur freie Fenster) / Editor / Instrument |
-| F5 / F6 / F8 | Mixer / Plugins und Sends (nur freie Fenster) / Browser |
+| F3 / F4 | Editor / Instrument |
+| F5 / F8 | Mixer / Browser |
 | F7 | Lyrics |
 | F | Gesamten Song anzeigen (auf Audiospuren) |
 | Strg+Mausrad / Umschalt+Mausrad | Zoom / horizontal scrollen |
 
 ### Projektstart
 
-AS1 PAC öffnet ein leeres Projekt. Jedes Projekt beginnt in der klassischen Ansicht: Spuren oben, darunter Editor oder Mixer. Schnellster Weg zu einem Beat:
+AS1 PAC öffnet ein leeres Projekt. Die Spuren stehen oben, darunter der Editor oder der Mixer. Schnellster Weg zu einem Beat:
 
 1. `+ Spur`, `Drumpad`. Der Step-Sequencer öffnet sich, die Spur ist aufnahmebereit. `Drumpad` im Spurkopf blendet die Pads dazu ein.
 2. `Aufnahme` oder `R`, dann die Pads mit der Maus oder der Computertastatur spielen.
@@ -61,19 +61,7 @@ Für Vocals: `+ Spur`, `Audio`, dann `Aufnahme`. Beim ersten Beat, der in ein Pr
 - **Verschieben:** Den Spurkopf am Griff links, am Namen oder an einer freien Stelle nach oben oder unten ziehen. Eine Linie zeigt die neue Position, am Rand scrollt die Liste mit. Auf eine Gruppe gezogen kommt die Spur in die Gruppe, eine Gruppe nimmt ihre Spuren mit. Die Kanäle im Mixer folgen derselben Reihenfolge. Mit der Tastatur: Alt+Pfeil hoch / runter.
 - **Löschen:** `×` im Spurkopf, oder den Spurkopf anklicken und Entf drücken. Rückgängig stellt die Spur wieder her.
 - **Höhe:** An der Unterkante des Spurkopfs ziehen, mit Umschalt für alle Spuren dieser Art, ein Doppelklick dort setzt sie zurück. Alt+Mausrad ändert alle Audiospuren zusammen.
-- **Instrument einblenden:** Drumpad, Synth und Sampler sind zunächst ausgeblendet. Die Schaltfläche mit dem Namen des Instruments im Spurkopf blendet es neben der Piano Roll ein und wieder aus, ebenso F4 und das Kontextmenü der Spur. Die Einstellung gilt je Spur, bis ein anderes Projekt geöffnet wird. Ein Doppelklick auf ein Pattern öffnet die Piano Roll, auf einer freien Stelle legt er ein neues an.
-
-### Freie Fenster
-
-`Datei`, `Aufbau`, `Freie Fenster` ersetzt die klassische Ansicht bis zum nächsten Projekt durch einzelne Fenster. Spuren, Piano Roll, Instrument, Mixer, Plugins und Sends, Browser, Audio-Editor und Songübersicht sind eigene Fenster. Sie dürfen sich überlappen, und keines verschiebt ein anderes. Die Schaltflächen in der unteren Leiste öffnen und schließen sie oder holen ein verdecktes Fenster nach vorn. Unter `Ansicht` stehen die übrigen.
-
-- **Verschieben:** Titelleiste ziehen. Kanten rasten an anderen Fenstern und am Rand ein.
-- **Größe:** An einer Kante oder Ecke ziehen. `□` oder ein Doppelklick auf die Titelleiste füllt die Arbeitsfläche, noch einmal stellt die alte Größe her.
-- **Schließen:** `×` in der Titelleiste. Beim nächsten Öffnen liegt das Fenster wieder an derselben Stelle.
-- **Anordnen:** `Ansicht`, `Fenster nebeneinander` verteilt alle offenen Fenster ohne Überlappung. `Zurücksetzen, nur Spuren` schließt alle anderen.
-- **Speichern:** `Ansicht speichern` sichert die Anordnung unter einem Namen, `Gespeicherte Ansichten` lädt oder löscht sie. Die Dateien liegen in `Musik\M4NU DAW\Ansichten`. Die letzte Anordnung ist beim nächsten Start wieder da.
-
-`Optionen` in der oberen Leiste enthält Raster, Tastatur als MIDI, Groove, Lyrics und MIDI-Controller. `Datei`, `Aufbau`, `Klassisch` schaltet zurück.
+- **Instrument einblenden:** Drumpad, Synth und Sampler sind zunächst ausgeblendet. Die Schaltfläche mit dem Namen des Instruments im Spurkopf blendet es neben der Piano Roll ein und wieder aus, ebenso F4 und das Kontextmenü der Spur. Die Einstellung gilt je Spur, bis ein anderes Projekt geöffnet wird. Ein Doppelklick auf ein Pattern öffnet die Piano Roll, auf einer freien Stelle legt er ein neues an. Ein Doppelklick auf einen Audioclip öffnet den Audio-Editor.
 
 Neue Projekte beginnen in C-Moll, die Tonart steht in der Piano Roll.
 
@@ -193,12 +181,12 @@ Piano Roll im Einzelnen:
 
 - **Instrument in der Piano Roll:** Die Schaltfläche links oben wechselt den Sound der Spur, die Noten bleiben. Zur Wahl stehen Synth-Presets, einzelne Drum-Sounds, Samples, eigene Sounds und Plugins. Samples und Sounds lassen sich auch in die Piano Roll ziehen. Auf Drum-Spuren legt `Sound als eigene Spur in die Piano Roll` für einen einzelnen Sound eine Spur an.
 - **Länge in der Piano Roll:** Den Griff am Pattern-Ende im Lineal ziehen, bis 64 Takte. Mit Strg wird der Inhalt wiederholt, mit Alt rastet er auf Zählzeiten. Ein Klick hinter dem Ende verlängert das Pattern bis dorthin.
-- **Ansicht der Piano Roll:** Strg+Mausrad zoomt, Umschalt+Mausrad scrollt, Doppelklick auf das Lineal zeigt das ganze Pattern. In der klassischen Ansicht lässt sich die Höhe des Editors am Trenner ziehen.
+- **Ansicht der Piano Roll:** Strg+Mausrad zoomt, Umschalt+Mausrad scrollt, Doppelklick auf das Lineal zeigt das ganze Pattern. Die Höhe des Editors lässt sich am Trenner ziehen.
 
 ### Mix
 
-- **Kanäle:** Der Master und ein Kanal je Spur mit Pan, Fader, Pegelanzeige, Stumm und Solo. Solange der Mixer offen ist, zeigen die Spurköpfe diese Regler nicht ein zweites Mal. Sends, Ausgang und Automation des ausgewählten Kanals stehen im Fenster `Sends`. Ist der Mixer geschlossen, heißt es `Plugins` und zeigt auch die Plugins des Kanals.
-- **Plugins im Kanal:** Die Plugins stehen direkt im Kanal vor dem Fader, das Signal läuft von links nach rechts durch sie. `+` hängt ein Plugin an. Ein Klick auf den Namen öffnet das Plugin-Fenster, der Punkt unten schaltet Bypass, Ziehen nach links oder rechts ändert die Reihenfolge, ein Rechtsklick öffnet das Menü. Bei einer Spur mit Plugin-Instrument steht das Instrument fest an erster Stelle. In der klassischen Ansicht stehen die Plugins im Kanal untereinander.
+- **Kanäle:** Der Master und ein Kanal je Spur mit Pan, Fader, Pegelanzeige, Stumm und Solo. Solange der Mixer offen ist, zeigen die Spurköpfe diese Regler nicht ein zweites Mal. Sends, Ausgang und Automation stehen im Kanal.
+- **Plugins im Kanal:** Die Plugins stehen im Kanal untereinander, das Signal läuft von oben nach unten durch sie. `+ Plugin` hängt ein Plugin an. Ein Klick auf den Namen öffnet das Plugin-Fenster, der Punkt links schaltet Bypass. Ein Rechtsklick öffnet das Menü, dort steht auch die Reihenfolge (`Nach vorn`, `Nach hinten`). Bei einer Spur mit Plugin-Instrument steht das Instrument fest an erster Stelle.
 - **Mix A bis D:** Vier Mixe desselben Songs, umschaltbar im Mixer, auch während der Wiedergabe. Ein Klick wechselt Pegel, Pan, Stumm, Sends und Plugin-Einstellungen. Ein unbenutzter Mix beginnt als Kopie, Rechtsklick kopiert den aktuellen Mix oder löscht. Automation, Solo und die Reihenfolge der Plugins gelten für alle Mixe. Ein Plugin, das in einem Mix neu dazukommt, steht in den anderen auf Bypass.
 - **Referenztrack:** `Referenztrack laden` im Mixer legt einen fertigen Song zum Vergleich ins Projekt. `Referenz` schaltet bei laufender Wiedergabe zwischen Mix und Referenztrack um, ein Klick in die Wellenform setzt die Startstelle, `Pegelausgleich` stellt ihn auf die Lautheit des Mix ein. Gelesen werden höchstens die ersten 8 Minuten. Der Referenztrack wird nicht exportiert und nicht in den Projektordner kopiert.
 - **Plugins:** Das Menü zeigt V0K4LZ (Vocal-Kette), Master Channel (Mastering-Kette), EQ, Smooth Comp, Bummble-G (FET-Kompressor), Limiter, Hall, Delay, Pitch & Formant, GrindAmp (Amp-Simulation), Galactic3 (Ambient-Hall) und Pockey2 (12-Bit-Sampler). `Datei`, `Plugins`, `Installierte VST3-Plugins anzeigen` ergänzt die Plugins des Rechners. Die früheren Effekte und Instrumente ohne eigene Oberfläche stehen nicht mehr im Menü, Projekte damit laden und klingen unverändert.
@@ -253,7 +241,7 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
   - `VocalWords`: ordnet die Wörter einer Zeile der Aufnahme zu.
   - `PluginHost`: besitzt die laufenden Plugins. `Mixer`: Plugins, Sends, Gruppen, Automation und Latenzausgleich.
   - `PlaybackEngine`: tauscht Streams, Metronom, Mithören. `Recording`: schreibt Aufnahmen. `InputHistory`: die letzten 30 Sekunden des Eingangs. `InputFilter`: Low Cut und Netzbrummen am Eingang. `InputTest`: Latenzmessung und Raumaufnahme. `LatencyTuner`: sucht den kleinsten Puffer ohne Aussetzer. `DeviceKeeper`: hält am gewählten Audiogerät fest und öffnet es wieder, sobald es da ist. `VocalParts`: Sprechpausen und Atmer. `Exporter`: Mix, Stems und eingefrorene Spuren. `Mp3Writer`: MP3 über Windows.
-- `Source/ui/`: die Oberfläche. `Layout`: wo jedes Fenster liegt, als reine Daten. `Workspace`: die Fenster selbst. `Elements`: was in welchem Fenster steckt, dazu die beiden Leisten. `MixStage`, `ReferencePanel`, `SongOverview`: Kanäle, Referenztrack und Songübersicht. `HistoryPanel`: der Verlauf.
+- `Source/ui/`: die Oberfläche. `Elements`: was unter den Spuren aufgeht, dazu das Aufnahme-Menü. `MixStage`, `ReferencePanel`: Mix A bis D und Referenztrack. `Stage`: Farben und Schaltflächen, die mehrere Teile gemeinsam haben. `HistoryPanel`: der Verlauf.
 - `Source/Session`: das offene Projekt mit Undo, Import, Aufnahme, Speichern. `SessionFiles`: Projektstände, Vorlagen und Presets. `ProjectPackage`: Projekt samt Audio in einer Datei.
 - `Source/Manual`: Anleitung und Lizenzen unter `Datei`, `Hilfe`. Die Anleitung entsteht aus den Abschnitten Bedienung und Dateien dieser README.
 - `Source/PluginLibrary`: sucht VST3-Plugins, jedes in einem eigenen Prozess, damit fehlerhafte Plugins AS1 PAC nicht beenden. `Source/BackupKeeper`: automatische Sicherung. `Source/CrashNote`: hält fest, in welchem Plugin AS1 PAC abgestürzt ist.
