@@ -156,6 +156,17 @@ bool Recording::drain()
     return busy;
 }
 
+std::vector<RecordedTake> Recording::getRunning() const
+{
+    std::vector<RecordedTake> result;
+
+    if (started.load())
+        for (const auto& take : takes)
+            result.push_back ({ take->input.trackID, take->input.file, (double) (startFrame - latency) / rate });
+
+    return result;
+}
+
 std::vector<RecordedTake> Recording::finish()
 {
     while (drain()) {}

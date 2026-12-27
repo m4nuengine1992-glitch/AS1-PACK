@@ -14,6 +14,7 @@
 #include "FlowPanel.h"
 #include "Shortcuts.h"
 #include "engine/DeviceIO.h"
+#include "engine/DeviceKeeper.h"
 #include "engine/InputCheck.h"
 #include "engine/Exporter.h"
 
@@ -148,14 +149,15 @@ private:
     void saveDeviceSettings();
     juce::StringArray getInputNames() const;
     juce::String describeDevice() const;
+    void updateLoad();                          // about once a second
     void ask (const juce::MessageBoxOptions&, std::function<void (int)> answered);
     void showProblem (const juce::String&);
     juce::File getFolder (const char* key) const;
 
     juce::PropertiesFile& settings;
     juce::AudioDeviceManager devices;
-    std::unique_ptr<juce::XmlElement> standInDevice; // open because the chosen one is missing
-    juce::String missingDevice;
+    DeviceKeeper keeper { devices };
+    juce::Component::SafePointer<juce::Component> deviceWindow;     // while a device is being chosen
     bool deviceWasOpened = false;
     bool notesCopied = false;               // and not clips
     PluginLibrary library;
@@ -174,6 +176,8 @@ private:
     juce::ComboBox metre;
     juce::String notice;            // shown for a moment instead of the state of the device
     double noticeEnd = 0.0;
+    double nextLoadTime = 0.0;
+    juce::String shownLoad;         // how busy the audio thread is, and with what if it gets tight
     juce::Label timeLabel, tempoLabel, volumeLabel, statusLabel, clipLabel;
     ArrangeView arrange { session, engine };
     ClipToolbar clipTools { session, arrange };

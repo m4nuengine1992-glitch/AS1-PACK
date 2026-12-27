@@ -13,6 +13,18 @@ constexpr double openEnd = 1.0e6; // seconds
 constexpr size_t maxUndoSteps = 500;
 
 juce::String utf8 (const char* text)    { return juce::String::fromUTF8 (text); }
+
+/** The last complete pass plays, usually it is the one after which the singer was content. */
+size_t findBestPass (const std::vector<Clip>& passes)
+{
+    size_t best = 0;
+
+    for (size_t i = 1; i < passes.size(); ++i)
+        if (passes[i].getLength() > passes[best].getLength() - 0.05)
+            best = i;
+
+    return best;
+}
 }
 
 Session::Session (PlaybackEngine& e, const juce::File& scratch, Start start)  : engine (e), scratchFolder (scratch)
@@ -870,6 +882,89 @@ Clip Session::makeTakeClip (const juce::File& recorded, double fileStart, double
     return clip;
 }
 
+std::vector<Clip> Session::makePasses (const juce::File& recorded, double fileStart, double fileLength, double from, double to, bool loops, double rate) const
+{
+    auto clip = makeTakeClip (recorded, fileStart, fileLength);
+    clip.start = juce::jmax (from, fileStart);
+    clip.end = juce::jmin (to, fileStart + fileLength);
+    std::vector<Clip> passes;
+
+    // In a loop, the file runs straight on. Every pass is the same file, moved back to the start of the loop.
+    const double loopLength = (double) (std::llround (to * rate) - std::llround (from * rate)) / rate;
+
+    do
+    {
+        if (clip.end - clip.start > (passes.empty() ? 0.01 : juce::jmin (0.5, loopLength * 0.5))) // the last one is often just the way to the stop button
+            passes.push_back (clip);
+
+        clip.fileStart -= loopLength;
+        clip.start = juce::jmax (from, clip.fileStart);
+        clip.end = juce::jmin (to, clip.fileStart + fileLength);
+    }
+    while (loops && clip.end > clip.start);
+
+    return passes;
+}
+
+std::vector<Session::RunningTake> Session::getRunningTakes() const
+{
+    std::vector<RunningTake> result;
+
+    for (const auto& take : engine.getRunningTakes())
+        for (size_t i = 0; i < song.tracks.size(); ++i)
+            if (song.tracks[i].id == take.trackID)
+                result.push_back ({ take.file, (int) i, song.tracks[i].name, take.fileStart, recordFrom, recordTo, recordsLoop });
+
+    return result;
+}
+
+int Session::addTakes (const std::vector<RunningTake>& found)
+{
+    std::vector<std::pair<const RunningTake*, std::vector<Clip>>> usable;
+
+    for (const auto& take : found)
+    {
+        const auto isIts = [&] (const Clip& clip) { return clip.file == take.file; };
+
+        if (std::any_of (song.tracks.begin(), song.tracks.end(), [&] (const Track& t)
+            {
+                return std::any_of (t.clips.begin(), t.clips.end(), isIts)
+                    || std::any_of (t.takes.begin(), t.takes.end(), [&] (const auto& lane) { return std::any_of (lane.clips.begin(), lane.clips.end(), isIts); });
+            }))
+            continue;
+
+        const std::unique_ptr<juce::AudioFormatReader> reader (take.file.existsAsFile() ? formats.createReaderFor (take.file) : nullptr);
+
+        if (reader == nullptr || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0)
+            continue;
+
+        if (auto passes = makePasses (take.file, take.fileStart, (double) reader->lengthInSamples / reader->sampleRate, take.from, take.to, take.loops && take.to > take.from + 0.05, reader->sampleRate); ! passes.empty())
+            usable.emplace_back (&take, std::move (passes));
+    }
+
+    if (usable.empty())
+        return 0;
+
+    edit ([&] (Song& s)
+    {
+        for (const auto& [take, passes] : usable)
+        {
+            const auto fits = [name = take->trackName] (const Track& t) { return t.name == name && ! t.isInstrument() && ! t.isBus(); };
+            Track* track = juce::isPositiveAndBelow (take->trackIndex, (int) s.tracks.size()) && fits (s.tracks[(size_t) take->trackIndex]) ? &s.tracks[(size_t) take->trackIndex] : nullptr;
+
+            if (track == nullptr)
+                if (const auto same = std::find_if (s.tracks.begin(), s.tracks.end(), fits); same != s.tracks.end())
+                    track = &*same;
+
+            if (track == nullptr)
+                track = &s.addTrack (take->trackName);
+
+            track->addRecording (passes, findBestPass (passes), s.nextID);
+        }
+    });
+    return (int) usable.size();
+}
+
 juce::Result Session::recordAudio (double playFrom, double countInEnd)
 {
     std::vector<Recording::Input> inputs;
@@ -1128,32 +1223,13 @@ juce::Result Session::stopRecording()
 
     for (const auto& take : takes)
     {
-        auto clip = makeTakeClip (take.file, take.fileStart, take.length);
-        clip.start = juce::jmax (recordFrom, take.fileStart);
-        clip.end = juce::jmin (recordTo, take.fileStart + take.length);
-
         if (take.writeFailed)
             warnings << utf8 ("Aufnahme unvollständig gespeichert, möglicherweise fehlt Speicherplatz: ") << take.file.getFullPathName() << "\n";
         else if (take.lostFrames > 0)
             warnings << utf8 ("Datenträger zu langsam, fehlende Daten in der Aufnahme: ")
                      << juce::roundToInt (1000.0 * (double) take.lostFrames / engine.getSampleRate()) << " ms: " << take.file.getFileName() << "\n";
 
-        std::vector<Clip> passes;
-
-        // In a loop, the file runs straight on. Every pass is the same file, moved back to the start of the loop.
-        const double rate = engine.getSampleRate();
-        const double loopLength = (double) (std::llround (recordTo * rate) - std::llround (recordFrom * rate)) / rate;
-
-        do
-        {
-            if (clip.end - clip.start > (passes.empty() ? 0.01 : juce::jmin (0.5, loopLength * 0.5))) // the last one is often just the way to the stop button
-                passes.push_back (clip);
-
-            clip.fileStart -= loopLength;
-            clip.start = juce::jmax (recordFrom, clip.fileStart);
-            clip.end = juce::jmin (recordTo, clip.fileStart + take.length);
-        }
-        while (recordsLoop && clip.end > clip.start);
+        auto passes = makePasses (take.file, take.fileStart, take.length, recordFrom, recordTo, recordsLoop, engine.getSampleRate());
 
         if (! passes.empty())
             recorded.emplace_back (take.trackID, std::move (passes));
@@ -1170,15 +1246,8 @@ juce::Result Session::stopRecording()
         {
             for (const auto& [trackID, passes] : recorded)
             {
-                // The last complete pass plays, usually it is the one after which the singer was content.
-                size_t best = 0;
-
-                for (size_t i = 1; i < passes.size(); ++i)
-                    if (passes[i].getLength() > passes[best].getLength() - 0.05)
-                        best = i;
-
                 if (auto* track = s.findTrack (trackID))
-                    track->addRecording (passes, best, s.nextID);
+                    track->addRecording (passes, findBestPass (passes), s.nextID);
             }
         });
     }

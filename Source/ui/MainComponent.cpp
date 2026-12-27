@@ -622,38 +622,28 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
 
 void MainComponent::openAudioDevice()
 {
-    // The key is new because version 0.1 stored a device without inputs.
-    const auto savedDevice = settings.getXmlValue ("audioDeviceWithInput");
-    auto error = devices.initialise (32, 2, savedDevice.get(), savedDevice == nullptr);
-
-    if (error.isNotEmpty() || devices.getCurrentAudioDevice() == nullptr)
+    keeper.onLost = [this] (const juce::String& name)
     {
-        // The usual device is not there: sound comes from the default one, and no other microphone opens by itself.
-        error = devices.initialise (0, 2, nullptr, true);
+        openMidiInputs(); // the manager closes them along with the device
 
-        if (devices.getCurrentAudioDevice() != nullptr)
+        if (engine.isRecording())
         {
-            // Again with inputs allowed, so that one can be chosen later.
-            juce::XmlElement setup ("DEVICESETUP");
-            setup.setAttribute ("deviceType", devices.getCurrentAudioDeviceType());
-            setup.setAttribute ("audioOutputDeviceName", devices.getAudioDeviceSetup().outputDeviceName);
-            error = devices.initialise (32, 2, &setup, false);
-
-            if (savedDevice != nullptr)
-            {
-                standInDevice = devices.createStateXml();
-                missingDevice = savedDevice->getStringAttribute ("audioInputDeviceName", savedDevice->getStringAttribute ("audioDeviceName"));
-
-                if (missingDevice.isEmpty())
-                    missingDevice = savedDevice->getStringAttribute ("audioOutputDeviceName");
-            }
+            stopRecording();
+            showProblem (name + utf8 (" wurde während der Aufnahme getrennt. Das bis dahin aufgenommene Material wurde gespeichert. Nach dem Anstecken verbindet sich das Gerät von selbst."));
         }
-    }
+        else
+            tell (name + utf8 (" getrennt. Nach dem Anstecken verbindet sich das Gerät von selbst."));
+    };
+    keeper.onBack = [this] (const juce::String& name)
+    {
+        openMidiInputs();
+        updateLatency();
+        tell (name + " wieder verbunden.");
+    };
 
+    // The key is new because version 0.1 stored a device without inputs.
+    keeper.open (settings.getXmlValue ("audioDeviceWithInput").get());
     devices.addAudioCallback (&output);
-
-    if (error.isNotEmpty())
-        juce::Logger::writeToLog ("Audio device: " + error);
 
     deviceWasOpened = true;
 }
@@ -1458,6 +1448,7 @@ void MainComponent::toggleRecord()
 
     recordCheck.reset();
     recordPeak = 0.0f;
+    backups.prepareForRecording();
 
     if (const auto result = session.startRecording (engine.getPositionSeconds(), countIn, arrange.getSelectedTrack()); result.failed())
         showProblem (result.getErrorMessage());
@@ -1485,6 +1476,7 @@ void MainComponent::punchAgain()
     output.endTest();
     recordCheck.reset();
     recordPeak = 0.0f;
+    backups.prepareForRecording();
     const auto result = session.punchAgain (settings.getIntValue ("runUpBars", 2));
 
     if (session.isRecording())
@@ -1638,7 +1630,7 @@ void MainComponent::showDeviceSettings()
     options.componentToCentreAround = this;
     options.useNativeTitleBar = true;
     options.resizable = false;
-    options.launchAsync();
+    deviceWindow = options.launchAsync();
 }
 
 void MainComponent::saveDeviceSettings()
@@ -1646,9 +1638,8 @@ void MainComponent::saveDeviceSettings()
     if (! deviceWasOpened)
         return;
 
-    // A stand-in is not what was chosen, so the usual device is back as soon as it is plugged in.
-    if (const auto xml = devices.createStateXml(); xml != nullptr && (standInDevice == nullptr || ! xml->isEquivalentTo (standInDevice.get(), true)))
-        settings.setValue ("audioDeviceWithInput", xml.get());
+    if (const auto* chosen = keeper.getChosen())
+        settings.setValue ("audioDeviceWithInput", chosen);
 }
 
 juce::StringArray MainComponent::getInputNames() const
@@ -1676,16 +1667,54 @@ juce::String MainComponent::describeDevice() const
         const auto setup = devices.getAudioDeviceSetup();
         const auto rate = device->getCurrentSampleRate();
         const auto latency = 1000.0 * (device->getInputLatencyInSamples() + device->getOutputLatencyInSamples()) / rate;
-        return "Ausgang: " + device->getName() + "  |  Eingang: " + (! getInputNames().isEmpty() ? setup.inputDeviceName : "kein Mikrofon" + (missingDevice.isEmpty() ? juce::String() : ", " + missingDevice + " fehlt"))
+        return "Ausgang: " + device->getName() + "  |  Eingang: " + (! getInputNames().isEmpty() ? setup.inputDeviceName : "kein Mikrofon" + (keeper.getMissing().isEmpty() ? juce::String() : ", " + keeper.getMissing() + " fehlt"))
              + "  |  " + withComma (rate / 1000.0, 1) + " kHz  |  Latenz " + withComma (latency, 1) + " ms"
              + (engine.getPluginLatency() > 0.0 ? " + Plugins " + withComma (1000.0 * engine.getPluginLatency(), 1) + " ms" : juce::String())
-             + "  |  Aussetzer: " + juce::String (engine.getUnderrunCount() + deviceXRuns);
+             + "  |  " + shownLoad + "Aussetzer: " + juce::String (engine.getUnderrunCount() + deviceXRuns);
     }
 
     if (! deviceWasOpened)
         return utf8 ("Audiogerät wird geöffnet...");
 
     return utf8 ("Kein Audiogerät aktiv. Auswahl unter Optionen, Audiogerät.");
+}
+
+void MainComponent::updateLoad()
+{
+    if (const double now = juce::Time::getMillisecondCounterHiRes(); now >= nextLoadTime)
+        nextLoadTime = now + 1000.0;
+    else
+        return;
+
+    const auto loads = engine.getPlugins().readLoads();
+    const auto toPercent = [] (double share) { return juce::String (juce::roundToInt (100.0 * share)) + " %"; };
+    const auto describe = [&] (const std::pair<juce::int64, double>& load)
+    {
+        juce::String text;
+        session.getSong().forEachChannel ([&] (const Track& track)
+        {
+            for (const auto& insert : track.inserts)
+                if (insert.id == load.first)
+                    text = insert.name + " (" + (track.role == Track::Role::master ? juce::String ("Master") : track.name) + ") " + toPercent (load.second);
+        });
+        return text;
+    };
+
+    const double total = devices.getCpuUsage();
+    shownLoad = "Auslastung " + toPercent (total);
+
+    if (total >= 0.7 && ! loads.empty() && loads.front().second >= 0.05)
+        shownLoad << utf8 (", höchster Anteil: ") << describe (loads.front());
+
+    shownLoad << "  |  ";
+    auto tip = utf8 ("Auslastung: Anteil der verfügbaren Zeit, den die Audioberechnung benötigt. Ab etwa 80 % drohen Aussetzer.");
+    int numListed = 0;
+
+    for (const auto& load : loads)
+        if (load.second >= 0.005 && numListed < 5)
+            tip << (numListed++ == 0 ? utf8 ("\n\nPlugins mit dem höchsten Anteil:\n") : juce::String ("\n")) << describe (load);
+
+    statusLabel.setTooltip (tip);
 }
 
 void MainComponent::timerCallback()
@@ -1695,6 +1724,7 @@ void MainComponent::timerCallback()
     session.updateRecording();
     engine.collectLiveSounds();
     engine.updatePlugins();
+    updateLoad();
     rack.update();
     rack.tellCrashed();
 
@@ -1730,6 +1760,10 @@ void MainComponent::timerCallback()
 
     if (recordWindow != nullptr)
         static_cast<RecordPanel*> (recordWindow->getContentComponent())->update (inputPeak);
+
+    // Not while somebody is choosing a device or the panel is trying some out
+    if (deviceWasOpened && deviceWindow == nullptr && (recordWindow == nullptr || ! static_cast<RecordPanel*> (recordWindow->getContentComponent())->isTrying()))
+        keeper.update (juce::Time::getMillisecondCounterHiRes() * 0.001, session.isRecording());
 
     if (engine.isRecording())
     {
@@ -2341,8 +2375,12 @@ bool MainComponent::offerBackup()
                 return;
             }
 
+            const int numTakes = safe->session.addTakes (safe->backups.getLeftOverTakes());
             safe->backups.keepLeftOverUntilNextWrite();
             safe->arrange.zoomToFit();
+
+            if (numTakes > 0)
+                safe->tell (numTakes == 1 ? utf8 ("Unterbrochene Aufnahme wiederhergestellt.") : juce::String (numTakes) + " Aufnahmen wiederhergestellt.");
         });
     return true;
 }
