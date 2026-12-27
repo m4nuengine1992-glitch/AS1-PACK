@@ -1,15 +1,15 @@
 @echo off
-rem   tools\build.cmd        fuer den eigenen PC, mit ASIO, nach out
-rem   tools\build.cmd frei   zum Weitergeben, ohne ASIO, nach out\weitergeben
+rem   tools\build.cmd        die Fassung fuer alle, ohne ASIO, nach out
+rem   tools\build.cmd asio   nur fuer den eigenen PC, mit ASIO, nach out\asio
 setlocal
 cd /d "%~dp0.."
-set "ASIO=ON"
-set "ENDE="
+set "ASIO=OFF"
+set "ENDE=-frei"
 set "ZIEL=out"
-if /i "%~1"=="frei" (
-    set "ASIO=OFF"
-    set "ENDE=-frei"
-    set "ZIEL=out\weitergeben"
+if /i "%~1"=="asio" (
+    set "ASIO=ON"
+    set "ENDE="
+    set "ZIEL=out\asio"
 )
 
 call :build x64 64 || goto failed
@@ -17,7 +17,7 @@ call :build Win32 32 || goto failed
 
 echo.
 echo Fertig. Die Programme liegen in "%CD%\%ZIEL%".
-if "%ASIO%"=="ON" echo Sie enthalten ASIO und sind nur fuer diesen PC. Zum Weitergeben: tools\build.cmd frei
+if "%ASIO%"=="ON" echo Sie enthalten ASIO und sind nur fuer diesen PC. Zum Weitergeben: tools\build.cmd
 exit /b 0
 
 :failed
