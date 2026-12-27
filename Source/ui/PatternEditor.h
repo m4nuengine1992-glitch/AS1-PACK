@@ -186,6 +186,7 @@ public:
     std::function<void (juce::Component& button)> onInstrument;     // a menu with the sounds for this track
     std::function<void (const juce::File&)> onFileDropped;
     std::function<void (const NamedSound&)> onSoundDropped;
+    std::function<void (const FactoryMidi&)> onMidiDropped;
 
     /** clipID 0: nothing selected yet, the first click makes a pattern. */
     void setTarget (juce::int64 trackID, juce::int64 clipID);

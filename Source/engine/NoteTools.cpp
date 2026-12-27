@@ -1,4 +1,5 @@
 #include "NoteTools.h"
+#include "RecordedInstruments.h"
 
 #include <algorithm>
 #include <cmath>
@@ -545,29 +546,107 @@ void transpose (Content& content, int semitones)
                 note.pitch = juce::jlimit (0, 127, note.pitch + semitones);
 }
 
+namespace
+{
+double getWholeBars (const Part& part, double bar)
+{
+    return juce::jmax (1.0, std::ceil (part.length / bar - 0.01)) * bar; // a tail of a few ticks is not worth a bar
+}
+
+/** Drums do not belong on a synth, and a melody not on a kit. */
+bool suits (const Part& part, const Instrument& instrument)
+{
+    const bool isKit = instrument.type == Instrument::Type::drums;
+    const bool isSample = instrument.type == Instrument::Type::sampler && RecordedInstrument::find (instrument.sampler.builtIn) == nullptr;
+
+    if (part.pad >= 0)
+        return isKit || isSample;
+
+    return part.drums ? isKit : ! isKit || ! part.instrument.has_value();
+}
+
+Instrument getInstrumentFor (const Part& part)
+{
+    if (part.instrument.has_value())
+        return *part.instrument;
+
+    if (part.drums)
+        return Instrument::makeDrums (0);
+
+    Instrument keys;
+    keys.type = Instrument::Type::synth;
+    keys.synth = SynthPatch::getPresets()[5].second; // they can play chords
+    return keys;
+}
+
+std::vector<Note> getNotesFor (Song& song, const Part& part, bool ontoPad)
+{
+    auto notes = part.notes;
+
+    for (auto& note : notes)
+    {
+        note.id = song.nextID++;
+
+        if (ontoPad)
+            note.pitch = Instrument::firstPadNote + part.pad;
+    }
+
+    return notes;
+}
+}
+
+bool fillPattern (Song& song, const Content& content, juce::int64 clipID)
+{
+    Track* track = nullptr;
+    auto* clip = song.findNoteClip (clipID, &track);
+
+    if (clip == nullptr || content.parts.size() != 1 || ! suits (content.parts.front(), track->instrument))
+        return false;
+
+    const auto& part = content.parts.front();
+    const bool ontoPad = part.pad >= 0 && track->instrument.type == Instrument::Type::drums;
+    auto notes = getNotesFor (song, part, ontoPad);
+
+    if (ontoPad)
+        std::copy_if (clip->notes.begin(), clip->notes.end(), std::back_inserter (notes), [&] (const auto& note) { return note.pitch != Instrument::firstPadNote + part.pad; });
+
+    const bool keepsLength = ontoPad && notes.size() > part.notes.size(); // the other drums go on
+    const double length = getWholeBars (part, song.beatsPerBar);
+    clip->notes = std::move (notes);
+    song.setPatternLength (clipID, keepsLength ? juce::jmax (clip->patternLength, length) : length, false);
+    return true;
+}
+
 juce::int64 insert (Song& song, const Content& content, double atBeat, juce::int64 trackID)
 {
     juce::int64 first = 0;
+    bool wasEmpty = false;
+
+    // An empty track, or one that has only got its first sound
+    if (const auto* track = song.findTrack (trackID); track != nullptr && ! content.parts.empty())
+    {
+        const auto& part = content.parts.front();
+
+        wasEmpty = track->clips.empty() && track->noteClips.empty();
+
+        if (song.canTakeInstrument (trackID))
+            song.giveInstrument (trackID, getInstrumentFor (part), part.name);
+        else if (track->noteClips.empty() && ! track->isFrozen() && ! suits (part, track->instrument)
+                  && (track->instrument.type == Instrument::Type::synth || track->instrument.type == Instrument::Type::sampler))
+            song.replaceInstrument (trackID, getInstrumentFor (part), part.name);
+    }
 
     for (const auto& part : content.parts)
     {
-        const double bar = song.beatsPerBar;
-        const double length = juce::jmax (1.0, std::ceil (part.length / bar - 0.01)) * bar; // a tail of a few ticks is not worth a bar
-        auto* track = content.parts.size() == 1 ? song.findTrack (trackID) : nullptr;
+        const double length = getWholeBars (part, song.beatsPerBar);
+        auto* track = content.parts.size() == 1 || (&part == &content.parts.front() && wasEmpty) ? song.findTrack (trackID) : nullptr;
 
         if (track != nullptr && (! track->isInstrument() || std::any_of (track->noteClips.begin(), track->noteClips.end(), [&] (const auto& c)
                                                                          { return c.start < atBeat + length - 1.0e-6 && c.end > atBeat + 1.0e-6; })))
             track = nullptr;
 
-        // Drums do not belong on a synth, and a melody not on a kit.
-        if (track != nullptr && part.instrument.has_value())
-        {
-            const auto type = track->instrument.type;
-            const bool isKit = type == Instrument::Type::drums;
-
-            if (part.drums ? ! isKit : part.pad >= 0 ? ! isKit && type != Instrument::Type::sampler : isKit)
-                track = nullptr;
-        }
+        if (track != nullptr && ! suits (part, track->instrument))
+            track = nullptr;
 
         const bool ontoPad = part.pad >= 0 && track != nullptr && track->instrument.type == Instrument::Type::drums;
 
@@ -575,32 +654,11 @@ juce::int64 insert (Song& song, const Content& content, double atBeat, juce::int
         {
             track = &song.addTrack (part.name);
             track->volume = -6.0f; // room for the other tracks
-
-            if (part.instrument.has_value())
-            {
-                track->instrument = *part.instrument;
-            }
-            else if (part.drums)
-            {
-                track->instrument = Instrument::makeDrums (0);
-            }
-            else
-            {
-                track->instrument.type = Instrument::Type::synth;
-                track->instrument.synth = SynthPatch::getPresets()[5].second; // keys, they can play chords
-            }
+            track->instrument = getInstrumentFor (part);
         }
 
         auto& clip = song.addPattern (*track, atBeat, atBeat + length, atBeat);
-        clip.notes = part.notes;
-
-        for (auto& note : clip.notes)
-        {
-            note.id = song.nextID++;
-
-            if (ontoPad)
-                note.pitch = Instrument::firstPadNote + part.pad;
-        }
+        clip.notes = getNotesFor (song, part, ontoPad);
 
         if (first == 0)
             first = clip.id;

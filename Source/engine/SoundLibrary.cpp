@@ -25,16 +25,80 @@ const char* NamedSound::getKind() const
     return "";
 }
 
+namespace
+{
+const char* const ownFolder = "Eigene Sounds";
+const char* const unsortedFolder = "Unsortiert";
+
+/** By the pad of a kit. */
+juce::String getDrumFolder (int pad)
+{
+    static constexpr const char* folders[] { "Kicks", "Snares", "Snares", "Claps", "Snares", "Toms", "Hi-Hats/Closed Hats", "Toms",
+                                             "Hi-Hats/Closed Hats", "Toms", "Hi-Hats/Open Hats", "Percussion", "808", "Cymbals", "FX", "FX" };
+    static_assert (std::size (folders) == Instrument::numPads);
+    return folders[juce::jlimit (0, Instrument::numPads - 1, pad)];
+}
+}
+
+juce::String NamedSound::getFolder() const
+{
+    if (file != juce::File())
+        return ownFolder;
+
+    if (instrument.type == Instrument::Type::drums)
+        return "Drum-Kits";
+
+    if (instrument.type == Instrument::Type::synth)
+        return name.startsWith ("808") ? "808" : "Synths";
+
+    const int builtIn = instrument.sampler.builtIn;
+
+    if (RecordedInstrument::find (builtIn) != nullptr)
+        return "Instrumente";
+
+    if (const auto* sound = OneShot::find (builtIn))
+        return juce::String (sound->group) != "Hi-Hats" ? sound->group : name.startsWith ("Open") ? "Hi-Hats/Open Hats" : "Hi-Hats/Closed Hats";
+
+    return builtIn >= 0 ? getDrumFolder (builtIn % Instrument::numPads) : juce::String (ownFolder);
+}
+
+juce::String SoundLibrary::getMidiFolder (const LoopInfo& info)
+{
+    if (info.pad >= 0)
+        return getDrumFolder (info.pad);
+
+    return info.category == LoopInfo::Category::unknown ? juce::String (unsortedFolder) : juce::String::fromUTF8 (LoopInfo::getCategoryName (info.category));
+}
+
+int SoundLibrary::compareFolders (const juce::String& a, const juce::String& b)
+{
+    const auto rank = [] (const juce::String& folder) { return folder == ownFolder ? 0 : folder == unsortedFolder ? 2 : 1; };
+    return rank (a) != rank (b) ? rank (a) - rank (b) : a.compareNatural (b);
+}
+
+Pad SoundLibrary::makePad (int builtIn)
+{
+    if (OneShot::find (builtIn) != nullptr)
+        return OneShot::makePad (builtIn - Instrument::firstOneShot);
+
+    for (int kit = 0; kit < Instrument::numKits; ++kit)
+        for (const auto& pad : Instrument::makeDrums (kit).pads)
+            if (pad.builtIn == builtIn)
+                return pad;
+
+    jassertfalse;
+    return {};
+}
+
 //==============================================================================
 std::vector<NamedSound> SoundLibrary::getSounds() const
 {
     std::vector<NamedSound> sounds;
 
-    for (const auto& file : folder.findChildFiles (juce::File::findFiles, false, juce::String ("*") + extension))
-        if (NamedSound sound; load (file, sound).wasOk())
-            sounds.push_back (std::move (sound));
-
-    std::sort (sounds.begin(), sounds.end(), [] (const auto& a, const auto& b) { return a.name.compareNatural (b.name) < 0; });
+    if (folder != juce::File())
+        for (const auto& file : folder.findChildFiles (juce::File::findFiles, false, juce::String ("*") + extension))
+            if (NamedSound sound; load (file, sound).wasOk())
+                sounds.push_back (std::move (sound));
 
     for (int kit = 0; kit < Instrument::numKits; ++kit)
         sounds.push_back ({ Instrument::getKitName (kit), Instrument::makeDrums (kit), {} });
@@ -56,12 +120,15 @@ std::vector<NamedSound> SoundLibrary::getSounds() const
         sounds.push_back ({ juce::String::fromUTF8 (name), instrument, {} });
     }
 
-    for (const int pad : Instrument::makeDrums (0).getPadOrder())
-        for (int kit = 0; kit < Instrument::numKits; ++kit)
-        {
-            const auto sound = Instrument::makeDrums (kit).pads[(size_t) pad];
+    for (int kit = 0; kit < Instrument::numKits; ++kit)
+        for (const auto& sound : Instrument::makeDrums (kit).pads)
             sounds.push_back ({ sound.name + " " + Instrument::getKitName (kit), Instrument::makeSampler (sound), {} });
-        }
+
+    std::stable_sort (sounds.begin(), sounds.end(), [] (const auto& a, const auto& b)
+    {
+        const int folders = compareFolders (a.getFolder(), b.getFolder());
+        return folders != 0 ? folders < 0 : a.name.compareNatural (b.name) < 0;
+    });
 
     return sounds;
 }

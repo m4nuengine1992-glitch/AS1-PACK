@@ -881,6 +881,13 @@ void ArrangeView::mouseDoubleClick (const juce::MouseEvent& e)
         return;
     }
 
+    if (onOpenEmpty && ! session.isRecording() && getLanes().contains (e.getPosition()) && juce::isPositiveAndBelow (index, (int) song.tracks.size())
+         && song.canTakeInstrument (song.tracks[(size_t) index].id))
+    {
+        onOpenEmpty (song.tracks[(size_t) index].id);
+        return;
+    }
+
     if (session.isRecording() || ! getLanes().contains (e.getPosition()) || ! juce::isPositiveAndBelow (index, (int) song.tracks.size())
          || ! song.tracks[(size_t) index].isInstrument() || hitTestClip (e.getPosition()).clipID != 0)
         return;

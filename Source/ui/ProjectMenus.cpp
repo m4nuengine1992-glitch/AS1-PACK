@@ -374,5 +374,6 @@ void MainComponent::addPresetsTo (juce::PopupMenu& menu, juce::int64 trackID)
         presets.addSubMenu (utf8 ("Preset löschen"), old);
     }
 
-    menu.addSubMenu (trackID != 0 ? "Benutzer-Presets" : "Aus Benutzer-Preset", presets, trackID != 0 || ! files.isEmpty());
+    if (trackID != 0 || ! files.isEmpty())
+        menu.addSubMenu (trackID != 0 ? "Benutzer-Presets" : "Aus Benutzer-Preset", presets);
 }
