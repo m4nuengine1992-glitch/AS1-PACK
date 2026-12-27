@@ -13,6 +13,8 @@ Beide Aufrufe lassen die Prüfungen laufen. Programme mit ASIO dürfen erst weit
 
 Den Installer für 64 und 32 Bit macht NSIS aus `tools/installer.nsi` (Aufruf steht oben in der Datei). Er braucht keine Admin-Rechte und lässt Projekte und Einstellungen unverändert.
 
+Die Pakete für den Microsoft Store (MSIX, 64 und 32 Bit) macht `tools/store/package.py` aus denselben Programmen, Aufruf oben in der Datei. Den Store-Namen und den Herausgeber zeigt das Partner Center unter Product identity. Der Store verlangt als erste Zahl der Version mindestens 1, deshalb wird aus 0.71.0 dort 1.71.0.0.
+
 ## Bedienung
 
 | Taste | Funktion |

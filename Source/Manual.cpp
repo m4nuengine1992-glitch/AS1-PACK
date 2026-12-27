@@ -1,3 +1,13 @@
+#if defined (_WIN32)
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #ifndef WIN32_LEAN_AND_MEAN
+  #define WIN32_LEAN_AND_MEAN
+ #endif
+ #include <windows.h>
+#endif
+
 #include "Manual.h"
 #include "TextData.h"
 
@@ -60,6 +70,35 @@ pre { white-space: pre-wrap; font: 13px/1.5 Consolas, monospace; }
 )") + body + "</body>\n</html>\n";
 }
 
+/** Where a file really lies. Installed from the Microsoft Store, Windows moves new files in AppData to a folder of
+    the package, and only AS1 PAC itself finds them under their old path. The browser needs the real one. */
+juce::File getRealFile (const juce::File& file)
+{
+   #if JUCE_WINDOWS
+    const auto handle = CreateFileW (file.getFullPathName().toWideCharPointer(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                     nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+
+    if (handle == INVALID_HANDLE_VALUE)
+        return file;
+
+    wchar_t path[2048] {};
+    const auto length = GetFinalPathNameByHandleW (handle, path, (DWORD) std::size (path), FILE_NAME_NORMALIZED);
+    CloseHandle (handle);
+
+    if (length == 0 || length >= std::size (path))
+        return file;
+
+    const juce::String real (path);
+
+    if (real.startsWith ("\\\\?\\UNC\\"))
+        return juce::File ("\\\\" + real.substring (8));
+
+    return juce::File (real.startsWith ("\\\\?\\") ? real.substring (4) : real);
+   #else
+    return file;
+   #endif
+}
+
 juce::Result show (const juce::File& file, const juce::String& page)
 {
     if (const auto made = file.getParentDirectory().createDirectory(); made.failed())
@@ -68,8 +107,8 @@ juce::Result show (const juce::File& file, const juce::String& page)
     if (! file.replaceWithText (page))
         return juce::Result::fail (utf8 ("Die Datei konnte nicht geschrieben werden: ") + file.getFullPathName());
 
-    return file.startAsProcess() ? juce::Result::ok()
-                                 : juce::Result::fail (utf8 ("Die Datei konnte nicht geöffnet werden: ") + file.getFullPathName());
+    return getRealFile (file).startAsProcess() ? juce::Result::ok()
+                                               : juce::Result::fail (utf8 ("Die Datei konnte nicht geöffnet werden: ") + file.getFullPathName());
 }
 
 juce::String getText (const char* data, int size)      { return juce::String::fromUTF8 (data, size); }
