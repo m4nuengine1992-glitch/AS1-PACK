@@ -226,6 +226,11 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
 - **Ansichtsgröße:** `Datei`, `Ansichtsgröße` skaliert die gesamte Oberfläche von 70 % bis 125 %, Standard sind 80 %.
 - **Tastenkürzel:** F1 zeigt alle Belegungen. Bereits vergebene Tasten werden der neuen Funktion zugewiesen, die bisherige Funktion wird angezeigt.
 
+### Updates
+
+- **Update-Hinweis:** Beim Start sieht AS1 PAC im Hintergrund auf der Website nach, ob es eine neuere Version gibt. Falls ja, erscheint oben rechts die Schaltfläche `Update` mit der Versionsnummer, nie während Wiedergabe oder Aufnahme. Ein Klick darauf bietet den Download an, geladen und installiert wird nichts von selbst. Ohne Internetverbindung entfällt der Hinweis.
+- **Ausschalten:** `Datei`, `Hilfe`, `Beim Start nach Updates suchen`. Die Fassung aus dem Microsoft Store sucht nicht selbst, sie wird über den Store aktualisiert.
+
 ## Dateien
 
 `Name.m4nu` ist die Projektdatei, `Name Audio` enthält die verwendeten Audiodateien, `Name Stände` die Projektstände. Zum Sichern oder Weitergeben alles gemeinsam kopieren. Aufnahmen aus nicht gespeicherten Projekten liegen in `Musik\M4NU DAW\Aufnahmen`, Vorlagen und Spur-Presets in `Vorlagen` und `Spur-Presets` im selben Ordner. Das Rauschprofil liegt als `Raumprofil.wav` in `%APPDATA%\M4NU`.
@@ -246,6 +251,7 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
 - `Source/ui/`: die Oberfläche. `Elements`: was unter den Spuren aufgeht, dazu das Aufnahme-Menü. `MixStage`, `ReferencePanel`: Mix A bis D und Referenztrack. `Stage`: Farben und Schaltflächen, die mehrere Teile gemeinsam haben. `HistoryPanel`: der Verlauf.
 - `Source/Session`: das offene Projekt mit Undo, Import, Aufnahme, Speichern. `SessionFiles`: Projektstände, Vorlagen und Presets. `ProjectPackage`: Projekt samt Audio in einer Datei.
 - `Source/Manual`: Anleitung und Lizenzen unter `Datei`, `Hilfe`. Die Anleitung entsteht aus den Abschnitten Bedienung und Dateien dieser README.
+- `Source/UpdateCheck`: fragt beim Start die Datei `as1-pac-version.txt` der Website ab. Darin steht nur die Nummer der neuesten Version, zum Beispiel `0.74.0`. Bei jedem neuen Download auf der Website muss sie mitgeändert werden. `tests/update_check.cpp` prüft die Abfrage mit einem eigenen kleinen Server.
 - `Source/PluginLibrary`: sucht VST3-Plugins, jedes in einem eigenen Prozess, damit fehlerhafte Plugins AS1 PAC nicht beenden. `Source/BackupKeeper`: automatische Sicherung. `Source/CrashNote`: hält fest, in welchem Plugin AS1 PAC abgestürzt ist.
 - `Source/ui/`: Oberfläche. `Shortcuts`: Tastenbelegung.
 - `plugins/`: eigene Effekte, dazu V0K4LZ (`vok4lz/`) und Master Channel (`master/`) mit unverändertem Quellcode der Einzel-Plugins (V0K4LZ 1.1.1, Master Channel 1.1.0, beide ohne Werks-Presets). Außerdem freie Plugins anderer, alle unter MIT-Lizenz, die Lizenztexte stehen in `Lizenzen.txt` und müssen beim Weitergeben dabei sein: `airwindows/` (Chris Johnson, Paul Walker), `mda/` (Paul Kellett, M.I. Hollemans), `signalsmith/` (Geraint Luff, verwendet in Pitch & Formant).

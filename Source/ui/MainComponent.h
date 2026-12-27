@@ -12,6 +12,7 @@
 #include "ExportPanel.h"
 #include "FlowPanel.h"
 #include "Shortcuts.h"
+#include "UpdateCheck.h"
 #include "engine/DeviceIO.h"
 #include "engine/DeviceKeeper.h"
 #include "engine/InputCheck.h"
@@ -118,6 +119,8 @@ private:
     void rememberProject (const juce::File&);
     juce::Array<juce::File> getRecentProjects() const;
     void showShortcuts();
+    void lookForUpdate();       // shows the button once there is something new
+    void showUpdate();
     bool perform (Action);
     void chooseExport (const ExportPanel::Choice&);
     void startExport (const ExportPanel::Choice&, const juce::File&);
@@ -162,6 +165,8 @@ private:
     juce::TextButton fileButton, startButton, playButton,
                      metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, mixerButton, pocketButton, lyricsButton, browserButton, snapButton, monitorButton, addTrackButton;
     Stage::ArrowButton recordMenuButton;            // everything about recording, beside the button that starts it
+    juce::TextButton updateButton;                  // only there when the website has a newer version
+    UpdateCheck updates;
     juce::Slider tempo { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
     juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::ComboBox metre;
