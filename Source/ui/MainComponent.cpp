@@ -301,6 +301,11 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     undoButton.onMenu = redoButton.onMenu = [this] { showHistory(); };
     setUp (addTrackButton, "+ Spur", "Neue Spur: Audio, Drums, Synth, Sampler, Plugin, Gruppe oder Effekt", [this] { showTrackMenu(); });
 
+    setUp (updateButton, "", "Neue Version von AS1 PAC verfügbar", [this] { showUpdate(); });
+    updateButton.setColour (juce::TextButton::buttonColourId, Colours::accent);
+    updateButton.setColour (juce::TextButton::textColourOffId, Colours::onAccent);
+    updateButton.setVisible (false);
+
     const auto setUpToggle = [&] (juce::TextButton& button, const char* text, const char* tooltip, const char* key, bool initially, std::function<void (bool)> apply)
     {
         setUp (button, text, tooltip, [this, &button, key, apply]
@@ -768,6 +773,13 @@ void MainComponent::showFileMenu()
     help.addItem ("Anleitung", [tell] { tell (Manual::open (getDataFolder())); });
     help.addItem ("Lizenzen", [tell] { tell (Manual::openLicences (getDataFolder())); });
     help.addSeparator();
+
+    if (UpdateCheck::isNeeded())
+    {
+        const bool looks = settings.getBoolValue ("lookForUpdates", true);
+        help.addItem ("Beim Start nach Updates suchen", true, looks, [this, looks] { settings.setValue ("lookForUpdates", ! looks); });
+    }
+
     help.addItem (juce::String ("AS1 PAC ") + JUCE_APPLICATION_VERSION_STRING + (sizeof (void*) == 8 ? ", 64 Bit" : ", 32 Bit"), false, false, [] {});
     menu.addSubMenu ("Hilfe", help);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (fileButton).withDeletionCheck (*this));
@@ -1243,6 +1255,54 @@ void MainComponent::showShortcuts()
     shortcutWindow = options.launchAsync();
 }
 
+void MainComponent::lookForUpdate()
+{
+    if (! settings.getBoolValue ("lookForUpdates", true) || ! UpdateCheck::isNeeded())
+    {
+        updateButton.setVisible (false);
+        return;
+    }
+
+    updates.start(); // only the first time
+
+    // Nothing appears while somebody is recording or listening.
+    if (updateButton.isVisible() || session.isRecording() || engine.isPlaying())
+        return;
+
+    const auto version = updates.getAnswer();
+
+    if (UpdateCheck::isNewer (version, JUCE_APPLICATION_VERSION_STRING) && version != settings.getValue ("skippedUpdate"))
+    {
+        updateButton.setButtonText ("Update " + version);
+        updateButton.setVisible (true);
+    }
+}
+
+void MainComponent::showUpdate()
+{
+    const auto version = updates.getAnswer();
+    ask (juce::MessageBoxOptions()
+        .withIconType (juce::MessageBoxIconType::NoIcon)
+        .withTitle ("Update")
+        .withMessage ("AS1 PAC " + version + utf8 (" ist verfügbar, installiert ist ") + JUCE_APPLICATION_VERSION_STRING
+                          + utf8 (".\n\n\"Herunterladen\" öffnet die Download-Seite im Browser. Projekte und Einstellungen bleiben bei der Installation erhalten."))
+        .withButton ("Herunterladen", 1)
+        .withButton (utf8 ("Später"), 2)
+        .withButton (utf8 ("Version überspringen"), 3)
+        .withAssociatedComponent (this),
+        [this, version] (int result)
+        {
+            if (result == 1 && ! UpdateCheck::getDownloadPage().launchInDefaultBrowser())
+                showProblem (utf8 ("Der Browser konnte nicht geöffnet werden. Download-Seite: ") + UpdateCheck::getDownloadPage().toString (false));
+
+            if (result == 3)
+            {
+                settings.setValue ("skippedUpdate", version);
+                updateButton.setVisible (false);
+            }
+        });
+}
+
 void MainComponent::chooseExport (const ExportPanel::Choice& choice)
 {
     if (choice.onlyMeasure)
@@ -1686,6 +1746,7 @@ void MainComponent::timerCallback()
     engine.collectLiveSounds();
     engine.updatePlugins();
     updateLoad();
+    lookForUpdate();
     rack.update();
     rack.tellCrashed();
 
@@ -1831,6 +1892,7 @@ void MainComponent::resized()
     place (loopButton, 52);
     place (undoButton, 53);
     place (redoButton, 53);
+    updateButton.setBounds (top.removeFromRight (juce::jmin (150, top.getWidth())));
 
     area.removeFromTop (8);
     auto info = area.removeFromBottom (22);

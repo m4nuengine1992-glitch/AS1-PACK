@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.73.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.74.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -165,6 +165,9 @@ if(M4NU_BUILD_APP)
         plugins/BuiltInBase.h
         plugins/BuiltInPlugins.h
         plugins/Equaliser.cpp
+        plugins/As1Eq.cpp
+        plugins/as1eq/Source/EqAdvice.cpp
+        plugins/as1eq/Source/EqAdvice.h
         plugins/Limiter.cpp
         plugins/MasterChannel.cpp
         plugins/Vok4lz.cpp
@@ -207,6 +210,8 @@ if(M4NU_BUILD_APP)
         Source/PluginCheck.h
         Source/PluginLibrary.cpp
         Source/PluginLibrary.h
+        Source/UpdateCheck.cpp
+        Source/UpdateCheck.h
         Source/engine/DeviceIO.cpp
         Source/engine/DeviceIO.h
         Source/engine/DeviceKeeper.cpp
@@ -312,6 +317,18 @@ if(BUILD_TESTING)
         add_test(NAME DAW.Engine.${part} COMMAND daw_engine_check ${part}/4)
         set_tests_properties(DAW.Engine.${part} PROPERTIES TIMEOUT 1200)
     endforeach()
+
+    juce_add_console_app(daw_update_check PRODUCT_NAME "daw_update_check")
+    target_sources(daw_update_check PRIVATE Source/UpdateCheck.cpp Source/UpdateCheck.h tests/update_check.cpp)
+    target_include_directories(daw_update_check PRIVATE Source)
+    target_compile_definitions(daw_update_check PRIVATE
+        JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
+    target_link_libraries(daw_update_check PRIVATE
+        juce::juce_events
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags)
+    add_test(NAME DAW.Update COMMAND daw_update_check)
+    set_tests_properties(DAW.Update PROPERTIES TIMEOUT 120)
 
     if(M4NU_BUILD_APP)
         juce_add_console_app(daw_plugin_check PRODUCT_NAME "daw_plugin_check")
