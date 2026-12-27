@@ -1,5 +1,6 @@
 #include "PluginHost.h"
 
+#include <algorithm>
 #include <cmath>
 
 DelayLine::DelayLine (int longestDelay)  : ring (2, juce::nextPowerOfTwo (longestDelay + maxBlock))
@@ -26,8 +27,26 @@ void DelayLine::process (const float* const* in, float* const* out, int numFrame
 }
 
 //==============================================================================
+namespace
+{
+/** Only plugins of our own: with nothing coming in, nothing new comes out, whatever the song or their settings do.
+    Others may play by themselves, and nobody would notice that they want to start. */
+bool onlyAnswers (const juce::String& plugin)
+{
+    static const juce::StringArray keys { "vok4lz", "eq", "smooth", "fet", "compressor", "limiter", "hall", "delay", "demon", "aw-GrindAmp", "aw-Galactic3" };
+    return plugin.startsWith ("m4nu:") && keys.contains (plugin.fromFirstOccurrenceOf (":", false, false));
+}
+
+/** Below -140 dB */
+bool isSilent (const float* samples, int numFrames) noexcept
+{
+    const auto range = juce::FloatVectorOperations::findMinAndMax (samples, numFrames);
+    return range.getStart() > -1.0e-7f && range.getEnd() < 1.0e-7f;
+}
+}
+
 PluginHost::Slot::Slot (const Insert& insert, std::unique_ptr<juce::AudioProcessor> p, const juce::String& e)
-    : id (insert.id), listens (insert.sidechain != 0), error (e), processor (std::move (p))
+    : id (insert.id), listens (insert.sidechain != 0), mayRest (onlyAnswers (insert.plugin)), error (e), processor (std::move (p))
 {
     bypass = insert.bypass;
     wet = insert.bypass ? 0.0f : 1.0f;
@@ -128,6 +147,15 @@ void PluginHost::Slot::prepareUnguarded (double rate, bool offline)
     work.clear();
     latency = juce::jlimit (0, 1 << 20, processor->getLatencySamples());
     latencyChanged = false;
+    silentFrames = 0;
+    resting = false;
+
+    // An export takes no shortcuts. The time is long, so that slow release times are over, too.
+    if (const double tail = processor->getTailLengthSeconds(); mayRest && ! offline && tail < 60.0)
+        restAfter = (juce::int64) (rate * (10.0 + tail)) + latency;
+    else
+        restAfter = std::numeric_limits<juce::int64>::max();
+
     processor->addListener (this);
 }
 
@@ -149,6 +177,30 @@ juce::AudioProcessorParameter* PluginHost::Slot::findParameter (const juce::Stri
     return nullptr;
 }
 
+bool PluginHost::Slot::canSkip (const float* left, const float* right, const float* const* side, int numFrames) noexcept
+{
+    if (restAfter == std::numeric_limits<juce::int64>::max())
+        return false;
+
+    if (! isSilent (left, numFrames) || ! isSilent (right, numFrames)
+         || (side != nullptr && listens && (! isSilent (side[0], numFrames) || ! isSilent (side[1], numFrames))))
+    {
+        silentFrames = 0;
+        resting.store (false, std::memory_order_relaxed);
+        return false;
+    }
+
+    // What comes out is looked at after the plugin has run, see process().
+    if (silentFrames < restAfter)
+    {
+        silentFrames += numFrames;
+        return false;
+    }
+
+    resting.store (true, std::memory_order_relaxed);
+    return true;
+}
+
 void PluginHost::Slot::process (float* left, float* right, int numFrames, juce::MidiBuffer& midi,
                                 DelayLine* dry, int dryDelay, const float* const* side) noexcept
 {
@@ -164,6 +216,14 @@ void PluginHost::Slot::process (float* left, float* right, int numFrames, juce::
     {
         juce::FloatVectorOperations::copy (dryOut[0], left, numFrames);
         juce::FloatVectorOperations::copy (dryOut[1], right, numFrames);
+    }
+
+    if (canSkip (left, right, side, numFrames))
+    {
+        for (size_t channel = 0; channel < 2; ++channel)
+            juce::FloatVectorOperations::clear (channel == 0 ? left : right, numFrames);
+
+        return;
     }
 
     const int inputs = processor->getMainBusNumInputChannels(), outputs = processor->getMainBusNumOutputChannels();
@@ -209,7 +269,9 @@ void PluginHost::Slot::process (float* left, float* right, int numFrames, juce::
         if (! processor->isSuspended())
         {
             juce::AudioBuffer<float> view (work.getArrayOfWritePointers(), work.getNumChannels(), numFrames);
+            const auto start = juce::Time::getHighResolutionTicks();
             working = run ([&] { processor->processBlock (view, midi); }) && outputs > 0;
+            busyTicks.store (busyTicks.load (std::memory_order_relaxed) + juce::Time::getHighResolutionTicks() - start, std::memory_order_relaxed);
         }
     }
 
@@ -222,6 +284,10 @@ void PluginHost::Slot::process (float* left, float* right, int numFrames, juce::
 
     if (! juce::exactlyEqual (sum, 0.0f))
         working = false;
+
+    // It still rings.
+    if (silentFrames > 0 && (! isSilent (wetSignal[0], numFrames) || ! isSilent (wetSignal[1], numFrames) || ! isSilent (dryOut[0], numFrames) || ! isSilent (dryOut[1], numFrames)))
+        silentFrames = 0;
 
     const float target = working && ! bypass.load (std::memory_order_relaxed) ? 1.0f : 0.0f;
     float* const out[] { left, right };
@@ -454,6 +520,22 @@ std::vector<juce::int64> PluginHost::takeCrashed()
         if (slot->hasCrashed() && ! std::exchange (slot->crashTold, true))
             result.push_back (id);
 
+    return result;
+}
+
+std::vector<std::pair<juce::int64, double>> PluginHost::readLoads()
+{
+    const auto now = juce::Time::getHighResolutionTicks();
+    const auto passed = (double) juce::jmax ((juce::int64) 1, now - std::exchange (lastLoadTicks, now));
+    std::vector<std::pair<juce::int64, double>> result;
+
+    for (auto& [id, slot] : slots)
+    {
+        const auto busy = slot->busyTicks.load (std::memory_order_relaxed);
+        result.emplace_back (id, (double) (busy - std::exchange (slot->lastBusyTicks, busy)) / passed);
+    }
+
+    std::sort (result.begin(), result.end(), [] (const auto& a, const auto& b) { return a.second > b.second; });
     return result;
 }
 

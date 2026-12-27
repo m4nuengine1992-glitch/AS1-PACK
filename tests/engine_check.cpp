@@ -1,6 +1,7 @@
 // Checks the core and the project handling without a window or an audio device.
 
 #include "engine/DeviceIO.h"
+#include "engine/DeviceKeeper.h"
 #include "engine/InputCheck.h"
 #include "engine/InputTest.h"
 #include "engine/Loudness.h"
@@ -13,6 +14,7 @@
 #include "engine/LatencyTuner.h"
 #include "ControlSurface.h"
 #include "Session.h"
+#include "BackupKeeper.h"
 #include "ProjectPackage.h"
 #include "engine/Exporter.h"
 #include "engine/Mp3Writer.h"
@@ -4817,6 +4819,85 @@ static std::unique_ptr<juce::AudioProcessor> makeTestPlugin (const Insert& inser
     return nullptr;
 }
 
+static Insert makeInsert (Song& song, const juce::String& plugin);
+
+/** With nothing to do, a plugin is left out, and nobody hears it. */
+static void checkResting (const juce::File& folder)
+{
+    std::printf ("\nPlugins ohne Signal\n");
+    static constexpr int rate = 8000, delay = 400;     // a low rate, because it takes a while
+    const auto factory = [] (const Insert&, double, int, juce::String&) -> std::unique_ptr<juce::AudioProcessor> { return std::make_unique<TestPlugin> (TestPlugin::Kind::effect, delay); };
+
+    // Sound, 15 seconds of nothing, sound
+    Buffer audio (1, rate * 20);
+    audio.clear();
+    const auto noise = makeNoise (1, rate * 2, 17);
+    audio.copyFrom (0, 0, noise, 0, 0, rate * 2);
+    audio.copyFrom (0, rate * 17 + 123, noise, 0, 0, rate * 2);
+    const auto file = writeWav (folder, "pause.wav", audio, rate);
+
+    const auto run = [&] (const juce::String& key, bool offline, std::vector<bool>& resting)
+    {
+        Song song = songWith (file, 20.0);
+        song.tracks[0].inserts.push_back (makeInsert (song, key));
+        const auto id = song.tracks[0].inserts[0].id;
+        PlaybackEngine engine (factory);
+        engine.prepare (rate);
+
+        if (offline)
+            engine.getPlugins().prepare (rate, true);
+
+        engine.setSong (song);
+
+        if (offline)
+            engine.getPlugins().prepare (rate, true);
+
+        engine.seek (0.0);
+        waitUntilReady (engine);
+        engine.play();
+        Buffer out (2, rate * 20);
+
+        for (int second = 0; second < 20; ++second)
+        {
+            for (int at = second * rate; at < (second + 1) * rate; at += 160)
+                processBlock (engine, out.getWritePointer (0, at), out.getWritePointer (1, at), 160);
+
+            resting.push_back (engine.getPlugins().find (id)->isResting());
+            juce::Thread::sleep (20);
+        }
+
+        return out;
+    };
+
+    std::vector<bool> own, other, exported;
+    const auto withRest = run ("m4nu:eq", false, own), without = run ("fremd", false, other), offline = run ("m4nu:eq", true, exported);
+    const auto anyOf = [] (const std::vector<bool>& all) { return std::find (all.begin(), all.end(), true) != all.end(); };
+    check (! own[1] && ! own[10] && own[14] && own[16] && ! own[17] && ! own[19], "Ruht nach zehn Sekunden Stille und wacht mit dem ersten Ton auf");
+    check (! anyOf (other) && ! anyOf (exported), "Fremde Plugins laufen immer, beim Export alle");
+    check (juce::exactlyEqual (maxDifference (withRest, 0, without, 0, rate * 20), 0.0f) && juce::exactlyEqual (maxDifference (withRest, 0, offline, 0, rate * 20), 0.0f)
+             && withRest.getMagnitude (rate * 17, rate * 2) > 0.1f, "Zu hoeren ist davon nichts, auch nicht am Einsatz");
+
+    // Who takes how long
+    {
+        Song song = songWith (file, 20.0);
+        song.tracks[0].inserts.push_back (makeInsert (song, "fremd"));
+        PlaybackEngine engine (factory);
+        engine.prepare (rate);
+        engine.setSong (song);
+        waitUntilReady (engine);
+        engine.getPlugins().readLoads();
+        Buffer out (2, 160);
+
+        for (int i = 0; i < 200; ++i)
+            processBlock (engine, out.getWritePointer (0), out.getWritePointer (1), 160);
+
+        const auto loads = engine.getPlugins().readLoads();
+        juce::Thread::sleep (5);
+        const auto idle = engine.getPlugins().readLoads();
+        check (loads.size() == 1 && loads[0].first == song.tracks[0].inserts[0].id && loads[0].second > 0.0 && loads[0].second <= 1.0 && juce::exactlyEqual (idle[0].second, 0.0), "Die Last wird je Plugin gemessen");
+    }
+}
+
 static Insert makeInsert (Song& song, const juce::String& plugin)
 {
     Insert insert;
@@ -7234,6 +7315,8 @@ struct TestDriver
     std::vector<Mode> modes;
     juce::StringArray opened;               // every microphone that ever was
     bool isGone = false;                    // refuses everything from now on
+    juce::StringArray absent;               // not plugged in
+    juce::StringArray renamed;              // name before, name now
 
     struct Device final : public juce::AudioIODevice, private juce::Thread
     {
@@ -7248,7 +7331,7 @@ struct TestDriver
 
         juce::String open (const juce::BigInteger& ins, const juce::BigInteger& outs, double, int size) override
         {
-            if (! mode.opens || driver.isGone)
+            if (! mode.opens || driver.isGone || driver.absent.contains (input) || driver.absent.contains (getName()))
                 return "Besetzt";
 
             driver.opened.add (input);
@@ -7322,7 +7405,18 @@ struct TestDriver
         Type (TestDriver& d, Mode m)  : AudioIODeviceType (m.name), driver (d), mode (std::move (m)) {}
 
         void scanForDevices() override                                                  {}
-        juce::StringArray getDeviceNames (bool isInput) const override                  { return isInput ? mode.inputs : juce::StringArray { "Boxen", "iRig Ausgang" }; }
+        juce::StringArray getDeviceNames (bool isInput) const override
+        {
+            juce::StringArray names;
+
+            for (const auto& name : isInput ? mode.inputs : juce::StringArray { "Boxen", "iRig Ausgang" })
+                if (! driver.absent.contains (name))
+                    names.add (name == driver.renamed[0] ? driver.renamed[1] : name);
+
+            return names;
+        }
+
+        void tellChange()                                                               { callDeviceChangeListeners(); }
         int getDefaultDeviceIndex (bool) const override                                 { return 0; }
         int getIndexOfDevice (juce::AudioIODevice*, bool) const override                { return 0; }
         bool hasSeparateInputsAndOutputs() const override                               { return true; }
@@ -7497,6 +7591,256 @@ static void checkLatencyTuner()
     check (run ("Andere").state == State::lost, "Ein verschwundenes Geraet wird gemeldet");
 }
 
+/** The program dies while a take is being recorded. */
+static void checkCutOffRecording (const juce::File& root)
+{
+    std::printf ("\nAbsturz waehrend der Aufnahme\n");
+    const int rate = 48000, latency = 700;
+    const auto folder = root.getChildFile ("abgebrochen"), backups = folder.getChildFile ("Sicherungen"), crashed = folder.getChildFile ("nach dem Absturz");
+    crashed.createDirectory();
+    const auto voice = makeNoise (1, rate * 8, 91);
+    PlaybackEngine engine;
+    Session session (engine, folder.getChildFile ("Aufnahmen"));
+    engine.prepare (rate, latency);
+    Loopback device (engine, latency);
+    device.wired = false;
+    auto keeper = std::make_unique<BackupKeeper> (session, backups);
+    const auto countFiles = [&] (const char* pattern) { return backups.getNumberOfChildFiles (juce::File::findFiles, pattern); };
+    const auto settle = [&] { for (int i = 0; i < 200; ++i) { keeper->update(); juce::Thread::sleep (2); } };
+
+    /** Keeps what would be on the disk now. Which number the next program gets is up to the system. */
+    const auto crash = [&]
+    {
+        for (const char* ending : { ".m4nu", ".takes" })
+            for (const auto& entry : backups.findChildFiles (juce::File::findFiles, false, juce::String ("*") + ending))
+                for (int i = 1; i <= 16; ++i)
+                {
+                    const auto copy = crashed.getChildFile ("Sicherung " + juce::String (i) + ending);
+                    copy.deleteFile();
+                    entry.copyFileTo (copy);
+                }
+    };
+    const auto isVoice = [&] (const Clip& clip)
+    {
+        const auto take = readWav (clip.file);
+        const int offset = -(int) std::llround (clip.fileStart * rate), frames = juce::jmin (take.getNumSamples() - offset, voice.getNumSamples());
+        return frames > rate && juce::exactlyEqual (maxDifference (take, offset + 2000, voice, 2000, frames - 2000, 0), 0.0f);
+    };
+
+    session.edit ([] (Song& s) { s.tracks[0].name = "Beat"; s.tracks[1].name = "Lead"; });
+    const int lead = 1;
+    keeper->prepareForRecording();
+    check (session.startRecording (0.0, false).wasOk(), "Aufnahme laeuft");
+    juce::Thread::sleep (100);
+    while (! engine.isReady()) { device.run (64); juce::Thread::sleep (1); }
+    const int already = (int) std::llround (engine.getPositionSeconds() * rate);
+    device.run (rate * 4, &voice, already);
+    juce::Thread::sleep (200);
+    keeper->update();
+    check (countFiles ("*.m4nu") == 1 && countFiles ("*.takes") == 1, "Projekt und laufende Aufnahme sind vermerkt");
+
+    // The file as it is at this moment, its header only knows what was flushed.
+    const auto running = session.getRunningTakes();
+    const auto takeFile = running.empty() ? juce::File() : running[0].file;
+    const auto kept = folder.getChildFile ("take.wav");
+    check (running.size() == 1 && running[0].trackIndex == lead && takeFile.copyFileTo (kept), "Die Datei liegt auf der Platte");
+    crash();
+
+    {
+        // The original goes on being written, so the copy stands in for it.
+        for (const auto& entry : crashed.findChildFiles (juce::File::findFiles, false, "*.takes"))
+            entry.replaceWithText (entry.loadFileAsString().replace (takeFile.getFullPathName(), kept.getFullPathName()));
+
+        PlaybackEngine other;
+        other.prepare (rate, latency);
+        Session rescued (other, folder.getChildFile ("Aufnahmen 2"));
+        BackupKeeper next (rescued, crashed);
+        const auto takes = next.getLeftOverTakes();
+        check (next.getLeftOver() != juce::File() && takes.size() == 1, "Der naechste Start findet beides");
+        check (rescued.openBackup (next.getLeftOver()).wasOk() && rescued.addTakes (takes) == 1, "Projekt und Take kommen zurueck");
+        next.keepLeftOverUntilNextWrite();
+        const auto& track = rescued.getSong().tracks[(size_t) lead];
+        check (track.name == "Lead" && track.clips.size() == 1 && track.clips[0].getLength() > 2.5 && isVoice (track.clips[0]), "Auf der richtigen Spur, samplegenau an der gesungenen Stelle");
+        check (rescued.addTakes (takes) == 0, "Kein Take kommt doppelt");
+        rescued.undo();
+        check (rescued.getSong().tracks[(size_t) lead].clips.empty(), "Und laesst sich rueckgaengig machen");
+
+        auto lost = takes;
+        lost[0].trackName = "Neue Spur";
+        lost[0].trackIndex = 7;
+        const auto count = rescued.getSong().tracks.size();
+        check (rescued.addTakes (lost) == 1 && rescued.getSong().tracks.size() == count + 1 && rescued.getSong().tracks.back().name == "Neue Spur" && rescued.getSong().tracks.back().clips.size() == 1, "Fehlt die Spur, bekommt der Take eine neue");
+        lost[0].file = folder.getChildFile ("gibt es nicht.wav");
+        check (rescued.addTakes (lost) == 0, "Eine fehlende Datei wird uebergangen");
+        lost = takes;
+        lost[0].from = 0.0;
+        lost[0].to = 1.0;
+        lost[0].loops = true;
+        rescued.undo();
+        check (rescued.addTakes (lost) == 1 && rescued.getSong().tracks[(size_t) lead].takes.size() >= 3 && std::abs (rescued.getSong().tracks[(size_t) lead].clips[0].getLength() - 1.0) < 0.02, "Im Loop entsteht je Durchgang ein Take");
+    }
+
+    // The recording ends well, and right after that it is in the backup itself.
+    session.stopRecording();
+    check (session.getSong().tracks[(size_t) lead].clips.size() == 1, "Normales Ende wie bisher");
+    settle();
+    check (countFiles ("*.takes") == 0 && countFiles ("*.m4nu") == 1, "Danach steckt der Take in der Sicherung");
+    crash();
+    {
+        PlaybackEngine other;
+        Session rescued (other, folder.getChildFile ("Aufnahmen 3"));
+        crashed.deleteRecursively();
+        crashed.createDirectory();
+        crash();
+        BackupKeeper next (rescued, crashed);
+        check (rescued.openBackup (next.getLeftOver()).wasOk() && next.getLeftOverTakes().empty() && rescued.getSong().tracks[(size_t) lead].clips.size() == 1, "Auch ohne eine Minute zu warten");
+        next.discardLeftOver();
+        check (next.getLeftOver() == juce::File(), "Verwerfen raeumt auf");
+    }
+
+    // A saved project has no backup, but gets one for the recording.
+    check (session.save (folder.getChildFile ("Song.m4nu")).wasOk(), "Speichern");
+    settle();
+    check (countFiles ("*") == 0, "Gespeichert: keine Sicherung noetig");
+    keeper->prepareForRecording();
+    session.startRecording (0.0, false);
+    juce::Thread::sleep (100);
+    device.run (rate / 2);
+    keeper->update();
+    check (countFiles ("*.m4nu") == 1 && countFiles ("*.takes") == 1, "Vor der Aufnahme wird trotzdem gesichert");
+    session.stopRecording();
+    keeper.reset();
+    check (countFiles ("*") == 0, "Beim Beenden bleibt nichts liegen");
+}
+
+/** Pulls the microphone out and plugs it in again. */
+static void checkDeviceKeeper()
+{
+    std::printf ("\nGeraet verschwindet und kommt wieder\n");
+    const juce::String mic ("Mikrofon (iRig Mic HD 2)"), laptop ("Laptop-Mikrofon"), out ("iRig Ausgang");
+    TestDriver driver;
+    driver.modes = { { "Windows Audio", { 480 }, 0, 0, true, { laptop, mic } }, { "Andere", { 128 }, 0, 0, true, { laptop, mic } } };
+    TestDriver::Manager devices (driver);
+    juce::XmlElement saved ("DEVICESETUP");
+    saved.setAttribute ("deviceType", "Windows Audio");
+    saved.setAttribute ("audioInputDeviceName", mic);
+    saved.setAttribute ("audioOutputDeviceName", out);
+    DeviceKeeper keeper (devices);
+    juce::StringArray events;
+    keeper.onLost = [&] (const juce::String& name) { events.add ("weg " + name); };
+    keeper.onBack = [&] (const juce::String& name) { events.add ("da " + name); };
+    double now = 0.0;
+    const auto run = [&] (double seconds, bool recording = false)
+    {
+        for (const double end = now + seconds; now < end; now += 0.05)
+        {
+            devices.dispatchPendingMessages();
+            keeper.update (now, recording);
+        }
+    };
+    const auto plug = [&] (const juce::StringArray& absent)
+    {
+        driver.absent = absent;
+
+        for (auto* type : devices.getAvailableDeviceTypes())
+            static_cast<TestDriver::Type*> (type)->tellChange();
+    };
+    const auto getInput = [&] { return devices.getCurrentAudioDevice() != nullptr ? devices.getAudioDeviceSetup().inputDeviceName : juce::String ("kein Geraet"); };
+    const auto keepsChoice = [&] { return keeper.getChosen() != nullptr && keeper.getChosen()->getStringAttribute ("audioInputDeviceName") == mic && keeper.getChosen()->getStringAttribute ("audioOutputDeviceName") == out; };
+
+    keeper.open (&saved);
+    run (1.0);
+    check (getInput() == mic && keeper.getMissing().isEmpty() && events.isEmpty(), "Das gewaehlte Mikrofon ist offen");
+
+    plug ({ mic, out });
+    run (1.0);
+    check (getInput().isEmpty() && devices.getCurrentAudioDevice()->isPlaying() && keeper.getMissing() == mic && events == juce::StringArray { "weg " + mic }, "Abgezogen: Ton ueber den Standard-Ausgang, kein anderes Mikrofon");
+    check (keepsChoice(), "Gemerkt bleibt das gewaehlte Geraet");
+
+    // A MIDI keyboard makes the manager write down the stand-in as if somebody had chosen it.
+    juce::XmlElement withMidi (*devices.createStateXml());
+    withMidi.createNewChildElement ("MIDIINPUT")->setAttribute ("name", "Keyboard");
+    devices.initialise (32, 2, &withMidi, false);
+    run (1.0);
+    check (keepsChoice() && keeper.getMissing() == mic, "Auch wenn ein MIDI-Keyboard dazukommt");
+
+    plug ({});
+    run (3.0, true);
+    check (getInput().isEmpty(), "Mitten in einer Aufnahme wechselt nichts");
+    run (1.0);
+    check (getInput() == mic && devices.getAudioDeviceSetup().outputDeviceName == out && devices.getCurrentAudioDevice()->isPlaying() && keeper.getMissing().isEmpty()
+             && events == juce::StringArray { "weg " + mic, "da " + mic }, "Wieder angesteckt: von selbst zurueck");
+    run (10.0);
+    check (events.size() == 2 && keepsChoice(), "Danach ist Ruhe");
+
+    // Only the microphone, the output stays
+    events.clear();
+    plug ({ mic });
+    run (1.0);
+    check (getInput().isEmpty() && events.size() == 1, "Nur das Mikrofon weg");
+
+    // Another port, another name
+    driver.renamed = { mic, "Mikrofon (2- iRig Mic HD 2)" };
+    plug ({});
+    run (2.0);
+    check (getInput() == driver.renamed[1] && events.size() == 2 && keeper.getChosen()->getStringAttribute ("audioInputDeviceName") == driver.renamed[1], "Am anderen USB-Port erkannt");
+    driver.renamed.clear();
+    plug ({});
+    run (2.0);
+    check (getInput() == mic, "Und wieder am alten");
+
+    // Listed, but it refuses: a few tries, then no more until something changes.
+    events.clear();
+    plug ({ mic });
+    run (1.0);
+    driver.isGone = true;
+    plug ({});
+    run (30.0);
+    const int opened = driver.opened.size();
+    run (30.0);
+    check (events.size() == 1 && driver.opened.size() == opened && keeper.getMissing() == mic && keepsChoice(), "Ein besetztes Geraet wird nicht endlos versucht");
+    driver.isGone = false;
+    plug ({ out });
+    plug ({});
+    run (1.0);
+    plug ({ laptop });
+    run (3.0);
+    check (getInput() == mic && keeper.getMissing().isEmpty(), "Mit der naechsten Aenderung kommt es zurueck");
+
+    // Somebody picks another one by hand
+    plug ({ mic });
+    run (1.0);
+    auto setup = devices.getAudioDeviceSetup();
+    setup.inputDeviceName = laptop;
+    setup.useDefaultInputChannels = true;
+    check (! driver.opened.contains (laptop) || getInput().isEmpty(), "Bis hier kein anderes Mikrofon offen");
+    devices.setAudioDeviceSetup (setup, true);
+    run (1.0);
+    plug ({});
+    run (3.0);
+    check (getInput() == laptop && keeper.getMissing().isEmpty() && keeper.getChosen()->getStringAttribute ("audioInputDeviceName") == laptop, "Was von Hand gewaehlt wurde, bleibt");
+
+    {
+        driver.absent = { mic };
+        TestDriver::Manager others (driver);
+        DeviceKeeper start (others);
+        start.open (&saved);
+        check (others.getCurrentAudioDevice() != nullptr && others.getAudioDeviceSetup().inputDeviceName.isEmpty() && start.getMissing() == mic, "Beim Start fehlt es");
+        driver.absent.clear();
+
+        for (auto* type : others.getAvailableDeviceTypes())
+            static_cast<TestDriver::Type*> (type)->tellChange();
+
+        for (double t = 0.0; t < 2.0; t += 0.05)
+        {
+            others.dispatchPendingMessages();
+            start.update (t, false);
+        }
+
+        check (others.getAudioDeviceSetup().inputDeviceName == mic && start.getMissing().isEmpty(), "Und kommt ohne Neustart dazu");
+    }
+}
+
 int main (int argc, char** argv)
 {
     const juce::ScopedJuceInitialiser_GUI messageManager; // change messages need one
@@ -7573,6 +7917,9 @@ int main (int argc, char** argv)
     if (mine()) checkVocalParts (folder);
     if (mine()) checkLatencyTuner();
     if (mine()) checkInputFilter();
+    if (mine()) checkDeviceKeeper();
+    if (mine()) checkCutOffRecording (folder);
+    if (mine()) checkResting (folder);
     {
         // Plugins from the very first block on, before there is anything to play
         Song song;

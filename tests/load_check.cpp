@@ -1,4 +1,4 @@
-// Builds a project far bigger than a usual song and measures where the time goes. Usage: daw_load_check <empty folder>
+// Builds a project far bigger than a usual song and measures where the time goes. Usage: daw_load_check <empty folder> [pausen]
 
 #include "BuiltInPlugins.h"
 #include "Session.h"
@@ -262,6 +262,46 @@ double waitUntilReady (PlaybackEngine& engine)
 }
 }
 
+/** Eight vocal tracks with heavy plugins, and only one of them sings. */
+void checkPauses (const juce::File& folder)
+{
+    folder.createDirectory();
+    const auto voice = writeVoice (folder, 1);
+    Song song;
+    song.tracks.clear();
+
+    for (int i = 0; i < 8; ++i)
+    {
+        auto& track = song.addTrack ("Vocal " + juce::String (i + 1));
+        addPlugins (song, track, { "vok4lz", "fet" });
+
+        if (i > 0)
+            continue;
+
+        Clip clip;
+        clip.id = song.nextID++;
+        clip.file = voice;
+        clip.end = clip.fileLength = length;
+        track.clips.push_back (clip);
+    }
+
+    PlaybackEngine engine (makePlugin);
+    engine.prepare (rate, block);
+    engine.setSong (song);
+    waitUntilReady (engine);
+    engine.play();
+    play (engine, "8 Vocal-Spuren, eine singt", 5.0);
+    play (engine, "(bis die Plugins der stillen ruhen)", 8.0);
+    play (engine, "8 Vocal-Spuren, die stillen ruhen", 5.0);
+    int resting = 0;
+
+    for (const auto& track : song.tracks)
+        for (const auto& insert : track.inserts)
+            resting += engine.getPlugins().find (insert.id)->isResting() ? 1 : 0;
+
+    std::printf ("%d von 16 Plugins ruhen\n", resting);
+}
+
 int main (int argc, char** argv)
 {
     if (argc < 2)
@@ -269,6 +309,13 @@ int main (int argc, char** argv)
 
     const juce::ScopedJuceInitialiser_GUI juce;
     const auto folder = juce::File::getCurrentWorkingDirectory().getChildFile (juce::String::fromUTF8 (argv[1]));
+
+    if (argc > 2 && juce::String (argv[2]) == "pausen")
+    {
+        checkPauses (folder);
+        return 0;
+    }
+
     folder.getChildFile ("Quellen").createDirectory();
     std::vector<juce::File> files;
 

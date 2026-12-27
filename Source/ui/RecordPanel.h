@@ -27,6 +27,9 @@ public:
     /** Call regularly. inputPeak: the highest since the last call. */
     void update (float inputPeak);
 
+    /** True while it opens one device setting after the other. */
+    bool isTrying() const noexcept                          { return tuner.isRunning(); }
+
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress& key) override    { return onKey != nullptr && onKey (key); }

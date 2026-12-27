@@ -94,6 +94,7 @@ Neue Projekte beginnen in C-Moll, die Tonart steht in der Piano Roll.
   - Monitoring und die freie Aufnahmezeit für die aufnahmebereiten Spuren.
 - **Punch:** Aufnahme nur im markierten Bereich. Der Bereich wird mit der rechten Maustaste im Lineal festgelegt und gilt auch für den Loop.
 - **Lyrics (F7):** Eine Zeile je Takt. Mehrzeiliger Text wird beim Einfügen auf die Takte verteilt. Bei Wiedergabe und Aufnahme werden die aktuelle und die folgende Zeile angezeigt. Die Zeilen sind an ihren Songteil gebunden.
+- **Getrenntes Audiogerät:** Wird das gewählte Mikrofon oder der Kopfhörer abgezogen, läuft der Ton über den Standard-Ausgang weiter, ein anderes Mikrofon wird nicht geöffnet. Eine laufende Aufnahme endet, das Material bis dahin bleibt erhalten. Nach dem Anstecken verbindet sich das Gerät von selbst, auch an einem anderen USB-Port. Ausgenommen sind Geräte über ASIO.
 - **Überwachung:** Fehlendes Eingangssignal, Übersteuerung und fehlender Speicherplatz werden in der Statuszeile gemeldet. Bei vollem Datenträger stoppt die Aufnahme, bereits aufgenommenes Material bleibt erhalten.
 
 ### Arrangement
@@ -202,6 +203,8 @@ Piano Roll im Einzelnen:
 - **Referenztrack:** `Referenztrack laden` im Mixer legt einen fertigen Song zum Vergleich ins Projekt. `Referenz` schaltet bei laufender Wiedergabe zwischen Mix und Referenztrack um, ein Klick in die Wellenform setzt die Startstelle, `Pegelausgleich` stellt ihn auf die Lautheit des Mix ein. Gelesen werden höchstens die ersten 8 Minuten. Der Referenztrack wird nicht exportiert und nicht in den Projektordner kopiert.
 - **Plugins:** Das Menü zeigt V0K4LZ (Vocal-Kette), Master Channel (Mastering-Kette), EQ, Smooth Comp, Bummble-G (FET-Kompressor), Limiter, Hall, Delay, Pitch & Formant, GrindAmp (Amp-Simulation), Galactic3 (Ambient-Hall) und Pockey2 (12-Bit-Sampler). `Datei`, `Plugins`, `Installierte VST3-Plugins anzeigen` ergänzt die Plugins des Rechners. Die früheren Effekte und Instrumente ohne eigene Oberfläche stehen nicht mehr im Menü, Projekte damit laden und klingen unverändert.
 - **Anzeige der integrierten Plugins:** Zeigt die Wirkung der aktuellen Einstellungen als Frequenzgang, Kennlinie, Wellenform mit Obertönen, Ausklang, Tonhöhe, Spektrum oder Klangverlauf. Gemessen wird mit einem Testsignal an einer Kopie des Plugins, das Audiosignal der Spur bleibt unberührt. Doppelklick auf einen Drehregler stellt den Standardwert wieder her, ein Klick auf den Wert erlaubt die Eingabe.
+- **Auslastung:** Die Statuszeile zeigt, welchen Anteil der verfügbaren Zeit die Audioberechnung benötigt. Ab 70 % steht das Plugin mit dem höchsten Anteil dabei, der Tooltip der Statuszeile nennt die ersten fünf. Einfrieren entlastet die Spur.
+- **Ruhende Plugins:** Die integrierten Effekte pausieren, wenn an Eingang und Ausgang mindestens zehn Sekunden kein Signal anliegt, und arbeiten mit dem ersten Signal weiter. Das spart Rechenleistung auf Spuren mit langen Pausen. Installierte Plugins, der Master Channel und der Export sind davon ausgenommen.
 - **Plugin-Ordner:** VST3-Dateien in `Musik\M4NU DAW\Plugins\64 Bit` oder `32 Bit` erscheinen direkt im Menü. Der Ordner wird bei jedem Start und über `Plugin-Ordner neu einlesen` geprüft. Projekte mit ausgeblendeten Plugins laden unverändert.
 - **Plugin-Fenster:** Skalierbare Plugins behalten beim Ziehen an Rand oder Ecke ihr Seitenverhältnis und die Grenzen, die das Plugin vorgibt.
 - **Bitbreite:** Die 64-Bit-Version lädt 64-Bit-Plugins, die 32-Bit-Version 32-Bit-Plugins.
@@ -227,7 +230,7 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
 - **Projektstände:** Strg+Umschalt+S speichert den aktuellen Stand unter einem Namen. Vor dem Wiederherstellen wird der geöffnete Stand automatisch gesichert.
 - **Vorlagen:** Jedes Projekt lässt sich als Vorlage speichern, mit oder ohne Clips, und als Standardvorlage festlegen.
 - **Spur-Presets:** Speichern Instrument und Plugin-Kette einer Spur. Lautstärke, Pan, Sends und Automation sind nicht enthalten.
-- **Automatische Sicherung:** Einmal pro Minute. Nach einem Absturz bietet AS1 PAC die Wiederherstellung an.
+- **Automatische Sicherung:** Einmal pro Minute sowie vor und nach jeder Aufnahme. Nach einem Absturz bietet AS1 PAC die Wiederherstellung an. Eine dabei unterbrochene Aufnahme liegt danach als Take auf ihrer Spur, bis auf die letzten rund 3 Sekunden.
 - **Plugin-Abstürze:** Ein Plugin, das beim Laden, Abspielen oder Speichern abstürzt, wird abgeschaltet und gemeldet. Die Spur läuft ohne das Plugin weiter, seine letzten bekannten Einstellungen bleiben im Projekt. Reißt ein Plugin AS1 PAC mit, nennt der nächste Start das Plugin, und das Projekt lässt sich ohne dieses Plugin wiederherstellen. Ein Klick auf den Plugin-Eintrag lädt es wieder. Nicht jeder Absturz lässt sich abfangen.
 - **Fehlende Dateien:** Beim Öffnen oder über `Datei` kann ein Ordner einschließlich Unterordnern durchsucht werden.
 - **Ansichtsgröße:** `Datei`, `Ansichtsgröße` skaliert die gesamte Oberfläche von 70 % bis 125 %, Standard sind 80 %.
@@ -239,7 +242,7 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
 
 ## Aufbau
 
-- `Source/engine/`: der Kern. Kennt weder Fenster noch Audiogerät (Ausnahmen: `DeviceIO`, `LatencyTuner`).
+- `Source/engine/`: der Kern. Kennt weder Fenster noch Audiogerät (Ausnahmen: `DeviceIO`, `DeviceKeeper`, `LatencyTuner`).
   - `Song`: das Projekt als reine Daten. Undo ist eine Kopie davon.
   - `Notes`: Noten, Pattern und Instrumente als Daten. `Sounds`: Werksounds, Samples und die Stimmen, die daraus Ton machen.
   - `LoopInfo`: liest Art, Tonart und Tempo aus Dateinamen und filtert danach. `FactoryMidi`: Platz für mitgelieferte MIDI-Patterns, zurzeit leer. `SoundLibrary`: Sounds, Index der eigenen Ordner und Vorhören.
@@ -249,7 +252,7 @@ Die Pegeloption `Streaming` passt nur die Lautstärke an und bearbeitet die Dyna
   - `SongStream`: ein Durchlauf durch den Song ab einer Stelle, alle Spuren vorausberechnet.
   - `VocalWords`: ordnet die Wörter einer Zeile der Aufnahme zu.
   - `PluginHost`: besitzt die laufenden Plugins. `Mixer`: Plugins, Sends, Gruppen, Automation und Latenzausgleich.
-  - `PlaybackEngine`: tauscht Streams, Metronom, Mithören. `Recording`: schreibt Aufnahmen. `InputHistory`: die letzten 30 Sekunden des Eingangs. `InputFilter`: Low Cut und Netzbrummen am Eingang. `InputTest`: Latenzmessung und Raumaufnahme. `LatencyTuner`: sucht den kleinsten Puffer ohne Aussetzer. `VocalParts`: Sprechpausen und Atmer. `Exporter`: Mix, Stems und eingefrorene Spuren. `Mp3Writer`: MP3 über Windows.
+  - `PlaybackEngine`: tauscht Streams, Metronom, Mithören. `Recording`: schreibt Aufnahmen. `InputHistory`: die letzten 30 Sekunden des Eingangs. `InputFilter`: Low Cut und Netzbrummen am Eingang. `InputTest`: Latenzmessung und Raumaufnahme. `LatencyTuner`: sucht den kleinsten Puffer ohne Aussetzer. `DeviceKeeper`: hält am gewählten Audiogerät fest und öffnet es wieder, sobald es da ist. `VocalParts`: Sprechpausen und Atmer. `Exporter`: Mix, Stems und eingefrorene Spuren. `Mp3Writer`: MP3 über Windows.
 - `Source/ui/`: die Oberfläche. `Layout`: wo jedes Fenster liegt, als reine Daten. `Workspace`: die Fenster selbst. `Elements`: was in welchem Fenster steckt, dazu die beiden Leisten. `MixStage`, `ReferencePanel`, `SongOverview`: Kanäle, Referenztrack und Songübersicht. `HistoryPanel`: der Verlauf.
 - `Source/Session`: das offene Projekt mit Undo, Import, Aufnahme, Speichern. `SessionFiles`: Projektstände, Vorlagen und Presets. `ProjectPackage`: Projekt samt Audio in einer Datei.
 - `Source/Manual`: Anleitung und Lizenzen unter `Datei`, `Hilfe`. Die Anleitung entsteht aus den Abschnitten Bedienung und Dateien dieser README.
