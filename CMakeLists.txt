@@ -269,6 +269,7 @@ if(M4NU_BUILD_APP)
         Source/ui/Stage.cpp
         Source/ui/Stage.h
         Source/ui/PatternEditor.h
+        Source/ui/PluginEditors.h
         Source/ui/PluginRack.cpp
         Source/ui/PluginRack.h)
     target_include_directories(M4NUDAW PRIVATE Source plugins plugins/shims plugins/signalsmith)

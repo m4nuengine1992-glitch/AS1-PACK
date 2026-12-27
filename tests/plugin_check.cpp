@@ -1,6 +1,7 @@
 // Runs the effects on board without a window: sound, settings, latency and load.
 
 #include "BuiltInPlugins.h"
+#include "ui/PluginEditors.h"
 #include "as1eq/Source/EqAdvice.h"
 #include "PluginMeasurement.h"
 #include "engine/TruePeak.h"
@@ -204,6 +205,41 @@ int main (int numArguments, char** arguments)
             juce::FileOutputStream stream (file);
             juce::PNGImageFormat().writeImageToStream (window->createComponentSnapshot (window->getLocalBounds(), true, 2.0f), stream);
         }
+    }
+
+    // Opened, closed and opened again, a plugin shows its own window each time, and all of them about as large.
+    for (const auto& entry : getBuiltInPlugins())
+    {
+        const auto plugin = createBuiltInPlugin (entry.key);
+        plugin->setRateAndBufferSizeDetails (44100.0, blockSize);
+        plugin->prepareToPlay (44100.0, blockSize);
+        juce::StringArray sizes;
+        bool isOwn = true, isFree = true;
+
+        for (int i = 0; i < 3; ++i)
+        {
+            auto* editor = PluginEditors::make (*plugin);
+            isOwn = isOwn && dynamic_cast<juce::GenericAudioProcessorEditor*> (editor) == nullptr;
+            const std::unique_ptr<juce::Component> content (PluginEditors::fit (editor));
+            sizes.addIfNotAlreadyThere (juce::String (content->getWidth()) + " x " + juce::String (content->getHeight()));
+
+            if (i == 0 && pictures != juce::File())
+            {
+                const auto file = pictures.getChildFile (entry.key + "-start.png");
+                file.deleteFile();
+                juce::FileOutputStream stream (file);
+                juce::PNGImageFormat().writeImageToStream (content->createComponentSnapshot (content->getLocalBounds()), stream);
+            }
+
+            PluginEditors::tellClosing (*editor);
+            isFree = isFree && plugin->getActiveEditor() == nullptr;
+        }
+
+        const int width = sizes[0].getIntValue(), height = sizes[0].fromFirstOccurrenceOf ("x ", false, false).getIntValue();
+        check (isOwn && isFree, entry.name + ": eigenes Fenster auch beim erneuten Oeffnen");
+        check (sizes.size() == 1 && width <= PluginEditors::startWidth + 2 && height <= PluginEditors::startHeight + 2
+                   && (width >= PluginEditors::startWidth - 2 || height >= PluginEditors::startHeight - 2),
+               entry.name + ": gemeinsame Startgroesse (" + sizes.joinIntoString (", ") + ")");
     }
 
     // The displays tell the truth: 24 dB over at 4 to 1 leaves 6, and a clean effect changes no frequency.

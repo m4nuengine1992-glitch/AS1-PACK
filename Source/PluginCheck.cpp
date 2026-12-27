@@ -1,4 +1,5 @@
 #include "PluginCheck.h"
+#include "ui/PluginEditors.h"
 
 #if JUCE_WINDOWS
  #include <windows.h>
@@ -245,6 +246,10 @@ void PluginCheck::finish()
     if (window != nullptr)
     {
         write ("SCHLIESSEN");
+
+        if (auto* editor = dynamic_cast<juce::AudioProcessorEditor*> (window->getContentComponent()))
+            PluginEditors::tellClosing (*editor);
+
         window->clearContentComponent();
         window.reset();
     }
