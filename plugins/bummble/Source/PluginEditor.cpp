@@ -227,13 +227,14 @@ Faceplate::Faceplate(BummbleGAudioProcessor& p) : processor_(p)
     addAndMakeVisible(meter);
 
     addKnob(threshold_, "threshold", " dB", { 55, 138, 180, 196 });
-    addKnob(attack_, "attack", " ms", { 80, 386, 140, 156 });
-    addKnob(release_, "release", " ms", { 310, 386, 140, 156 });
-    addKnob(sidechain_, "schpf", "", { 550, 386, 140, 156 });
-    addKnob(mix_, "mix", " %", { 780, 386, 140, 156 });
+    addKnob(attack_, "attack", "", { 50, 386, 140, 156 });
+    addKnob(release_, "release", " ms", { 240, 386, 140, 156 });
+    addKnob(sidechain_, "schpf", "", { 430, 386, 140, 156 });
+    addKnob(makeup_, "output", " dB", { 620, 386, 140, 156 });
+    addKnob(mix_, "mix", " %", { 810, 386, 140, 156 });
 
     autoRelease_.setClickingTogglesState(true);
-    autoRelease_.setBounds(334, 546, 92, 24);
+    autoRelease_.setBounds(264, 546, 92, 24);
     addAndMakeVisible(autoRelease_);
     autoReleaseAttachment_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         processor_.parameters, "autorelease", autoRelease_);
@@ -257,23 +258,16 @@ Faceplate::Faceplate(BummbleGAudioProcessor& p) : processor_(p)
     });
     ratioAttachment_->sendInitialUpdate();
 
-    bool turned = false;
-    for (const char* id : { "input", "output" }) {
-        auto* gain = processor_.parameters.getParameter(id);
-        turned = turned || std::abs(gain->convertFrom0to1(gain->getValue())) > 0.05f;
-    }
-    resetGains_.onClick = [this] {
-        for (const char* id : { "input", "output" }) {
-            auto* gain = processor_.parameters.getParameter(id);
-            gain->beginChangeGesture();
-            gain->setValueNotifyingHost(gain->convertTo0to1(0.0f));
-            gain->endChangeGesture();
-        }
-        resetGains_.setVisible(false);
+    auto* input = processor_.parameters.getParameter("input");
+    resetInput_.onClick = [this, input] {
+        input->beginChangeGesture();
+        input->setValueNotifyingHost(input->convertTo0to1(0.0f));
+        input->endChangeGesture();
+        resetInput_.setVisible(false);
     };
-    resetGains_.setBounds(775, 306, 140, 26);
-    addChildComponent(resetGains_);
-    resetGains_.setVisible(turned);
+    resetInput_.setBounds(775, 306, 140, 26);
+    addChildComponent(resetInput_);
+    resetInput_.setVisible(std::abs(input->convertFrom0to1(input->getValue())) > 0.05f);
     drawBackground();
 }
 
@@ -362,10 +356,11 @@ void Faceplate::drawBackground()
     };
     label("THRESHOLD", { 55, 114, 180, 22 }, 22.0f);
     label("RATIO", { 755, 114, 180, 22 }, 22.0f);
-    label("ATTACK", { 80, 363, 140, 22 }, 18.0f);
-    label("RELEASE", { 310, 363, 140, 22 }, 18.0f);
-    label("SC LOW CUT", { 550, 363, 140, 22 }, 18.0f);
-    label("MIX", { 780, 363, 140, 22 }, 18.0f);
+    label("ATTACK", { 50, 363, 140, 22 }, 18.0f);
+    label("RELEASE", { 240, 363, 140, 22 }, 18.0f);
+    label("SC LOW CUT", { 430, 363, 140, 22 }, 18.0f);
+    label("MAKE-UP", { 620, 363, 140, 22 }, 18.0f);
+    label("MIX", { 810, 363, 140, 22 }, 18.0f);
 }
 
 void Faceplate::paint(juce::Graphics& g)
@@ -377,7 +372,7 @@ BummbleGAudioProcessorEditor::BummbleGAudioProcessorEditor(BummbleGAudioProcesso
     : AudioProcessorEditor(&p), processor_(p), plate_(p)
 {
     addAndMakeVisible(plate_);
-    plate_.meter.snapTo(-processor_.getGainReductionDb());
+    plate_.meter.snapTo(processor_.readReductionDb());
     setResizable(true, true);
     getConstrainer()->setFixedAspectRatio(static_cast<double>(plateW) / plateH);
     setResizeLimits(750, 450, 1500, 900);
@@ -392,6 +387,6 @@ void BummbleGAudioProcessorEditor::resized()
 
 void BummbleGAudioProcessorEditor::timerCallback()
 {
-    plate_.meter.setReduction(-processor_.getGainReductionDb());
+    plate_.meter.setReduction(processor_.readReductionDb());
     plate_.meter.advance();
 }
