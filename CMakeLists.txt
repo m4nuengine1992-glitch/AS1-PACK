@@ -219,13 +219,9 @@ if(M4NU_BUILD_APP)
         Source/ui/MainComponent.cpp
         Source/ui/ProjectMenus.cpp
         Source/ui/Elements.cpp
-        Source/ui/Layout.cpp
-        Source/ui/Layout.h
         Source/ui/SteadyWindow.cpp
         Source/ui/SteadyWindow.h
         Source/ui/WindowLook.cpp
-        Source/ui/Workspace.cpp
-        Source/ui/Workspace.h
         Source/ui/MainComponent.h
         Source/ui/ArrangeView.cpp
         Source/ui/ClipGain.cpp
@@ -263,8 +259,8 @@ if(M4NU_BUILD_APP)
     Source/ui/HistoryPanel.cpp
     Source/ui/ReferencePanel.cpp
         Source/ui/MixStage.h
-        Source/ui/SongOverview.cpp
-        Source/ui/SongOverview.h
+        Source/ui/Stage.cpp
+        Source/ui/Stage.h
         Source/ui/PatternEditor.h
         Source/ui/PluginRack.cpp
         Source/ui/PluginRack.h)
@@ -317,7 +313,7 @@ if(BUILD_TESTING)
 
     if(M4NU_BUILD_APP)
         juce_add_console_app(daw_plugin_check PRODUCT_NAME "daw_plugin_check")
-        target_sources(daw_plugin_check PRIVATE ${M4NU_PLUGIN_SOURCES} Source/ui/Shortcuts.cpp Source/ui/Shortcuts.h Source/ui/Layout.cpp Source/ui/Layout.h tests/plugin_check.cpp)
+        target_sources(daw_plugin_check PRIVATE ${M4NU_PLUGIN_SOURCES} Source/ui/Shortcuts.cpp Source/ui/Shortcuts.h tests/plugin_check.cpp)
         target_include_directories(daw_plugin_check PRIVATE Source plugins plugins/shims plugins/signalsmith)
         target_compile_definitions(daw_plugin_check PRIVATE
             JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1 JUCE_MODAL_LOOPS_PERMITTED=1)

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Browser.h"
-#include "SongOverview.h"
+#include "Stage.h"
 #include "TrackHeader.h"
 #include "engine/NoteTools.h"
 

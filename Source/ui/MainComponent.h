@@ -5,7 +5,6 @@
 #include "ClipToolbar.h"
 #include "ControlPanel.h"
 #include "MixStage.h"
-#include "Workspace.h"
 #include "Browser.h"
 #include "InstrumentPanel.h"
 #include "MixerView.h"
@@ -64,20 +63,12 @@ private:
     void updateDock();
     void showSpectrum (bool);
 
-    void openFromSong (juce::int64 trackID, juce::int64 clipID);
-    void setClassic (bool);         // everything in one window, as before 0.38
-    void updateStage();
-    void hideDoubles (bool showsMixer);
-    void updateNotes();             // which tracks piano roll and pads show
-
-    void setUpWorkspace();
-    void showPanel (const juce::String& id, bool);     // to the front if others hide it
-    void openInstrument (juce::int64 trackID);
-    void showOptions();
-    juce::PopupMenu makeLayoutMenu();
-    juce::int64 findPatternOf (juce::int64 trackID) const;     // the selected one or the one at the playhead
+    void openClip (juce::int64 trackID, juce::int64 clipID);
+    void closeInstruments();        // for a project that was just opened or made
+    void openInstrument (juce::int64 trackID);          // from its track, beside the piano roll. The same button closes it
+    void openNotes (juce::int64 trackID);               // of a track that is new
+    void showRecordMenu();
     void playOn (juce::int64 trackID);          // the next notes sound on this track
-    void placeStage (juce::Rectangle<int>);
     void showInstrumentMenu (juce::Component& target);
     void showSoundMenu (juce::int64 trackID, juce::Component& target);      // another instrument for the notes of a track
     void replaceInstrument (juce::int64 trackID, const juce::String& name, Instrument);
@@ -139,7 +130,6 @@ private:
     void showRecordPanel();     // opens or closes it
     void updateLatency (bool force = false);    // the correction for the device that is open
     juce::String getDeviceKey() const;
-    void showRunUpMenu();
     void setViewScale (int percent);
     void stopRecording();
     void seekToStart();
@@ -168,9 +158,10 @@ private:
     ControlOverlay controlOverlay { controls };
     juce::StringArray openedInputs;         // identifiers of MIDI devices
 
-    Stage::MenuButton againButton, undoButton, redoButton;
-    juce::TextButton fileButton, startButton, playButton, recordButton,
-                     metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, mixerButton, pocketButton, lyricsButton, browserButton, snapButton, monitorButton, addTrackButton, deviceButton;
+    Stage::MenuButton recordButton, undoButton, redoButton;
+    juce::TextButton fileButton, startButton, playButton,
+                     metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, mixerButton, pocketButton, lyricsButton, browserButton, snapButton, monitorButton, addTrackButton;
+    Stage::ArrowButton recordMenuButton;            // everything about recording, beside the button that starts it
     juce::Slider tempo { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
     juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::ComboBox metre;
@@ -204,32 +195,11 @@ private:
     };
 
     Divider dockDivider;
-    juce::int64 notesTrack = 0;                     // that piano roll and instrument show
     int dockHeight = 0, heightBefore = 0;           // of the editor below the song. 0: as it fits
 
-    /** The windows with a button in the bar below. An instrument opens from its track. */
-    struct Element
-    {
-        const char* id;
-        const char* name;
-        Action action;
-        const char* tip;
-    };
-
-    static constexpr std::array<Element, 5> elements { {
-        { "tracks", "Spuren", Action::tracks, "Spuren und Clips" },
-        { "roll", "Piano Roll", Action::editor, "Piano Roll und Step-Sequencer der ausgewählten Spur" },
-        { "channels", "Mixer", Action::mixer, "Mixerkanäle, Mix A bis D und Referenztrack" },
-        { "slots", "Plugins", Action::plugins, "Plugins, Sends und Ausgang der ausgewählten Spur" },
-        { "browser", "Browser", Action::browser, "Samples, MIDI, Kits und Sounds durchsuchen" } } };
-
-    std::array<juce::TextButton, elements.size()> elementButtons;
-    juce::TextButton layoutButton, optionsButton;
-    bool classic = false;
-    SongOverview overview { session, engine };
+    std::set<juce::int64> openInstruments;          // tracks that have it beside the piano roll
     MixStage mixStage { session, engine };
     Browser browser;
-    Workspace workspace;
     BackupKeeper backups;
     juce::String crashedPlugin;         // took the last session down
     LevelMeter meter;

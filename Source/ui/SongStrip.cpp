@@ -1,5 +1,5 @@
 #include "ArrangeView.h"
-#include "SongOverview.h"
+#include "Stage.h"
 
 // The strip above the ruler: the parts of the song as blocks. Moving a block moves the music below it.
 

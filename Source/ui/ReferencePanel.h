@@ -1,6 +1,6 @@
 #pragma once
 
-#include "SongOverview.h"
+#include "Stage.h"
 #include "../engine/Loudness.h"
 
 /** A finished song next to the mix: its waveform, a switch between the two, and how loud both are. */
