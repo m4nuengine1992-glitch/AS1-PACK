@@ -1,6 +1,7 @@
 // Runs the effects on board without a window: sound, settings, latency and load.
 
 #include "BuiltInPlugins.h"
+#include "ui/PluginEditors.h"
 #include "as1eq/Source/EqAdvice.h"
 #include "PluginMeasurement.h"
 #include "engine/TruePeak.h"
@@ -206,6 +207,41 @@ int main (int numArguments, char** arguments)
         }
     }
 
+    // Opened, closed and opened again, a plugin shows its own window each time, and all of them about as large.
+    for (const auto& entry : getBuiltInPlugins())
+    {
+        const auto plugin = createBuiltInPlugin (entry.key);
+        plugin->setRateAndBufferSizeDetails (44100.0, blockSize);
+        plugin->prepareToPlay (44100.0, blockSize);
+        juce::StringArray sizes;
+        bool isOwn = true, isFree = true;
+
+        for (int i = 0; i < 3; ++i)
+        {
+            auto* editor = PluginEditors::make (*plugin);
+            isOwn = isOwn && dynamic_cast<juce::GenericAudioProcessorEditor*> (editor) == nullptr;
+            const std::unique_ptr<juce::Component> content (PluginEditors::fit (editor));
+            sizes.addIfNotAlreadyThere (juce::String (content->getWidth()) + " x " + juce::String (content->getHeight()));
+
+            if (i == 0 && pictures != juce::File())
+            {
+                const auto file = pictures.getChildFile (entry.key + "-start.png");
+                file.deleteFile();
+                juce::FileOutputStream stream (file);
+                juce::PNGImageFormat().writeImageToStream (content->createComponentSnapshot (content->getLocalBounds()), stream);
+            }
+
+            PluginEditors::tellClosing (*editor);
+            isFree = isFree && plugin->getActiveEditor() == nullptr;
+        }
+
+        const int width = sizes[0].getIntValue(), height = sizes[0].fromFirstOccurrenceOf ("x ", false, false).getIntValue();
+        check (isOwn && isFree, entry.name + ": eigenes Fenster auch beim erneuten Oeffnen");
+        check (sizes.size() == 1 && width <= PluginEditors::startWidth + 2 && height <= PluginEditors::startHeight + 2
+                   && (width >= PluginEditors::startWidth - 2 || height >= PluginEditors::startHeight - 2),
+               entry.name + ": gemeinsame Startgroesse (" + sizes.joinIntoString (", ") + ")");
+    }
+
     // The displays tell the truth: 24 dB over at 4 to 1 leaves 6, and a clean effect changes no frequency.
     {
         const auto compressor = createBuiltInPlugin ("compressor"), equaliser = createBuiltInPlugin ("eq");
@@ -329,6 +365,70 @@ int main (int numArguments, char** arguments)
         const auto brief = held (0.06), lengthy = held (3.0);
         check (brief.first > 6.0f && brief.second < 0.3f * brief.first && lengthy.second > 0.4f * lengthy.first,
                "Smooth Comp: Release nach 60 ms " + juce::String (brief.first, 1) + " auf " + juce::String (brief.second, 1) + " dB, nach 3 s " + juce::String (lengthy.first, 1) + " auf " + juce::String (lengthy.second, 1) + " dB");
+    }
+
+    // Bummble-G: out of the box it takes more away than the smooth one, make-up is plain gain behind it, and the attack says its unit.
+    {
+        constexpr double rate = 48000.0;
+        const auto find = [] (juce::AudioProcessor& plugin, const char* id)
+        {
+            for (auto* p : plugin.getParameters())
+                if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p); ranged != nullptr && ranged->paramID == id)
+                    return ranged;
+
+            return (juce::RangedAudioParameter*) nullptr;
+        };
+        // Bursts of 100 ms, four a second, mean level of the last two seconds
+        const auto play = [&] (const char* key, float peak, float makeupDb)
+        {
+            const auto plugin = createBuiltInPlugin (key);
+
+            if (auto* output = find (*plugin, "output"))
+                output->setValueNotifyingHost (output->convertTo0to1 (makeupDb));
+
+            plugin->setRateAndBufferSizeDetails (rate, blockSize);
+            plugin->prepareToPlay (rate, blockSize);
+            juce::AudioBuffer<float> block (2, blockSize);
+            juce::MidiBuffer midi;
+            double sum = 0.0;
+
+            for (int position = 0; position < (int) (4.0 * rate); position += blockSize)
+            {
+                for (int i = 0; i < blockSize; ++i)
+                {
+                    const double t = (position + i) / rate, inBeat = std::fmod (t, 0.25);
+                    const float sample = peak * (float) (std::exp (-juce::jmax (0.0, inBeat - 0.1) * 20.0) * std::sin (juce::MathConstants<double>::twoPi * 220.0 * t));
+                    block.setSample (0, i, sample);
+                    block.setSample (1, i, sample);
+                }
+
+                plugin->processBlock (block, midi);
+
+                if (position >= (int) (2.0 * rate))
+                    sum += juce::square ((double) block.getRMSLevel (0, 0, blockSize));
+            }
+
+            return 10.0 * std::log10 (sum);
+        };
+
+        for (const float peakDb : { -18.0f, -12.0f, -6.0f })
+        {
+            const float peak = juce::Decibels::decibelsToGain (peakDb);
+            const double fet = play ("fet", peak, 0.0f), smooth = play ("smooth", peak, 0.0f);
+            check (fet < smooth - 0.5, "Bummble-G: Startwerte bei " + juce::String (peakDb, 0) + " dB Spitze " + juce::String (smooth - fet, 1) + " dB mehr Reduktion als Smooth Comp");
+        }
+
+        const double raised = play ("fet", 0.25f, 6.0f) - play ("fet", 0.25f, 0.0f);
+        check (std::abs (raised - 6.0) < 0.2, "Bummble-G: Make-up +6 dB hebt um " + juce::String (raised, 2) + " dB");
+
+        const auto plugin = createBuiltInPlugin ("fet");
+        auto* const attack = find (*plugin, "attack");
+        const auto read = [&] (const char* text) { return attack->convertFrom0to1 (attack->getValueForText (juce::String::fromUTF8 (text))); };
+        check (attack->getText (0.0f, 32) == juce::String::fromUTF8 ("20 \xc2\xb5s") && attack->getText (1.0f, 32) == juce::String::fromUTF8 ("800 \xc2\xb5s")
+                && std::abs (read ("50 \xc2\xb5s") - 0.05f) < 0.0011f && std::abs (read ("50") - 0.05f) < 0.0011f
+                && std::abs (read ("0,3 ms") - 0.3f) < 0.0011f && std::abs (read ("0.3") - 0.3f) < 0.0011f,
+               "Bummble-G: Attack von " + attack->getText (0.0f, 32) + " bis " + attack->getText (1.0f, 32));
+        check (find (*plugin, "output")->getParameterIndex() == 5 && plugin->getParameters().size() == 9, "Bummble-G: Regler behalten ihren Platz fuer alte Automation");
     }
 
     // The limiter: never above the ceiling, not between the samples either, and what fits stays as it was.

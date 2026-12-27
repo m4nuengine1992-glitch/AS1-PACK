@@ -40,9 +40,9 @@ private:
     BummbleGAudioProcessor& processor_;
     HardwareLookAndFeel look_;
     juce::Image background_;
-    juce::Slider threshold_, attack_, release_, sidechain_, mix_;
-    // Input and output have no knobs any more. Older projects may have turned them: this puts both back to 0 dB.
-    juce::TextButton resetGains_ { "IN/OUT AUF 0" };
+    juce::Slider threshold_, attack_, release_, sidechain_, makeup_, mix_;
+    // Input has no knob any more. Older projects may have turned it: this puts it back to 0 dB.
+    juce::TextButton resetInput_ { "INPUT AUF 0" };
     juce::OwnedArray<juce::AudioProcessorValueTreeState::SliderAttachment> attachments_;
     juce::TextButton ratioButtons_[bummble::allButtonsIndex + 1];
     juce::TextButton autoRelease_ { "AUTO" };

@@ -31,7 +31,8 @@ public:
     void setStateInformation(const void*, int) override;
 
     juce::AudioProcessorValueTreeState parameters;
-    float getGainReductionDb() const noexcept { return gainReductionDb_.load(std::memory_order_relaxed); }
+    // Positive dB, the most since the last call: a mean would hide what happens to the peaks.
+    float readReductionDb() noexcept { return reductionDb_.exchange(0.0f, std::memory_order_relaxed); }
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
@@ -46,7 +47,7 @@ private:
     juce::AudioBuffer<float> work_;
     juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::None> bypassDelay_ { 1024 };
     juce::SmoothedValue<float> inputGain_, outputGain_, mix_, threshold_, ratio_, allButtons_;
-    std::atomic<float> gainReductionDb_ { 0.0f };
+    std::atomic<float> reductionDb_ { 0.0f };
     int maxBlock_ = 0;
     double oversampledRate_ = 192000.0;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(BummbleGAudioProcessor)

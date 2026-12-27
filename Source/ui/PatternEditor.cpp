@@ -1565,6 +1565,9 @@ void PatternEditor::refreshNoteControls()
 
 juce::int64 PatternEditor::createClip()
 {
+    if (session.getSong().findTrack (trackID) == nullptr) // an empty track has no sound yet
+        return 0;
+
     const double beat = session.getSong().toBeats (juce::jmax (0.0, engine.getPositionSeconds()));
     juce::int64 made = 0;
     session.edit ([&] (Song& song)
@@ -1691,7 +1694,7 @@ void PatternEditor::refresh()
     resized();
     swing.setEnabled (clip != nullptr);
     swing.setValue (clip != nullptr ? clip->swing * 200.0f : 0.0f, juce::dontSendNotification);
-    title.setText (clip != nullptr ? juce::String() : track == nullptr ? juce::String ("Kein Instrument im Projekt") : juce::String ("Leeres Pattern"), juce::dontSendNotification);
+    title.setText (clip != nullptr || track == nullptr ? juce::String() : juce::String ("Leeres Pattern"), juce::dontSendNotification);
 
     const double bars = (clip != nullptr ? clip->patternLength : session.getSong().beatsPerBar) / session.getSong().beatsPerBar;
     length.setTextWhenNothingSelected (juce::String (bars, 2).replaceCharacter ('.', ',') + " Takte");
@@ -1747,6 +1750,13 @@ void PatternEditor::paint (juce::Graphics& g)
 
 void PatternEditor::paintOverChildren (juce::Graphics& g)
 {
+    if (trackID == 0)
+    {
+        g.setColour (Colours::dim);
+        g.setFont (juce::FontOptions (14.0f));
+        g.drawText (utf8 ("Leere Spur. Sound, Sample oder MIDI aus dem Browser hierher ziehen."), roll.juce::Component::getBounds(), juce::Justification::centred);
+    }
+
     if (dropping)
     {
         g.setColour (Colours::text);
@@ -1756,7 +1766,7 @@ void PatternEditor::paintOverChildren (juce::Graphics& g)
 
 bool PatternEditor::isInterestedInFileDrag (const juce::StringArray& files)
 {
-    return ! session.isRecording() && files.size() == 1 && SampleIndex::isSample (juce::File (files[0]));
+    return ! session.isRecording() && files.size() == 1 && (SampleIndex::isSample (juce::File (files[0])) || SampleIndex::isMidi (juce::File (files[0])));
 }
 
 void PatternEditor::filesDropped (const juce::StringArray& files, int, int)
@@ -1770,7 +1780,7 @@ void PatternEditor::filesDropped (const juce::StringArray& files, int, int)
 bool PatternEditor::isInterestedInDragSource (const SourceDetails& details)
 {
     const auto* dragged = Browser::getDragged (details);
-    return dragged != nullptr && ! session.isRecording() && (dragged->sound.has_value() || SampleIndex::isSample (dragged->file));
+    return dragged != nullptr && ! session.isRecording();
 }
 
 void PatternEditor::itemDropped (const SourceDetails& details)
@@ -1778,7 +1788,12 @@ void PatternEditor::itemDropped (const SourceDetails& details)
     showDrop (false);
     const auto* dragged = Browser::getDragged (details);
 
-    if (! dragged->sound.has_value())
+    if (dragged->midi != nullptr)
+    {
+        if (onMidiDropped)
+            onMidiDropped (*dragged->midi);
+    }
+    else if (! dragged->sound.has_value())
         filesDropped ({ dragged->file.getFullPathName() }, 0, 0);
     else if (onSoundDropped)
         onSoundDropped (*dragged->sound);

@@ -15,9 +15,13 @@ struct NamedSound
     /** Stays the same between runs. */
     juce::String getKey() const;
     const char* getKind() const;
+
+    /** Where it stands in the browser and in the menus: "Kicks", "Hi-Hats/Closed Hats". Sounds of a group stand together,
+        no matter where they come from. */
+    juce::String getFolder() const;
 };
 
-/** Everything there is to choose from. The folder holds the sounds of the user, one file each. */
+/** Everything there is to choose from. The folder holds the sounds of the user, one file each. Without a folder: only the built-in ones. */
 class SoundLibrary
 {
 public:
@@ -25,7 +29,17 @@ public:
 
     explicit SoundLibrary (juce::File soundFolder) : folder (std::move (soundFolder))   {}
 
+    /** Folder by folder, in each of them by name. */
     std::vector<NamedSound> getSounds() const;
+
+    /** The folder of a MIDI file. Single drums have the same ones as the sounds. */
+    static juce::String getMidiFolder (const LoopInfo&);
+
+    /** The user's own first, unsorted last, everything else by name. Below 0: a comes first. */
+    static int compareFolders (const juce::String& a, const juce::String& b);
+
+    /** A built-in single sound for a pad of a kit. */
+    static Pad makePad (int builtIn);
 
     /** Never overwrites another sound: a name that is taken gets a number. */
     juce::Result save (const juce::String& name, const Instrument&, NamedSound& saved) const;

@@ -56,10 +56,10 @@ Für Vocals: `+ Spur`, `Audio`, dann `Aufnahme`. Beim ersten Beat, der in ein Pr
 
 ### Spuren
 
-- **Anlegen:** `+ Spur` unten links: Audio, Drumpad, einzelne Drums, Synth, Sampler, weitere Instrumente, Gruppe oder Effektspur. Eine leere Audiospur nimmt auch nachträglich ein Instrument auf, über ihren Eingang im Spurkopf oder durch Ablegen aus dem Browser.
-- **Instrumente:** Zehn echte Instrumente als Aufnahme, ohne Effekte: Upright Piano, Harp, Harpsichord, Tubular Bells, Cello Section, Cello Short, Viola Section, Violin Tremolo, Double Bass Pizz und Pipe Organ. Sie stehen im Browser unter `Sounds` und im Instrument-Menü unter `Instrumente`. Cello Section, Viola Section, Violin Tremolo und Pipe Organ klingen so lange, wie die Taste gehalten wird, die übrigen aus.
-- **One-Shots:** 30 eigene Sounds, unkomprimiert in 24 Bit: Kicks, Snares, Claps, Hi-Hats, 808 und Dusty Synths. Sie stehen im Browser unter `Sounds`, im Instrument-Menü und im Pad-Menü des Drumpads. Tonale Sounds liegen auf C und folgen der Tastatur.
-- **Drums einzeln:** `Drums einzeln` legt einen Sound allein auf eine Spur, zum Beispiel nur die Kick. Jeder der 16 Sounds steht aus jedem Kit zur Wahl. Zum Vorhören stehen dieselben Sounds im Browser. Projekte aus Versionen vor 0.56 behalten ihre bisherigen Sounds. Die Kits heißen dort `Punch (alt)`, `Lo-Fi (alt)` und `808 (alt)`, den neuen Klang bringt eine erneute Auswahl des Kits.
+- **Anlegen:** `+ Spur` unten links: Audio, Instrument, Drumpad, Gruppe oder Effektspur. Sounds, Samples und MIDI kommen aus dem Browser: auf die Spur, auf eine freie Stelle für eine neue Spur oder in die Piano Roll ziehen. Ein Doppelklick auf eine leere Audiospur öffnet die Piano Roll dazu. Eine leere Audiospur nimmt auch nachträglich ein Instrument auf, über ihren Eingang im Spurkopf oder durch Ablegen aus dem Browser.
+- **Instrumente:** Zehn echte Instrumente als Aufnahme, ohne Effekte: Upright Piano, Harp, Harpsichord, Tubular Bells, Cello Section, Cello Short, Viola Section, Violin Tremolo, Double Bass Pizz und Pipe Organ. Sie stehen im Browser unter `Sounds` im Ordner `Instrumente`. Cello Section, Viola Section, Violin Tremolo und Pipe Organ klingen so lange, wie die Taste gehalten wird, die übrigen aus.
+- **One-Shots:** 30 eigene Sounds, unkomprimiert in 24 Bit: Kicks, Snares, Claps, Hi-Hats, 808 und Dusty Synths. Sie stehen im Browser unter `Sounds` in denselben Ordnern wie die einzelnen Sounds der Kits, ebenso im Pad-Menü des Drumpads. Tonale Sounds liegen auf C und folgen der Tastatur.
+- **Drums einzeln:** Ein Sound aus dem Browser, auf die Spuren gezogen, bekommt eine eigene Spur, zum Beispiel nur die Kick. Jeder der 16 Sounds steht dort aus jedem Kit zur Wahl. Projekte aus Versionen vor 0.56 behalten ihre bisherigen Sounds. Die Kits heißen dort `Punch (alt)`, `Lo-Fi (alt)` und `808 (alt)`, den neuen Klang bringt eine erneute Auswahl des Kits.
 - **Verschieben:** Den Spurkopf am Griff links, am Namen oder an einer freien Stelle nach oben oder unten ziehen. Eine Linie zeigt die neue Position, am Rand scrollt die Liste mit. Auf eine Gruppe gezogen kommt die Spur in die Gruppe, eine Gruppe nimmt ihre Spuren mit. Die Kanäle im Mixer folgen derselben Reihenfolge. Mit der Tastatur: Alt+Pfeil hoch / runter.
 - **Löschen:** `×` im Spurkopf, oder den Spurkopf anklicken und Entf drücken. Rückgängig stellt die Spur wieder her.
 - **Höhe:** An der Unterkante des Spurkopfs ziehen, mit Umschalt für alle Spuren dieser Art, ein Doppelklick dort setzt sie zurück. Alt+Mausrad ändert alle Audiospuren zusammen.
@@ -161,7 +161,7 @@ Regler, Fader und Knöpfe zuweisen:
 
 ### Beats
 
-1. `+ Spur` und Drumpad, Drums einzeln, Synth oder Sampler wählen.
+1. `+ Spur` und Instrument oder Drumpad wählen, oder einen Sound aus dem Browser auf die Spuren ziehen.
 2. Step-Sequencer: Klicken oder Ziehen setzt Steps, Rechtsklick öffnet Velocity, Roll und Wahrscheinlichkeit.
 3. Piano Roll: Klicken setzt Noten, Ziehen bestimmt die Länge, Rechtsklick löscht, Strg+Ziehen markiert. Pfeiltasten verschieben, mit Umschalt um eine Oktave.
 4. Werkzeuge: Skala, Akkorde, Quantisieren, Swing, Roll, Wahrscheinlichkeit, Arpeggio, Humanize, MIDI-Import und -Export.
@@ -174,6 +174,7 @@ Regler, Fader und Knöpfe zuweisen:
 Datenbank im Browser:
 
 - **Seiten:** `Samples` zeigt Audiodateien, `MIDI` MIDI-Dateien, `Sounds` Kits und Presets. `+ Ordner` bindet eigene Ordner ein, Unterordner eingeschlossen. Die Dateien bleiben an ihrem Platz.
+- **Ordner:** Sounds und MIDI-Dateien sind nach Gruppen sortiert, zum Beispiel `Kicks`, `Snares` oder `Hi-Hats` mit `Closed Hats` und `Open Hats`, innerhalb der Gruppe alphabetisch. Eigene Sounds stehen in `Eigene Sounds`, MIDI-Dateien ohne erkennbare Art in `Unsortiert`. Suche, Filter und Favoriten gehen über alle Ordner.
 - **Filter:** Art, Tonart und Tempo lassen sich mit der Suche kombinieren. `Passend zum Song` zeigt bei der Tonart auch die Paralleltonart und beim Tempo auch halbes und doppeltes Tempo, jeweils bis 5 % Abweichung. Drums passen zu jeder Tonart.
 - **Dateinamen:** Art, Tonart und Tempo stammen aus dem Dateinamen, sonst aus den beiden Ordnern darüber, zum Beispiel `Piano Dm 140BPM.mid` oder `Drill 142BPM Am\Kick.mid`. Was dort nicht steht, bleibt leer und erscheint bei gesetztem Filter nicht.
 - **Einfügen:** Doppelklick, Eingabetaste oder Ziehen auf die Spuren. In einem leeren Projekt übernimmt der Song Tempo und Tonart. `In Song-Tonart einfügen` im Kontextmenü transponiert.
@@ -182,6 +183,7 @@ Datenbank im Browser:
 Piano Roll im Einzelnen:
 
 - **Instrument in der Piano Roll:** Die Schaltfläche links oben wechselt den Sound der Spur, die Noten bleiben. Zur Wahl stehen Synth-Presets, einzelne Drum-Sounds, Samples, eigene Sounds und Plugins. Samples und Sounds lassen sich auch in die Piano Roll ziehen. Auf Drum-Spuren legt `Sound als eigene Spur in die Piano Roll` für einen einzelnen Sound eine Spur an.
+- **MIDI in der Piano Roll:** Eine MIDI-Datei, in die Piano Roll gezogen, ersetzt die Noten des offenen Patterns. Ein einzelner Drum-Sound ersetzt auf dem Drumpad nur die Noten seines Pads. Ohne offenes Pattern entsteht eines am Abspielpunkt.
 - **Länge in der Piano Roll:** Den Griff am Pattern-Ende im Lineal ziehen, bis 64 Takte. Mit Strg wird der Inhalt wiederholt, mit Alt rastet er auf Zählzeiten. Ein Klick hinter dem Ende verlängert das Pattern bis dorthin.
 - **Ansicht der Piano Roll:** Strg+Mausrad zoomt, Umschalt+Mausrad scrollt, Doppelklick auf das Lineal zeigt das ganze Pattern. Die Höhe des Editors lässt sich am Trenner ziehen.
 
@@ -201,7 +203,7 @@ Piano Roll im Einzelnen:
 - **EQ:** Punkte ziehen ändert Frequenz und Pegel, das Mausrad die Güte, ein Doppelklick setzt zurück.
 - **Auto EQ:** Vier Bänder mit den Filtern des Master Channel, je Band Bell, Low Shelf, High Shelf, Low Cut oder High Cut. `Analyse` misst bei laufender Wiedergabe acht Sekunden Signal und stellt alle vier Bänder ein, Stille zählt nicht mit. Das Profil bestimmt den Maßstab: `Vocals` und `Mix` vergleichen mit einer Zielkurve, `Neutral` sucht nur Resonanzen und Löcher im Signal selbst. Korrigiert wird höchstens um +4 und −8 dB. `Stärke` skaliert den Gain aller Bänder, `Vorher` wechselt zwischen den Bändern vor und nach der Analyse. Alle Werte bleiben von Hand änderbar, ein Rechtsklick auf einen Punkt schaltet das Band aus. Die Zielkurven sind Richtwerte.
 - **Smooth Comp:** Weicher Kompressor für Vocals, Bus und Pads. Er misst den mittleren Pegel statt der Spitzen, setzt über einen Bereich von 18 dB allmählich ein und lässt nach kurzen Spitzen schnell, nach längerer Kompression langsam los. Projekte mit dem früheren Kompressor klingen unverändert.
-- **Bummble-G:** Eigener FET-Feedback-Kompressor mit den Ratios 4, 8, 12, 20 und ALL, Sidechain-Hochpass, Auto-Release und Mix. Input und Output haben keine Regler mehr; wurden sie in einem älteren Projekt verstellt, setzt `IN/OUT AUF 0` sie zurück. Er bildet kein bestimmtes Gerät nach und wurde nicht mit Hardware verglichen. Er braucht deutlich mehr Rechenleistung als die anderen Effekte.
+- **Bummble-G:** Eigener FET-Feedback-Kompressor mit den Ratios 4, 8, 12, 20 und ALL, Sidechain-Hochpass, Auto-Release, Make-up und Mix. Attack reicht von 20 bis 800 µs (0,02 bis 0,8 ms). Make-up wirkt vor Mix auf das komprimierte Signal; ein im älteren Projekt verstellter Output steht jetzt dort. Neue Instanzen starten mit Threshold −24 dB und Ratio 8:1, bestehende Projekte behalten ihre Werte. Die Nadel zeigt die stärkste Reduktion seit der letzten Aktualisierung. Input hat keinen Regler; wurde er in einem älteren Projekt verstellt, setzt `INPUT AUF 0` ihn zurück. Er bildet kein bestimmtes Gerät nach und wurde nicht mit Hardware verglichen. Er braucht deutlich mehr Rechenleistung als die anderen Effekte.
 - **Limiter:** True-Peak-Limiter mit Gain, Ceiling und Release, vorgesehen als letztes Plugin auf dem Master.
 - **Routing:** `+ Send` sendet an eine Effektspur, wahlweise Pre-Fader (Rechtsklick auf den Send), der Ausgang wählt Master oder Gruppe. `Einzelausgänge für Pads` legt Mixerkanäle für einzelne Pads oder Drum-Gruppen an.
 - **Sidechain:** Rechtsklick auf das Plugin, `Sidechain-Quelle`. Das Signal wird vor dem Fader abgegriffen. `SC-Tiefpass` im Smooth Comp begrenzt die Auswertung auf tiefe Frequenzen.

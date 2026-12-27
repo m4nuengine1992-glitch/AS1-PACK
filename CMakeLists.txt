@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(M4NUDAW VERSION 0.74.0 LANGUAGES C CXX)
+project(M4NUDAW VERSION 0.75.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -269,6 +269,7 @@ if(M4NU_BUILD_APP)
         Source/ui/Stage.cpp
         Source/ui/Stage.h
         Source/ui/PatternEditor.h
+        Source/ui/PluginEditors.h
         Source/ui/PluginRack.cpp
         Source/ui/PluginRack.h)
     target_include_directories(M4NUDAW PRIVATE Source plugins plugins/shims plugins/signalsmith)

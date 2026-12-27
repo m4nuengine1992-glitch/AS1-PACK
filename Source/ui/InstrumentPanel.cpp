@@ -1,5 +1,5 @@
 #include "InstrumentPanel.h"
-#include "engine/OneShots.h"
+#include "engine/RecordedInstruments.h"
 
 #include <algorithm>
 
@@ -312,39 +312,14 @@ void InstrumentPanel::showPadMenu()
         play (Instrument::firstPadNote + pad);
     };
 
-    for (int kit = 0; kit < Instrument::numKits; ++kit)
+    // The same folders as in the browser
+    auto sounds = SoundLibrary (juce::File()).getSounds();
+    std::erase_if (sounds, [] (const auto& sound)
     {
-        juce::PopupMenu sounds;
-        const auto source = Instrument::makeDrums (kit);
-        const auto order = source.getPadOrder();
-
-        for (int slot = 0; slot < Instrument::numPads; ++slot)
-        {
-            if (slot > 0 && slot % 4 == 0)
-                sounds.addSeparator();
-
-            const auto sound = source.pads[(size_t) order[(size_t) slot]];
-            sounds.addItem (sound.name, [use, sound] { use (sound); });
-        }
-
-        menu.addSubMenu (juce::String ("Aus Kit ") + Instrument::getKitName (kit), sounds);
-    }
-
-    juce::PopupMenu groups;
-    const auto& oneShots = OneShot::getAll();
-
-    for (size_t i = 0; i < oneShots.size();)
-    {
-        juce::PopupMenu sounds;
-        const juce::String group (oneShots[i].group);
-
-        for (; i < oneShots.size() && group == oneShots[i].group; ++i)
-            sounds.addItem (oneShots[i].name, [use, sound = OneShot::makePad ((int) i)] { use (sound); });
-
-        groups.addSubMenu (group, sounds);
-    }
-
-    menu.addSubMenu ("One-Shots", groups);
+        return sound.instrument.type != Type::sampler || RecordedInstrument::find (sound.instrument.sampler.builtIn) != nullptr;
+    });
+    addSoundsTo (menu, sounds, [&] (const NamedSound& sound) { return sound.instrument.sampler.builtIn == getInstrument()->pads[(size_t) pad].builtIn; },
+                 [use] (const NamedSound& sound) { use (SoundLibrary::makePad (sound.instrument.sampler.builtIn)); });
 
     // Which channel of the mixer it goes through
     const auto& song = session.getSong();

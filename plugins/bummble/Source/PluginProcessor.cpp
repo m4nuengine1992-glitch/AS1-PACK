@@ -35,12 +35,20 @@ juce::AudioProcessorValueTreeState::ParameterLayout BummbleGAudioProcessor::crea
     using Float = juce::AudioParameterFloat;
     using Choice = juce::AudioParameterChoice;
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> p;
+    // Automation finds parameters by their position: only ever add at the end.
+    // A saved project holds every value, so other starting values do not touch it.
     p.push_back(std::make_unique<Float>(inputId, "Input", juce::NormalisableRange<float>(-24.0f, 24.0f, 0.1f), 0.0f));
-    p.push_back(std::make_unique<Float>(thresholdId, "Threshold", juce::NormalisableRange<float>(-60.0f, 0.0f, 0.1f), -18.0f));
-    p.push_back(std::make_unique<Choice>(ratioId, "Ratio", juce::StringArray { "4:1", "8:1", "12:1", "20:1", "ALL" }, 0));
-    p.push_back(std::make_unique<Float>(attackId, "Attack", juce::NormalisableRange<float>(0.02f, 0.8f, 0.001f, 0.35f), 0.15f));
+    p.push_back(std::make_unique<Float>(thresholdId, "Threshold", juce::NormalisableRange<float>(-60.0f, 0.0f, 0.1f), -24.0f));
+    p.push_back(std::make_unique<Choice>(ratioId, "Ratio", juce::StringArray { "4:1", "8:1", "12:1", "20:1", "ALL" }, 1));
+    p.push_back(std::make_unique<Float>(attackId, "Attack", juce::NormalisableRange<float>(0.02f, 0.8f, 0.001f, 0.35f), 0.15f,
+        // Stored in ms, shown in microseconds: "0.020 ms" reads like 20 ms.
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction([](float ms, int) {
+            return juce::String(juce::roundToInt(ms * 1000.0f)) + juce::String::fromUTF8(" \xc2\xb5s"); })
+        .withValueFromStringFunction([](const juce::String& text) {
+            const float number = text.replaceCharacter(',', '.').getFloatValue();
+            return text.containsIgnoreCase("ms") || number < 1.0f ? number : number * 0.001f; })));
     p.push_back(std::make_unique<Float>(releaseId, "Release", juce::NormalisableRange<float>(50.0f, 1100.0f, 1.0f, 0.35f), 120.0f));
-    p.push_back(std::make_unique<Float>(outputId, "Output", juce::NormalisableRange<float>(-24.0f, 24.0f, 0.1f), 0.0f));
+    p.push_back(std::make_unique<Float>(outputId, "Make-up", juce::NormalisableRange<float>(-24.0f, 24.0f, 0.1f), 0.0f));
     p.push_back(std::make_unique<Float>(mixId, "Mix", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 100.0f));
     p.push_back(std::make_unique<Float>(sidechainId, "SC Low Cut", juce::NormalisableRange<float>(20.0f, 500.0f, 1.0f, 0.4f), 20.0f,
         juce::AudioParameterFloatAttributes().withStringFromValueFunction([](float hz, int) {
@@ -70,7 +78,7 @@ void BummbleGAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
     updateTargets();
     for (auto* value : { &inputGain_, &outputGain_, &mix_, &threshold_, &ratio_, &allButtons_ })
         value->setCurrentAndTargetValue(value->getTargetValue());
-    gainReductionDb_.store(0.0f, std::memory_order_relaxed);
+    reductionDb_.store(0.0f, std::memory_order_relaxed);
 }
 
 void BummbleGAudioProcessor::updateTargets() noexcept
@@ -136,7 +144,7 @@ void BummbleGAudioProcessor::processChunk(float* left, float* right, int samples
     auto* l = high.getChannelPointer(0);
     auto* r = high.getChannelPointer(1);
     const auto count = static_cast<int>(high.getNumSamples());
-    float reductionSum = 0.0f;
+    float most = 0.0f;
 
     for (int i = 0; i < count; ++i) {
         const float inputGain = inputGain_.getNextValue();
@@ -154,14 +162,15 @@ void BummbleGAudioProcessor::processChunk(float* left, float* right, int samples
                                         std::abs(chainR_.sidechain.process(xr))); // stereo link
         l[i] = chainL_.backEnd(l[i], xl, linked, outputGain, mix, threshold, all);
         r[i] = chainR_.backEnd(r[i], xr, linked, outputGain, mix, threshold, all);
-        reductionSum += chainL_.cell.requestedReductionDb();
+        most = juce::jmax(most, chainL_.cell.requestedReductionDb());
     }
 
     oversampling_.processSamplesDown(block);
     std::copy_n(work_.getReadPointer(0), samples, left);
     if (right != nullptr)
         std::copy_n(work_.getReadPointer(1), samples, right);
-    gainReductionDb_.store(-reductionSum / static_cast<float>(count), std::memory_order_relaxed);
+    if (most > reductionDb_.load(std::memory_order_relaxed))
+        reductionDb_.store(most, std::memory_order_relaxed);
 }
 
 // Keeps a bypassed track in time with the latency we report to the host.
@@ -174,7 +183,7 @@ void BummbleGAudioProcessor::processBlockBypassed(juce::AudioBuffer<float>& buff
             data[i] = bypassDelay_.popSample(c);
         }
     }
-    gainReductionDb_.store(0.0f, std::memory_order_relaxed);
+    reductionDb_.store(0.0f, std::memory_order_relaxed);
 }
 
 juce::AudioProcessorEditor* BummbleGAudioProcessor::createEditor()

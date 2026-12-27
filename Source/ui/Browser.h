@@ -4,6 +4,10 @@
 #include "engine/FactoryMidi.h"
 #include "engine/SoundLibrary.h"
 
+/** The sounds for a menu, with the folders of the browser as submenus. They have to be in the order of the library. */
+void addSoundsTo (juce::PopupMenu&, const std::vector<NamedSound>&, const std::function<bool (const NamedSound&)>& isTicked,
+                  const std::function<void (const NamedSound&)>& onPick);
+
 /** Samples, MIDI and sounds to look for, to listen to and to drag into the song. */
 class Browser final : public juce::Component,
                       private juce::ListBoxModel,
@@ -51,6 +55,7 @@ private:
         std::optional<NamedSound> sound;
         const FactoryMidi* midi = nullptr;
         LoopInfo info;
+        juce::String folder;                // of sounds and MIDI: "Hi-Hats/Closed Hats"
 
         bool isMidi() const     { return midi != nullptr || (kind == Kind::file && SampleIndex::isMidi (file)); }
         bool isUsable() const   { return kind == Kind::file || kind == Kind::sound || kind == Kind::midi; }
@@ -75,6 +80,9 @@ private:
     void addFiles();
     void addMidi();
     void addSounds();
+    bool isFlat() const;                    // searching, not going through folders
+    bool isInOpenFolder (const juce::String& folder);
+    void addGroups();
     void startScan();
     Page getPage() const;
     LoopFilter getFilter() const;
@@ -100,6 +108,8 @@ private:
     std::vector<juce::File> folders;
     juce::StringArray favourites;
     juce::File current;             // the open folder. None: the list of folders
+    juce::String openMidi, openSounds;  // the same for the folders MIDI and sounds are sorted into
+    std::map<juce::String, int> groups; // below the open one, with the number of entries
     std::vector<Item> items;
     bool scanned = false, wasScanning = false, muted = false;
 

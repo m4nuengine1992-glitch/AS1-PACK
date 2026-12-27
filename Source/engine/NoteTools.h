@@ -97,6 +97,11 @@ juce::Result writePattern (const juce::File&, const Song&, const Track&, const N
 juce::Result writeSong (const juce::File&, const Song&);
 
 /** Puts the parts into the song, from a bar line on. A single part goes onto the given track if there is
-    room and its instrument suits the notes, everything else gets tracks of its own. Returns the first new pattern. */
+    room and its instrument suits the notes. A track with nothing on it becomes what the first part needs.
+    Everything else gets tracks of its own. Returns the first new pattern. */
 juce::int64 insert (Song&, const Content&, double atBeat, juce::int64 trackID);
+
+/** Puts a single part into a pattern that is there, in place of its notes. A single drum on a kit only replaces that
+    drum. False if there are several parts or the instrument does not suit the notes. */
+bool fillPattern (Song&, const Content&, juce::int64 clipID);
 }
