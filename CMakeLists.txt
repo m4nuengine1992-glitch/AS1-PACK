@@ -185,7 +185,8 @@ if(M4NU_BUILD_APP)
     juce_add_binary_data(M4NUTexts HEADER_NAME TextData.h NAMESPACE TextData SOURCES README.md Lizenzen.txt)
 
     juce_add_gui_app(M4NUDAW
-        COMPANY_NAME "M4NU"
+        COMPANY_NAME "M4NN4M"
+        COMPANY_COPYRIGHT "(c) 2026 M4NN4M"
         PRODUCT_NAME "AS1 PAC"
         ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.png"
         NEEDS_WEB_BROWSER FALSE

@@ -1,4 +1,49 @@
-Freie Bestandteile von AS1 PAC und ihre Lizenzen. Dieser Text wird mit AS1 PAC weitergegeben.
+Urheberrecht, Echtheit und Lizenzen von AS1 PAC. Dieser Text wird mit AS1 PAC weitergegeben.
+
+==== AS1 PAC: Copyright and Intellectual Property Notice ====
+
+Product: AS1 PAC - Digital Audio Workstation
+Label: M4NN4M
+Copyright (c) 2026 M4NN4M. All rights reserved, except for the third-party components listed below.
+
+1. Copyright ownership
+AS1 PAC, including its own software code, architecture, graphical user interface, visual elements, original designs and documentation, is protected by applicable copyright and intellectual property laws. All rights remain with their respective rights holders.
+
+2. Restrictions on use
+Without prior written authorization from the respective rights holder, the following is prohibited, except where expressly permitted by applicable law or by the license of a third-party component:
+- Unauthorized copying or reproduction of the software.
+- Redistribution, resale or commercial exploitation of the software itself.
+- Reverse engineering or modification beyond legally permitted exceptions.
+- Unauthorized publication or distribution of modified versions.
+- Removal or alteration of copyright notices and ownership information.
+These restrictions apply to the software, not to music made with it. Recordings, songs and beats created with AS1 PAC belong to their authors and may be used commercially, including the built-in sounds as part of the music.
+
+3. Software license
+Downloading or installing AS1 PAC does not transfer ownership of the software or its intellectual property. Users may install and use AS1 PAC and receive only the rights granted here, by the applicable terms of the distribution channel or by law.
+
+4. Third-party components
+AS1 PAC contains third-party libraries, frameworks, fonts and recordings. They remain subject to their own licenses and copyright notices, which are listed below and take precedence over this notice for the component concerned. Their original authors retain their respective rights.
+
+5. Trademarks and branding
+M4NN4M and its associated branding, logos and visual identity belong to their respective rights holders. Unauthorized commercial use or misleading representation of the M4NN4M brand is prohibited.
+
+==== AS1 PAC: Software Authenticity ====
+
+1. Digital signature
+Packages installed from the Microsoft Store are signed by Microsoft. The signature confirms that the package has not been modified since signing. Downloads from other official M4NN4M channels are digitally signed only where this is stated.
+
+2. Software integrity
+Official releases are distributed exclusively through authorized M4NN4M distribution channels. Where SHA-256 checksums are provided, they can be used to verify the integrity of a downloaded file.
+
+3. Security and certification notice
+Digital signatures and checksums do not guarantee that software is free from vulnerabilities or security risks. Distribution through the Microsoft Store does not constitute an independent security certification or an endorsement by Microsoft.
+
+4. Official sources
+Users are advised to obtain AS1 PAC exclusively from official M4NN4M distribution channels.
+
+==== Third-party components ====
+
+Freie Bestandteile von AS1 PAC und ihre Lizenzen.
 
 AS1 PAC verwendet das JUCE-Framework, Copyright (c) Raw Material Software Limited, unter der JUCE-9-Lizenz (https://juce.com/legal/juce-9-licence/).
 
