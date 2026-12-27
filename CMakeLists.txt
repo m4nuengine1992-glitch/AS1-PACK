@@ -165,6 +165,9 @@ if(M4NU_BUILD_APP)
         plugins/BuiltInBase.h
         plugins/BuiltInPlugins.h
         plugins/Equaliser.cpp
+        plugins/As1Eq.cpp
+        plugins/as1eq/Source/EqAdvice.cpp
+        plugins/as1eq/Source/EqAdvice.h
         plugins/Limiter.cpp
         plugins/MasterChannel.cpp
         plugins/Vok4lz.cpp
