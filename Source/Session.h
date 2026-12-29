@@ -165,6 +165,9 @@ public:
     /** Called when a change to a frozen track has thawed it. */
     std::function<void (const juce::String& trackName)> onThawed;
 
+    /** Validates channel types, master output, internal routing and hardware input indices. */
+    void validateRouting (int availableHardwareInputs = -1);
+
     void newProject (Start = Start::empty);
     juce::Result open (const juce::File&);
 

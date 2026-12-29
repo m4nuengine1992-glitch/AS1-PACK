@@ -239,7 +239,7 @@ struct Track
     float volume = 0.0f;    // dB, -60 and below is silent
     float pan = 0.0f;       // -1 left, 0 centre, 1 right
     bool mute = false, solo = false, armed = false;
-    int inputLeft = 0, inputRight = -1; // -1: mono input
+    int inputLeft = -1, inputRight = -1; // -1: no hardware input (internal MIDI / bus / master)
     int colour = 0;                     // 0: none, then one of Colours::tracks
     int height = 0;                     // of its lane in the song view. 0: as usual for its kind
     bool folded = false;                // groups and drum tracks with pad channels: what is in them is out of sight
@@ -477,6 +477,10 @@ struct Song : BeatMap // the tempo and its changes
 
     /** Removes the channels of tracks that are no drums any more. */
     void removeLostChannels();
+
+    /** Validates master output, channel input assignments, group/send targets, and
+        clamps hardware inputs to the current system (-1: keep hardware indices as-is). */
+    void validateRouting (int availableHardwareInputs = -1);
 
     /** Pad channels: true if neither its own mute nor a solo on the same drum track silences it. For a drum track:
         the same for the pads without a channel. */

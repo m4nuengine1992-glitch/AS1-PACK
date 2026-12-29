@@ -237,6 +237,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
       engine ([this] (const Insert& insert, double rate, int blockSize, juce::String& error) { return library.create (insert, rate, blockSize, error); }),
       session (engine, getDefaultFolder().getChildFile ("Aufnahmen"), Session::Start::empty),
       instrumentPanel (session, engine, getFolder ("audioFolder")),
+      windowManager (s),
       browser (session, engine, settings, getDefaultFolder().getChildFile ("Sounds")),
       backups (session, getDataFolder().getChildFile ("Sicherungen"))
 {
@@ -340,30 +341,94 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
 
     setUpToggle (typingButton, "Tastatur als MIDI", "Noten mit der Computertastatur spielen. Synth und Sampler: A bis L weiße Tasten, W E T Z U O P schwarze Tasten, Komma und Punkt wechseln die Oktave. Drums: 1234, QWER, ASDF und YXCV entsprechen den Pads",
                  "typing", true, [this] (bool) { releaseTypedNotes(); });
-    setUpToggle (dockButton, "Editor", "Step-Sequencer, Piano Roll und Klangeditor", "dock", true, [this] (bool on)
-    {
-        if (on)
-        {
-            mixerButton.setToggleState (false, juce::dontSendNotification);
-            settings.setValue ("mixer", false);
-        }
 
-        updateDock();
+    // Workspace navigation: PRODUKTION / AUFNAHME / MIX share one persistent workspace.
+    for (auto* button : { &prodWorkspaceButton, &recWorkspaceButton, &mixWorkspaceButton })
+    {
+        button->setClickingTogglesState (true);
+        button->setRadioGroupId (77);
+        button->setWantsKeyboardFocus (false);
+        button->setColour (juce::TextButton::buttonOnColourId, Colours::accent);
+        button->setColour (juce::TextButton::textColourOnId, Colours::onAccent);
+        addAndMakeVisible (button);
+    }
+
+    prodWorkspaceButton.setConnectedEdges (juce::Button::ConnectedOnRight);
+    recWorkspaceButton.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+    mixWorkspaceButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    prodWorkspaceButton.onClick = [this] { if (prodWorkspaceButton.getToggleState()) setWorkspace (WindowManager::Workspace::production); };
+    recWorkspaceButton.onClick = [this] { if (recWorkspaceButton.getToggleState()) setWorkspace (WindowManager::Workspace::recording); };
+    mixWorkspaceButton.onClick = [this] { if (mixWorkspaceButton.getToggleState()) setWorkspace (WindowManager::Workspace::mix); };
+
+    // Inline recording controls shown inside the shared workspace header when AUFNAHME is active.
+    for (auto* button : { &recStripMonitor, &recStripCountIn, &recStripPunch, &recStripRetake, &recStripKeep, &recStripPanel })
+    {
+        button->setWantsKeyboardFocus (false);
+        addChildComponent (button);
+    }
+
+    recStripMonitor.onClick = [this] { monitorButton.triggerClick(); };
+    recStripCountIn.onClick = [this] { countInButton.triggerClick(); };
+    recStripPunch.onClick = [this] { punchButton.triggerClick(); };
+    recStripRetake.onClick = [this] { punchAgain(); };
+    recStripKeep.onClick = [this] { keepLastInput(); };
+    recStripPanel.onClick = [this] { showRecordPanel(); };
+    recStripMonitor.setColour (juce::TextButton::buttonOnColourId, Colours::red);
+    recStripMonitor.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+    recStripPunch.setColour (juce::TextButton::buttonOnColourId, Colours::red);
+    recStripPunch.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+
+    // Editor / Piano Roll starts CLOSED on a fresh install and only opens on explicit user action.
+    setUp (dockButton, "Editor", "Step-Sequencer, Piano Roll und Klangeditor", [this]
+    {
+        const bool on = dockButton.getToggleState();
+        windowManager.setEditorOpen (on);
+
+        if (on && workspace == WindowManager::Workspace::mix)
+            setWorkspace (WindowManager::Workspace::production);
+        else
+            updateDock();
     });
+    dockButton.setClickingTogglesState (true);
+    dockButton.setToggleState (windowManager.isEditorOpen(), juce::dontSendNotification);
+
     setUp (mixerButton, "Mixer", "Mixer anzeigen", [this]
     {
-        dockButton.setToggleState (! mixerButton.getToggleState(), juce::dontSendNotification);
-        settings.setValue ("dock", dockButton.getToggleState());
-        settings.setValue ("mixer", mixerButton.getToggleState());
-        updateDock();
+        setWorkspace (mixerButton.getToggleState() ? WindowManager::Workspace::mix : WindowManager::Workspace::production);
     });
     mixerButton.setClickingTogglesState (true);
-    mixerButton.setToggleState (settings.getBoolValue ("mixer") && ! dockButton.getToggleState(), juce::dontSendNotification);
-    setUpToggle (browserButton, "Browser", "Samples, MIDI, Kits und Sounds durchsuchen", "browserOpen", false, [this] (bool on)
+
+    workspace = windowManager.getWorkspace();
+    (workspace == WindowManager::Workspace::recording ? recWorkspaceButton
+     : workspace == WindowManager::Workspace::mix ? mixWorkspaceButton
+     : prodWorkspaceButton).setToggleState (true, juce::dontSendNotification);
+    mixerButton.setToggleState (workspace == WindowManager::Workspace::mix, juce::dontSendNotification);
+
+    // Instrument browser: left dockable panel, persistent across all workspaces.
+    browserWidth = windowManager.getBrowserWidth();
+    const bool browserInitiallyOpen = windowManager.isBrowserOpen();
+    setUp (browserButton, "Browser", "Instrumente, Synths, Drums, One Shots, Samples, MIDI und Presets (F8)", [this]
     {
-        browser.setVisible (on);
-        resized();
+        setBrowserOpen (browserButton.getToggleState());
     });
+    browserButton.setClickingTogglesState (true);
+    browserButton.setToggleState (browserInitiallyOpen, juce::dontSendNotification);
+    browser.setVisible (browserInitiallyOpen);
+    browser.onCollapse = [this] { setBrowserOpen (false); };
+    browserDivider.onStart = [this] { browserWidthBefore = browserWidth; };
+    browserDivider.onMove = [this] (int distance)
+    {
+        browserWidth = juce::jlimit (WindowManager::minBrowserWidth, WindowManager::maxBrowserWidth, browserWidthBefore + distance);
+        windowManager.setBrowserWidth (browserWidth);
+        resized();
+    };
+    browserDivider.onReset = [this]
+    {
+        browserWidth = WindowManager::defaultBrowserWidth;
+        windowManager.setBrowserWidth (browserWidth);
+        resized();
+    };
+    addChildComponent (browserDivider);
     setUp (loopButton, "Loop", "Bereich wiederholen. Bereich mit rechter Maustaste im Lineal festlegen, sonst gilt der ausgewählte Clip", [this] { toggleLoop(); });
 
     // Never remembered: through loudspeakers it would howl right at startup.
@@ -562,18 +627,18 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     for (auto* button : { &countInButton, &punchButton, &monitorButton, &snapButton })
         button->setVisible (false);
 
-    dockHeight = settings.getIntValue ("dockHeight");
+    dockHeight = windowManager.getDockHeight();
     dockDivider.onStart = [this] { heightBefore = patternEditor.getHeight(); };
     dockDivider.onMove = [this] (int distance)
     {
         dockHeight = juce::jmax (210, heightBefore - distance);
-        settings.setValue ("dockHeight", dockHeight);
+        windowManager.setDockHeight (dockHeight);
         resized();
     };
     dockDivider.onReset = [this]
     {
         dockHeight = 0;
-        settings.setValue ("dockHeight", 0);
+        windowManager.setDockHeight (0);
         resized();
     };
     addChildComponent (dockDivider);
@@ -627,6 +692,7 @@ void MainComponent::openAudioDevice()
     {
         openMidiInputs();
         updateLatency();
+        session.validateRouting (getInputNames().size());
         tell (name + " wieder verbunden.");
     };
 
@@ -635,11 +701,26 @@ void MainComponent::openAudioDevice()
     devices.addAudioCallback (&output);
 
     deviceWasOpened = true;
+    session.validateRouting (getInputNames().size());
 }
 
 MainComponent::~MainComponent()
 {
     stopTimer();
+
+    if (pocketWindow != nullptr)  windowManager.savePanel ("pocket", *pocketWindow, pocketWindow->isVisible());
+    if (historyWindow != nullptr) windowManager.savePanel ("history", *historyWindow, historyWindow->isVisible());
+    if (lyricsWindow != nullptr)  windowManager.savePanel ("lyrics", *lyricsWindow, lyricsWindow->isVisible());
+    if (controlWindow != nullptr) windowManager.savePanel ("controls", *controlWindow, controlWindow->isVisible());
+    if (recordWindow != nullptr)  windowManager.savePanel ("record", *recordWindow, recordWindow->isVisible());
+
+    windowManager.setWorkspace (workspace);
+    windowManager.setBrowserOpen (browserButton.getToggleState());
+    windowManager.setBrowserWidth (browserWidth);
+    windowManager.setEditorOpen (dockButton.getToggleState());
+    windowManager.setDockHeight (dockHeight);
+    windowManager.save();
+
     Shortcuts::get().onChange = nullptr;
     midiConnection.reset();
     devices.removeMidiInputDeviceCallback ({}, this);
@@ -853,6 +934,7 @@ void MainComponent::openProject (const juce::File& file)
 
     settings.setValue ("projectFolder", file.getParentDirectory().getFullPathName());
     rememberProject (file);
+    session.validateRouting (deviceWasOpened ? getInputNames().size() : -1);
     closeInstruments();
     arrange.zoomToFit();
 
@@ -1155,6 +1237,7 @@ void MainComponent::showPocket()
 {
     if (pocketWindow != nullptr && pocketWindow->isVisible())
     {
+        windowManager.savePanel ("pocket", *pocketWindow, false);
         pocketWindow->setVisible (false);
         return;
     }
@@ -1169,8 +1252,10 @@ void MainComponent::showPocket()
     options.useNativeTitleBar = true;
     options.resizable = false;
     pocketWindow.reset (options.create()); // the song has to go on playing under it, so it blocks nothing
+    windowManager.restorePanel ("pocket", *pocketWindow, getScreenBounds(), pocketWindow->getWidth(), pocketWindow->getHeight(), 0, false);
     pocketWindow->setAlwaysOnTop (true);
     pocketWindow->setVisible (true);
+    windowManager.savePanel ("pocket", *pocketWindow, true);
     pocketWindow->getContentComponent()->grabKeyboardFocus();
 }
 
@@ -1178,6 +1263,7 @@ void MainComponent::showHistory()
 {
     if (historyWindow != nullptr && historyWindow->isVisible())
     {
+        windowManager.savePanel ("history", *historyWindow, false);
         historyWindow->setVisible (false);
         return;
     }
@@ -1192,8 +1278,10 @@ void MainComponent::showHistory()
     options.useNativeTitleBar = true;
     options.resizable = true;
     historyWindow.reset (options.create()); // the song has to go on playing under it, so it blocks nothing
+    windowManager.restorePanel ("history", *historyWindow, getScreenBounds(), historyWindow->getWidth(), historyWindow->getHeight(), 1, true);
     historyWindow->setAlwaysOnTop (true);
     historyWindow->setVisible (true);
+    windowManager.savePanel ("history", *historyWindow, true);
     historyWindow->getContentComponent()->grabKeyboardFocus();
 }
 
@@ -1201,6 +1289,7 @@ void MainComponent::showLyrics (int bar)
 {
     if (bar < 0 && lyricsWindow != nullptr && lyricsWindow->isVisible())
     {
+        windowManager.savePanel ("lyrics", *lyricsWindow, false);
         lyricsWindow->setVisible (false);
         return;
     }
@@ -1217,10 +1306,12 @@ void MainComponent::showLyrics (int bar)
         options.useNativeTitleBar = true;
         options.resizable = true;
         lyricsWindow.reset (options.create());
+        windowManager.restorePanel ("lyrics", *lyricsWindow, getScreenBounds(), lyricsWindow->getWidth(), lyricsWindow->getHeight(), 2, true);
         lyricsWindow->setAlwaysOnTop (true);
     }
 
     lyricsWindow->setVisible (true);
+    windowManager.savePanel ("lyrics", *lyricsWindow, true);
     auto& panel = *static_cast<LyricsPanel*> (lyricsWindow->getContentComponent());
     panel.grabKeyboardFocus();
 
@@ -1547,7 +1638,7 @@ void MainComponent::setViewScale (int percent)
     juce::Desktop::getInstance().setGlobalScaleFactor (after);
 
     if (auto* document = dynamic_cast<juce::DocumentWindow*> (window); document == nullptr || ! document->isFullScreen())
-        window->setBounds (bounds);
+        window->setBounds (WindowManager::clampToDisplays (bounds, 1240, 400));
 }
 
 void MainComponent::stopRecording()
@@ -1572,6 +1663,7 @@ void MainComponent::showRecordPanel()
 {
     if (recordWindow != nullptr && recordWindow->isVisible())
     {
+        windowManager.savePanel ("record", *recordWindow, false);
         recordWindow->setVisible (false);
         return;
     }
@@ -1614,6 +1706,7 @@ void MainComponent::showRecordPanel()
             openMidiInputs(); // the manager closes them along with the device
             saveDeviceSettings();
             updateLatency();
+            session.validateRouting (getInputNames().size());
         };
         juce::DialogWindow::LaunchOptions options;
         options.dialogTitle = "Aufnahme";
@@ -1623,10 +1716,12 @@ void MainComponent::showRecordPanel()
         options.useNativeTitleBar = true;
         options.resizable = false;
         recordWindow.reset (options.create());
+        windowManager.restorePanel ("record", *recordWindow, getScreenBounds(), recordWindow->getWidth(), recordWindow->getHeight(), 3, false);
         recordWindow->setAlwaysOnTop (true);
     }
 
     recordWindow->setVisible (true);
+    windowManager.savePanel ("record", *recordWindow, true);
     recordWindow->getContentComponent()->grabKeyboardFocus();
 }
 
@@ -1864,6 +1959,9 @@ void MainComponent::timerCallback()
     flow.update();
 
     recordMenuButton.setToggleState (monitorButton.getToggleState() || punchButton.getToggleState(), juce::dontSendNotification);
+    recStripMonitor.setToggleState (monitorButton.getToggleState(), juce::dontSendNotification);
+    recStripCountIn.setToggleState (countInButton.getToggleState(), juce::dontSendNotification);
+    recStripPunch.setToggleState (punchButton.getToggleState(), juce::dontSendNotification);
 
     const float left = engine.readPeak (0), right = engine.readPeak (1);
     meter.update (left, right);
@@ -1906,7 +2004,36 @@ void MainComponent::resized()
     place (redoButton, 53);
     updateButton.setBounds (top.removeFromRight (juce::jmin (150, top.getWidth())));
 
-    area.removeFromTop (8);
+    area.removeFromTop (6);
+
+    // Shared workspace navigation bar (PRODUKTION / AUFNAHME / MIX) + inline recording controls.
+    auto nav = area.removeFromTop (24);
+    prodWorkspaceButton.setBounds (nav.removeFromLeft (98));
+    recWorkspaceButton.setBounds (nav.removeFromLeft (90));
+    mixWorkspaceButton.setBounds (nav.removeFromLeft (56));
+    nav.removeFromLeft (12);
+
+    const bool showRecStrip = workspace == WindowManager::Workspace::recording;
+
+    for (auto* button : { &recStripMonitor, &recStripCountIn, &recStripPunch, &recStripRetake, &recStripKeep, &recStripPanel })
+        button->setVisible (showRecStrip);
+
+    if (showRecStrip)
+    {
+        const auto placeRec = [&nav] (juce::Component& c, int w)
+        {
+            c.setBounds (nav.removeFromLeft (w));
+            nav.removeFromLeft (4);
+        };
+        placeRec (recStripMonitor, 86);
+        placeRec (recStripCountIn, 78);
+        placeRec (recStripPunch, 58);
+        placeRec (recStripRetake, 62);
+        placeRec (recStripKeep, 88);
+        placeRec (recStripPanel, 102);
+    }
+
+    area.removeFromTop (6);
     auto info = area.removeFromBottom (22);
     clipLabel.setBounds (info.removeFromRight (juce::jmin (470, info.getWidth() / 2)));
     statusLabel.setBounds (info);
@@ -1934,15 +2061,16 @@ void MainComponent::resized()
 
     area.removeFromBottom (8);
 
-    const auto placeBrowser = [&]
-    {
-        browser.setBounds (area.removeFromRight (290));
-        area.removeFromRight (8);
-    };
-    const bool wide = area.getWidth() >= 1540; // the piano roll needs the width more than the browser the height
+    // Instrument Browser is permanently dockable on the LEFT across all workspaces (PRODUKTION / AUFNAHME / MIX).
+    browserDivider.setVisible (browser.isVisible());
 
-    if (browser.isVisible() && wide)
-        placeBrowser();
+    if (browser.isVisible())
+    {
+        const int maxWidth = juce::jmax (WindowManager::minBrowserWidth, juce::jmin (WindowManager::maxBrowserWidth, area.getWidth() / 3));
+        const int w = juce::jlimit (WindowManager::minBrowserWidth, maxWidth, browserWidth);
+        browser.setBounds (area.removeFromLeft (w));
+        browserDivider.setBounds (area.removeFromLeft (6));
+    }
 
     dockDivider.setVisible (patternEditor.isVisible());
 
@@ -1979,9 +2107,6 @@ void MainComponent::resized()
         mixStage.setBounds (area.removeFromBottom (mixStage.getIdealHeight()));
         area.removeFromBottom (8);
     }
-
-    if (browser.isVisible() && ! wide)
-        placeBrowser();
 
     clipTools.setBounds (area.removeFromTop (ClipToolbar::height));
     arrange.setBounds (area);
@@ -2250,11 +2375,14 @@ void MainComponent::addInstrumentTrack (const juce::String& name, Instrument ins
 
         auto& track = song.addTrack (name);
         track.instrument = std::move (instrument);
-        track.armed = true; // ready to play and record right away
+        track.inputLeft = -1;
+        track.inputRight = -1;
+        track.armed = true; // ready to play and record MIDI right away
         track.volume = -6.0f; // room for the other tracks, so the master does not clip
         made = track.id;
     });
-    openNotes (made);
+    // Never auto-open the Piano Roll when adding an instrument or channel.
+    arrange.select (made, 0);
 }
 
 void MainComponent::useSound (const NamedSound& sound, juce::int64 trackID)
@@ -2288,14 +2416,12 @@ void MainComponent::useFile (const juce::File& file, juce::int64 trackID, double
     {
         instrumentPanel.setTrack (trackID);
 
-        // It goes on the chosen pad, so that has to be in sight.
+        // Keep the instrument panel target updated without auto-opening the Piano Roll.
         if (track->instrument.type == Instrument::Type::drums)
-        {
             openInstruments.insert (trackID);
-            openNotes (trackID);
-        }
 
         instrumentPanel.loadSample (file);
+        arrange.select (trackID, 0);
         return;
     }
 
@@ -2304,11 +2430,8 @@ void MainComponent::useFile (const juce::File& file, juce::int64 trackID, double
 
 void MainComponent::showBusTrack (juce::int64 trackID)
 {
-    // It is of no use without the mixer.
     arrange.select (trackID, 0);
-
-    if (! mixerButton.getToggleState())
-        mixerButton.triggerClick();
+    setWorkspace (WindowManager::Workspace::mix);
 }
 
 bool MainComponent::offerBackup()
@@ -2439,17 +2562,38 @@ void MainComponent::showTempo()
         metre.setSelectedId (beats, juce::dontSendNotification);
 }
 
+void MainComponent::setWorkspace (WindowManager::Workspace next)
+{
+    workspace = next;
+    windowManager.setWorkspace (next);
+
+    prodWorkspaceButton.setToggleState (next == WindowManager::Workspace::production, juce::dontSendNotification);
+    recWorkspaceButton.setToggleState (next == WindowManager::Workspace::recording, juce::dontSendNotification);
+    mixWorkspaceButton.setToggleState (next == WindowManager::Workspace::mix, juce::dontSendNotification);
+    mixerButton.setToggleState (next == WindowManager::Workspace::mix, juce::dontSendNotification);
+
+    // Switching workspaces NEVER resets tracks, selections, browser visibility, or open windows.
+    updateDock();
+    resized();
+}
+
+void MainComponent::setBrowserOpen (bool open)
+{
+    browserButton.setToggleState (open, juce::dontSendNotification);
+    browser.setVisible (open);
+    browserDivider.setVisible (open);
+    windowManager.setBrowserOpen (open);
+    resized();
+}
+
 void MainComponent::showSpectrum (bool shouldShow)
 {
     showsSpectrum = shouldShow;
 
-    if (shouldShow && mixerButton.getToggleState())
-    {
-        mixerButton.setToggleState (false, juce::dontSendNotification);
-        settings.setValue ("mixer", false);
-    }
-
-    updateDock();
+    if (shouldShow && workspace == WindowManager::Workspace::mix)
+        setWorkspace (WindowManager::Workspace::production);
+    else
+        updateDock();
 }
 
 void MainComponent::updateDock()
@@ -2459,10 +2603,20 @@ void MainComponent::updateDock()
     const auto isAudio = [&] (juce::int64 id) { return std::any_of (tracks.begin(), tracks.end(), [id] (const auto& t) { return std::any_of (t.clips.begin(), t.clips.end(), [id] (const auto& c) { return c.id == id; }); }); };
     const auto picked = isAudio (arrange.getSelectedClip()) ? arrange.getSelectedClip() : audioEditor.getClipID();
     const auto* track = session.getSong().findTrack (arrange.getSelectedTrack());
-    const bool instrument = track != nullptr && track->isInstrument(), empty = track != nullptr && track->id == openEmpty && session.getSong().canTakeInstrument (openEmpty), show = (instrument || empty) && dockButton.getToggleState(), showInstrument = show && openInstruments.count (track->id) > 0, showMixer = mixerButton.getToggleState(), showPicture = showsSpectrum && ! show && ! showMixer && isAudio (picked);
+    const bool showMixer = workspace == WindowManager::Workspace::mix;
+    const bool instrument = track != nullptr && track->isInstrument();
+    const bool empty = track != nullptr && track->id == openEmpty && session.getSong().canTakeInstrument (openEmpty);
+    const bool show = ! showMixer && (instrument || empty) && dockButton.getToggleState();
+    const bool showInstrument = show && openInstruments.count (track->id) > 0;
+    const bool showPicture = showsSpectrum && ! show && ! showMixer && isAudio (picked);
 
     if (! empty)
         openEmpty = 0;
+
+    // Keep the inline recording strip toggles synchronized with actual state.
+    recStripMonitor.setToggleState (monitorButton.getToggleState(), juce::dontSendNotification);
+    recStripCountIn.setToggleState (countInButton.getToggleState(), juce::dontSendNotification);
+    recStripPunch.setToggleState (punchButton.getToggleState(), juce::dontSendNotification);
 
     mixer.setSelectedTrack (arrange.getSelectedTrack());
     flow.setTrack (arrange.getSelectedTrack());
@@ -2621,8 +2775,10 @@ void MainComponent::showControllers()
     options.useNativeTitleBar = true;
     options.resizable = true;
     controlWindow.reset (options.create()); // the song has to go on playing under it, so it blocks nothing
+    windowManager.restorePanel ("controls", *controlWindow, getScreenBounds(), controlWindow->getWidth(), controlWindow->getHeight(), 4, true);
     controlWindow->setAlwaysOnTop (true);
     controlWindow->setVisible (true);
+    windowManager.savePanel ("controls", *controlWindow, true);
     tellDevices();
 }
 

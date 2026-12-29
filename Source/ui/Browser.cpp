@@ -154,7 +154,7 @@ Browser::Browser (Session& s, PlaybackEngine& e, juce::PropertiesFile& p, juce::
         }
     }
 
-    for (auto* button : { &filesButton, &midiButton, &soundsButton })
+    for (auto* button : { &instrumentsButton, &synthsButton, &drumsButton, &oneShotsButton, &filesButton, &midiButton, &presetsButton })
     {
         button->setClickingTogglesState (true);
         button->setRadioGroupId (1);
@@ -162,6 +162,7 @@ Browser::Browser (Session& s, PlaybackEngine& e, juce::PropertiesFile& p, juce::
         {
             if (button->getToggleState())
             {
+                openSounds.clear();
                 settings.setValue ("browserPage", (int) getPage());
                 resized();
                 refresh();
@@ -169,11 +170,18 @@ Browser::Browser (Session& s, PlaybackEngine& e, juce::PropertiesFile& p, juce::
         };
     }
 
-    filesButton.setConnectedEdges (juce::Button::ConnectedOnRight);
-    midiButton.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
-    soundsButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
-    const auto page = (Page) settings.getIntValue ("browserPage", (int) (settings.getBoolValue ("browserSounds", true) ? Page::sounds : Page::samples));
-    (page == Page::midi ? midiButton : page == Page::samples ? filesButton : soundsButton).setToggleState (true, juce::dontSendNotification);
+    const auto page = (Page) juce::jlimit (0, 6, settings.getIntValue ("browserPage", (int) Page::instruments));
+    auto* activeButton = page == Page::instruments ? &instrumentsButton
+                       : page == Page::synthesizers ? &synthsButton
+                       : page == Page::drums ? &drumsButton
+                       : page == Page::oneShots ? &oneShotsButton
+                       : page == Page::samples ? &filesButton
+                       : page == Page::midi ? &midiButton
+                       : &presetsButton;
+    activeButton->setToggleState (true, juce::dontSendNotification);
+
+    collapseButton.setTooltip ("Browser einklappen (F8)");
+    collapseButton.onClick = [this] { if (onCollapse) onCollapse(); };
 
     categoryBox.addItem ("Art", 1);
 
@@ -263,10 +271,10 @@ Browser::Browser (Session& s, PlaybackEngine& e, juce::PropertiesFile& p, juce::
     list->setRowHeight (rowHeight);
     list->setOutlineThickness (0);
 
-    for (auto* component : std::initializer_list<juce::Component*> { &filesButton, &midiButton, &soundsButton, &categoryBox, &keyBox, &tempoBox, &starButton, &folderButton, &saveButton, &listenButton, &volume })
+    for (auto* component : std::initializer_list<juce::Component*> { &instrumentsButton, &synthsButton, &drumsButton, &oneShotsButton, &filesButton, &midiButton, &presetsButton, &categoryBox, &keyBox, &tempoBox, &starButton, &collapseButton, &folderButton, &saveButton, &listenButton, &volume })
         component->setWantsKeyboardFocus (false);
 
-    for (auto* component : std::initializer_list<juce::Component*> { &filesButton, &midiButton, &soundsButton, &categoryBox, &keyBox, &tempoBox, &starButton, &folderButton, &saveButton, &listenButton, &volume, &search, list.get() })
+    for (auto* component : std::initializer_list<juce::Component*> { &instrumentsButton, &synthsButton, &drumsButton, &oneShotsButton, &filesButton, &midiButton, &presetsButton, &categoryBox, &keyBox, &tempoBox, &starButton, &collapseButton, &folderButton, &saveButton, &listenButton, &volume, &search, list.get() })
         addAndMakeVisible (component);
 }
 
@@ -315,9 +323,13 @@ void Browser::refresh()
 
     switch (getPage())
     {
-        case Page::samples: addFiles(); break;
-        case Page::midi:    addMidi(); break;
-        case Page::sounds:  addSounds(); break;
+        case Page::samples:      addFiles(); break;
+        case Page::midi:         addMidi(); break;
+        case Page::instruments:
+        case Page::synthesizers:
+        case Page::drums:
+        case Page::oneShots:
+        case Page::presets:      addSounds (getPage()); break;
     }
 
     const juce::ScopedValueSetter<bool> quiet (muted, true);
@@ -336,13 +348,25 @@ void Browser::songChanged()
 {
     const auto& song = session.getSong();
 
-    if ((keyBox.getSelectedId() == 2 || tempoBox.getSelectedId() == 2) && getPage() != Page::sounds && shownSong != std::tuple (song.scaleRoot, song.scale, song.bpm))
+    if ((keyBox.getSelectedId() == 2 || tempoBox.getSelectedId() == 2) && ! isSoundPage() && shownSong != std::tuple (song.scaleRoot, song.scale, song.bpm))
         refresh();
 }
 
 Browser::Page Browser::getPage() const
 {
-    return soundsButton.getToggleState() ? Page::sounds : midiButton.getToggleState() ? Page::midi : Page::samples;
+    if (instrumentsButton.getToggleState()) return Page::instruments;
+    if (synthsButton.getToggleState())      return Page::synthesizers;
+    if (drumsButton.getToggleState())       return Page::drums;
+    if (oneShotsButton.getToggleState())    return Page::oneShots;
+    if (midiButton.getToggleState())        return Page::midi;
+    if (presetsButton.getToggleState())     return Page::presets;
+    return Page::samples;
+}
+
+bool Browser::isSoundPage() const noexcept
+{
+    const auto p = getPage();
+    return p != Page::samples && p != Page::midi;
 }
 
 std::optional<std::pair<int, bool>> Browser::getSongKey() const
@@ -413,7 +437,7 @@ void Browser::startScan()
 
 bool Browser::isFlat() const
 {
-    return starButton.getToggleState() || search.getText().trim().isNotEmpty() || (getPage() != Page::sounds && getFilter().isActive());
+    return starButton.getToggleState() || search.getText().trim().isNotEmpty() || (! isSoundPage() && getFilter().isActive());
 }
 
 bool Browser::isInOpenFolder (const juce::String& folder)
@@ -507,14 +531,27 @@ void Browser::addMidi()
         addGroups();
 }
 
-void Browser::addSounds()
+void Browser::addSounds (Page page)
 {
     auto words = juce::StringArray::fromTokens (search.getText(), " ", "");
     words.removeEmptyStrings();
-    const bool flat = isFlat();
+    const bool flat = isFlat() || page == Page::instruments || page == Page::synthesizers || page == Page::presets;
 
     for (auto& sound : library.getSounds())
     {
+        const juce::String kind (sound.getKind());
+        const bool isUserPreset = sound.file != juce::File();
+
+        const bool matchesPage = page == Page::instruments ? (! isUserPreset && kind == "Instrument")
+                               : page == Page::synthesizers ? (! isUserPreset && kind == "Synth")
+                               : page == Page::drums ? (! isUserPreset && (kind == "Kit" || kind == "Drum"))
+                               : page == Page::oneShots ? (! isUserPreset && kind == "One-Shot")
+                               : page == Page::presets ? isUserPreset
+                               : false;
+
+        if (! matchesPage)
+            continue;
+
         const auto folder = sound.getFolder();
 
         if (! flat && ! isInOpenFolder (folder))
@@ -523,7 +560,6 @@ void Browser::addSounds()
         Item item;
         item.kind = Item::Kind::sound;
         item.name = sound.name;
-        const juce::String kind (sound.getKind());
         item.detail = flat ? folder.fromLastOccurrenceOf ("/", false, false) : kind == "Drum" ? juce::String ("One-Shot") : kind;
         item.key = sound.getKey();
         item.file = sound.file;
@@ -940,10 +976,10 @@ void Browser::saveSound()
             return;
         }
 
-        safe->soundsButton.setToggleState (true, juce::sendNotificationSync);
+        safe->presetsButton.setToggleState (true, juce::sendNotificationSync);
         safe->starButton.setToggleState (false, juce::dontSendNotification);
         safe->search.setText ({}, false);
-        safe->openSounds = saved.getFolder();
+        safe->openSounds.clear();
         safe->resized();
         safe->refresh();
     }), true);
@@ -974,13 +1010,19 @@ void Browser::stopPreview()
 //==============================================================================
 void Browser::paint (juce::Graphics& g)
 {
-    g.fillAll (Colours::panel);
+    g.fillAll (Colours::background);
+    const auto panelArea = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (DesignTokens::panel);
+    g.fillRoundedRectangle (panelArea, DesignTokens::panelRadius);
+    g.setColour (DesignTokens::border);
+    g.drawRoundedRectangle (panelArea, DesignTokens::panelRadius, 1.0f);
 
     if (! items.empty())
         return;
 
     const bool samples = getPage() == Page::samples;
     const char* text = starButton.getToggleState() ? "Keine Favoriten vorhanden. Einträge über das Sternsymbol hinzufügen."
+                     : getPage() == Page::presets ? "Keine eigenen Presets vorhanden. Sound einer Spur über \"Sound speichern\" sichern."
                      : samples && folders.empty() ? "Keine Samples vorhanden. Über + Ordner einen Sample-Ordner hinzufügen."
                      : getPage() == Page::midi && folders.empty() ? "Keine MIDI-Dateien vorhanden. Über + Ordner einen Ordner hinzufügen."
                      : index.isScanning()          ? "Ordner werden eingelesen ..."
@@ -992,20 +1034,44 @@ void Browser::paint (juce::Graphics& g)
 
 void Browser::resized()
 {
-    auto area = getLocalBounds().reduced (8, 6);
-    auto top = area.removeFromTop (24);
-    starButton.setBounds (top.removeFromRight (82));
-    top.removeFromRight (6);
-    filesButton.setBounds (top.removeFromLeft (top.getWidth() * 38 / 100));
-    midiButton.setBounds (top.removeFromLeft (top.getWidth() * 45 / 100));
-    soundsButton.setBounds (top);
+    auto area = getLocalBounds().reduced (6, 6);
+
+    // Compact header with collapse button
+    auto header = area.removeFromTop (22);
+    collapseButton.setBounds (header.removeFromRight (24));
+    area.removeFromTop (4);
+
+    // Row 1: Instruments, Synthesizers, Drums, One Shots
+    auto row1 = area.removeFromTop (24);
+    const int w4 = (row1.getWidth() - 9) / 4;
+    instrumentsButton.setBounds (row1.removeFromLeft (w4));
+    row1.removeFromLeft (3);
+    synthsButton.setBounds (row1.removeFromLeft (w4));
+    row1.removeFromLeft (3);
+    drumsButton.setBounds (row1.removeFromLeft (w4));
+    row1.removeFromLeft (3);
+    oneShotsButton.setBounds (row1);
+    area.removeFromTop (3);
+
+    // Row 2: Samples, MIDI, Presets, Favoriten
+    auto row2 = area.removeFromTop (24);
+    filesButton.setBounds (row2.removeFromLeft (w4));
+    row2.removeFromLeft (3);
+    midiButton.setBounds (row2.removeFromLeft (w4));
+    row2.removeFromLeft (3);
+    presetsButton.setBounds (row2.removeFromLeft (w4));
+    row2.removeFromLeft (3);
+    starButton.setBounds (row2);
     area.removeFromTop (6);
+
     search.setBounds (area.removeFromTop (26));
 
-    for (auto* box : { &categoryBox, &keyBox, &tempoBox })
-        box->setVisible (getPage() != Page::sounds);
+    const bool showFilters = ! isSoundPage();
 
-    if (getPage() != Page::sounds)
+    for (auto* box : { &categoryBox, &keyBox, &tempoBox })
+        box->setVisible (showFilters);
+
+    if (showFilters)
     {
         area.removeFromTop (6);
         auto row = area.removeFromTop (24);
@@ -1020,12 +1086,12 @@ void Browser::resized()
     area.removeFromTop (6);
 
     auto bottom = area.removeFromBottom (24);
-    const bool sounds = soundsButton.getToggleState();
+    const bool sounds = isSoundPage();
     folderButton.setVisible (! sounds);
     saveButton.setVisible (sounds);
-    (sounds ? saveButton : folderButton).setBounds (bottom.removeFromLeft (104));
+    (sounds ? saveButton : folderButton).setBounds (bottom.removeFromLeft (juce::jmin (104, bottom.getWidth() / 2)));
     bottom.removeFromLeft (6);
-    listenButton.setBounds (bottom.removeFromLeft (78));
+    listenButton.setBounds (bottom.removeFromLeft (juce::jmin (74, bottom.getWidth() * 2 / 3)));
     bottom.removeFromLeft (2);
     volume.setBounds (bottom);
     area.removeFromBottom (6);

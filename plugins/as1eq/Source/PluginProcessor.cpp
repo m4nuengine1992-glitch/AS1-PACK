@@ -641,7 +641,11 @@ public:
         {
             juce::PopupMenu menu;
 
-            for (const auto& [value, text] : { std::pair { EqAdvice::vocal, "Vocals (Zielkurve Stimme)" }, std::pair { EqAdvice::mix, "Mix (Zielkurve Beat und Master)" }, std::pair { EqAdvice::neutral, "Neutral (nur Resonanzen und Löcher)" } })
+            const std::array<std::pair<int, const char*>, 3> items {{ { EqAdvice::vocal, "Vocals (Zielkurve Stimme)" },
+                                                                      { EqAdvice::mix, "Mix (Zielkurve Beat und Master)" },
+                                                                      { EqAdvice::neutral, "Neutral (nur Resonanzen und Löcher)" } }};
+
+            for (const auto& [value, text] : items)
                 menu.addItem (utf8 (text), true, value == juce::roundToInt (eq.profile->get()), [safe = juce::Component::SafePointer (this), v = value] { if (safe != nullptr) setWithGesture (*safe->eq.profile, (float) v); });
 
             open (menu, profile);

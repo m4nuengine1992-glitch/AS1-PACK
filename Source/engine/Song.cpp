@@ -444,6 +444,9 @@ Song::Song()
     master.id = masterID;
     master.role = Track::Role::master;
     master.name = "Master";
+    master.inputLeft = -1;
+    master.inputRight = -1;
+    master.output = 0;
 }
 
 Track& Song::addTrack (const juce::String& name, Track::Role role)
@@ -452,6 +455,19 @@ Track& Song::addTrack (const juce::String& name, Track::Role role)
     track.id = nextID++;
     track.name = name;
     track.role = role;
+
+    // Only actual audio recording tracks receive a default hardware input.
+    if (role == Track::Role::track)
+    {
+        track.inputLeft = 0;
+        track.inputRight = -1;
+    }
+    else
+    {
+        track.inputLeft = -1;
+        track.inputRight = -1;
+    }
+
     return track;
 }
 
@@ -706,6 +722,8 @@ void Song::replaceInstrument (juce::int64 trackID, Instrument instrument, const 
         track->inserts.erase (track->inserts.begin());
 
     track->instrument = std::move (instrument);
+    track->inputLeft = -1;
+    track->inputRight = -1;
 
     if (plugin != nullptr)
         track->inserts.insert (track->inserts.begin(), *plugin);
@@ -728,6 +746,8 @@ bool Song::giveInstrument (juce::int64 trackID, Instrument instrument, const juc
 
     auto& track = *findTrack (trackID);
     track.instrument = std::move (instrument);
+    track.inputLeft = -1;
+    track.inputRight = -1;
 
     // A name somebody has chosen stays.
     if (track.name.isEmpty() || (track.name.startsWith ("Spur ") && track.name.substring (5).containsOnly ("0123456789")))
@@ -1893,7 +1913,7 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
 
         if (! track.frozen.existsAsFile() || ! std::isfinite (track.frozenLength) || track.frozenLength <= 0.0)
             track.thaw(); // everything it was made from is still there
-        track.inputLeft = juce::jmax (0, t->getIntAttribute ("inputLeft"));
+        track.inputLeft = juce::jmax (-1, t->getIntAttribute ("inputLeft", track.role == Track::Role::track ? 0 : -1));
         track.inputRight = juce::jmax (-1, t->getIntAttribute ("inputRight", -1));
 
         for (const auto* c : t->getChildWithTagNameIterator ("CLIP"))
@@ -1992,6 +2012,7 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
             readMix (*m, song, song.mixes[(size_t) place]);
 
     song.removeLostChannels();
+    song.validateRouting();
     result = std::move (song);
     return juce::Result::ok();
 }

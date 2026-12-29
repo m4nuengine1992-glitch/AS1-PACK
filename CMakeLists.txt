@@ -226,9 +226,13 @@ if(M4NU_BUILD_APP)
         Source/ui/MainComponent.cpp
         Source/ui/ProjectMenus.cpp
         Source/ui/Elements.cpp
+        Source/ui/DesignSystem.cpp
+        Source/ui/DesignSystem.h
         Source/ui/SteadyWindow.cpp
         Source/ui/SteadyWindow.h
         Source/ui/WindowLook.cpp
+        Source/ui/WindowManager.cpp
+        Source/ui/WindowManager.h
         Source/ui/MainComponent.h
         Source/ui/ArrangeView.cpp
         Source/ui/ClipGain.cpp

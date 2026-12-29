@@ -13,6 +13,7 @@
 #include "FlowPanel.h"
 #include "Shortcuts.h"
 #include "UpdateCheck.h"
+#include "WindowManager.h"
 #include "engine/DeviceIO.h"
 #include "engine/DeviceKeeper.h"
 #include "engine/InputCheck.h"
@@ -40,6 +41,11 @@ public:
 
     /** After a crash: asks what to do with the backup. */
     bool offerBackup();     // false: there is none
+
+    WindowManager& getWindowManager() noexcept  { return windowManager; }
+    WindowManager::Workspace getWorkspace() const noexcept { return workspace; }
+    void setWorkspace (WindowManager::Workspace);
+    void setBrowserOpen (bool);
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -191,17 +197,25 @@ private:
     /** Between two areas: dragging it changes their sizes. */
     struct Divider final : public juce::Component
     {
-        Divider();
+        Divider (bool horizontal = true);
+        const bool isHorizontal;
         std::function<void()> onStart, onReset;
         std::function<void (int distance)> onMove;
         void paint (juce::Graphics&) override;
         void mouseEnter (const juce::MouseEvent&) override          { repaint(); }
         void mouseExit (const juce::MouseEvent&) override           { repaint(); }
         void mouseDown (const juce::MouseEvent&) override           { onStart(); }
-        void mouseDrag (const juce::MouseEvent& e) override         { onMove (e.getScreenY() - e.getMouseDownScreenY()); }
+        void mouseDrag (const juce::MouseEvent& e) override         { onMove (isHorizontal ? (e.getScreenY() - e.getMouseDownScreenY()) : (e.getScreenX() - e.getMouseDownScreenX())); }
         void mouseDoubleClick (const juce::MouseEvent&) override    { onReset(); }
     };
 
+    WindowManager windowManager;
+    WindowManager::Workspace workspace = WindowManager::Workspace::production;
+    juce::TextButton prodWorkspaceButton { "PRODUKTION" }, recWorkspaceButton { "AUFNAHME" }, mixWorkspaceButton { "MIX" };
+    juce::TextButton recStripMonitor { "Monitoring" }, recStripCountIn { utf8 ("Vorzähler") }, recStripPunch { "Punch" },
+                     recStripRetake { "Retake" }, recStripKeep { "Letzte 30 s" }, recStripPanel { "Pegel / Latenz" };
+    Divider browserDivider { false };
+    int browserWidth = WindowManager::defaultBrowserWidth, browserWidthBefore = WindowManager::defaultBrowserWidth;
     Divider dockDivider;
     int dockHeight = 0, heightBefore = 0;           // of the editor below the song. 0: as it fits
 
