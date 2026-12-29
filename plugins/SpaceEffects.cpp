@@ -121,11 +121,11 @@ private:
 class Hall final : public SpaceEffect
 {
 public:
-    Hall()  : SpaceEffect ({ makeParameter ("decay", "Länge", 0.2f, 10.0f, 2.0f, 1.8f, "s", 1),
-                             makeParameter ("predelay", "Pre-Delay", 0.0f, 120.0f, 40.0f, 20.0f, "ms"),
-                             makeParameter ("damp", "Dämpfung", 0.0f, 100.0f, 50.0f, 40.0f, "%"),
+    Hall()  : SpaceEffect ({ makeParameter ("decay", "Länge", 0.2f, 12.0f, 2.4f, 2.4f, "s", 1),
+                             makeParameter ("predelay", "Pre-Delay", 0.0f, 150.0f, 40.0f, 24.0f, "ms"),
+                             makeParameter ("damp", "Dämpfung", 0.0f, 100.0f, 50.0f, 45.0f, "%"),
                              makeParameter ("width", "Breite", 0.0f, 100.0f, 50.0f, 100.0f, "%"),
-                             makeParameter ("lowCut", "Hochpass", 20.0f, 1000.0f, 200.0f, 180.0f, "Hz"),
+                             makeParameter ("lowCut", "Hochpass", 20.0f, 1000.0f, 150.0f, 90.0f, "Hz"),
                              makeParameter ("dry", "Dry", 0.0f, 100.0f, 50.0f, 0.0f, "%") }) {}
 
     const juce::String getName() const override             { return "Hall"; }
@@ -146,10 +146,10 @@ class Echo final : public SpaceEffect
 {
 public:
     Echo()  : SpaceEffect ({ std::make_unique<juce::AudioParameterChoice> (juce::ParameterID ("time", 1), "Zeit", getTimes(), 3),
-                             makeParameter ("feedback", "Feedback", 0.0f, 90.0f, 45.0f, 35.0f, "%"),
-                             makeParameter ("tone", "Höhen", 500.0f, 12000.0f, 3000.0f, 4500.0f, "Hz"),
+                             makeParameter ("feedback", "Feedback", 0.0f, 90.0f, 45.0f, 38.0f, "%"),
+                             makeParameter ("tone", "Höhen", 500.0f, 12000.0f, 3000.0f, 3800.0f, "Hz"),
                              makeParameter ("duck", "Ducking", 0.0f, 100.0f, 50.0f, 0.0f, "%"),
-                             makeParameter ("lowCut", "Hochpass", 20.0f, 1000.0f, 200.0f, 180.0f, "Hz"),
+                             makeParameter ("lowCut", "Hochpass", 20.0f, 1000.0f, 180.0f, 160.0f, "Hz"),
                              makeParameter ("dry", "Dry", 0.0f, 100.0f, 50.0f, 0.0f, "%") }) {}
 
     const juce::String getName() const override             { return "Delay"; }
@@ -199,9 +199,9 @@ const std::vector<BuiltInPlugin>& getBuiltInPlugins()
         addAirwindows (made);
         addMda (made);
 
-        // The menu only offers our own. Those of others stay, so older projects find them.
+        // The menu offers our own effects plus the built-in playable instruments.
         for (auto& plugin : made)
-            plugin.isListed = plugin.isListed && plugin.isOurs;
+            plugin.isListed = plugin.isListed && (plugin.isOurs || plugin.isInstrument);
 
         return made;
     }();

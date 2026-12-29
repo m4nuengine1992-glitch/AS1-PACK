@@ -5,40 +5,56 @@
 #include <cmath>
 #include <vector>
 
-// Eight-line feedback delay network with a Hadamard matrix. Each line's loss is set from the decay time
-// (RT60) and its own length, so DECAY is the real reverberation time; damping shortens the high-frequency
-// decay with a first-order loss filter per line. Switching off closes the input and lets the tail ring out.
+// Eight-line feedback delay network with a Hadamard matrix + stereo early reflections.
+// Each line's loss is set from the decay time (RT60) and its own length, so DECAY is the real
+// reverberation time; damping shortens the high-frequency decay with a first-order loss filter per line.
+// Switching off closes the input and lets the tail ring out.
 class FdnReverb
 {
 public:
     static constexpr int lineCount = 8;
+    static constexpr int earlyTapCount = 8;
 
     void prepare(double sampleRate)
     {
         sr = sampleRate > 1.0 ? sampleRate : 44100.0;
         const double scale = sr / 48000.0;
-        static constexpr int baseLengths[lineCount] { 2203, 2551, 2879, 3209, 3527, 3833, 4153, 4447 };
-        modDepth = (float) (6.0 * scale);
+        // Tighter, denser mutually prime hall lengths to eliminate metallic slapback/ringing.
+        static constexpr int baseLengths[lineCount] { 1307, 1511, 1741, 1987, 2267, 2557, 2887, 3253 };
+        modDepth = (float) (9.5 * scale);
         longestLine = 0;
         for (int k = 0; k < lineCount; ++k)
         {
             lengths[(size_t) k] = juce::jmax(64, (int) std::lround(baseLengths[k] * scale) | 1);
-            lines[(size_t) k].assign((size_t) (lengths[(size_t) k] + (int) modDepth + 8), 0.0f);
+            lines[(size_t) k].assign((size_t) (lengths[(size_t) k] + (int) modDepth + 12), 0.0f);
             longestLine = juce::jmax(longestLine, (int) lines[(size_t) k].size());
-            const double rate = 0.31 + 0.14 * k;
+            const double rate = 0.27 + 0.11 * k;
             const double w = juce::MathConstants<double>::twoPi * rate / sr;
             lfoCos[(size_t) k] = (float) std::cos(w);
             lfoSin[(size_t) k] = (float) std::sin(w);
         }
-        static constexpr double diffuserMs[2][diffuserCount] { { 4.771, 3.595, 12.73, 9.307 }, { 4.993, 3.811, 12.41, 9.733 } };
+        static constexpr double diffuserMs[2][diffuserCount] { { 3.71, 5.23, 8.97, 13.41 }, { 4.13, 5.87, 9.61, 14.17 } };
         for (int side = 0; side < 2; ++side)
             for (int d = 0; d < diffuserCount; ++d)
                 diffusers[(size_t) side][(size_t) d].assign((size_t) juce::jmax(4, (int) std::lround(diffuserMs[side][d] * 0.001 * sr)), 0.0f);
-        predelayLength = juce::jmax(8, (int) std::ceil(0.13 * sr) + 8);
+        // Stereo early reflection delay taps (ms) for immediate lush room depth.
+        static constexpr double earlyMsL[earlyTapCount] { 7.3, 12.1, 18.7, 24.3, 31.9, 39.1, 47.7, 56.3 };
+        static constexpr double earlyMsR[earlyTapCount] { 8.9, 14.3, 20.1, 27.7, 34.1, 42.9, 50.3, 59.7 };
+        for (int t = 0; t < earlyTapCount; ++t)
+        {
+            earlyDelaysL[(size_t) t] = juce::jmax(2, (int) std::lround(earlyMsL[t] * 0.001 * sr));
+            earlyDelaysR[(size_t) t] = juce::jmax(2, (int) std::lround(earlyMsR[t] * 0.001 * sr));
+        }
+        earlyLength = juce::jmax(earlyDelaysL[earlyTapCount - 1], earlyDelaysR[earlyTapCount - 1]) + 8;
+        earlyBufL.assign((size_t) earlyLength, 0.0f);
+        earlyBufR.assign((size_t) earlyLength, 0.0f);
+
+        predelayLength = juce::jmax(8, (int) std::ceil(0.16 * sr) + 8);
         predelayL.assign((size_t) predelayLength, 0.0f);
         predelayR.assign((size_t) predelayLength, 0.0f);
         paramCoef = (float) (1.0 - std::exp(-1.0 / (0.020 * sr)));
         gateCoef = (float) (1.0 - std::exp(-1.0 / (0.005 * sr)));
+        dcCoef = (float) (1.0 - std::exp(-juce::MathConstants<double>::twoPi * 18.0 / sr));
         primed = false;
         reset();
     }
@@ -51,10 +67,15 @@ public:
             for (auto& d : side)
                 std::fill(d.begin(), d.end(), 0.0f);
         diffuserWrite = {};
+        std::fill(earlyBufL.begin(), earlyBufL.end(), 0.0f);
+        std::fill(earlyBufR.begin(), earlyBufR.end(), 0.0f);
+        earlyWrite = 0;
+        earlyLpL = earlyLpR = 0.0f;
         std::fill(predelayL.begin(), predelayL.end(), 0.0f);
         std::fill(predelayR.begin(), predelayR.end(), 0.0f);
         lineWrite.fill(0);
         lossState.fill(0.0f);
+        dcState.fill(0.0f);
         predelayWrite = 0;
         for (int k = 0; k < lineCount; ++k)
         {
@@ -108,8 +129,9 @@ public:
         updateLoss();
 
         const float gateTarget = on ? 1.0f : 0.0f;
-        constexpr float injection = 0.5f;
-        constexpr float outputScale = 0.5f;
+        constexpr float injection = 0.42f;
+        constexpr float outputScale = 0.62f;
+        static constexpr float earlyGains[earlyTapCount] { 0.24f, 0.20f, 0.17f, 0.14f, 0.12f, 0.09f, 0.07f, 0.05f };
         for (int i = 0; i < samples; ++i)
         {
             wetGain += (targetMix - wetGain) * paramCoef;
@@ -126,14 +148,42 @@ public:
             const float inR = right != nullptr ? right[i] : inL;
             predelayL[(size_t) predelayWrite] = inL * inputGate;
             predelayR[(size_t) predelayWrite] = inR * inputGate;
-            float sendL = readLinear(predelayL, predelayWrite, predelaySamples);
-            float sendR = readLinear(predelayR, predelayWrite, predelaySamples);
+            float preL = readLinear(predelayL, predelayWrite, predelaySamples);
+            float preR = readLinear(predelayR, predelayWrite, predelaySamples);
             predelayWrite = predelayWrite + 1 < predelayLength ? predelayWrite + 1 : 0;
 
-            const float g1 = 0.45f + 0.30f * diffuseAmount;
-            const float g2 = 0.35f + 0.27f * diffuseAmount;
-            sendL = diffuse(0, sendL, g1, g2);
-            sendR = diffuse(1, sendR, g1, g2);
+            // Stereo early reflections for immediate realistic room depth & width.
+            earlyBufL[(size_t) earlyWrite] = preL;
+            earlyBufR[(size_t) earlyWrite] = preR;
+            float erL = 0.0f, erR = 0.0f;
+            for (int t = 0; t < earlyTapCount; ++t)
+            {
+                int idxL = earlyWrite - earlyDelaysL[(size_t) t];
+                if (idxL < 0) idxL += earlyLength;
+                int idxR = earlyWrite - earlyDelaysR[(size_t) t];
+                if (idxR < 0) idxR += earlyLength;
+                const float g = earlyGains[(size_t) t];
+                if ((t & 1) == 0)
+                {
+                    erL += earlyBufL[(size_t) idxL] * g;
+                    erR += earlyBufR[(size_t) idxR] * g;
+                }
+                else
+                {
+                    erL += earlyBufR[(size_t) idxR] * g * 0.85f;
+                    erR += earlyBufL[(size_t) idxL] * g * 0.85f;
+                }
+            }
+            earlyWrite = earlyWrite + 1 < earlyLength ? earlyWrite + 1 : 0;
+            const float erDamp = 0.25f + 0.55f * (1.0f - (float) dampAmount);
+            earlyLpL += erDamp * (erL - earlyLpL);
+            earlyLpR += erDamp * (erR - earlyLpR);
+
+            // Feed diffused signal + subtle early energy into the FDN tank.
+            const float g1 = 0.52f + 0.26f * diffuseAmount;
+            const float g2 = 0.42f + 0.25f * diffuseAmount;
+            float sendL = diffuse(0, preL + 0.25f * earlyLpL, g1, g2);
+            float sendR = diffuse(1, preR + 0.25f * earlyLpR, g1, g2);
 
             std::array<float, lineCount> taps {};
             for (int k = 0; k < lineCount; ++k)
@@ -144,7 +194,9 @@ public:
                 const float delayed = readHermite(lines[(size_t) k], lineWrite[(size_t) k],
                     (float) lengths[(size_t) k] + modDepth * x);
                 lossState[(size_t) k] = lossB0[(size_t) k] * delayed + lossA1[(size_t) k] * lossState[(size_t) k];
-                taps[(size_t) k] = lossState[(size_t) k];
+                // Subtle DC blocker keeps long hall tails clean and balanced.
+                dcState[(size_t) k] += dcCoef * (lossState[(size_t) k] - dcState[(size_t) k]);
+                taps[(size_t) k] = lossState[(size_t) k] - dcState[(size_t) k];
             }
             if ((i & 1023) == 0)
                 for (int k = 0; k < lineCount; ++k)
@@ -160,8 +212,8 @@ public:
                 outL += ((k & 1) == 0 ? taps[(size_t) k] : -taps[(size_t) k]);
                 outR += ((k & 2) == 0 ? taps[(size_t) k] : -taps[(size_t) k]);
             }
-            outL *= outputScale;
-            outR *= outputScale;
+            outL = outL * outputScale + earlyLpL * 0.65f;
+            outR = outR * outputScale + earlyLpR * 0.65f;
 
             hadamard(taps);
             float loudest = 0.0f;
@@ -227,7 +279,19 @@ private:
     {
         for (auto& line : lines)
             std::fill(line.begin(), line.end(), 0.0f);
+        for (auto& side : diffusers)
+            for (auto& d : side)
+                std::fill(d.begin(), d.end(), 0.0f);
+        diffuserWrite = {};
+        std::fill(earlyBufL.begin(), earlyBufL.end(), 0.0f);
+        std::fill(earlyBufR.begin(), earlyBufR.end(), 0.0f);
+        earlyWrite = 0;
+        earlyLpL = earlyLpR = 0.0f;
+        std::fill(predelayL.begin(), predelayL.end(), 0.0f);
+        std::fill(predelayR.begin(), predelayR.end(), 0.0f);
+        predelayWrite = 0;
         lossState.fill(0.0f);
+        dcState.fill(0.0f);
     }
 
     float diffuse(int side, float input, float g1, float g2) noexcept
@@ -288,13 +352,17 @@ private:
     double sr = 44100.0;
     std::array<std::vector<float>, lineCount> lines;
     std::array<int, lineCount> lengths {}, lineWrite {};
-    std::array<float, lineCount> lossB0 {}, lossA1 {}, lossState {};
+    std::array<float, lineCount> lossB0 {}, lossA1 {}, lossState {}, dcState {};
     std::array<float, lineCount> lfoX {}, lfoY {}, lfoCos {}, lfoSin {};
     std::array<std::array<std::vector<float>, diffuserCount>, 2> diffusers;
     std::array<std::array<int, diffuserCount>, 2> diffuserWrite {};
+    std::array<int, earlyTapCount> earlyDelaysL {}, earlyDelaysR {};
+    std::vector<float> earlyBufL, earlyBufR;
+    int earlyLength = 0, earlyWrite = 0;
+    float earlyLpL = 0.0f, earlyLpR = 0.0f;
     std::vector<float> predelayL, predelayR;
     int predelayLength = 0, predelayWrite = 0, longestLine = 0, quietSamples = 0;
-    float modDepth = 0.0f, paramCoef = 1.0f, gateCoef = 1.0f;
+    float modDepth = 0.0f, paramCoef = 1.0f, gateCoef = 1.0f, dcCoef = 0.002f;
     float wetGain = 0.0f, stereoWidth = 1.0f, diffuseAmount = 0.5f, predelaySamples = 0.0f;
     double decay = 1.4, dampAmount = 0.4;
     float inputGate = 0.0f;

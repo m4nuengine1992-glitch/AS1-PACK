@@ -464,16 +464,6 @@ void ArrangeView::update()
     const auto lanes = getLanes();
     const int x = getPlayheadX();
 
-    // Turn the page when the playhead runs out of view.
-    if (engine.isPlaying() && drag == Drag::none && (x > lanes.getRight() || x < lanes.getX() - 1) && engine.getPositionSeconds() >= 0.0)
-    {
-        scrollSeconds = juce::jmax (0.0, engine.getPositionSeconds());
-        updateScrollBars();
-        playheadX = getPlayheadX();
-        repaint();
-        return;
-    }
-
     if (recording)
     {
         const int from = juce::jmax (headerWidth, juce::jmin (playheadX, x) - 40);

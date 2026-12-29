@@ -803,6 +803,67 @@ void AudioEditor::showMenu (double time)
         if (selection || clip != nullptr)
             edit ([&, from = selection ? selection->from : clip->start, to = selection ? selection->to : clip->end] (Song& song) { song.splitAtMarkers (trackID, from, to); });
     });
+    {
+        juce::PopupMenu chops;
+        const bool canChop = idle && (selection.has_value() || getClip() != nullptr);
+        const auto chopEqual = [this] (int count)
+        {
+            const auto* clip = getClip();
+            if (! selection && clip == nullptr)
+                return;
+            const double from = selection ? selection->from : clip->start;
+            const double to   = selection ? selection->to   : clip->end;
+            if (to - from < 0.02 || count < 2)
+                return;
+            edit ([this, from, to, count] (Song& song)
+            {
+                auto* track = song.findTrack (trackID);
+                if (track == nullptr)
+                    return;
+                for (int i = 1; i < count; ++i)
+                {
+                    const double cut = from + (to - from) * (double) i / (double) count;
+                    for (const auto& c : std::vector<Clip> (track->clips))
+                        song.splitClip (c.id, cut);
+                }
+            });
+        };
+        const auto chopGrid = [this] (double stepBeats)
+        {
+            const auto* clip = getClip();
+            if (! selection && clip == nullptr)
+                return;
+            const double from = selection ? selection->from : clip->start;
+            const double to   = selection ? selection->to   : clip->end;
+            if (to - from < 0.02 || stepBeats <= 0.0)
+                return;
+            edit ([this, from, to, stepBeats] (Song& song)
+            {
+                auto* track = song.findTrack (trackID);
+                if (track == nullptr)
+                    return;
+                const double startBeat = std::ceil (song.toBeats (from) / stepBeats) * stepBeats;
+                const double endBeat   = song.toBeats (to);
+                for (double b = startBeat; b < endBeat - 1.0e-4; b += stepBeats)
+                {
+                    const double cut = song.toSeconds (b);
+                    if (cut <= from + 0.005 || cut >= to - 0.005)
+                        continue;
+                    for (const auto& c : std::vector<Clip> (track->clips))
+                        song.splitClip (c.id, cut);
+                }
+            });
+        };
+        chops.addItem ("4 gleiche Chops",  canChop, false, [chopEqual] { chopEqual (4); });
+        chops.addItem ("8 gleiche Chops",  canChop, false, [chopEqual] { chopEqual (8); });
+        chops.addItem ("16 gleiche Chops", canChop, false, [chopEqual] { chopEqual (16); });
+        chops.addSeparator();
+        chops.addItem ("Nach Takten (1/1)",    canChop, false, [chopGrid] { chopGrid (4.0); });
+        chops.addItem ("Nach Vierteln (1/4)",  canChop, false, [chopGrid] { chopGrid (1.0); });
+        chops.addItem ("Nach Achteln (1/8)",   canChop, false, [chopGrid] { chopGrid (0.5); });
+        chops.addItem ("Nach 16teln (1/16)",   canChop, false, [chopGrid] { chopGrid (0.25); });
+        menu.addSubMenu ("In Chops teilen", chops, canChop);
+    }
     menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
 }
 
@@ -934,14 +995,6 @@ void AudioEditor::update()
     if (x != playhead)
     {
         const auto view = getView();
-
-        // Playing on beyond the edge turns the page.
-        if (engine.isPlaying() && ! engine.isPlayingRange() && drag == Drag::none && playhead >= view.getX() && playhead <= view.getRight() && x > view.getRight() && position < getEnd())
-        {
-            setView (position, viewEnd - viewStart);
-            return;
-        }
-
         repaint (playhead - 1, view.getY(), 3, view.getHeight());
         playhead = x;
         repaint (playhead - 1, view.getY(), 3, view.getHeight());

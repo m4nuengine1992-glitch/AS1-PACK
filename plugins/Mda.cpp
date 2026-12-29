@@ -106,7 +106,7 @@ void addMda (std::vector<BuiltInPlugin>& list)
         list.push_back ({ key, name, juce::String::fromUTF8 (description), isInstrument, [key]
         {
             return std::unique_ptr<juce::AudioProcessor> (std::make_unique<Mda<Original>> (key));
-        }, false });
+        }, isInstrument });
     };
 
     add.operator()<mdaJX10::JX10AudioProcessor> ("mda-JX10", "JX10", "virtuell-analoger Synthesizer", true);

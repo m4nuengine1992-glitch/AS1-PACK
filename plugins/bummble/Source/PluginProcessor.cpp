@@ -38,7 +38,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout BummbleGAudioProcessor::crea
     // Automation finds parameters by their position: only ever add at the end.
     // A saved project holds every value, so other starting values do not touch it.
     p.push_back(std::make_unique<Float>(inputId, "Input", juce::NormalisableRange<float>(-24.0f, 24.0f, 0.1f), 0.0f));
-    p.push_back(std::make_unique<Float>(thresholdId, "Threshold", juce::NormalisableRange<float>(-60.0f, 0.0f, 0.1f), -24.0f));
+    p.push_back(std::make_unique<Float>(thresholdId, "Threshold", juce::NormalisableRange<float>(-60.0f, 0.0f, 0.1f), -26.0f));
     p.push_back(std::make_unique<Choice>(ratioId, "Ratio", juce::StringArray { "4:1", "8:1", "12:1", "20:1", "ALL" }, 1));
     p.push_back(std::make_unique<Float>(attackId, "Attack", juce::NormalisableRange<float>(0.02f, 0.8f, 0.001f, 0.35f), 0.15f,
         // Stored in ms, shown in microseconds: "0.020 ms" reads like 20 ms.

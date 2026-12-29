@@ -47,7 +47,7 @@ void paintDetails (juce::Graphics& g, const Note& note, juce::Rectangle<int> bou
     }
 }
 
-const std::initializer_list<int> rollCounts { 1, 2, 3, 4, 6, 8 }, chances { 100, 75, 50, 25, 10 };
+const std::initializer_list<int> rollCounts { 1, 2, 3, 4, 6, 8, 12, 16 }, chances { 100, 75, 50, 25, 10 };
 
 juce::String getRollName (int count)        { return count == 1 ? juce::String ("Kein Roll") : "Roll " + juce::String (count) + "x"; }
 juce::String getChanceName (int percent)    { return percent == 100 ? juce::String ("100 % Wahrscheinlichkeit") : "Wahrscheinlichkeit " + juce::String (percent) + " %"; }
@@ -688,7 +688,7 @@ void PianoGrid::paint (juce::Graphics& g)
             const juce::Rectangle<int> key (0, row.getY(), keyWidth - 2, rowHeight);
             const int pad = pitch - Instrument::firstPadNote;
             const bool named = drums && juce::isPositiveAndBelow (pad, (int) track->instrument.pads.size());
-            g.setColour (soundingPitch == pitch ? Colours::accent : drums ? Colours::panel : black ? Colours::background : Colours::wave);
+            g.setColour (soundingPitch == pitch ? Colours::accent : drums ? Colours::panel : black ? Colours::background : juce::Colour (0xffC8CDD5));
             g.fillRect (key.withTrimmedBottom (1));
 
             if (named || (! drums && pitch % 12 == 0))

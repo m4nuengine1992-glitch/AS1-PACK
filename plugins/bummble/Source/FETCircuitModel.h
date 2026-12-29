@@ -44,10 +44,11 @@ private:
     double sampleRate_ = 48000.0;
     float previousDrainNode_ = 0.0f;
     float previousGateVoltage_ = -2.8f;
+    bool idleGainsValid_ = false;
     float channelResistance(float vgs) const noexcept;
     float drainCurrent(float drainVoltage, float gateVoltage) const noexcept;
     float solveDrainNode(float inputMagnitude, float gateVoltage) const noexcept;
-    float solveDynamicDrainNode(float inputMagnitude, float gateVoltage) const noexcept;
+    float solveDynamicDrainNode(float inputVoltage, float gateVoltage) const noexcept;
     float attenuationForResistance(float resistance) const noexcept;
 };
 

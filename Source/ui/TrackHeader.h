@@ -16,21 +16,21 @@ void setControlTarget (juce::Component&, const juce::String& target);
 
 inline juce::String utf8 (const char* text)     { return juce::String::fromUTF8 (text); }
 
-// OBSIDIAN STUDIO: dark chrome, teal for the primary actions, violet as the second colour.
-// Track colours stay on the tracks, their clips and the notes. Record red is for recording and clipping.
+// AS1 PAC STUDIO HARDWARE: graphite and charcoal surfaces, subtle metallic lines,
+// restrained orange primary accent, professional green meters, low-saturation track colours.
 namespace Colours
 {
-const juce::Colour background { 0xff101217 }, panel { 0xff1B1F27 }, raised { 0xff252B35 },
-                   lane { 0xff141820 }, laneSelected { 0xff1C2430 },
-                   line { 0xff2C3340 }, text { 0xffF2F4F8 }, dim { 0xff929BAA }, key { 0xff252B35 }, outline { 0xff3A4352 },
-                   clip { 0xff24343A }, clipSelected { 0xff2A4A48 }, wave { 0xff00D4C7 },
-                   wine { 0xffb03a58 }, berry { 0xff9d3f7c }, violet { 0xff8a50aa }, plum { 0xff6a589c }, smoke { 0xff4a78a8 }, slate { 0xff3f8097 },
-                   accent { 0xff00D4C7 }, onAccent { 0xff06221F }, red { 0xffFF5263 },
-                   warning { 0xffFFB454 }, secondary { 0xff7C6CFF };
+const juce::Colour background { 0xff131519 }, panel { 0xff1B1E23 }, raised { 0xff252931 },
+                   lane { 0xff16181D }, laneSelected { 0xff1E2229 },
+                   line { 0xff303540 }, text { 0xffE6E8EC }, dim { 0xff9299A5 }, key { 0xff262A32 }, outline { 0xff434A57 },
+                   clip { 0xff2A323D }, clipSelected { 0xff35414F }, wave { 0xff2CC96F },
+                   wine { 0xff7E5555 }, berry { 0xff705678 }, violet { 0xff55627E }, plum { 0xff4A6B8A }, smoke { 0xff43727A }, slate { 0xff4D7B65 },
+                   accent { 0xffE07A2F }, onAccent { 0xff14161A }, red { 0xffD94A43 },
+                   warning { 0xffD9A93A }, secondary { 0xff8C6F43 };
 
 // To choose from. Track::colour counts from 1, without one a track has the colour of its kind, see Stage::getTint().
-const std::array<std::pair<const char*, juce::Colour>, 8> tracks { { { "Weinrot", wine }, { "Beere", berry }, { "Violett", violet }, { "Pflaume", plum },
-    { "Dunkles Weinrot", juce::Colour (0xff7d2f42) }, { "Altrosa", juce::Colour (0xffa8788a) }, { "Rauchblau", juce::Colour (0xff566a86) }, { "Stahl", juce::Colour (0xff7f8a90) } } };
+const std::array<std::pair<const char*, juce::Colour>, 8> tracks { { { "Stahlblau", plum }, { "Salbei", slate }, { "Bernstein", secondary }, { "Pflaume", berry },
+    { "Schiefer", smoke }, { "Altrosa", wine }, { "Indigo", violet }, { "Stahl", juce::Colour (0xff6D7480) } } };
 
 inline juce::Colour forTrack (int colour)       { return colour > 0 ? tracks[(size_t) juce::jlimit (1, 8, colour) - 1].second : juce::Colours::transparentBlack; }
 

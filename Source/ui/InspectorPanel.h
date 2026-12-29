@@ -38,7 +38,7 @@ private:
     juce::Slider pan { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::TextButton normalise { "Normalisieren" }, reverse { "Umkehren" }, mute { "Stumm" }, audioEditor { "Audio-Editor" };
     juce::TextButton pianoRoll { "Piano Roll" }, quantise { "Quantisieren" };
-    juce::TextButton monitoring { "Monitoring" }, countIn { "Vorzähler" }, punch { "Punch" }, retake { "Retake" }, recordPanel { utf8 ("Pegel, Latenz und Raum") };
+    juce::TextButton monitoring { "Monitoring" }, countIn { utf8 ("Vorzähler") }, punch { "Punch" }, retake { "Retake" }, recordPanel { utf8 ("Pegel, Latenz und Raum") };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (InspectorPanel)
 };

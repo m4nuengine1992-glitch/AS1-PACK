@@ -216,7 +216,7 @@ private:
 };
 
 //==============================================================================
-const juce::Colour back { 0xff1c2334 }, panel { 0xff2a344a }, well { 0xff121826 }, print { 0xffe8ecf4 }, quiet { 0xffa5b0c5 }, line { 0xff4a5876 };
+const juce::Colour back { 0xff2a3140 }, panel { 0xff394256 }, well { 0xff1b212e }, print { 0xfff0f4fa }, quiet { 0xffb4bfd4 }, line { 0xff5f6e8c };
 const std::array<juce::Colour, numBands> tints { juce::Colour (0xffcf5474), juce::Colour (0xffc062a0), juce::Colour (0xffa678cc), juce::Colour (0xff6a9fd6) };
 
 juce::Font makeFont (float height, bool strong = false)
@@ -262,10 +262,12 @@ public:
         g.strokePath (value, stroke);
 
         const auto disc = juce::Rectangle<float> (radius * 1.52f, radius * 1.52f).withCentre (centre);
-        g.setColour (juce::Colours::black.withAlpha (0.3f * alpha));
+        g.setColour (juce::Colours::black.withAlpha (0.35f * alpha));
         g.fillEllipse (disc.translated (0.0f, 2.5f));
-        g.setGradientFill ({ juce::Colour (slider.isMouseOverOrDragging() ? 0xff72819f : 0xff63718e).withAlpha (alpha), centre.x, disc.getY(), juce::Colour (0xff36425b).withAlpha (alpha), centre.x, disc.getBottom(), false });
+        g.setGradientFill ({ juce::Colour (slider.isMouseOverOrDragging() ? 0xff7f8fb0 : 0xff6d7b9b).withAlpha (alpha), centre.x, disc.getY(), juce::Colour (0xff3c4760).withAlpha (alpha), centre.x, disc.getBottom(), false });
         g.fillEllipse (disc);
+        g.setColour (print.withAlpha (0.20f * alpha));
+        g.drawEllipse (disc.reduced (0.5f), 1.0f);
         g.setColour (print.withAlpha (alpha));
         g.drawLine ({ centre.getPointOnCircumference (radius * 0.3f, angle), centre.getPointOnCircumference (radius * 0.66f, angle) }, 2.4f);
     }
@@ -321,27 +323,29 @@ public:
     {
         const auto area = getLocalBounds().toFloat();
         juce::Path shape;
-        shape.addRoundedRectangle (area, 6.0f);
+        shape.addRoundedRectangle (area.reduced (0.5f), 6.0f);
         g.setColour (well);
         g.fillPath (shape);
-        g.reduceClipRegion (shape);
-        g.setFont (makeFont (12.0f));
-
-        for (const float f : { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f })
         {
-            g.setColour (print.withAlpha (0.07f));
-            g.fillRect (toX (f), 0.0f, 1.0f, area.getHeight());
-            g.setColour (quiet);
-            g.drawText (f < 1000.0f ? juce::String ((int) f) : juce::String ((int) f / 1000) + "k", juce::Rectangle<float> (toX (f) + 4.0f, area.getBottom() - 18.0f, 40.0f, 14.0f), juce::Justification::centredLeft, false);
-        }
+            const juce::Graphics::ScopedSaveState clip (g);
+            g.reduceClipRegion (shape);
+            g.setFont (makeFont (12.0f));
 
-        for (int dB = -12; dB <= 12; dB += 6)
-        {
-            g.setColour (print.withAlpha (dB == 0 ? 0.28f : 0.07f));
-            g.fillRect (0.0f, toY ((float) dB), area.getWidth(), 1.0f);
-            g.setColour (quiet);
-            g.drawText ((dB > 0 ? "+" : "") + juce::String (dB), juce::Rectangle<float> (6.0f, toY ((float) dB) - 15.0f, 30.0f, 14.0f), juce::Justification::centredLeft, false);
-        }
+            for (const float f : { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f })
+            {
+                g.setColour (print.withAlpha (0.13f));
+                g.fillRect (toX (f), 0.0f, 1.0f, area.getHeight());
+                g.setColour (quiet);
+                g.drawText (f < 1000.0f ? juce::String ((int) f) : juce::String ((int) f / 1000) + "k", juce::Rectangle<float> (toX (f) + 4.0f, area.getBottom() - 18.0f, 40.0f, 14.0f), juce::Justification::centredLeft, false);
+            }
+
+            for (int dB = -12; dB <= 12; dB += 6)
+            {
+                g.setColour (print.withAlpha (dB == 0 ? 0.38f : 0.13f));
+                g.fillRect (0.0f, toY ((float) dB), area.getWidth(), 1.0f);
+                g.setColour (quiet);
+                g.drawText ((dB > 0 ? "+" : "") + juce::String (dB), juce::Rectangle<float> (6.0f, toY ((float) dB) - 15.0f, 30.0f, 14.0f), juce::Justification::centredLeft, false);
+            }
 
         // The filters change nothing but the spectrum's level, so the output is the input plus the curve.
         const double rate = eq.getSampleRate() > 0.0 ? eq.getSampleRate() : 44100.0;
@@ -420,6 +424,10 @@ public:
             g.setFont (makeFont (13.5f, true));
             g.drawText (juce::String (b + 1), disc, juce::Justification::centred, false);
         }
+        }
+
+        g.setColour (line.withAlpha (0.85f));
+        g.strokePath (shape, juce::PathStrokeType (1.0f));
     }
 
     void mouseMove (const juce::MouseEvent& e) override
@@ -753,19 +761,26 @@ public:
         }
 
         g.setColour (panel);
-        g.fillRoundedRectangle (side.toFloat(), 6.0f);
+        g.fillRoundedRectangle (side.toFloat().reduced (0.5f), 6.0f);
+        g.setColour (line.withAlpha (0.85f));
+        g.drawRoundedRectangle (side.toFloat().reduced (0.5f), 6.0f, 1.0f);
 
         for (size_t b = 0; b < strips.size(); ++b)
         {
-            const auto area = strips[b]->area.toFloat();
+            const auto area = strips[b]->area.toFloat().reduced (0.5f);
             juce::Path shape;
             shape.addRoundedRectangle (area, 6.0f);
             g.setColour (panel);
             g.fillPath (shape);
-            const juce::Graphics::ScopedSaveState state (g);
-            g.reduceClipRegion (shape);
-            g.setColour (tints[b].withAlpha (eq.bands[b].on->get() >= 0.5f ? 1.0f : 0.3f));
-            g.fillRect (area.withHeight (3.0f));
+            const bool active = eq.bands[b].on->get() >= 0.5f;
+            {
+                const juce::Graphics::ScopedSaveState state (g);
+                g.reduceClipRegion (shape);
+                g.setColour (tints[b].withAlpha (active ? 1.0f : 0.35f));
+                g.fillRect (area.withHeight (3.0f));
+            }
+            g.setColour (active ? line.brighter (0.12f) : line.withAlpha (0.65f));
+            g.drawRoundedRectangle (area, 6.0f, 1.0f);
             g.setColour (print);
             g.setFont (makeFont (15.0f, true));
             g.drawText (juce::String ((int) b + 1), strips[b]->area.reduced (8).removeFromTop (26).withTrimmedLeft (26), juce::Justification::centredLeft, false);

@@ -183,19 +183,19 @@ void InspectorPanel::refresh()
     {
         kind.setText ("AUFNAHME", juce::dontSendNotification);
         title.setText (track != nullptr ? track->name : utf8 ("Keine Spur"), juce::dontSendNotification);
-        subtitle.setText (session.isRecording() ? "Aufnahme läuft" : utf8 ("Takes bleiben auf der Spur"), juce::dontSendNotification);
+        subtitle.setText (session.isRecording() ? utf8 ("Aufnahme läuft") : utf8 ("Takes bleiben auf der Spur"), juce::dontSendNotification);
     }
     else if (audio != nullptr)
     {
         kind.setText ("AUDIOCLIP", juce::dontSendNotification);
         title.setText (audio->file.getFileNameWithoutExtension(), juce::dontSendNotification);
-        subtitle.setText ((owner != nullptr ? owner->name : juce::String()) + " · Audio", juce::dontSendNotification);
+        subtitle.setText ((owner != nullptr ? owner->name : juce::String()) + utf8 (" · Audio"), juce::dontSendNotification);
     }
     else if (notes != nullptr)
     {
         kind.setText ("MIDI-CLIP", juce::dontSendNotification);
         title.setText (owner != nullptr ? owner->name : juce::String ("Pattern"), juce::dontSendNotification);
-        subtitle.setText ((owner != nullptr ? owner->name : juce::String()) + " · MIDI", juce::dontSendNotification);
+        subtitle.setText ((owner != nullptr ? owner->name : juce::String()) + utf8 (" · MIDI"), juce::dontSendNotification);
     }
     else if (track != nullptr)
     {

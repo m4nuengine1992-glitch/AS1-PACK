@@ -22,7 +22,8 @@ public:
         gateCoef = coefFor(0.005);
         duckAttack = coefFor(0.005);
         duckRelease = coefFor(0.250);
-        modDepth = (float) (0.04e-3 * sr);
+        dcCoef = (float) (1.0 - std::exp(-juce::MathConstants<double>::twoPi * 18.0 / sr));
+        modDepth = (float) (0.22e-3 * sr);
         fadeStep = (float) (1.0 / (0.050 * sr));
         primed = false;
         reset();
@@ -34,6 +35,7 @@ public:
         std::fill(lineR.begin(), lineR.end(), 0.0f);
         write = 0;
         toneL = toneR = 0.0f;
+        dcL = dcR = 0.0f;
         duckEnvelope = 0.0f;
         inputGate = 0.0f;
         modPhase = 0.0;
@@ -123,9 +125,16 @@ public:
             }
             toneL = toneCoef * toneL + (1.0f - toneCoef) * delayedL;
             toneR = toneCoef * toneR + (1.0f - toneCoef) * delayedR;
+            // Subtle DC blocker in the feedback path keeps long tails clean.
+            dcL += dcCoef * (toneL - dcL);
+            dcR += dcCoef * (toneR - dcR);
+            const float filteredL = toneL - dcL;
+            const float filteredR = toneR - dcR;
 
-            const float writeL = inL * inputGate + std::tanh(toneR * feedbackGain);
-            const float writeR = inR * inputGate + std::tanh(toneL * feedbackGain);
+            // True stereo ping-pong: mono-summed input enters the left tap so echoes bounce L -> R -> L.
+            const float monoIn = 0.5f * (inL + inR) * inputGate;
+            const float writeL = monoIn + std::tanh(filteredR * feedbackGain);
+            const float writeR = std::tanh(filteredL * feedbackGain);
             lineL[(size_t) write] = writeL;
             lineR[(size_t) write] = writeR;
             write = write + 1 < length ? write + 1 : 0;
@@ -134,10 +143,16 @@ public:
             else if (quietSamples < length)
                 ++quietSamples;
 
+            // Output the tone-shaped echoes so the tone knob affects even the first repeat.
             const float wet = wetGain * duckGain;
-            left[i] = inL + delayedL * wet;
+            left[i] = inL + filteredL * wet;
             if (right != nullptr)
-                right[i] = inR + delayedR * wet;
+                right[i] = inR + filteredR * wet;
+        }
+        if (! on && quietSamples >= length)
+        {
+            toneL = toneR = 0.0f;
+            dcL = dcR = 0.0f;
         }
     }
 
@@ -169,7 +184,7 @@ private:
     int length = 0, write = 0, quietSamples = 0;
     std::vector<float> lineL, lineR;
     float timeSamples = 1.0f, feedbackGain = 0.0f, wetGain = 0.0f, toneFrequency = 4500.0f, duckAmount = 0.0f;
-    float toneCoef = 0.0f, toneL = 0.0f, toneR = 0.0f;
+    float toneCoef = 0.0f, toneL = 0.0f, toneR = 0.0f, dcCoef = 0.002f, dcL = 0.0f, dcR = 0.0f;
     float timeCoef = 1.0f, paramCoef = 1.0f, gateCoef = 1.0f, duckAttack = 1.0f, duckRelease = 1.0f;
     float duckEnvelope = 0.0f, inputGate = 0.0f, modDepth = 0.0f;
     float fadingTime = 1.0f, fadePosition = 1.0f, fadeStep = 1.0f;

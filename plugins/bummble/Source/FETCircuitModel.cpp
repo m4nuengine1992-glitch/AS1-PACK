@@ -65,19 +65,41 @@ JfetOperatingPoint JfetCharacterization::evaluate(const JfetParameters& paramete
 }
 
 void JfetShuntCell::configure(const JfetParameters& p) noexcept {
-    p_.idssAmp = clampFinite(p.idssAmp, 0.003f, 0.0001f, 0.02f);
-    p_.vgsOffVolt = clampFinite(p.vgsOffVolt, -3.0f, -6.0f, -0.5f);
-    p_.seriesResistanceOhm = clampFinite(p.seriesResistanceOhm, 27000.0f, 1000.0f, 100000.0f);
-    p_.qBiasOffsetVolt = clampFinite(p.qBiasOffsetVolt, 0.20f, 0.01f, 2.0f);
-    p_.controlSpanVolt = clampFinite(p.controlSpanVolt, 0.75f, 0.01f, 2.5f);
-    p_.channelModulation = clampFinite(p.channelModulation, 0.015f, 0.0f, 0.2f);
-    p_.maxDrainVoltage = clampFinite(p.maxDrainVoltage, 24.0f, 1.0f, 100.0f);
-    p_.cgdFarad = clampFinite(p.cgdFarad, 18.0e-12f, 0.0f, 5.0e-9f);
-    p_.cdsFarad = clampFinite(p.cdsFarad, 12.0e-12f, 0.0f, 5.0e-9f);
-    previousDrainNode_ = std::clamp(previousDrainNode_, 0.0f, p_.maxDrainVoltage);
-    const float idleGate = std::min(-0.001f, p_.vgsOffVolt + p_.qBiasOffsetVolt);
-    idleGain_ = std::max(1.0e-6f, solveDrainNode(kIdleLevel, idleGate) / kIdleLevel);
-    idleGainZero_ = std::max(1.0e-6f, solveDrainNode(1.0e-5f, idleGate) / 1.0e-5f);
+    const float idss = clampFinite(p.idssAmp, 0.003f, 0.0001f, 0.02f);
+    const float vp = clampFinite(p.vgsOffVolt, -3.0f, -6.0f, -0.5f);
+    const float rs = clampFinite(p.seriesResistanceOhm, 27000.0f, 1000.0f, 100000.0f);
+    const float qb = clampFinite(p.qBiasOffsetVolt, 0.20f, 0.01f, 2.0f);
+    const float span = clampFinite(p.controlSpanVolt, 0.75f, 0.01f, 2.5f);
+    const float mod = clampFinite(p.channelModulation, 0.015f, 0.0f, 0.2f);
+    const float maxV = clampFinite(p.maxDrainVoltage, 24.0f, 1.0f, 100.0f);
+    const float cgd = clampFinite(p.cgdFarad, 18.0e-12f, 0.0f, 5.0e-9f);
+    const float cds = clampFinite(p.cdsFarad, 12.0e-12f, 0.0f, 5.0e-9f);
+
+    const bool idleDirty = !idleGainsValid_
+        || p_.idssAmp != idss
+        || p_.vgsOffVolt != vp
+        || p_.seriesResistanceOhm != rs
+        || p_.qBiasOffsetVolt != qb
+        || p_.channelModulation != mod
+        || p_.maxDrainVoltage != maxV;
+
+    p_.idssAmp = idss;
+    p_.vgsOffVolt = vp;
+    p_.seriesResistanceOhm = rs;
+    p_.qBiasOffsetVolt = qb;
+    p_.controlSpanVolt = span;
+    p_.channelModulation = mod;
+    p_.maxDrainVoltage = maxV;
+    p_.cgdFarad = cgd;
+    p_.cdsFarad = cds;
+    previousDrainNode_ = std::clamp(previousDrainNode_, -p_.maxDrainVoltage, p_.maxDrainVoltage);
+
+    if (idleDirty) {
+        const float idleGate = std::min(-0.001f, p_.vgsOffVolt + p_.qBiasOffsetVolt);
+        idleGain_ = std::max(1.0e-6f, solveDrainNode(kIdleLevel, idleGate) / kIdleLevel);
+        idleGainZero_ = std::max(1.0e-6f, solveDrainNode(1.0e-5f, idleGate) / 1.0e-5f);
+        idleGainsValid_ = true;
+    }
 }
 
 void JfetShuntCell::prepare(double sampleRate) noexcept {
@@ -143,27 +165,27 @@ float JfetShuntCell::solveDrainNode(float inputMagnitude, float gateVoltage) con
     return 0.5f * (lo + hi);
 }
 
-float JfetShuntCell::solveDynamicDrainNode(float inputMagnitude, float gateVoltage) const noexcept {
-    // Backward-Euler charge model for effective Cds + Cgd. Cgd couples gate
-    // movement into the drain node; the gate itself is an ideal control source.
-    const float vin = std::clamp(std::fabs(inputMagnitude), 0.0f, p_.maxDrainVoltage);
-    if (vin <= 1.0e-12f && p_.cgdFarad == 0.0f && p_.cdsFarad == 0.0f)
+float JfetShuntCell::solveDynamicDrainNode(float inputVoltage, float gateVoltage) const noexcept {
+    // Backward-Euler charge model for effective Cds + Cgd on a bipolar drain node.
+    // Using signed voltage avoids rectifying the capacitive current at zero crossings.
+    const float vin = std::clamp(inputVoltage, -p_.maxDrainVoltage, p_.maxDrainVoltage);
+    if (std::fabs(vin) <= 1.0e-12f && p_.cgdFarad == 0.0f && p_.cdsFarad == 0.0f)
         return 0.0f;
 
     const float dt = static_cast<float>(1.0 / sampleRate_);
     const float cTotal = p_.cdsFarad + p_.cgdFarad;
     const float gCap = cTotal / dt;
     const float gateFeed = p_.cgdFarad * (gateVoltage - previousGateVoltage_) / dt;
-    // The node cannot exceed the larger of source and stored voltage plus the
-    // gate kick, so bisect that range only: fewer steps, finer resolution.
-    float lo = 0.0f;
-    float hi = std::min(p_.maxDrainVoltage, std::max(vin, previousDrainNode_)
-        + std::fabs(gateFeed) * p_.seriesResistanceOhm + 1.0e-9f);
+    const float gateMargin = std::fabs(gateFeed) * p_.seriesResistanceOhm + 1.0e-9f;
+    // The node lies between the source/previous-node extremes widened by gate feedthrough.
+    float lo = std::max(-p_.maxDrainVoltage, std::min(vin, previousDrainNode_) - gateMargin);
+    float hi = std::min(p_.maxDrainVoltage, std::max(vin, previousDrainNode_) + gateMargin);
     for (int i = 0; i < 20; ++i) {
         const float node = 0.5f * (lo + hi);
         const float sourceCurrent = (vin - node) / p_.seriesResistanceOhm;
+        const float fetCurrent = std::copysign(drainCurrent(node, gateVoltage), node);
         const float capacitorCurrent = gCap * (node - previousDrainNode_) - gateFeed;
-        const float residual = sourceCurrent - drainCurrent(node, gateVoltage) - capacitorCurrent;
+        const float residual = sourceCurrent - fetCurrent - capacitorCurrent;
         if (residual > 0.0f) lo = node;
         else hi = node;
     }
@@ -204,9 +226,11 @@ float JfetShuntCell::processWithGateVoltage(float input, float gateVoltage) noex
     // previous static small-signal divider multiplier with a nonlinear
     // drain-node solution, producing level-dependent transfer and harmonics.
     const float node = solveDynamicDrainNode(input, vgs);
-    const float gain = std::clamp((node / std::max(std::fabs(input), 1.0e-9f))
-        / (idleGainZero_ + (idleGain_ - idleGainZero_)
-           * std::min(std::fabs(input) / kIdleLevel, 1.0f)), 0.0f, 2.0f);
+    const float absIn = std::fabs(input);
+    const float idleNorm = idleGainZero_ + (idleGain_ - idleGainZero_)
+        * std::min(absIn / kIdleLevel, 1.0f);
+    const float rawGain = (absIn > 1.0e-9f) ? (node / input) : idleGainZero_;
+    const float gain = std::clamp(rawGain / idleNorm, 0.0f, 2.0f);
 
     state_.gateVoltage = vgs;
     state_.channelResistanceOhm = resistance;

@@ -36,14 +36,17 @@ struct FileWriter
 
     bool isOpen() const     { return writer != nullptr || mp3 != nullptr; }
 
-    /** Changes the block: what has 16 bits gets a triangular dither, one step either way. */
+    /** Changes the block: what has 16 bits gets a triangular dither, clamped to [-1, 1] to prevent integer wrap/clip. */
     bool write (juce::AudioBuffer<float>& block, int frames)
     {
         if (dithers)
             for (int channel = 0; channel < 2; ++channel)
+            {
+                auto* samples = block.getWritePointer (channel);
                 for (int i = 0; i < frames; ++i)
-                    if (! juce::exactlyEqual (block.getSample (channel, i), 0.0f))
-                        block.addSample (channel, i, (random.nextFloat() - random.nextFloat()) / 32768.0f);
+                    if (! juce::exactlyEqual (samples[i], 0.0f))
+                        samples[i] = std::clamp (samples[i] + (random.nextFloat() - random.nextFloat()) / 32768.0f, -1.0f, 1.0f);
+            }
 
         return writer != nullptr ? writer->writeFromAudioSampleBuffer (block, 0, frames) : mp3->write (block, frames);
     }
@@ -158,7 +161,7 @@ static ExportReport renderToFile (const Song& original, juce::int64 onlyTrack, c
         const auto latency = (juce::int64) (tapped != nullptr ? mixer.getDeparture (onlyTrack) : mixer.getLatency()), unheard = latency + from - start;
         const auto end = ranged ? toFrame (settings.to) - start + latency : stream.getEnd() + latency;
         const auto last = end + (hasPlugins && ! ranged ? (juce::int64) (longestTail * settings.sampleRate) : 0);
-        const int blockSize = ChannelStrip::blockSize, quietEnough = (int) (0.3 * settings.sampleRate);
+        const int blockSize = ChannelStrip::blockSize, quietEnough = (int) (0.6 * settings.sampleRate);
         juce::AudioBuffer<float> whole (2, blockSize);
         int quietFrames = 0;
         Decoder decoder (stream);
@@ -179,7 +182,7 @@ static ExportReport renderToFile (const Song& original, juce::int64 onlyTrack, c
                     whole.copyFrom (channel, 0, tapped->tap[(size_t) channel].data(), count);
 
             const int skipped = (int) juce::jlimit ((juce::int64) 0, (juce::int64) count, unheard - done), frames = count - skipped;
-            quietFrames = whole.getMagnitude (0, count) < 1.0e-4f ? quietFrames + count : 0;
+            quietFrames = whole.getMagnitude (0, count) < 1.0e-5f ? quietFrames + count : 0;
             done += count;
 
             if (frames == 0)
@@ -291,7 +294,7 @@ ExportReport exportSong (const Song& song, const juce::File& target, const Expor
 
             done += frames;
 
-            if (! progress (0.9 + 0.1 * (double) done / (double) reader->lengthInSamples))
+            if (! progress (0.9 + 0.1 * (double) done / (double) juce::jmax<juce::int64> (1, reader->lengthInSamples)))
             {
                 report.result = juce::Result::fail ("Abgebrochen.");
                 return report;
