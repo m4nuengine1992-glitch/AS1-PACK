@@ -195,6 +195,7 @@ public:
     void selectPad (int pad)                    { steps.selectPad (pad); }
     void refresh();
     void update();
+    void quantise();
 
     /** Keys that belong to the notes while some are selected. */
     bool handleKey (const juce::KeyPress&);

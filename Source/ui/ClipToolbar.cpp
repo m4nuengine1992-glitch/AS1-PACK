@@ -147,7 +147,7 @@ struct ClipToolbar::IconButton final : public juce::Button
         if (getToggleState() || isOver || isDown)
         {
             g.setColour (getToggleState() ? Colours::accent : isDown ? Colours::clip : Colours::key);
-            g.fillRoundedRectangle (area, 4.0f);
+            g.fillRoundedRectangle (area, 8.0f);
         }
 
         g.setColour ((getToggleState() ? Colours::onAccent : Colours::text).withMultipliedAlpha (isEnabled() ? 1.0f : 0.35f));
@@ -354,6 +354,7 @@ void ClipToolbar::resized()
 
 void ClipToolbar::paint (juce::Graphics& g)
 {
+    g.fillAll (Colours::panel);
     g.setColour (Colours::outline);
 
     for (const int x : lines)

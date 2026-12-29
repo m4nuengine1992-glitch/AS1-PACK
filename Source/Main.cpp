@@ -69,7 +69,7 @@ private:
             setUsingNativeTitleBar (true);
             setContentOwned (new MainComponent (s), true);
             setResizable (true, false);
-            setResizeLimits (1240, 400, 10000, 10000);
+            setResizeLimits (1100, 640, 10000, 10000);
             centreWithSize (getWidth(), getHeight());
             setVisible (true);
             WindowLook::darkenTitleBar (*this);

@@ -2122,9 +2122,14 @@ void ArrangeView::paintCrossfade (juce::Graphics& g, const Clip& left, const Cli
 static void paintBody (juce::Graphics& g, juce::Rectangle<int> bounds, juce::Colour tint, bool isSelected, bool isMuted)
 {
     g.setColour (isMuted ? Colours::panel : Colours::clipBody (tint, isSelected));
-    g.fillRect (bounds);
-    g.setColour (isMuted ? Colours::tinted (Colours::panel, tint, 0.3f) : isSelected ? tint.interpolatedWith (Colours::lane, 0.15f) : tint);
-    g.fillRect (bounds.withHeight (15));
+    g.fillRoundedRectangle (bounds.toFloat(), 8.0f);
+    g.setColour (isMuted ? Colours::tinted (Colours::panel, tint, 0.3f) : isSelected ? Colours::accent : tint);
+    g.fillRoundedRectangle (bounds.toFloat().withHeight (15.0f), 8.0f);
+    if (isSelected)
+    {
+        g.setColour (Colours::accent);
+        g.drawRoundedRectangle (bounds.toFloat().reduced (0.5f), 8.0f, 1.2f);
+    }
 }
 
 void ArrangeView::paintClip (juce::Graphics& g, const Clip& clip, juce::Rectangle<int> bounds, juce::Colour tint)

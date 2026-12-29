@@ -186,6 +186,8 @@ if(M4NU_BUILD_APP)
         plugins/SpaceEffects.cpp)
 
     juce_add_binary_data(M4NUTexts HEADER_NAME TextData.h NAMESPACE TextData SOURCES README.md Lizenzen.txt)
+    juce_add_binary_data(M4NUObsidianData HEADER_NAME ObsidianData.h NAMESPACE ObsidianData SOURCES
+        design/obsidian-studio/fonts/InterVariable.ttf)
 
     juce_add_gui_app(M4NUDAW
         COMPANY_NAME "Manuel Steinke"
@@ -224,6 +226,8 @@ if(M4NU_BUILD_APP)
         Source/ui/Browser.h
         Source/ui/Automation.h
         Source/ui/MainComponent.cpp
+        Source/ui/InspectorPanel.cpp
+        Source/ui/InspectorPanel.h
         Source/ui/ProjectMenus.cpp
         Source/ui/Elements.cpp
         Source/ui/SteadyWindow.cpp
@@ -290,6 +294,7 @@ if(M4NU_BUILD_APP)
         M4NUMasterData
         M4NUBummbleData
         M4NUTexts
+        M4NUObsidianData
         juce::juce_audio_utils
         juce::juce_dsp
         juce::juce_recommended_config_flags

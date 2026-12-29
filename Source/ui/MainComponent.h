@@ -6,6 +6,7 @@
 #include "ControlPanel.h"
 #include "MixStage.h"
 #include "Browser.h"
+#include "InspectorPanel.h"
 #include "InstrumentPanel.h"
 #include "MixerView.h"
 #include "AudioEditor.h"
@@ -129,7 +130,10 @@ private:
     void startExport (const ExportPanel::Choice&, const juce::File&);
 
     void togglePlay();
+    void stopPlayback();
     void toggleRecord();
+    void setWorkspace (int);
+    void refreshInspector();
     bool hasMicrophone();       // says so if not
     void punchAgain();
     void keepLastInput();
@@ -165,8 +169,10 @@ private:
     juce::StringArray openedInputs;         // identifiers of MIDI devices
 
     Stage::MenuButton recordButton, undoButton, redoButton;
-    juce::TextButton fileButton, startButton, playButton,
-                     metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, mixerButton, pocketButton, lyricsButton, browserButton, snapButton, monitorButton, addTrackButton;
+    juce::TextButton fileButton, startButton, playButton, stopButton,
+                     metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, mixerButton, pocketButton, lyricsButton, browserButton, inspectorButton, snapButton, monitorButton, addTrackButton;
+    std::array<juce::TextButton, 4> workspaceButtons;
+    juce::Label brandName, brandSub, projectLabel, cpuLabel, latencyLabel, rasterLabel, songLabel, saveLabel;
     Stage::ArrowButton recordMenuButton;            // everything about recording, beside the button that starts it
     juce::TextButton updateButton;                  // only there when the website has a newer version
     UpdateCheck updates;
@@ -187,23 +193,27 @@ private:
     PluginRack rack { session, engine, library };
     juce::Label busyNotice;
     MixerView mixer { session, engine, rack };
+    InspectorPanel inspector { session, arrange };
 
     /** Between two areas: dragging it changes their sizes. */
     struct Divider final : public juce::Component
     {
-        Divider();
+        explicit Divider (bool upright = false);
         std::function<void()> onStart, onReset;
         std::function<void (int distance)> onMove;
         void paint (juce::Graphics&) override;
         void mouseEnter (const juce::MouseEvent&) override          { repaint(); }
         void mouseExit (const juce::MouseEvent&) override           { repaint(); }
         void mouseDown (const juce::MouseEvent&) override           { onStart(); }
-        void mouseDrag (const juce::MouseEvent& e) override         { onMove (e.getScreenY() - e.getMouseDownScreenY()); }
+        void mouseDrag (const juce::MouseEvent& e) override         { onMove (upright ? e.getScreenX() - e.getMouseDownScreenX() : e.getScreenY() - e.getMouseDownScreenY()); }
         void mouseDoubleClick (const juce::MouseEvent&) override    { onReset(); }
+        bool upright = false;
     };
 
-    Divider dockDivider;
+    Divider dockDivider, browserDivider { true }, inspectorDivider { true };
     int dockHeight = 0, heightBefore = 0;           // of the editor below the song. 0: as it fits
+    int browserWidth = 268, inspectorWidth = 292, widthBefore = 0;
+    int workspace = 0;                              // 0 Produktion, 1 Aufnahme, 2 Mix, 3 Mastering
 
     juce::int64 openEmpty = 0;                      // the empty track the piano roll is open for
     std::set<juce::int64> openInstruments;          // tracks that have it beside the piano roll
