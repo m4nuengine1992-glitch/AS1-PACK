@@ -41,17 +41,17 @@
   ];
 
   const mixerChannels = [
-    { id: "kick", name: "Kick", db: "−6,2", pan: "C", inserts: ["EQ"], send: "Hall", fader: 0.62, meter: 0.58 },
-    { id: "snare", name: "Snare", db: "−8,0", pan: "C", inserts: ["Smooth Comp"], send: "Hall", fader: 0.55, meter: 0.5 },
-    { id: "hats", name: "Hi-Hat", db: "−14,4", pan: "L12", inserts: [], send: "—", fader: 0.4, meter: 0.32 },
-    { id: "bass", name: "808", db: "−5,1", pan: "C", inserts: ["EQ"], send: "—", fader: 0.66, meter: 0.64 },
-    { id: "piano", name: "Piano", db: "−10,8", pan: "R8", inserts: ["Hall"], send: "Hall", fader: 0.48, meter: 0.4 },
-    { id: "lead", name: "Lead", db: "−4,6", pan: "C", inserts: ["V0K4LZ", "EQ"], send: "Hall", fader: 0.7, meter: 0.72 },
-    { id: "dbl", name: "Doubles", db: "−9,4", pan: "L20", inserts: ["EQ"], send: "Hall", fader: 0.5, meter: 0.44 },
-    { id: "pad", name: "Pad", db: "−12,0", pan: "C", inserts: [], send: "Hall", fader: 0.42, meter: 0.36 },
-    { id: "grp-drums", name: "Drums", db: "−3,8", pan: "C", inserts: ["Bummble-G"], send: "—", fader: 0.74, meter: 0.68 },
-    { id: "hall", name: "Hall", db: "−16,2", pan: "C", inserts: ["Hall"], send: "—", fader: 0.34, meter: 0.28 },
-    { id: "master", name: "Master", db: "−1,4", pan: "C", inserts: ["Master Channel", "Limiter"], send: "—", fader: 0.78, meter: 0.76, master: true },
+    { id: "kick", name: "Kick", color: "#C4A574", db: "−6,2", pan: 50, inserts: ["EQ"], send: "Hall", fader: 0.62, meter: 0.58 },
+    { id: "snare", name: "Snare", color: "#C4A574", db: "−8,0", pan: 50, inserts: ["Smooth Comp"], send: "Hall", fader: 0.55, meter: 0.5 },
+    { id: "hats", name: "Hi-Hat", color: "#C4A574", db: "−14,4", pan: 38, inserts: [], send: "—", fader: 0.4, meter: 0.32 },
+    { id: "bass", name: "808", color: "#8B7FD4", db: "−5,1", pan: 50, inserts: ["EQ"], send: "—", fader: 0.66, meter: 0.64 },
+    { id: "piano", name: "Piano", color: "#7C9BB8", db: "−10,8", pan: 58, inserts: ["Hall"], send: "Hall", fader: 0.48, meter: 0.4 },
+    { id: "lead", name: "Lead", color: "#5AA8A4", db: "−4,6", pan: 50, inserts: ["V0K4LZ", "EQ"], send: "Hall", fader: 0.7, meter: 0.72 },
+    { id: "dbl", name: "Doubles", color: "#5AA8A4", db: "−9,4", pan: 30, inserts: ["EQ"], send: "Hall", fader: 0.5, meter: 0.44 },
+    { id: "pad", name: "Pad", color: "#6A8494", db: "−12,0", pan: 50, inserts: [], send: "Hall", fader: 0.42, meter: 0.36 },
+    { id: "grp-drums", name: "Drums", color: "#C4A574", db: "−3,8", pan: 50, inserts: ["Bummble-G"], send: "—", fader: 0.74, meter: 0.68 },
+    { id: "hall", name: "Hall", color: "#7C6CFF", db: "−16,2", pan: 50, inserts: ["Hall"], send: "—", fader: 0.34, meter: 0.28 },
+    { id: "master", name: "Master", color: "#00D4C7", db: "−1,4", pan: 50, inserts: ["Master Channel", "Limiter"], send: "—", fader: 0.78, meter: 0.76, master: true },
   ];
 
   const library = {
@@ -176,20 +176,28 @@
   }
 
   function channelHtml(ch, compact) {
+    const route = ch.master ? "Out 1/2" : "→ " + (ch.id === "kick" || ch.id === "snare" || ch.id === "hats" ? "Drums" : "Master");
     const inserts = compact
-      ? `<div class="inserts"><div class="insert"><span class="dot"></span>${ch.inserts[0] || "+ Plugin"}</div></div>`
+      ? ""
       : `<div class="inserts">${(ch.inserts.length ? ch.inserts : ["+ Plugin"]).map((n) => `<div class="insert"><span class="dot"></span>${n}</div>`).join("")}
         <div class="insert"><span class="dot"></span>${ch.send === "—" ? "+ Send" : "Send " + ch.send}</div>
       </div>`;
-    return `<article class="channel ${ch.master ? "master" : ""}" data-channel="${ch.id}">
+    const ticks = [12, 28, 46, 64, 82].map((top, i) => `<span class="tick ${i === 2 ? "zero" : ""}" style="top:${top}%"></span>`).join("");
+    const meter = Math.round(ch.meter * 100);
+    return `<article class="channel ${ch.master ? "master" : ""} ${compact ? "compact" : ""}" data-channel="${ch.id}">
+      <div class="ch-color" style="background:${ch.color}"></div>
       <div class="cname">${ch.name}</div>
-      ${compact ? "" : `<div class="route">${ch.master ? "Out 1/2" : "→ " + (ch.id === "kick" || ch.id === "snare" || ch.id === "hats" ? "Drums" : "Master")}</div>`}
+      ${compact ? "" : `<div class="route">${route}</div>`}
       ${inserts}
+      ${compact ? "" : `<div class="pan"><span>L</span><b><i style="left:${ch.pan}%"></i></b><span>R</span></div>`}
       <div class="fader-row">
-        <div class="meter"><div class="fill" data-meter="${ch.id}" style="height:${Math.round(ch.meter * 100)}%"></div></div>
-        <div class="fader"><div class="cap" style="bottom:${Math.round(ch.fader * 78)}%"></div></div>
+        <div class="meters">
+          <div class="meter"><div class="fill" data-meter="${ch.id}" style="height:${meter}%"></div></div>
+          <div class="meter"><div class="fill" data-meter="${ch.id}-r" style="height:${Math.max(8, meter - 6)}%"></div></div>
+        </div>
+        <div class="fader">${ticks}<div class="rail"></div><div class="cap" style="bottom:${Math.round(ch.fader * 100)}%"></div></div>
       </div>
-      <div class="db">${ch.db} dB · ${ch.pan}</div>
+      <div class="db">${ch.db} dB</div>
       <div class="ch-btns">
         <button class="mini" type="button">M</button>
         <button class="mini" type="button">S</button>
@@ -199,8 +207,12 @@
   }
 
   function renderMixer() {
-    $("mixer").innerHTML = mixerChannels.map((ch) => channelHtml(ch, true)).join("");
-    $("mixer-full").innerHTML = mixerChannels.map((ch) => channelHtml(ch, false)).join("");
+    const strips = mixerChannels.filter((ch) => !ch.master);
+    const master = mixerChannels.find((ch) => ch.master);
+    $("mixer").innerHTML = strips.map((ch) => channelHtml(ch, true)).join("");
+    $("mixer-master").innerHTML = channelHtml(master, true);
+    $("mixer-full").innerHTML = strips.map((ch) => channelHtml(ch, false)).join("");
+    $("mixer-full-master").innerHTML = channelHtml(master, false);
   }
 
   function renderPiano() {
@@ -374,7 +386,7 @@
     $("mode-mix").classList.toggle("show", name === "mix");
     $("mode-master").classList.toggle("show", name === "mastering");
     $("center").classList.toggle("alt-mode", !prod);
-    $("browser").style.display = "";
+    $("stage").classList.toggle("mode-focus", !prod);
     applyPanels();
   }
 

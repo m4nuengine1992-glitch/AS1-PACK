@@ -108,7 +108,10 @@
             <button class="close" type="button" data-hide="dock" title="Ausblenden">×</button>
           </div>
           <div class="mixer-wrap show" id="mixer-wrap">
-            <div class="mixer" id="mixer"></div>
+            <div class="mixer-shell">
+              <div class="mixer" id="mixer"></div>
+              <div class="mixer-master" id="mixer-master"></div>
+            </div>
           </div>
           <div class="piano-wrap" id="piano-wrap">
             <div class="piano-toolbar">
@@ -182,7 +185,10 @@
               <button class="chip" type="button">Mix B</button>
             </div>
             <div class="mixer-wrap show" style="display:flex">
-              <div class="mixer" id="mixer-full"></div>
+              <div class="mixer-shell">
+                <div class="mixer" id="mixer-full"></div>
+                <div class="mixer-master" id="mixer-full-master"></div>
+              </div>
             </div>
           </section>
           <aside class="panel mix-side">
