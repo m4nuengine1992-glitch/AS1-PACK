@@ -6,7 +6,7 @@
 namespace
 {
 constexpr std::array<int, 5> tempoLimits { 90, 110, 130, 150, 170 };
-constexpr int starWidth = 26, rowHeight = 22, maxResults = 1000;
+constexpr int starWidth = 26, rowHeight = 28, maxResults = 1000;
 
 juce::Path getStar (juce::Rectangle<float> area)
 {
@@ -640,8 +640,8 @@ void Browser::paintListBoxItem (int row, juce::Graphics& g, int width, int heigh
 
     if (selected)
     {
-        g.setColour (Colours::clip);
-        g.fillRect (area);
+        g.setColour (Colours::raised);
+        g.fillRoundedRectangle (area.toFloat().reduced (2.0f, 1.0f), 8.0f);
     }
 
     const auto starArea = area.removeFromRight (starWidth);
@@ -651,7 +651,7 @@ void Browser::paintListBoxItem (int row, juce::Graphics& g, int width, int heigh
     {
         const auto star = getStar (starArea.toFloat().withSizeKeepingCentre (13.0f, 13.0f));
         const bool marked = favourites.contains (item.key);
-        g.setColour (marked ? Colours::text : Colours::outline.withAlpha (0.6f));
+        g.setColour (marked ? Colours::warning : Colours::outline.withAlpha (0.6f));
 
         if (marked)
             g.fillPath (star);
@@ -1000,7 +1000,7 @@ void Browser::resized()
     midiButton.setBounds (top.removeFromLeft (top.getWidth() * 45 / 100));
     soundsButton.setBounds (top);
     area.removeFromTop (6);
-    search.setBounds (area.removeFromTop (26));
+    search.setBounds (area.removeFromTop (32));
 
     for (auto* box : { &categoryBox, &keyBox, &tempoBox })
         box->setVisible (getPage() != Page::sounds);

@@ -2,12 +2,15 @@
 
 #include "MainComponent.h"
 
-MainComponent::Divider::Divider()   { setMouseCursor (juce::MouseCursor::UpDownResizeCursor); }
+MainComponent::Divider::Divider (bool side)  : upright (side)
+{
+    setMouseCursor (upright ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::UpDownResizeCursor);
+}
 
 void MainComponent::Divider::paint (juce::Graphics& g)
 {
-    g.setColour (isMouseOverOrDragging() ? Colours::text : Colours::outline);
-    g.fillRoundedRectangle (getLocalBounds().withSizeKeepingCentre (60, 3).toFloat(), 1.5f);
+    g.setColour (isMouseOverOrDragging() ? Colours::accent : Colours::outline);
+    g.fillRoundedRectangle ((upright ? getLocalBounds().withSizeKeepingCentre (3, 36) : getLocalBounds().withSizeKeepingCentre (36, 3)).toFloat(), 1.5f);
 }
 
 void MainComponent::openClip (juce::int64 trackID, juce::int64 clipID)

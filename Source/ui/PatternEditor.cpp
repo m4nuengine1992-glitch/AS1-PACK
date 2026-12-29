@@ -1704,6 +1704,11 @@ void PatternEditor::refresh()
     refreshNoteControls();
 }
 
+void PatternEditor::quantise()
+{
+    quantiseButton.triggerClick();
+}
+
 void PatternEditor::update()
 {
     refreshNoteControls();
@@ -1745,7 +1750,7 @@ bool PatternEditor::pasteNotes()        { return isVisible() && roll.isVisible()
 
 void PatternEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (Colours::background);
+    g.fillAll (Colours::panel);
 }
 
 void PatternEditor::paintOverChildren (juce::Graphics& g)
