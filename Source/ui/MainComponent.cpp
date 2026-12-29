@@ -327,7 +327,6 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         arrange.setSnapping (on);
         clipTools.setGrid (on, arrange.getFixedGrid());
     });
-    addAndMakeVisible (clipTools);
     arrange.setFixedGrid (settings.getDoubleValue ("clipGrid"));
     clipTools.setGrid (snapButton.getToggleState(), arrange.getFixedGrid());
     clipTools.onGrid = [this] (bool on, double grid)
@@ -343,35 +342,26 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
 
     setUpToggle (typingButton, "Tastatur als MIDI", "Noten mit der Computertastatur spielen. Synth und Sampler: A bis L weiße Tasten, W E T Z U O P schwarze Tasten, Komma und Punkt wechseln die Oktave. Drums: 1234, QWER, ASDF und YXCV entsprechen den Pads",
                  "typing", true, [this] (bool) { releaseTypedNotes(); });
-    setUpToggle (dockButton, "Piano Roll", "Step-Sequencer, Piano Roll und Klangeditor", "dock", false, [this] (bool on)
+    setUpToggle (dockButton, "Piano Roll", "Step-Sequencer, Piano Roll und Klangeditor", "dock", false, [this] (bool)
     {
-        if (on)
-        {
-            mixerButton.setToggleState (false, juce::dontSendNotification);
-            settings.setValue ("mixer", false);
-        }
+        updateDock();
+    });
+    setUpToggle (mixerButton, "Mixer", "Mixer anzeigen", "mixer", true, [this] (bool)
+    {
+        updateDock();
+    });
+    setUpToggle (browserButton, "Browser", "Samples, MIDI, Kits und Sounds durchsuchen", "browserOpen", false, [this] (bool on)
+    {
+        if (dockHost.isPanelFloating (DockId::Browser) || ! dockHost.isBrowserInDrawer())
+            dockHost.setPanelWanted (DockId::Browser, on);
+        else
+            dockHost.setBrowserDrawerOpen (on);
 
         updateDock();
     });
-    setUp (mixerButton, "Mixer", "Mixer anzeigen", [this]
-    {
-        dockButton.setToggleState (! mixerButton.getToggleState(), juce::dontSendNotification);
-        settings.setValue ("dock", dockButton.getToggleState());
-        settings.setValue ("mixer", mixerButton.getToggleState());
-        updateDock();
-    });
-    mixerButton.setClickingTogglesState (true);
-    mixerButton.setToggleState (settings.containsKey ("mixer") ? settings.getBoolValue ("mixer") && ! dockButton.getToggleState()
-                                                              : ! dockButton.getToggleState(), juce::dontSendNotification);
-    settings.setValue ("mixer", mixerButton.getToggleState());
-    setUpToggle (browserButton, "Browser", "Samples, MIDI, Kits und Sounds durchsuchen", "browserOpen", true, [this] (bool on)
-    {
-        browser.setVisible (on);
-        resized();
-    });
     setUpToggle (inspectorButton, "Inspector", "Kontext zur Auswahl", "inspectorOpen", true, [this] (bool on)
     {
-        inspector.setVisible (on);
+        dockHost.setPanelWanted (DockId::Inspector, on);
         resized();
     });
 
@@ -500,17 +490,46 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     clipLabel.setJustificationType (juce::Justification::centredRight);
     timeLabel.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 22.0f, juce::Font::plain));
 
-    for (auto* component : std::initializer_list<juce::Component*> { &tempo, &tempoLabel, &metre, &volume, &volumeLabel, &timeLabel, &statusLabel, &clipLabel, &arrange, &instrumentPanel, &patternEditor,
+    for (auto* component : std::initializer_list<juce::Component*> { &tempo, &tempoLabel, &metre, &volume, &volumeLabel, &timeLabel, &statusLabel, &clipLabel,
                                                                     &brandName, &brandSub, &projectLabel, &cpuLabel, &latencyLabel, &rasterLabel, &songLabel, &saveLabel })
         addAndMakeVisible (component);
 
-    addChildComponent (mixer);
-    addChildComponent (mixStage);
-    addChildComponent (audioEditor);
-    addChildComponent (flow);
-    addChildComponent (browser);
-    addChildComponent (inspector);
-    inspector.setVisible (inspectorButton.getToggleState());
+    addAndMakeVisible (dockHost);
+    dockHost.setPanel (DockId::Browser, browser);
+    dockHost.setPanel (DockId::Arrange, arrangePane);
+    dockHost.setPanel (DockId::Mixer, mixerPane);
+    dockHost.setPanel (DockId::Inspector, inspector);
+    dockHost.setPanel (DockId::Editor, editorPane);
+    dockHost.onKey = [this] (const juce::KeyPress& key) { return handleAppKey (key); };
+    dockHost.onPanelClosed = [this] (DockId id)
+    {
+        auto* button = id == DockId::Browser ? &browserButton
+                     : id == DockId::Mixer ? &mixerButton
+                     : id == DockId::Inspector ? &inspectorButton
+                     : id == DockId::Editor ? &dockButton : nullptr;
+
+        if (button != nullptr)
+        {
+            button->setToggleState (false, juce::dontSendNotification);
+            settings.setValue (id == DockId::Browser ? "browserOpen" : id == DockId::Mixer ? "mixer" : id == DockId::Inspector ? "inspectorOpen" : "dock", false);
+        }
+
+        updateDock();
+    };
+    dockHost.onLayoutChanged = [this]
+    {
+        settings.setValue ("dockLayout", dockHost.save());
+        settings.setValue ("browserDrawer", dockHost.isBrowserDrawerOpen());
+        browserButton.setToggleState (dockHost.isPanelFloating (DockId::Browser) ? dockHost.isPanelWanted (DockId::Browser)
+                                                                                : dockHost.isBrowserDrawerOpen(),
+                                      juce::dontSendNotification);
+    };
+    dockHost.load (settings.getValue ("dockLayout"));
+
+    if (browserButton.getToggleState())
+        dockHost.setBrowserDrawerOpen (true);
+    else
+        dockHost.setBrowserDrawerOpen (false);
 
     for (auto* component : std::initializer_list<juce::Component*> { &metre, &volume, &tempo })
         component->setWantsKeyboardFocus (false);
@@ -622,6 +641,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         resized();
     };
     addChildComponent (dockDivider);
+    dockDivider.setVisible (false);
     mixer.onSelect = [this] (juce::int64 trackID) { arrange.select (trackID, 0); };
     mixer.onAutomation = [this] (juce::int64 trackID, juce::Component& button) { arrange.chooseAutomation (trackID, button); };
 
@@ -666,6 +686,8 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     inspectorDivider.onReset = [this] { inspectorWidth = 292; settings.setValue ("inspectorWidth", inspectorWidth); resized(); };
     addChildComponent (browserDivider);
     addChildComponent (inspectorDivider);
+    browserDivider.setVisible (false);
+    inspectorDivider.setVisible (false);
 
     setUpControllers();
     setWantsKeyboardFocus (true);
@@ -727,6 +749,7 @@ void MainComponent::openAudioDevice()
 MainComponent::~MainComponent()
 {
     stopTimer();
+    dockHost.closeFloats();
     Shortcuts::get().onChange = nullptr;
     midiConnection.reset();
     devices.removeMidiInputDeviceCallback ({}, this);
@@ -1583,12 +1606,10 @@ void MainComponent::setWorkspace (int next)
 
     if (workspace >= 2)
     {
-        dockButton.setToggleState (false, juce::dontSendNotification);
-        settings.setValue ("dock", false);
         mixerButton.setToggleState (true, juce::dontSendNotification);
         settings.setValue ("mixer", true);
     }
-    else if (workspace == 0 && ! dockButton.getToggleState() && ! mixerButton.getToggleState())
+    else if (workspace == 0 && ! mixerButton.getToggleState())
     {
         mixerButton.setToggleState (true, juce::dontSendNotification);
         settings.setValue ("mixer", true);
@@ -2118,91 +2139,13 @@ void MainComponent::resized()
     volume.setBounds (tools.removeFromLeft (juce::jmin (220, tools.getWidth())));
     meterArea = mixer.isVisible() ? juce::Rectangle<int>() : tools.withSizeKeepingCentre (juce::jmax (0, tools.getWidth()), 16);
 
-    browser.setVisible (browserButton.getToggleState());
-    inspector.setVisible (inspectorButton.getToggleState());
-    const bool showBrowser = browser.isVisible() && bounds.getWidth() > 720;
-    const bool showInspector = inspector.isVisible() && bounds.getWidth() > 900;
-    browserDivider.setVisible (showBrowser);
-    inspectorDivider.setVisible (showInspector);
-
-    if (showBrowser)
-    {
-        browser.setBounds (bounds.removeFromLeft (juce::jlimit (180, juce::jmax (180, bounds.getWidth() / 3), browserWidth)));
-        browserDivider.setBounds (bounds.removeFromLeft (6));
-    }
-    else
-        browser.setBounds ({});
-
-    if (showInspector)
-    {
-        inspector.setBounds (bounds.removeFromRight (juce::jlimit (200, juce::jmax (200, bounds.getWidth() / 3), inspectorWidth)));
-        inspectorDivider.setBounds (bounds.removeFromRight (6));
-    }
-    else
-        inspector.setBounds ({});
-
-    const bool mixFocus = workspace >= 2;
-    const bool dockOpen = patternEditor.isVisible() || audioEditor.isVisible() || mixer.isVisible() || flow.isVisible();
-    dockDivider.setVisible (dockOpen && ! mixFocus);
-
-    if (mixFocus)
-    {
-        clipTools.setVisible (false);
-        arrange.setVisible (false);
-        flow.setVisible (false);
-        patternEditor.setVisible (false);
-        instrumentPanel.setVisible (false);
-        audioEditor.setVisible (false);
-
-        if (mixer.isVisible())
-        {
-            mixStage.setVisible (true);
-            mixStage.setBounds (bounds.removeFromTop (mixStage.getIdealHeight()));
-            mixer.setBounds (bounds);
-        }
-        else
-            mixStage.setVisible (false);
-
-        return;
-    }
-
-    clipTools.setVisible (true);
-    arrange.setVisible (true);
-
-    if (patternEditor.isVisible() || audioEditor.isVisible())
-    {
-        auto dock = bounds.removeFromBottom (dockHeight > 0 ? juce::jlimit (210, juce::jmax (210, bounds.getHeight() - 130), dockHeight)
-                                                            : juce::jlimit (210, 380, bounds.getHeight() * 50 / 100));
-        dockDivider.setBounds (bounds.removeFromBottom (6));
-
-        if (patternEditor.isVisible())
-        {
-            if (instrumentPanel.isVisible())
-            {
-                instrumentPanel.setBounds (dock.removeFromLeft (juce::jmin (400, dock.getWidth() / 2)));
-                dock.removeFromLeft (6);
-            }
-
-            patternEditor.setBounds (dock);
-        }
-        else
-            audioEditor.setBounds (dock);
-    }
-
-    if (flow.isVisible())
-        flow.setBounds (bounds.removeFromBottom (76));
-
-    if (mixer.isVisible())
-    {
-        mixer.setBounds (bounds.removeFromBottom (dockHeight > 0 ? juce::jlimit (210, juce::jmax (210, bounds.getHeight() - 130), dockHeight)
-                                                                : juce::jlimit (210, 320, bounds.getHeight() * 42 / 100)));
-        mixStage.setBounds (bounds.removeFromBottom (mixStage.getIdealHeight()));
-        dockDivider.setVisible (true);
-        dockDivider.setBounds (bounds.removeFromBottom (6));
-    }
-
-    clipTools.setBounds (bounds.removeFromTop (ClipToolbar::height));
-    arrange.setBounds (bounds);
+    browserDivider.setVisible (false);
+    inspectorDivider.setVisible (false);
+    dockDivider.setVisible (false);
+    dockHost.setBounds (bounds);
+    arrangePane.resized();
+    editorPane.resized();
+    mixerPane.resized();
 }
 
 //==============================================================================
@@ -2661,12 +2604,6 @@ void MainComponent::showSpectrum (bool shouldShow)
 {
     showsSpectrum = shouldShow;
 
-    if (shouldShow && mixerButton.getToggleState())
-    {
-        mixerButton.setToggleState (false, juce::dontSendNotification);
-        settings.setValue ("mixer", false);
-    }
-
     updateDock();
 }
 
@@ -2677,7 +2614,7 @@ void MainComponent::updateDock()
     const auto isAudio = [&] (juce::int64 id) { return std::any_of (tracks.begin(), tracks.end(), [id] (const auto& t) { return std::any_of (t.clips.begin(), t.clips.end(), [id] (const auto& c) { return c.id == id; }); }); };
     const auto picked = isAudio (arrange.getSelectedClip()) ? arrange.getSelectedClip() : audioEditor.getClipID();
     const auto* track = session.getSong().findTrack (arrange.getSelectedTrack());
-    const bool instrument = track != nullptr && track->isInstrument(), empty = track != nullptr && track->id == openEmpty && session.getSong().canTakeInstrument (openEmpty), show = (instrument || empty) && dockButton.getToggleState(), showInstrument = show && openInstruments.count (track->id) > 0, showMixer = mixerButton.getToggleState(), showPicture = showsSpectrum && ! show && ! showMixer && isAudio (picked);
+    const bool instrument = track != nullptr && track->isInstrument(), empty = track != nullptr && track->id == openEmpty && session.getSong().canTakeInstrument (openEmpty), show = (instrument || empty) && dockButton.getToggleState(), showInstrument = show && openInstruments.count (track->id) > 0, showMixer = mixerButton.getToggleState(), showPicture = showsSpectrum && ! show && isAudio (picked);
 
     if (! empty)
         openEmpty = 0;
@@ -2707,17 +2644,31 @@ void MainComponent::updateDock()
     const bool mixerNow = showMixer || workspace >= 2;
     const bool editorNow = show && workspace < 2;
     const bool pictureNow = showPicture && workspace < 2;
+    const bool arrangeNow = workspace < 2;
 
-    if (pictureNow != audioEditor.isVisible() || editorNow != patternEditor.isVisible() || showInstrument != instrumentPanel.isVisible() || mixerNow != mixer.isVisible())
-    {
-        mixer.setVisible (mixerNow);
-        mixStage.setVisible (mixerNow);
-        audioEditor.setVisible (pictureNow);
-        instrumentPanel.setVisible (showInstrument && workspace < 2);
-        patternEditor.setVisible (editorNow);
-        resized();
-    }
+    mixer.setVisible (mixerNow);
+    mixStage.setVisible (mixerNow);
+    audioEditor.setVisible (pictureNow);
+    instrumentPanel.setVisible (showInstrument && workspace < 2);
+    patternEditor.setVisible (editorNow);
+    clipTools.setVisible (arrangeNow);
+    arrange.setVisible (arrangeNow);
+    arrangePane.resized();
+    editorPane.resized();
+    mixerPane.resized();
 
+    dockHost.setPanelWanted (DockId::Arrange, arrangeNow);
+    dockHost.setPanelWanted (DockId::Mixer, mixerNow);
+    dockHost.setPanelWanted (DockId::Editor, editorNow || pictureNow);
+    dockHost.setPanelWanted (DockId::Inspector, inspectorButton.getToggleState());
+
+    if (browserButton.getToggleState() != (dockHost.isPanelFloating (DockId::Browser) ? dockHost.isPanelWanted (DockId::Browser)
+                                                                                     : dockHost.isBrowserDrawerOpen()))
+        browserButton.setToggleState (dockHost.isPanelFloating (DockId::Browser) ? dockHost.isPanelWanted (DockId::Browser)
+                                                                                : dockHost.isBrowserDrawerOpen(),
+                                      juce::dontSendNotification);
+
+    resized();
     refreshInspector();
 }
 

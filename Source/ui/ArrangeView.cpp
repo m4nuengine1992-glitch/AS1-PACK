@@ -2355,6 +2355,8 @@ void ArrangeView::paintRuler (juce::Graphics& g)
 void ArrangeView::paint (juce::Graphics& g)
 {
     g.fillAll (Colours::background);
+    g.setColour (Colours::panel);
+    g.fillRect (0, rulerHeight, headerWidth, getHeight() - rulerHeight);
     paintRuler (g);
     paintSections (g);
     paintTempo (g);

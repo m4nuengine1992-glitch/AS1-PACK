@@ -12,6 +12,7 @@
 #include "AudioEditor.h"
 #include "ExportPanel.h"
 #include "FlowPanel.h"
+#include "Docking.h"
 #include "Shortcuts.h"
 #include "UpdateCheck.h"
 #include "engine/DeviceIO.h"
@@ -46,6 +47,7 @@ public:
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
     bool keyStateChanged (bool isKeyDown) override;
+    bool handleAppKey (const juce::KeyPress& key)            { return keyPressed (key); }
 
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
@@ -194,6 +196,94 @@ private:
     juce::Label busyNotice;
     MixerView mixer { session, engine, rack };
     InspectorPanel inspector { session, arrange };
+    MixStage mixStage { session, engine };
+    Browser browser;
+
+    struct ArrangePane final : public juce::Component
+    {
+        ArrangePane (ClipToolbar& t, ArrangeView& a, FlowPanel& f) : tools (t), arrange (a), flow (f)
+        {
+            addAndMakeVisible (tools);
+            addAndMakeVisible (arrange);
+            addChildComponent (flow);
+        }
+
+        void resized() override
+        {
+            auto area = getLocalBounds();
+
+            if (flow.isVisible())
+                flow.setBounds (area.removeFromBottom (76));
+
+            if (tools.isVisible())
+                tools.setBounds (area.removeFromTop (ClipToolbar::height));
+
+            arrange.setBounds (area);
+        }
+
+        ClipToolbar& tools;
+        ArrangeView& arrange;
+        FlowPanel& flow;
+    };
+
+    struct EditorPane final : public juce::Component
+    {
+        EditorPane (PatternEditor& p, InstrumentPanel& i, AudioEditor& a) : pattern (p), instrument (i), audio (a)
+        {
+            addChildComponent (pattern);
+            addChildComponent (instrument);
+            addChildComponent (audio);
+        }
+
+        void resized() override
+        {
+            auto area = getLocalBounds();
+
+            if (pattern.isVisible())
+            {
+                if (instrument.isVisible())
+                {
+                    instrument.setBounds (area.removeFromLeft (juce::jmin (400, area.getWidth() / 2)));
+                    area.removeFromLeft (6);
+                }
+
+                pattern.setBounds (area);
+            }
+            else if (audio.isVisible())
+                audio.setBounds (area);
+        }
+
+        PatternEditor& pattern;
+        InstrumentPanel& instrument;
+        AudioEditor& audio;
+    };
+
+    struct MixerPane final : public juce::Component
+    {
+        MixerPane (MixerView& m, MixStage& s) : mixer (m), stage (s)
+        {
+            addAndMakeVisible (mixer);
+            addChildComponent (stage);
+        }
+
+        void resized() override
+        {
+            auto area = getLocalBounds();
+
+            if (stage.isVisible())
+                stage.setBounds (area.removeFromTop (stage.getIdealHeight()));
+
+            mixer.setBounds (area);
+        }
+
+        MixerView& mixer;
+        MixStage& stage;
+    };
+
+    ArrangePane arrangePane { clipTools, arrange, flow };
+    EditorPane editorPane { patternEditor, instrumentPanel, audioEditor };
+    MixerPane mixerPane { mixer, mixStage };
+    DockHost dockHost;
 
     /** Between two areas: dragging it changes their sizes. */
     struct Divider final : public juce::Component
@@ -217,8 +307,6 @@ private:
 
     juce::int64 openEmpty = 0;                      // the empty track the piano roll is open for
     std::set<juce::int64> openInstruments;          // tracks that have it beside the piano roll
-    MixStage mixStage { session, engine };
-    Browser browser;
     BackupKeeper backups;
     juce::String crashedPlugin;         // took the last session down
     LevelMeter meter;

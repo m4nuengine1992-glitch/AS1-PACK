@@ -228,6 +228,8 @@ if(M4NU_BUILD_APP)
         Source/ui/MainComponent.cpp
         Source/ui/InspectorPanel.cpp
         Source/ui/InspectorPanel.h
+        Source/ui/Docking.cpp
+        Source/ui/Docking.h
         Source/ui/ProjectMenus.cpp
         Source/ui/Elements.cpp
         Source/ui/SteadyWindow.cpp
