@@ -44,6 +44,52 @@ inline juce::Colour clipBody (juce::Colour tint, bool isSelected)       { return
 inline juce::Colour clipContent (juce::Colour tint)                     { return tint.interpolatedWith (juce::Colours::white, 0.74f); }
 }
 
+/** Empty workspace and unused arrangement lanes: same stripe rhythm and grid as the tracks. */
+inline void paintTrackSurface (juce::Graphics& g, juce::Rectangle<int> area, int originY = 0, int originX = 0, bool withGrid = true)
+{
+    constexpr int laneH = 78;
+    constexpr int grid = 80;
+
+    if (area.isEmpty())
+        return;
+
+    g.setColour (Colours::lane);
+    g.fillRect (area);
+
+    const int y0 = area.getY(), y1 = area.getBottom();
+
+    for (int y = originY + ((y0 - originY) >= 0 ? ((y0 - originY) / laneH) * laneH : -laneH); y < y1; y += laneH)
+    {
+        const int row = (y - originY) / laneH;
+        const int top = juce::jmax (y, y0);
+        const int bottom = juce::jmin (y + laneH, y1);
+
+        if (bottom <= top)
+            continue;
+
+        g.setColour (((row % 2) + 2) % 2 == 1 ? Colours::laneSelected : Colours::lane);
+        const int stripeBottom = juce::jmin (bottom, y + laneH - 1);
+        if (stripeBottom > top)
+            g.fillRect (area.getX(), top, area.getWidth(), stripeBottom - top);
+
+        if (y + laneH - 1 >= y0 && y + laneH - 1 < y1)
+        {
+            g.setColour (Colours::line);
+            g.fillRect (area.getX(), y + laneH - 1, area.getWidth(), 1);
+        }
+    }
+
+    if (! withGrid)
+        return;
+
+    g.setColour (Colours::line.withAlpha (0.35f));
+    const int x0 = area.getX(), x1 = area.getRight();
+
+    for (int x = originX + ((x0 - originX) >= 0 ? ((x0 - originX) / grid) * grid : -grid); x < x1; x += grid)
+        if (x >= x0)
+            g.fillRect (x, area.getY(), 1, area.getHeight());
+}
+
 /** A level bar. Falls back slowly so short peaks stay visible. */
 struct LevelMeter
 {

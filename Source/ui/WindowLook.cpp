@@ -21,7 +21,7 @@ void applyStudioColours (juce::LookAndFeel& look)
 {
     look.setColour (juce::ResizableWindow::backgroundColourId, Colours::background);
     look.setColour (juce::TextButton::buttonColourId, Colours::raised);
-    look.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff1E3A38));
+    look.setColour (juce::TextButton::buttonOnColourId, Colours::raised);
     look.setColour (juce::TextButton::textColourOffId, Colours::text);
     look.setColour (juce::TextButton::textColourOnId, Colours::accent);
     look.setColour (juce::ComboBox::backgroundColourId, Colours::background);
@@ -221,7 +221,7 @@ juce::Button* WindowLook::createDocumentWindowButton (int type)
             if (isOver)
             {
                 g.setColour (Colours::raised);
-                g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (4.0f, 6.0f), 6.0f);
+                g.fillRect (getLocalBounds().reduced (4, 6));
             }
 
             const auto cross = getLocalBounds().withSizeKeepingCentre (9, 9).toFloat();

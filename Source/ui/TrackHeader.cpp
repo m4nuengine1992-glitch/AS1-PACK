@@ -19,7 +19,7 @@ void LevelMeter::paint (juce::Graphics& g, juce::Rectangle<int> area, juce::Colo
         g.fillRect (bar);
 
         const float dB = juce::Decibels::gainToDecibels (level, -60.0f);
-        g.setColour (dB >= 0.0f ? Colours::red : dB > -6.0f ? colour.brighter (0.5f) : colour);
+        g.setColour (dB >= 0.0f ? Colours::red : dB > -6.0f ? Colours::warning : colour);
         g.fillRect (bar.withWidth (juce::roundToInt ((float) bar.getWidth() * juce::jlimit (0.0f, 1.0f, (dB + 60.0f) / 60.0f))));
     }
 }
