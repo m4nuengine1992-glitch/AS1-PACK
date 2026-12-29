@@ -56,7 +56,7 @@ Für Vocals: `+ Spur`, `Audio`, dann `Aufnahme`. Beim ersten Beat, der in ein Pr
 
 ### Spuren
 
-- **Anlegen:** `+ Spur` unten links: Audio, Instrument, Drumpad, Gruppe oder Effektspur. Sounds, Samples und MIDI kommen aus dem Browser: auf die Spur, auf eine freie Stelle für eine neue Spur oder in die Piano Roll ziehen. Ein Doppelklick auf eine leere Audiospur öffnet die Piano Roll dazu. Eine leere Audiospur nimmt auch nachträglich ein Instrument auf, über ihren Eingang im Spurkopf oder durch Ablegen aus dem Browser.
+- **Anlegen:** `+ Spur` unten links: Audio, Instrument oder Drumpad. Audio und Instrument beginnen leer. Der Sound kommt aus dem Browser. Der Drumpad öffnet den Step-Sequencer. Sounds, Samples und MIDI kommen aus dem Browser: auf die Spur, auf eine freie Stelle für eine neue Spur oder in die Piano Roll ziehen. Ein Doppelklick auf eine leere Audiospur öffnet die Piano Roll dazu. Eine leere Audiospur nimmt auch nachträglich ein Instrument auf, über ihren Eingang im Spurkopf oder durch Ablegen aus dem Browser. Eine Gruppe entsteht im Spurkopf unter `In Gruppe` oder im Mixer unter dem Ausgang, eine Effektspur unter `+ Send`.
 - **Instrumente:** Zehn echte Instrumente als Aufnahme, ohne Effekte: Upright Piano, Harp, Harpsichord, Tubular Bells, Cello Section, Cello Short, Viola Section, Violin Tremolo, Double Bass Pizz und Pipe Organ. Sie stehen im Browser unter `Sounds` im Ordner `Instrumente`. Cello Section, Viola Section, Violin Tremolo und Pipe Organ klingen so lange, wie die Taste gehalten wird, die übrigen aus.
 - **One-Shots:** 30 eigene Sounds, unkomprimiert in 24 Bit: Kicks, Snares, Claps, Hi-Hats, 808 und Dusty Synths. Sie stehen im Browser unter `Sounds` in denselben Ordnern wie die einzelnen Sounds der Kits, ebenso im Pad-Menü des Drumpads. Tonale Sounds liegen auf C und folgen der Tastatur.
 - **Drums einzeln:** Ein Sound aus dem Browser, auf die Spuren gezogen, bekommt eine eigene Spur, zum Beispiel nur die Kick. Jeder der 16 Sounds steht dort aus jedem Kit zur Wahl. Projekte aus Versionen vor 0.56 behalten ihre bisherigen Sounds. Die Kits heißen dort `Punch (alt)`, `Lo-Fi (alt)` und `808 (alt)`, den neuen Klang bringt eine erneute Auswahl des Kits.
@@ -182,7 +182,7 @@ Datenbank im Browser:
 
 Piano Roll im Einzelnen:
 
-- **Instrument in der Piano Roll:** Die Schaltfläche links oben wechselt den Sound der Spur, die Noten bleiben. Zur Wahl stehen Synth-Presets, einzelne Drum-Sounds, Samples, eigene Sounds und Plugins. Samples und Sounds lassen sich auch in die Piano Roll ziehen. Auf Drum-Spuren legt `Sound als eigene Spur in die Piano Roll` für einen einzelnen Sound eine Spur an.
+- **Instrument in der Piano Roll:** Links oben steht der Sound der Spur. Ein anderer Sound kommt aus dem Browser: auf die Spur oder in die Piano Roll ziehen, die Noten bleiben. Samples lassen sich ebenso ablegen.
 - **MIDI in der Piano Roll:** Eine MIDI-Datei, in die Piano Roll gezogen, ersetzt die Noten des offenen Patterns. Ein einzelner Drum-Sound ersetzt auf dem Drumpad nur die Noten seines Pads. Ohne offenes Pattern entsteht eines am Abspielpunkt.
 - **Länge in der Piano Roll:** Den Griff am Pattern-Ende im Lineal ziehen, bis 64 Takte. Mit Strg wird der Inhalt wiederholt, mit Alt rastet er auf Zählzeiten. Ein Klick hinter dem Ende verlängert das Pattern bis dorthin.
 - **Ansicht der Piano Roll:** Strg+Mausrad zoomt, Umschalt+Mausrad scrollt, Doppelklick auf das Lineal zeigt das ganze Pattern. Die Höhe des Editors lässt sich am Trenner ziehen.

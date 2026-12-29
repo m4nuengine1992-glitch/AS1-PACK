@@ -232,6 +232,7 @@ private:
     void showArpeggioMenu();
     void showHumaniseMenu();
     void showMidiMenu();
+    void showNoteMenu();
     void showVariantMenu (int number);
 
     Session& session;
@@ -239,7 +240,7 @@ private:
     juce::int64 trackID = 0, clipID = 0;
     bool stepsForDrums = true, dropping = false;
 
-    juce::TextButton instrumentButton, stepsButton { "Steps" }, rollButton { "Piano Roll" }, quantiseButton { "Quantisieren" }, recordGridButton;
+    juce::TextButton instrumentButton, stepsButton { "Steps" }, rollButton { "Piano Roll" }, quantiseButton { "Quantisieren" }, recordGridButton, moreButton { "Noten" };
     juce::ComboBox length, grid;
     std::array<Stage::MenuButton, Track::numVariants> variants;     // A to D
     juce::TextButton fitButton { "Anpassen" }, arpeggioButton { "Arpeggio" }, humaniseButton { "Humanize" }, midiButton { "MIDI" };

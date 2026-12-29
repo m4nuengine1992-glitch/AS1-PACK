@@ -3,14 +3,68 @@
 
 namespace
 {
-constexpr int wideChannel = 172, tallChannel = 124, tallFrom = 350, rowHeight = 21;
+constexpr int wideChannel = 168, tallChannel = 118, tallFrom = 360, rowHeight = 17;
+const juce::Colour ledGreen { 0xff3fbe74 }, ledAmber { 0xffd2ae4e }, capSteel { 0xffc5cedd };
+const juce::Colour plate { 0xff252B35 }, plateDark { 0xff1B1F27 }, recess { 0xff101217 };
 
 juce::String toDecibels (double v)
 {
     return v <= Song::silentDb ? juce::String ("aus") : juce::String (v, 1).replaceCharacter ('.', ',') + " dB";
 }
 
-/** With a cap to take hold of and a line at each step of the scale. */
+juce::Colour meterLed (float along)
+{
+    return along > 0.93f ? Colours::red : along > 0.78f ? ledAmber : ledGreen;
+}
+
+void paintUprightMeter (juce::Graphics& g, juce::Rectangle<int> bar, float level, float peak)
+{
+    const auto well = bar.toFloat();
+    g.setColour (juce::Colours::black.withAlpha (0.55f));
+    g.fillRoundedRectangle (well.translated (0.0f, 1.0f), 2.0f);
+    g.setColour (juce::Colour (0xff0c1018));
+    g.fillRoundedRectangle (well, 2.0f);
+    g.setColour (Colours::line.darker (0.2f));
+    g.drawRoundedRectangle (well.reduced (0.5f), 2.0f, 1.0f);
+
+    auto face = bar.reduced (2, 2);
+    const auto clip = face.removeFromTop (juce::jmin (5, face.getHeight() / 8));
+    face.removeFromTop (1);
+    const bool clipped = peak >= 0.99f || level >= 0.99f;
+    g.setColour (clipped ? Colours::red : juce::Colour (0xff2a1216));
+    g.fillRoundedRectangle (clip.toFloat(), 1.0f);
+
+    const int segments = juce::jmax (12, face.getHeight() / 5);
+    const float lit = juce::jlimit (0.0f, 1.0f, (juce::Decibels::gainToDecibels (level, -60.0f) + 60.0f) / 60.0f) * (float) segments;
+    const float held = juce::jlimit (0.0f, 1.0f, (juce::Decibels::gainToDecibels (peak, -60.0f) + 60.0f) / 60.0f);
+    const float gap = 1.0f;
+    const float height = juce::jmax (1.0f, ((float) face.getHeight() - gap * (float) (segments - 1)) / (float) segments);
+
+    for (int i = 0; i < segments; ++i)
+    {
+        const float along = ((float) i + 0.5f) / (float) segments;
+        auto led = juce::Rectangle<float> ((float) face.getX(), (float) face.getBottom() - (float) (i + 1) * height - (float) i * gap, (float) face.getWidth(), height);
+        const bool on = (float) i < lit;
+        const auto colour = meterLed (along);
+        g.setColour (on ? colour : colour.withMultipliedBrightness (0.18f));
+        g.fillRect (led);
+
+        if (on)
+        {
+            g.setColour (colour.brighter (0.35f).withAlpha (0.55f));
+            g.fillRect (led.withHeight (juce::jmin (1.2f, led.getHeight())));
+        }
+    }
+
+    if (held > 0.02f)
+    {
+        const float y = (float) face.getBottom() - held * (float) face.getHeight();
+        g.setColour (held > 0.93f ? Colours::red : Colours::text);
+        g.fillRect ((float) face.getX(), y, (float) face.getWidth(), 1.5f);
+    }
+}
+
+/** A desk fader: groove, scale and a steel cap with a grip. */
 struct Fader final : public juce::Slider
 {
     Fader()  : Slider (LinearVertical, NoTextBox) {}
@@ -19,25 +73,133 @@ struct Fader final : public juce::Slider
     {
         const auto area = getLocalBounds();
         const int middle = area.getCentreX();
-        g.setColour (Colours::lane);
-        g.fillRoundedRectangle (juce::Rectangle<int> (middle - 2, 6, 4, juce::jmax (0, area.getHeight() - 12)).toFloat(), 2.0f);
+        const auto slot = juce::Rectangle<float> ((float) middle - 3.5f, 10.0f, 7.0f, (float) juce::jmax (0, area.getHeight() - 20));
+        g.setColour (juce::Colours::black.withAlpha (0.5f));
+        g.fillRoundedRectangle (slot.translated (0.0f, 1.0f), 3.0f);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff0b0e14), slot.getX(), 0.0f, Colours::lane.brighter (0.12f), slot.getRight(), 0.0f, false));
+        g.fillRoundedRectangle (slot, 3.0f);
+        g.setColour (Colours::outline.withAlpha (0.45f));
+        g.drawRoundedRectangle (slot.reduced (0.5f), 3.0f, 1.0f);
 
-        if (area.getWidth() >= 40)
+        if (area.getWidth() >= 36)
             for (const int dB : { 6, 3, 0, -3, -6, -12, -18, -24, -36, -60 })
             {
-                g.setColour (dB == 0 ? Colours::text : Colours::outline);
+                g.setColour (dB == 0 ? Colours::text : Colours::outline.withAlpha (0.85f));
                 const auto y = (int) getPositionOfValue (dB);
-                g.fillRect (middle - 13, y, 8, 1);
-                g.fillRect (middle + 5, y, 8, 1);
+                const int tick = dB == 0 ? 9 : dB % 6 == 0 ? 7 : 4;
+                g.fillRect (middle - 5 - tick, y, tick, dB == 0 ? 2 : 1);
+                g.fillRect (middle + 5, y, tick, dB == 0 ? 2 : 1);
             }
 
-        const auto cap = juce::Rectangle<int> (juce::jmin (30, area.getWidth() - 4), area.getWidth() >= 40 ? 30 : 20).withCentre ({ middle, (int) getPositionOfValue (getValue()) }).toFloat();
-        const auto colour = isEnabled() ? Colours::accent : Colours::outline;
-        g.setGradientFill (juce::ColourGradient::vertical (colour.brighter (isMouseOverOrDragging() ? 0.35f : 0.15f), cap.getY(), colour.darker (0.45f), cap.getBottom()));
-        g.fillRoundedRectangle (cap, 3.0f);
-        g.setColour (Colours::lane);
-        g.drawRoundedRectangle (cap, 3.0f, 1.0f);
-        g.fillRect (cap.withSizeKeepingCentre (cap.getWidth() - 4.0f, 2.0f));
+        const int capH = area.getWidth() >= 36 ? 28 : 22;
+        const int capW = juce::jmin (area.getWidth() >= 36 ? 26 : 22, area.getWidth() - 2);
+        const auto cap = juce::Rectangle<int> (capW, capH).withCentre ({ middle, (int) getPositionOfValue (getValue()) }).toFloat();
+        g.setColour (juce::Colours::black.withAlpha (0.5f));
+        g.fillRoundedRectangle (cap.translated (0.0f, 1.4f), 2.0f);
+        const auto body = isEnabled() ? (isMouseOverOrDragging() ? juce::Colour (0xff3a4252) : juce::Colour (0xff2c3340)) : Colours::outline;
+        g.setGradientFill (juce::ColourGradient::vertical (body.brighter (0.18f), cap.getY(), body.darker (0.35f), cap.getBottom()));
+        g.fillRoundedRectangle (cap, 2.0f);
+        g.setColour (capSteel.withAlpha (isEnabled() ? 0.85f : 0.4f));
+        g.fillRect (cap.getX() + 1.0f, cap.getY() + 2.0f, 2.0f, cap.getHeight() - 4.0f);
+        g.fillRect (cap.getRight() - 3.0f, cap.getY() + 2.0f, 2.0f, cap.getHeight() - 4.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.55f));
+        g.drawRoundedRectangle (cap.reduced (0.5f), 2.0f, 1.0f);
+        g.setColour (isEnabled() ? juce::Colours::white : Colours::dim);
+        g.fillRect (cap.withSizeKeepingCentre (cap.getWidth() - 8.0f, 2.0f));
+    }
+};
+
+/** Pan as a desk knob, with a tick ring and the pointer at the value. */
+struct PanKnob final : public juce::Slider
+{
+    PanKnob()  : Slider (RotaryHorizontalVerticalDrag, NoTextBox)
+    {
+        setRotaryParameters (juce::MathConstants<float>::pi * 1.2f, juce::MathConstants<float>::pi * 2.8f, true);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        auto area = getLocalBounds().toFloat().reduced (1.0f);
+        const float size = juce::jmin (area.getWidth(), area.getHeight());
+        auto ring = juce::Rectangle<float> (size, size).withCentre (area.getCentre());
+        const auto centre = ring.getCentre();
+        const auto start = getRotaryParameters().startAngleRadians, end = getRotaryParameters().endAngleRadians;
+
+        for (int i = 0; i <= 10; ++i)
+        {
+            const float angle = start + (end - start) * (float) i / 10.0f;
+            const bool major = i == 0 || i == 5 || i == 10;
+            g.setColour (major ? Colours::text.withAlpha (0.8f) : Colours::outline.withAlpha (0.7f));
+            g.drawLine ({ centre.getPointOnCircumference (size * (major ? 0.42f : 0.45f), angle), centre.getPointOnCircumference (size * 0.50f, angle) }, major ? 1.6f : 1.0f);
+        }
+
+        auto knob = ring.reduced (size * 0.18f);
+        g.setColour (juce::Colours::black.withAlpha (0.4f));
+        g.fillEllipse (knob.translated (0.0f, 1.4f));
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff4a5568), knob.getX(), knob.getY(), juce::Colour (0xff171c27), knob.getRight(), knob.getBottom(), false));
+        g.fillEllipse (knob);
+        g.setColour (juce::Colour (0xff0e121a));
+        g.drawEllipse (knob.reduced (knob.getWidth() * 0.22f), 1.2f);
+        g.setColour (isEnabled() ? juce::Colour (0xff6d7a90) : Colours::line);
+        g.drawEllipse (knob.reduced (0.6f), 1.1f);
+
+        const auto angle = juce::jmap ((float) valueToProportionOfLength (getValue()), 0.0f, 1.0f, start, end);
+        const auto tip = centre.getPointOnCircumference (knob.getWidth() * 0.40f, angle);
+        const auto root = centre.getPointOnCircumference (knob.getWidth() * 0.10f, angle);
+        g.setColour (isEnabled() ? capSteel : Colours::dim);
+        g.drawLine ({ root, tip }, 2.2f);
+        g.fillEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre (centre));
+    }
+};
+
+/** Mute, solo, arm and automation as desk switches with a lamp. */
+struct DeskButton final : public juce::TextButton
+{
+    using TextButton::TextButton;
+
+    void paintButton (juce::Graphics& g, bool isOver, bool isDown) override
+    {
+        auto key = getLocalBounds().toFloat().reduced (0.5f);
+        const bool on = getToggleState();
+        auto lamp = findColour (buttonOnColourId);
+        auto fill = on ? lamp.darker (0.15f) : juce::Colour (0xff232a38);
+
+        if (! isEnabled())
+            fill = fill.withMultipliedAlpha (0.45f);
+        else if (isDown)
+            fill = fill.darker (0.12f);
+        else if (isOver)
+            fill = fill.brighter (0.08f);
+
+        g.setColour (juce::Colour (0xff0c1018));
+        g.fillRoundedRectangle (key, 1.5f);
+        g.setColour (fill);
+        g.fillRoundedRectangle (key.reduced (1.0f), 1.2f);
+        const auto led = juce::Rectangle<float> (4.0f, 4.0f).withCentre ({ key.getCentreX(), key.getY() + 4.5f });
+        g.setColour (on ? lamp.brighter (0.2f) : lamp.withMultipliedBrightness (0.28f));
+        g.fillEllipse (led);
+        g.setColour ((on ? findColour (textColourOnId) : Colours::dim).withMultipliedAlpha (isEnabled() ? 1.0f : 0.5f));
+        g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+        g.drawText (getButtonText(), getLocalBounds().withTrimmedTop (6), juce::Justification::centred);
+    }
+};
+
+/** Empty insert and routing text on the channel plate. */
+struct SlotButton final : public juce::TextButton
+{
+    using TextButton::TextButton;
+
+    void paintButton (juce::Graphics& g, bool isOver, bool isDown) override
+    {
+        if (isOver || isDown)
+        {
+            g.setColour (juce::Colours::white.withAlpha (isDown ? 0.08f : 0.04f));
+            g.fillRect (getLocalBounds());
+        }
+
+        g.setColour (isEnabled() ? (isOver ? Colours::text : Colours::dim) : Colours::outline);
+        g.setFont (juce::FontOptions (11.0f));
+        g.drawText (getButtonText(), getLocalBounds().reduced (3, 0), juce::Justification::centredLeft);
     }
 };
 
@@ -47,16 +209,23 @@ struct InsertRow final : public juce::Component,
 {
     void paint (juce::Graphics& g) override
     {
-        const auto area = getLocalBounds().reduced (0, 1);
-        g.setColour (isMouseOver() ? Colours::key.brighter (0.1f) : Colours::key);
-        g.fillRoundedRectangle (area.toFloat(), 3.0f);
+        const auto area = getLocalBounds();
+        g.setColour (isMouseOver() ? plate.brighter (0.08f) : plateDark);
+        g.fillRect (area);
+        g.setColour (recess);
+        g.fillRect (area.withHeight (1));
 
         const bool on = ! bypass && ! failed;
-        const auto light = juce::Rectangle<float> (8.0f, 8.0f).withCentre ({ 10.0f, (float) area.getCentreY() });
-        g.setColour (on ? Colours::wave : Colours::outline);
+        const auto light = juce::Rectangle<float> (7.0f, 7.0f).withCentre ({ 10.0f, (float) area.getCentreY() });
+        g.setColour (on ? juce::Colour (0xff3fbe74) : Colours::outline);
 
         if (on)
+        {
+            g.setColour (juce::Colour (0xff3fbe74).withAlpha (0.35f));
+            g.fillEllipse (light.expanded (2.0f));
+            g.setColour (juce::Colour (0xff3fbe74));
             g.fillEllipse (light);
+        }
         else
             g.drawEllipse (light, 1.2f);
 
@@ -204,6 +373,7 @@ public:
         volume.textFromValueFunction = toDecibels;
         volume.onValueChange = [this] { edit ([this] (Track& t) { t.volume = (float) volume.getValue(); }, "volume"); };
         pan.setRange (-1.0, 1.0, 0.01);
+        pan.setRotaryParameters (juce::MathConstants<float>::pi * 1.2f, juce::MathConstants<float>::pi * 2.8f, true);
         pan.setDoubleClickReturnValue (true, 0.0);
         pan.textFromValueFunction = [] (double value)
         {
@@ -225,16 +395,21 @@ public:
         level.setBorderSize ({});
 
         mute.setTooltip ("Stumm");
+        mute.setColour (juce::TextButton::buttonColourId, Colours::key);
         mute.setColour (juce::TextButton::buttonOnColourId, Colours::accent);
         mute.setColour (juce::TextButton::textColourOnId, Colours::onAccent);
         solo.setTooltip ("Solo");
-        solo.setColour (juce::TextButton::buttonOnColourId, Colours::wave);
+        solo.setColour (juce::TextButton::buttonColourId, Colours::key);
+        solo.setColour (juce::TextButton::buttonOnColourId, ledAmber);
         solo.setColour (juce::TextButton::textColourOnId, Colours::onAccent);
         mute.onClick = [this] { edit ([] (Track& t) { t.mute = ! t.mute; }, "mute"); session.finishGesture(); };
         solo.onClick = [this] { edit ([] (Track& t) { t.solo = ! t.solo; }, "solo"); session.finishGesture(); };
         arm.setTooltip (utf8 ("Aufnahmebereit (Strg: mehrere Spuren)"));
+        arm.setColour (juce::TextButton::buttonColourId, Colours::key);
         arm.setColour (juce::TextButton::buttonOnColourId, Colours::red);
         arm.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+        automation.setColour (juce::TextButton::buttonColourId, Colours::key);
+        automation.setColour (juce::TextButton::buttonOnColourId, Colours::clipSelected);
         arm.onClick = [this]
         {
             const auto id = trackID;
@@ -278,7 +453,8 @@ public:
         selected = isSelected;
         role = track->role;
         const auto at = std::find_if (song.tracks.begin(), song.tracks.end(), [this] (const auto& t) { return t.id == trackID; });
-        const auto channel = at != song.tracks.end() ? "channel/" + juce::String ((int) (at - song.tracks.begin()) + 1) + "/" : juce::String ("master/");
+        channelNumber = at != song.tracks.end() ? (int) (at - song.tracks.begin()) + 1 : 0;
+        const auto channel = at != song.tracks.end() ? "channel/" + juce::String (channelNumber) + "/" : juce::String ("master/");
         setControlTarget (volume, channel + "volume");
         setControlTarget (pan, channel + "pan");
         setControlTarget (mute, channel + "mute");
@@ -394,7 +570,11 @@ public:
     {
         // An armed track shows what comes in, so the level can be set before recording.
         const float in = view.engine.readInputPeak (trackID);
-        meter.update (showsInput ? in : view.engine.getTrackPeak (trackID, 0), showsInput ? in : view.engine.getTrackPeak (trackID, 1));
+        const float left = showsInput ? in : view.engine.getTrackPeak (trackID, 0);
+        const float right = showsInput ? in : view.engine.getTrackPeak (trackID, 1);
+        meter.update (left, right);
+        held[0] = juce::jmax (left, held[0] * 0.96f);
+        held[1] = juce::jmax (right, held[1] * 0.96f);
         repaint (meterArea);
 
         if (automatedVolume || automatedPan)
@@ -416,32 +596,46 @@ public:
         g.fillRoundedRectangle (area.toFloat(), 8.0f);
         g.setColour (tint);
         g.fillRoundedRectangle (area.toFloat().withHeight (4.0f), 2.0f);
-
-        if (isTall())
+        if (selected)
         {
-            g.setColour (Colours::dim);
-            g.setFont (juce::FontOptions (10.5f));
-
-            for (const int dB : { 6, 0, -6, -12, -24, -36, -60 })
-                g.drawText (dB == -60 ? juce::String (juce::CharPointer_UTF8 ("-\xe2\x88\x9e")) : juce::String (std::abs (dB)), 4, volume.getY() + (int) volume.getPositionOfValue (dB) - 6, 20, 12, juce::Justification::centredRight, false);
-
-            // The strip for the name at the bottom, like on a desk
-            g.setColour (selected ? Colours::accent : tint.darker (0.2f));
-            g.fillRect (name.getBounds().withX (0).withWidth (area.getWidth()));
+            g.setColour (Colours::accent);
+            g.fillRoundedRectangle (juce::Rectangle<float> ((float) area.getX(), (float) area.getY(), 2.0f, (float) area.getHeight()), 1.0f);
         }
 
-        // Two upright bars
-        auto bars = meterArea;
+        auto scribble = (isTall() ? name.getBounds().withX (area.getX()).withWidth (area.getWidth())
+                                  : juce::Rectangle<int> (area.getX(), area.getY() + 4, area.getWidth(), 20));
+        g.setColour (tint.darker (selected ? 0.05f : 0.25f));
+        g.fillRect (scribble);
+        g.setColour (juce::Colours::white.withAlpha (0.12f));
+        g.fillRect (scribble.withHeight (1));
+        g.setColour (Colours::text);
+        g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
+        g.drawText (channelNumber > 0 ? juce::String (channelNumber) : juce::String ("M"), scribble.removeFromLeft (16), juce::Justification::centred);
 
-        for (const float value : meter.levels)
+        auto bank = mute.getBounds().getUnion (solo.getBounds()).getUnion (arm.getBounds()).getUnion (automation.getBounds()).expanded (3, 2);
+        g.setColour (recess);
+        g.fillRoundedRectangle (bank.toFloat(), 2.0f);
+
+        if (isTall() || volume.getWidth() >= 28)
         {
-            const auto bar = bars.removeFromLeft (isTall() ? 7 : 4);
-            bars.removeFromLeft (1);
-            const float dB = juce::Decibels::gainToDecibels (value, -60.0f);
-            g.setColour (Colours::lane);
-            g.fillRect (bar);
-            g.setColour (dB >= 0.0f ? Colours::red : Colours::clipContent (tint));
-            g.fillRect (bar.withTop (bar.getBottom() - juce::roundToInt ((float) bar.getHeight() * juce::jlimit (0.0f, 1.0f, (dB + 60.0f) / 60.0f))));
+            g.setFont (juce::FontOptions (10.0f));
+
+            for (const int dB : { 6, 0, -6, -12, -24, -36, -60 })
+            {
+                const int y = volume.getY() + (int) volume.getPositionOfValue (dB);
+                g.setColour (dB == 0 ? Colours::text : Colours::dim);
+                g.drawText (dB == -60 ? juce::String (juce::CharPointer_UTF8 ("-\xe2\x88\x9e")) : juce::String (std::abs (dB)),
+                            volume.getX() - 20, y - 6, 18, 12, juce::Justification::centredRight, false);
+            }
+        }
+
+        auto bars = meterArea;
+        const int gap = 2, barW = juce::jmax (6, (bars.getWidth() - gap) / 2);
+
+        for (int channel = 0; channel < 2; ++channel)
+        {
+            paintUprightMeter (g, bars.removeFromLeft (barW), meter.levels[(size_t) channel], held[(size_t) channel]);
+            bars.removeFromLeft (gap);
         }
     }
 
@@ -471,36 +665,37 @@ public:
         list.setSize (width, y);
     }
 
-    /** From the top down: plugins and sends, output, pan, switches, fader, name. */
+    /** From the top down: plugins and sends, output, pan, fader, switches, name. */
     void placeTall()
     {
-        auto area = getLocalBounds().withTrimmedRight (4);
-        name.setBounds (area.removeFromBottom (24).withTrimmedLeft (4).withTrimmedRight (4));
-        area = area.reduced (6, 5);
-        placeRows (area.removeFromTop (juce::jlimit (4 * rowHeight + 5, 12 * rowHeight, area.getHeight() * 36 / 100)));
-        area.removeFromTop (5);
-
-        if (role != Track::Role::master)
-        {
-            output.setBounds (area.removeFromTop (22));
-            area.removeFromTop (5);
-        }
-
-        pan.setBounds (area.removeFromTop (20));
-        area.removeFromTop (4);
-        auto buttons = area.removeFromTop (22);
-        const int count = arm.isVisible() ? 4 : solo.isVisible() ? 3 : 2, width = (buttons.getWidth() - (count - 1) * 3) / count;
+        auto area = getLocalBounds().withTrimmedRight (1);
+        name.setBounds (area.removeFromBottom (22).withTrimmedLeft (16).withTrimmedRight (3));
+        area = area.reduced (5, 6);
+        auto buttons = area.removeFromBottom (20);
+        int x = buttons.getX();
 
         for (auto* button : { &arm, &mute, &solo, &automation })
             if (button->isVisible())
             {
-                button->setBounds (buttons.removeFromLeft (width));
-                buttons.removeFromLeft (3);
+                button->setBounds (x, buttons.getY(), 18, 20);
+                x += 19;
             }
 
+        area.removeFromBottom (4);
+        const int needed = ((int) inserts.size() + 1 + (int) sends.size() + (addSend.isVisible() ? 1 : 0)) * rowHeight + 5;
+        placeRows (area.removeFromTop (juce::jlimit (rowHeight, juce::jmax (rowHeight, area.getHeight() - 168), needed)));
+        area.removeFromTop (4);
+
+        if (role != Track::Role::master)
+        {
+            output.setBounds (area.removeFromTop (16));
+            area.removeFromTop (6);
+        }
+
+        pan.setBounds (area.removeFromTop (42).withSizeKeepingCentre (42, 42));
         area.removeFromTop (6);
         level.setBounds (area.removeFromBottom (18));
-        meterArea = area.removeFromRight (15).withTrimmedTop (6).withTrimmedBottom (6);
+        meterArea = area.removeFromRight (28).withTrimmedTop (4).withTrimmedBottom (4);
         area.removeFromRight (4);
         area.removeFromLeft (20);
         volume.setBounds (area);
@@ -508,44 +703,45 @@ public:
 
     void resized() override
     {
-        name.setJustificationType (isTall() ? juce::Justification::centred : juce::Justification::centredLeft);
-        name.setColour (juce::Label::textColourId, isTall() && selected ? Colours::onAccent : Colours::text);
+        name.setJustificationType (juce::Justification::centredLeft);
+        name.setColour (juce::Label::textColourId, Colours::text);
         if (isTall())
         {
             placeTall();
             return;
         }
 
-        auto area = getLocalBounds().withTrimmedRight (4).reduced (6, 5);
-        name.setBounds (area.removeFromTop (20));
-        area.removeFromTop (3);
-        auto buttons = area.removeFromBottom (22);
+        auto area = getLocalBounds().withTrimmedRight (1).reduced (5, 5);
+        name.setBounds (area.removeFromTop (18).withTrimmedLeft (16));
+        area.removeFromTop (4);
+        auto buttons = area.removeFromBottom (20);
 
         if (arm.isVisible())
         {
-            arm.setBounds (buttons.removeFromLeft (24));
-            buttons.removeFromLeft (3);
+            arm.setBounds (buttons.removeFromLeft (18));
+            buttons.removeFromLeft (2);
         }
 
-        mute.setBounds (buttons.removeFromLeft (24));
-        buttons.removeFromLeft (3);
+        mute.setBounds (buttons.removeFromLeft (18));
+        buttons.removeFromLeft (2);
 
         if (solo.isVisible())
         {
-            solo.setBounds (buttons.removeFromLeft (24));
-            buttons.removeFromLeft (3);
+            solo.setBounds (buttons.removeFromLeft (18));
+            buttons.removeFromLeft (2);
         }
 
-        automation.setBounds (buttons.removeFromLeft (24));
+        automation.setBounds (buttons.removeFromLeft (18));
         buttons.removeFromLeft (3);
         output.setBounds (buttons);
         area.removeFromBottom (4);
 
-        auto left = area.removeFromLeft (46);
-        area.removeFromLeft (4);
-        pan.setBounds (left.removeFromTop (18));
+        auto left = area.removeFromLeft (92);
+        area.removeFromLeft (5);
+        pan.setBounds (left.removeFromTop (40).withSizeKeepingCentre (40, 40));
         level.setBounds (left.removeFromBottom (15));
-        meterArea = left.removeFromRight (10).reduced (0, 4);
+        meterArea = left.removeFromRight (26).reduced (0, 2);
+        left.removeFromLeft (18);
         volume.setBounds (left);
         placeRows (area);
     }
@@ -648,8 +844,11 @@ private:
 
     juce::Label name, level;
     Fader volume;
-    juce::Slider pan { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
-    juce::TextButton mute { "M" }, solo { "S" }, arm { "R" }, automation { "A" }, output, addPlugin { "+ Plugin" }, addSend { "+ Send" };
+    PanKnob pan;
+    std::array<float, 2> held {};
+    DeskButton mute { "M" }, solo { "S" }, arm { "R" }, automation { "A" };
+    SlotButton output, addPlugin { "+ Plugin" }, addSend { "+ Send" };
+    int channelNumber = 0;
     juce::Component list;
     MouseViewport scroller;
     std::vector<std::unique_ptr<InsertRow>> inserts;
@@ -661,10 +860,49 @@ private:
 };
 
 //==============================================================================
+class MixerView::DeskStrip final : public juce::Component
+{
+public:
+    int usedWidth = 0, slotWidth = tallChannel;
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (juce::Colour (0xff141820));
+
+        if (slotWidth <= 0)
+            return;
+
+        const bool tall = getHeight() >= tallFrom;
+
+        for (int x = usedWidth; x < getWidth(); x += slotWidth)
+        {
+            auto bay = juce::Rectangle<int> (x, 0, juce::jmin (slotWidth, getWidth() - x), getHeight()).withTrimmedRight (1);
+            g.setGradientFill (juce::ColourGradient::vertical (plate.darker (0.08f), 0.0f, plateDark.darker (0.12f), (float) getHeight()));
+            g.fillRect (bay);
+            g.setColour (juce::Colours::black.withAlpha (0.55f));
+            g.fillRect (bay.getRight(), bay.getY(), 1, bay.getHeight());
+            g.setColour (juce::Colours::white.withAlpha (0.04f));
+            g.fillRect (bay.getX(), bay.getY(), 1, bay.getHeight());
+            g.setColour (juce::Colour (0xff2a3344));
+            g.fillRect (bay.withHeight (4));
+
+            auto well = bay.reduced (tall ? 28 : 18, tall ? 86 : 28);
+            if (well.getWidth() > 8 && well.getHeight() > 24)
+            {
+                g.setColour (recess);
+                g.fillRoundedRectangle (well.toFloat(), 3.0f);
+                g.setColour (juce::Colours::white.withAlpha (0.05f));
+                g.drawRoundedRectangle (well.toFloat().reduced (0.5f), 3.0f, 1.0f);
+            }
+        }
+    }
+};
+
 MixerView::MixerView (Session& s, PlaybackEngine& e, PluginRack& r)  : session (s), engine (e), rack (r)
 {
     setWantsKeyboardFocus (true);
-    viewport.setViewedComponent (&strip, false);
+    strip = std::make_unique<DeskStrip>();
+    viewport.setViewedComponent (strip.get(), false);
     viewport.setScrollBarsShown (false, true);
     viewport.setScrollBarThickness (10);
     addAndMakeVisible (viewport);
@@ -677,6 +915,7 @@ MixerView::MixerView (Session& s, PlaybackEngine& e, PluginRack& r)  : session (
 MixerView::~MixerView()
 {
     session.removeChangeListener (this);
+    viewport.setViewedComponent (nullptr, false);
 }
 
 void MixerView::changeListenerCallback (juce::ChangeBroadcaster*)      { refresh(); }
@@ -706,7 +945,7 @@ void MixerView::refresh()
         channels.clear();
 
         for (const auto& track : tracks)
-            strip.addAndMakeVisible (*channels.emplace_back (std::make_unique<Channel> (*this, track.id)));
+            strip->addAndMakeVisible (*channels.emplace_back (std::make_unique<Channel> (*this, track.id)));
 
         resized();
     }
@@ -741,7 +980,14 @@ void MixerView::update()
     master->update();
 }
 
-void MixerView::paint (juce::Graphics& g)       { g.fillAll (Colours::lane); }
+void MixerView::paint (juce::Graphics& g)
+{
+    g.fillAll (Colours::lane);
+    g.setColour (juce::Colours::black.withAlpha (0.45f));
+    g.drawHorizontalLine (0, 0.0f, (float) getWidth());
+    g.setColour (juce::Colours::white.withAlpha (0.04f));
+    g.drawHorizontalLine (1, 0.0f, (float) getWidth());
+}
 
 void MixerView::resized()
 {
@@ -753,15 +999,20 @@ void MixerView::resized()
         width += channel->isVisible() ? usual : 0;
 
     master->setBounds (area.removeFromRight (usual));
-    area.removeFromRight (6);
+    area.removeFromRight (2);
     viewport.setBounds (area);
-    strip.setSize (width, area.getHeight() - (width > area.getWidth() ? 10 : 0));
+    const int stripHeight = area.getHeight() - (width > area.getWidth() ? 10 : 0);
+    strip->usedWidth = width;
+    strip->slotWidth = usual;
+    strip->setSize (juce::jmax (width, area.getWidth()), stripHeight);
 
     int x = 0;
 
     for (auto& channel : channels)
         if (channel->isVisible())
         {
-            channel->setBounds (std::exchange (x, x + usual), 0, usual, strip.getHeight());
+            channel->setBounds (std::exchange (x, x + usual), 0, usual, strip->getHeight());
         }
+
+    strip->repaint();
 }

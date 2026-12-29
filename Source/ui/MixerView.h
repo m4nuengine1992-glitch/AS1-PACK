@@ -30,6 +30,7 @@ public:
 
 private:
     class Channel;
+    class DeskStrip;
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void refresh();
@@ -38,7 +39,7 @@ private:
     Session& session;
     PlaybackEngine& engine;
     PluginRack& rack;
-    juce::Component strip;
+    std::unique_ptr<DeskStrip> strip;
     MouseViewport viewport;
     std::vector<std::unique_ptr<Channel>> channels;     // like the tracks
     std::unique_ptr<Channel> master;                    // always in sight on the right

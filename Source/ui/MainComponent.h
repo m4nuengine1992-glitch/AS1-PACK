@@ -61,6 +61,7 @@ private:
 
     void showTrackMenu();
     void addInstrumentTrack (const juce::String& name, Instrument, juce::int64 emptyTrack = 0);
+    void addEmptyInstrumentTrack (juce::int64 emptyTrack = 0);
     void showBusTrack (juce::int64 trackID);
     void useFile (const juce::File&, juce::int64 trackID, double seconds);
     void useSound (const NamedSound&, juce::int64 trackID);

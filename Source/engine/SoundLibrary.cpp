@@ -19,7 +19,8 @@ const char* NamedSound::getKind() const
         case Instrument::Type::sampler: return RecordedInstrument::find (instrument.sampler.builtIn) != nullptr ? "Instrument" : OneShot::find (instrument.sampler.builtIn) != nullptr ? "One-Shot" : instrument.sampler.builtIn >= 0 ? "Drum" : "Sampler";
         case Instrument::Type::synth:   return "Synth";
         case Instrument::Type::none:
-        case Instrument::Type::plugin:  break;
+        case Instrument::Type::plugin:
+        case Instrument::Type::empty:   break;
     }
 
     return "";

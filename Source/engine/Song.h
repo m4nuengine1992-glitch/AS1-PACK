@@ -278,7 +278,7 @@ struct Track
     bool isPlayedLike (const Track&) const noexcept;
 
     /** True if there is something for the wheels to do. */
-    bool hasWheels() const noexcept         { return instrument.type != Instrument::Type::none && instrument.type != Instrument::Type::drums; }
+    bool hasWheels() const noexcept         { return instrument.type == Instrument::Type::sampler || instrument.type == Instrument::Type::synth || instrument.type == Instrument::Type::plugin; }
 
     bool isBus() const noexcept             { return role != Role::track; }
     bool playsPlugin() const noexcept       { return instrument.type == Instrument::Type::plugin; }
@@ -295,6 +295,7 @@ struct Track
     Curve* getCurve (const CurveID&, const juce::String& parameterName = {});
 
     bool isInstrument() const noexcept      { return instrument.type != Instrument::Type::none; }
+    bool isEmptyInstrument() const noexcept { return instrument.type == Instrument::Type::empty; }
 
     /** Removes everything in a time range, cutting clips that reach into it. */
     void eraseRange (double from, double to, juce::int64& nextID);

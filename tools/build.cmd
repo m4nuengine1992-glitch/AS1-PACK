@@ -29,7 +29,7 @@ exit /b 1
 set "BAU=build-%2%ENDE%"
 echo.
 echo === %2 Bit: Bau ===
-cmake -S . -B %BAU% -G "Visual Studio 17 2022" -A %1 -DM4NU_ENABLE_ASIO=%ASIO% || exit /b 1
+cmake -S . -B %BAU% -G "Visual Studio 18 2026" -A %1 -DM4NU_ENABLE_ASIO=%ASIO% || exit /b 1
 cmake --build %BAU% --config Release --parallel || exit /b 1
 echo === %2 Bit: Pruefung, dauert einige Minuten ===
 ctest --test-dir %BAU% -C Release --parallel 4 --progress --output-on-failure || exit /b 1

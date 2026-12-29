@@ -3565,6 +3565,18 @@ static void checkBrowser (const juce::File& folder)
         const auto audioID = audio.id;
         audio.clips.push_back ({});
         check (! song.canTakeInstrument (audioID), "Eine Spur mit Aufnahmen bleibt eine Audiospur");
+
+        Song blank;
+        auto& waiting = blank.addTrack ("Spur 1");
+        waiting.instrument.type = Instrument::Type::empty;
+        const auto waitingID = waiting.id;
+        blank.addPattern (waiting, 0.0, 4.0, 0.0);
+        Song reopened;
+        check (waiting.isInstrument() && waiting.isEmptyInstrument() && waiting.instrument.getSoundName().isEmpty()
+                && Song::fromXml (*blank.toXml (folder), folder, reopened).wasOk()
+                && reopened.tracks[0].isEmptyInstrument() && reopened.tracks[0].noteClips.size() == 1, "Leeres Instrument bleibt im Projekt, samt Pattern");
+        blank.replaceInstrument (waitingID, RecordedInstrument::make (0), "Upright Piano");
+        check (blank.findTrack (waitingID)->name == "Upright Piano" && ! blank.findTrack (waitingID)->isEmptyInstrument(), "Ein Sound auf dem leeren Instrument benennt die Spur");
     }
 
     bool audible = true;

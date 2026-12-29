@@ -208,10 +208,15 @@ void InstrumentPanel::refresh()
     if (const auto type = instrument != nullptr ? instrument->type : Type::none; std::exchange (shownType, type) != type || rows.empty())
         buildRows();
 
-    if (instrument == nullptr)
+    if (instrument == nullptr || shownType == Type::empty)
     {
         title.setText ({}, juce::dontSendNotification);
-        soundButton.setButtonText (utf8 ("Instrument wählen"));
+        soundButton.setButtonText (utf8 ("Sound aus dem Browser ziehen"));
+        soundButton.setVisible (true);
+        loadButton.setVisible (false);
+        padButton.setVisible (false);
+        oneShot.setVisible (false);
+        mono.setVisible (false);
         repaint();
         return;
     }
@@ -261,13 +266,8 @@ void InstrumentPanel::refresh()
 
 void InstrumentPanel::showSoundMenu()
 {
-    if (shownType == Type::none)
-    {
-        if (onChoose)
-            onChoose (soundButton);
-
+    if (shownType == Type::none || shownType == Type::empty)
         return;
-    }
 
     if (shownType == Type::plugin)
     {
@@ -657,9 +657,9 @@ void InstrumentPanel::resized()
 {
     auto area = getLocalBounds().reduced (8, 6);
 
-    if (shownType == Type::none)
+    if (shownType == Type::none || shownType == Type::empty)
     {
-        soundButton.setBounds (area.withSizeKeepingCentre (180, 28));
+        soundButton.setBounds (area.withSizeKeepingCentre (220, 28));
         return;
     }
 

@@ -482,6 +482,7 @@ void Browser::addMidi()
 
         item.name = match.file.getFileNameWithoutExtension();
         item.info = match.info;
+        item.folder = SoundLibrary::getMidiFolder (match.info);
         item.detail = match.info.getText();
         items.push_back (std::move (item));
     }
@@ -499,12 +500,19 @@ void Browser::addMidi()
         item.key = midi.getKey();
         item.midi = &midi;
         item.info = midi.info;
+        item.folder = SoundLibrary::getMidiFolder (midi.info);
         item.detail = midi.info.getText();
         items.push_back (std::move (item));
     }
 
-    if (! flat && ! folders.empty())
+    if (! flat)
         addGroups();
+    else if (search.getText().trim().isEmpty())
+        std::stable_sort (items.begin(), items.end(), [] (const auto& a, const auto& b)
+        {
+            const int folders = SoundLibrary::compareFolders (a.folder, b.folder);
+            return folders != 0 ? folders < 0 : a.name.compareNatural (b.name) < 0;
+        });
 }
 
 void Browser::addSounds()
@@ -527,6 +535,7 @@ void Browser::addSounds()
         item.detail = flat ? folder.fromLastOccurrenceOf ("/", false, false) : kind == "Drum" ? juce::String ("One-Shot") : kind;
         item.key = sound.getKey();
         item.file = sound.file;
+        item.folder = folder;
         const auto text = item.name + " " + folder + " " + kind;
 
         if ((starButton.getToggleState() && ! favourites.contains (item.key))
@@ -539,6 +548,12 @@ void Browser::addSounds()
 
     if (! flat)
         addGroups();
+    else
+        std::stable_sort (items.begin(), items.end(), [] (const auto& a, const auto& b)
+        {
+            const int folders = SoundLibrary::compareFolders (a.folder, b.folder);
+            return folders != 0 ? folders < 0 : a.name.compareNatural (b.name) < 0;
+        });
 }
 
 void Browser::addFiles()
@@ -600,7 +615,15 @@ void Browser::addFiles()
     {
         current = juce::File();
 
-        for (const auto& folder : folders)
+        auto roots = folders;
+        std::sort (roots.begin(), roots.end(), [] (const auto& a, const auto& b)
+        {
+            const auto left = a.getFileName().isEmpty() ? a.getFullPathName() : a.getFileName();
+            const auto right = b.getFileName().isEmpty() ? b.getFullPathName() : b.getFileName();
+            return left.compareNatural (right) < 0;
+        });
+
+        for (const auto& folder : roots)
             add (Item::Kind::folder, folder, folder.getFileName().isEmpty() ? folder.getFullPathName() : folder.getFileName(), folder.isDirectory() ? "" : "fehlt");
 
         return;

@@ -15,18 +15,33 @@ void LevelMeter::paint (juce::Graphics& g, juce::Rectangle<int> area, juce::Colo
     {
         const auto bar = area.removeFromTop (barHeight);
         area.removeFromTop (1);
-        g.setColour (Colours::lane.darker (0.5f));
+        g.setColour (juce::Colour (0xff0c1018));
         g.fillRect (bar);
+        g.setColour (Colours::line.withAlpha (0.55f));
+        g.drawRect (bar, 1);
 
-        const float dB = juce::Decibels::gainToDecibels (level, -60.0f);
-        g.setColour (dB >= 0.0f ? Colours::red : dB > -6.0f ? Colours::warning : colour);
-        g.fillRect (bar.withWidth (juce::roundToInt ((float) bar.getWidth() * juce::jlimit (0.0f, 1.0f, (dB + 60.0f) / 60.0f))));
+        const float lit = juce::jlimit (0.0f, 1.0f, (juce::Decibels::gainToDecibels (level, -60.0f) + 60.0f) / 60.0f);
+        const int segments = juce::jmax (10, bar.getWidth() / 5);
+        const float gap = 1.0f;
+        const auto face = bar.reduced (1);
+        const float width = ((float) face.getWidth() - gap * (float) (segments - 1)) / (float) segments;
+
+        for (int i = 0; i < segments; ++i)
+        {
+            const float along = ((float) i + 0.5f) / (float) segments;
+            auto led = juce::Rectangle<float> ((float) face.getX() + (float) i * (width + gap), (float) face.getY(), width, (float) face.getHeight());
+            const auto on = along <= lit;
+            const auto ledColour = along > 0.93f ? Colours::red : along > 0.78f ? juce::Colour (0xffd2ae4e) : juce::Colour (0xff3fbe74);
+            juce::ignoreUnused (colour);
+            g.setColour (on ? ledColour : ledColour.withMultipliedBrightness (0.2f));
+            g.fillRect (led);
+        }
     }
 }
 
 juce::String getKindName (Instrument::Type type)
 {
-    return type == Instrument::Type::drums ? "Drumpad" : type == Instrument::Type::sampler ? "Sampler" : type == Instrument::Type::synth ? "Synth" : "Plugin";
+    return type == Instrument::Type::drums ? "Drumpad" : type == Instrument::Type::sampler ? "Sampler" : type == Instrument::Type::synth ? "Synth" : type == Instrument::Type::empty ? "Instrument" : "Plugin";
 }
 
 //==============================================================================

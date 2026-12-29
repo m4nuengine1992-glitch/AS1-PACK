@@ -697,9 +697,10 @@ void Song::replaceInstrument (juce::int64 trackID, Instrument instrument, const 
     const bool wasPlugin = track->playsPlugin() && ! track->inserts.empty();
     const auto before = wasPlugin ? track->inserts.front().name : track->instrument.getSoundName();
     const auto& presets = SynthPatch::getPresets();
+    const bool unnamed = track->name.isEmpty() || (track->name.startsWith ("Spur ") && track->name.substring (5).containsOnly ("0123456789"));
 
     // Also if a preset was changed meanwhile
-    if (track->name == before || std::any_of (presets.begin(), presets.end(), [&] (const auto& p) { return track->name == juce::String::fromUTF8 (p.first); }))
+    if (unnamed || track->name == before || std::any_of (presets.begin(), presets.end(), [&] (const auto& p) { return track->name == juce::String::fromUTF8 (p.first); }))
         track->name = name;
 
     if (wasPlugin)
@@ -1217,6 +1218,10 @@ void writeInstrument (juce::XmlElement& parent, const Instrument& instrument, co
         for (const auto& parameter : SynthPatch::getParameters())
             xml->setAttribute (parameter.key, exact (instrument.synth.*parameter.value));
     }
+    else if (instrument.type == Type::empty)
+    {
+        parent.createNewChildElement ("EMPTY");
+    }
 }
 
 void writeNotes (juce::XmlElement& parent, const std::vector<Note>& notes)
@@ -1320,6 +1325,8 @@ Instrument readInstrument (const juce::XmlElement& parent, const juce::File& fol
 
     if (parent.getChildByName ("PLUGIN") != nullptr)
         instrument.type = Instrument::Type::plugin;
+    else if (parent.getChildByName ("EMPTY") != nullptr)
+        instrument.type = Instrument::Type::empty;
 
     return instrument;
 }

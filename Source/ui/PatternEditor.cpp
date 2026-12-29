@@ -1321,13 +1321,9 @@ PatternEditor::PatternEditor (Session& s, PlaybackEngine& e)  : session (s), eng
         addChildComponent (target);
     }
 
-    instrumentButton.setTooltip (utf8 ("Instrument der Spur wählen, die Noten bleiben. Samples und Sounds lassen sich auch hierher ziehen"));
-    instrumentButton.setTriggeredOnMouseDown (true);
-    instrumentButton.onClick = [this]
-    {
-        if (onInstrument)
-            onInstrument (instrumentButton);
-    };
+    instrumentButton.setTooltip (utf8 ("Sound aus dem Browser auf die Spur oder in die Piano Roll ziehen"));
+    instrumentButton.setTriggeredOnMouseDown (false);
+    instrumentButton.setMouseCursor (juce::MouseCursor::NormalCursor);
     stepsButton.onClick = [this] { showGrid (true); };
     rollButton.onClick = [this] { showGrid (false); };
 
@@ -1456,15 +1452,23 @@ PatternEditor::PatternEditor (Session& s, PlaybackEngine& e)  : session (s), eng
     stepHint.setText (utf8 ("Rechtsklick auf einen Step: Velocity, Roll und Wahrscheinlichkeit"), juce::dontSendNotification);
     stepHint.setColour (juce::Label::textColourId, Colours::dim);
 
-    for (auto* component : std::initializer_list<juce::Component*> { &scaleRoot, &scale, &fitButton, &chord, &rolls, &chance, &arpeggioButton, &humaniseButton, &midiButton, &stepHint })
+    for (auto* component : std::initializer_list<juce::Component*> { &scaleRoot, &scale, &fitButton, &chord, &rolls, &chance, &arpeggioButton, &humaniseButton, &midiButton,
+                                                                    &quantiseButton, &recordGridButton, &swingLabel, &swing })
     {
         component->setWantsKeyboardFocus (false);
-        addAndMakeVisible (component);
+        addChildComponent (component);
     }
+
+    stepHint.setWantsKeyboardFocus (false);
+    addAndMakeVisible (stepHint);
+    moreButton.setTooltip (utf8 ("Quantisieren, Skala, Akkord, Roll, Arpeggio, Humanize und MIDI"));
+    moreButton.onClick = [this] { showNoteMenu(); };
+    moreButton.setWantsKeyboardFocus (false);
+    addAndMakeVisible (moreButton);
 
     title.setColour (juce::Label::textColourId, Colours::dim);
 
-    for (auto* component : std::initializer_list<juce::Component*> { &instrumentButton, &stepsButton, &rollButton, &length, &grid, &quantiseButton, &recordGridButton, &swingLabel, &swing, &title })
+    for (auto* component : std::initializer_list<juce::Component*> { &instrumentButton, &stepsButton, &rollButton, &length, &grid, &title })
     {
         component->setWantsKeyboardFocus (false);
         addAndMakeVisible (component);
@@ -1506,7 +1510,7 @@ void PatternEditor::showArpeggioMenu()
             roll.setSelection (made);
         });
 
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (arpeggioButton).withDeletionCheck (*this));
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (moreButton).withDeletionCheck (*this));
 }
 
 void PatternEditor::showHumaniseMenu()
@@ -1522,7 +1526,7 @@ void PatternEditor::showHumaniseMenu()
             });
         });
 
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (humaniseButton).withDeletionCheck (*this));
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (moreButton).withDeletionCheck (*this));
 }
 
 void PatternEditor::showMidiMenu()
@@ -1532,7 +1536,90 @@ void PatternEditor::showMidiMenu()
     menu.addSeparator();
     menu.addItem ("Pattern exportieren...", clipID != 0, false, [this] { if (onSaveMidi) onSaveMidi (false); });
     menu.addItem ("Alle Spuren exportieren...", [this] { if (onSaveMidi) onSaveMidi (true); });
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (midiButton).withDeletionCheck (*this));
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (moreButton).withDeletionCheck (*this));
+}
+
+void PatternEditor::showNoteMenu()
+{
+    const auto& song = session.getSong();
+    const bool drums = session.getSong().findTrack (trackID) != nullptr && session.getSong().findTrack (trackID)->instrument.type == Instrument::Type::drums;
+    const bool hasNotes = clipID != 0;
+    juce::PopupMenu menu;
+
+    menu.addItem ("Quantisieren", hasNotes && ! session.isRecording(), false, [this] { quantiseButton.triggerClick(); });
+    menu.addItem (utf8 ("Eingabequantisierung"), true, recordGridButton.getToggleState(), [this]
+    {
+        recordGridButton.setToggleState (! recordGridButton.getToggleState(), juce::dontSendNotification);
+        session.setRecordGrid (recordGridButton.getToggleState() ? getGrid() : 0.0);
+    });
+
+    juce::PopupMenu swingMenu;
+    const int swingNow = juce::roundToInt (swing.getValue());
+
+    for (const int amount : { 0, 25, 50, 75, 100 })
+        swingMenu.addItem (juce::String (amount) + " %", hasNotes, amount == swingNow, [this, amount]
+        {
+            swing.setValue (amount, juce::sendNotificationSync);
+        });
+
+    menu.addSubMenu ("Swing", swingMenu, hasNotes);
+
+    if (! drums)
+    {
+        juce::PopupMenu rootMenu, scaleMenu, chordMenu;
+
+        for (int i = 0; i < scaleRoot.getNumItems(); ++i)
+            rootMenu.addItem (scaleRoot.getItemText (i), song.scale > 0, i + 1 == scaleRoot.getSelectedId(), [this, id = scaleRoot.getItemId (i)]
+            {
+                scaleRoot.setSelectedId (id, juce::sendNotificationSync);
+            });
+
+        for (int i = 0; i < scale.getNumItems(); ++i)
+            scaleMenu.addItem (scale.getItemText (i), true, i + 1 == scale.getSelectedId(), [this, id = scale.getItemId (i)]
+            {
+                scale.setSelectedId (id, juce::sendNotificationSync);
+            });
+
+        for (int i = 0; i < chord.getNumItems(); ++i)
+            chordMenu.addItem (chord.getItemText (i), true, i + 1 == chord.getSelectedId(), [this, id = chord.getItemId (i)]
+            {
+                chord.setSelectedId (id, juce::sendNotificationSync);
+            });
+
+        menu.addSeparator();
+        menu.addSubMenu ("Grundton", rootMenu, song.scale > 0);
+        menu.addSubMenu ("Skala", scaleMenu);
+        menu.addItem ("An Skala anpassen", song.scale > 0 && hasNotes, false, [this] { fitButton.triggerClick(); });
+        menu.addSubMenu ("Akkord", chordMenu);
+    }
+
+    if (roll.isVisible())
+    {
+        juce::PopupMenu rollMenu, chanceMenu;
+        const bool selected = rolls.isEnabled();
+
+        for (int i = 0; i < rolls.getNumItems(); ++i)
+            rollMenu.addItem (rolls.getItemText (i), selected, rolls.getItemId (i) == rolls.getSelectedId(), [this, id = rolls.getItemId (i)]
+            {
+                rolls.setSelectedId (id, juce::sendNotificationSync);
+            });
+
+        for (int i = 0; i < chance.getNumItems(); ++i)
+            chanceMenu.addItem (chance.getItemText (i), selected, chance.getItemId (i) == chance.getSelectedId(), [this, id = chance.getItemId (i)]
+            {
+                chance.setSelectedId (id, juce::sendNotificationSync);
+            });
+
+        menu.addSeparator();
+        menu.addSubMenu ("Roll", rollMenu, selected);
+        menu.addSubMenu (utf8 ("Wahrscheinlichkeit"), chanceMenu, selected);
+    }
+
+    menu.addSeparator();
+    menu.addItem ("Arpeggio", arpeggioButton.isEnabled(), false, [this] { showArpeggioMenu(); });
+    menu.addItem ("Humanize", humaniseButton.isEnabled(), false, [this] { showHumaniseMenu(); });
+    menu.addItem ("MIDI...", [this] { showMidiMenu(); });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (moreButton).withDeletionCheck (*this));
 }
 
 void PatternEditor::refreshNoteControls()
@@ -1661,8 +1748,12 @@ void PatternEditor::refresh()
     const bool drums = track != nullptr && track->instrument.type == Instrument::Type::drums;
     const bool showSteps = drums && stepsForDrums;
     stepsButton.setVisible (drums);
+    rollButton.setVisible (drums);
     instrumentButton.setEnabled (! session.isRecording());
-    instrumentButton.setButtonText (track == nullptr ? utf8 ("Instrument wählen \xe2\x96\xbe") : (track->playsPlugin() ? (track->inserts.empty() ? juce::String ("Plugin") : track->inserts.front().name) : track->instrument.getSoundName()) + " " + juce::String::charToString ((juce::juce_wchar) 0x25be));
+    instrumentButton.setButtonText (track == nullptr ? utf8 ("Kein Sound")
+                                  : track->isEmptyInstrument() ? utf8 ("Kein Sound")
+                                  : track->playsPlugin() ? (track->inserts.empty() ? juce::String ("Plugin") : track->inserts.front().name)
+                                  : track->instrument.getSoundName());
 
     stepsButton.setToggleState (showSteps, juce::dontSendNotification);
     rollButton.setToggleState (! showSteps, juce::dontSendNotification);
@@ -1685,11 +1776,10 @@ void PatternEditor::refresh()
     arpeggioButton.setEnabled (clip != nullptr && ! clip->notes.empty());
     humaniseButton.setEnabled (clip != nullptr && ! clip->notes.empty());
 
-    for (auto* component : std::initializer_list<juce::Component*> { &scaleRoot, &scale, &fitButton, &chord, &arpeggioButton })
-        component->setVisible (! drums);
+    for (auto* component : std::initializer_list<juce::Component*> { &scaleRoot, &scale, &fitButton, &chord, &arpeggioButton, &rolls, &chance,
+                                                                    &quantiseButton, &recordGridButton, &swingLabel, &swing, &humaniseButton, &midiButton })
+        component->setVisible (false);
 
-    rolls.setVisible (! showSteps);
-    chance.setVisible (! showSteps);
     stepHint.setVisible (showSteps);
     resized();
     swing.setEnabled (clip != nullptr);
@@ -1828,33 +1918,27 @@ void PatternEditor::resized()
     if (stepsButton.isVisible())
         place (stepsButton, 56, 2);
 
-    place (rollButton, 80, 10);
+    if (rollButton.isVisible())
+        place (rollButton, 80, 10);
+
     place (length, 88);
 
     for (size_t i = 0; i < variants.size(); ++i)
         place (variants[i], 26, i + 1 < variants.size() ? 2 : 8);
 
     place (grid, 100);
-    place (quantiseButton, 96);
-    place (recordGridButton, 116, 8);
-    place (swingLabel, 46, 0);
-    place (swing, 130);
+    place (moreButton, 62, 8);
 
     if (! narrow)
-    {
         title.setBounds (row);
-        row = {};
-    }
     else
         title.setBounds ({});
 
-    for (const auto& [component, width] : std::initializer_list<std::pair<juce::Component*, int>> { { &scaleRoot, 58 }, { &scale, 130 }, { &fitButton, 78 }, { &chord, 140 }, { &rolls, 88 },
-                                                                                                    { &chance, 116 }, { &arpeggioButton, 76 }, { &humaniseButton, 78 }, { &midiButton, 48 } })
-        if (component->isVisible())
-            place (*component, width, 4);
-
     if (stepHint.isVisible())
+    {
+        row = area.removeFromTop (22);
         stepHint.setBounds (row);
+    }
 
     steps.setBounds (area);
     roll.setBounds (area);

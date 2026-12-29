@@ -112,7 +112,7 @@ struct SynthPatch
 
 struct Instrument
 {
-    enum class Type { none, drums, sampler, synth, plugin }; // none: an audio track. plugin: the first insert plays the notes
+    enum class Type { none, drums, sampler, synth, plugin, empty }; // none: an audio track. empty: an instrument track without a sound. plugin: the first insert plays the notes
 
     static constexpr int numPads = 16, firstPadNote = 36, numKits = 4;
 
