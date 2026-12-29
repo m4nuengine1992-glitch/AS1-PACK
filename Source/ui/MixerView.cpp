@@ -412,10 +412,10 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto area = getLocalBounds().withTrimmedRight (4);
-        g.setColour (Colours::tinted (Colours::panel, tint, selected ? 0.42f : 0.18f));
-        g.fillRect (area);
+        g.setColour (Colours::tinted (Colours::raised, tint, selected ? 0.28f : 0.12f));
+        g.fillRoundedRectangle (area.toFloat(), 8.0f);
         g.setColour (tint);
-        g.fillRect (area.withHeight (4));
+        g.fillRoundedRectangle (area.toFloat().withHeight (4.0f), 2.0f);
 
         if (isTall())
         {
@@ -741,7 +741,7 @@ void MixerView::update()
     master->update();
 }
 
-void MixerView::paint (juce::Graphics& g)       { g.fillAll (Colours::lane); }
+void MixerView::paint (juce::Graphics& g)       { g.fillAll (juce::Colour (0xff141820)); }
 
 void MixerView::resized()
 {

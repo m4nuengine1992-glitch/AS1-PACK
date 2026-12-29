@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AS1 PAC — OBSIDIAN STUDIO</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="titlebar">
+      <div class="brand">
+        <div class="brand-mark">A1</div>
+        <div>
+          <div class="brand-name">AS1 PAC</div>
+          <div class="brand-sub">OBSIDIAN STUDIO</div>
+        </div>
+      </div>
+      <button class="chip ghost" type="button">Datei</button>
+      <div class="project-name">Nachtfahrt.m4nu · C-Moll</div>
+      <nav class="workspaces" aria-label="Workspace">
+        <button type="button" data-workspace="produktion" class="active">Produktion</button>
+        <button type="button" data-workspace="aufnahme">Aufnahme</button>
+        <button type="button" data-workspace="mix">Mix</button>
+        <button type="button" data-workspace="mastering">Mastering</button>
+      </nav>
+      <div class="view-toggles">
+        <button class="icon-btn on" type="button" data-panel="browser" title="Browser">Browser</button>
+        <button class="icon-btn on" type="button" data-panel="inspector" title="Inspector">Inspector</button>
+        <button class="icon-btn on" type="button" data-panel="mixer" title="Mixer">Mixer</button>
+        <button class="icon-btn" type="button" data-panel="piano" title="Piano Roll">Piano Roll</button>
+      </div>
+    </header>
+
+    <div class="transport">
+      <div class="transport-group">
+        <button class="tbtn" type="button" id="btn-start" title="Zum Anfang">|&lt;</button>
+        <button class="tbtn play" type="button" id="btn-play">Play</button>
+        <button class="tbtn stop" type="button" id="btn-stop">Stopp</button>
+        <button class="tbtn rec" type="button" id="btn-rec">Aufnahme</button>
+      </div>
+      <div class="sep"></div>
+      <div class="time" id="clock">1.1.1</div>
+      <div class="field"><span>BPM</span><strong>92</strong></div>
+      <div class="field"><span>Takt</span><strong>4/4</strong></div>
+      <button class="chip" type="button" id="btn-metro">Metronom</button>
+      <button class="chip on" type="button" id="btn-loop">Loop</button>
+      <div class="sep"></div>
+      <button class="chip ghost" type="button" id="btn-undo">Undo</button>
+      <button class="chip ghost" type="button" id="btn-redo">Redo</button>
+      <div class="meters-meta">
+        <span>CPU <strong id="cpu">11 %</strong></span>
+        <span class="hide-narrow">Latenz <strong>8,3 ms</strong></span>
+      </div>
+    </div>
+
+    <div class="stage" id="stage">
+      <aside class="panel" id="browser">
+        <div class="panel-head">
+          <h2>Browser</h2>
+          <span class="grow"></span>
+          <button class="close" type="button" data-hide="browser" title="Ausblenden">×</button>
+        </div>
+        <div class="browser-tabs">
+          <button type="button" class="active" data-browser="samples">Samples</button>
+          <button type="button" data-browser="midi">MIDI</button>
+          <button type="button" data-browser="sounds">Sounds</button>
+        </div>
+        <input class="search" type="search" placeholder="Suchen" aria-label="Suchen">
+        <div class="cats" id="browser-cats"></div>
+        <div class="browser-list" id="browser-list"></div>
+        <div class="preview-bar">
+          <button class="chip on" type="button">Vorhören</button>
+          <button class="chip ghost" type="button">Favoriten</button>
+          <span id="preview-name">Kick 03 Tight</span>
+        </div>
+      </aside>
+      <div class="split v" id="split-browser" data-resize="browser"></div>
+
+      <section class="center" id="center">
+        <div class="arrange" id="arrange">
+          <div class="clip-tools">
+            <button class="tool on" type="button">Auswahl</button>
+            <button class="tool" type="button">Zeichnen</button>
+            <button class="tool" type="button">Teilen</button>
+            <button class="tool" type="button">Fade</button>
+            <button class="tool" type="button">Raster</button>
+            <button class="tool" type="button">Automation</button>
+            <span class="grow"></span>
+            <button class="chip ghost" type="button">+ Spur</button>
+          </div>
+          <div class="timeline">
+            <div class="headers" id="headers"></div>
+            <div class="lane-col">
+              <div class="song-strip" id="song-strip"></div>
+              <div class="lanes" id="lanes"></div>
+            </div>
+          </div>
+        </div>
+        <div class="split h" id="split-dock" data-resize="dock"></div>
+        <div class="dock" id="dock">
+          <div class="panel-head">
+            <div class="dock-tabs">
+              <button type="button" class="active" data-dock="mixer">Mixer</button>
+              <button type="button" data-dock="piano">Piano Roll</button>
+            </div>
+            <span class="grow"></span>
+            <button class="close" type="button" data-hide="dock" title="Ausblenden">×</button>
+          </div>
+          <div class="mixer-wrap show" id="mixer-wrap">
+            <div class="mixer-shell">
+              <div class="mixer" id="mixer"></div>
+              <div class="mixer-master" id="mixer-master"></div>
+            </div>
+          </div>
+          <div class="piano-wrap" id="piano-wrap">
+            <div class="piano-toolbar">
+              <button class="chip" type="button">Upright Piano ▾</button>
+              <button class="chip on" type="button">Piano Roll</button>
+              <button class="chip ghost" type="button">Steps</button>
+              <button class="chip ghost" type="button">Quantisieren</button>
+              <button class="chip ghost" type="button">Skala C-Moll</button>
+              <button class="chip ghost" type="button">Akkorde</button>
+              <button class="chip ghost" type="button">A</button>
+              <button class="chip ghost" type="button">B</button>
+            </div>
+            <div class="piano-grid">
+              <div class="keys" id="piano-keys"></div>
+              <div class="roll" id="piano-roll"></div>
+              <div class="velocity" id="piano-vel"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="mode mode-record" id="mode-record">
+          <aside class="panel">
+            <div class="panel-head"><h2>Takes</h2></div>
+            <div class="takes" id="takes"></div>
+          </aside>
+          <section class="panel mode-main">
+            <div class="panel-head">
+              <h2>Lead Vocal</h2>
+              <span class="grow"></span>
+              <span class="insp-sub">Take 3 · Comp</span>
+            </div>
+            <div class="big-wave" id="rec-wave"></div>
+            <div class="wave-meta">
+              <span>Länge 0:42</span>
+              <span>Peak −3,1 dB</span>
+              <span>Marker 4</span>
+            </div>
+          </section>
+          <aside class="panel rec-side">
+            <div class="panel-head"><h2>Aufnahme</h2></div>
+            <div class="rec-controls">
+              <div>
+                <div class="insp-kicker">Eingang</div>
+                <div class="in-meter"><div class="zone"></div><div class="fill" id="in-fill"></div></div>
+                <div class="insp-sub" style="margin-top:6px">Zielbereich −18 bis −6 dB</div>
+              </div>
+              <div class="insp-actions">
+                <button class="chip on" type="button">Monitoring</button>
+                <button class="chip" type="button">Vorzähler</button>
+                <button class="chip ghost" type="button">Punch</button>
+                <button class="chip ghost" type="button">Retake</button>
+              </div>
+              <div class="kv">
+                <span>Eingang</span><strong>Ein 1</strong>
+                <span>Pre-Roll</span><strong>2 Takte</strong>
+                <span>Latenz</span><strong>8,3 ms gemessen</strong>
+                <span>Raum</span><strong>−62 dB</strong>
+                <span>Low Cut</span><strong>80 Hz</strong>
+              </div>
+              <button class="chip ghost" type="button">Pegel, Latenz und Raum</button>
+            </div>
+          </aside>
+        </div>
+
+        <div class="mode mode-mix" id="mode-mix">
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Mixer</h2>
+              <span class="grow"></span>
+              <button class="chip ghost" type="button">Mix A</button>
+              <button class="chip" type="button">Mix B</button>
+            </div>
+            <div class="mixer-wrap show" style="display:flex">
+              <div class="mixer-shell">
+                <div class="mixer" id="mixer-full"></div>
+                <div class="mixer-master" id="mixer-full-master"></div>
+              </div>
+            </div>
+          </section>
+          <aside class="panel mix-side">
+            <div class="panel-head"><h2>Plugin-Kette · Lead</h2></div>
+            <div class="chain" id="mix-chain"></div>
+          </aside>
+          <section class="panel" style="grid-column: 1 / -1">
+            <div class="analysis">
+              <div class="chart"><h3>Pegel</h3><svg id="mix-levels" viewBox="0 0 400 140"></svg></div>
+              <div class="chart"><h3>Stereo</h3><svg id="mix-stereo" viewBox="0 0 400 140"></svg></div>
+            </div>
+          </section>
+        </div>
+
+        <div class="mode mode-master" id="mode-master">
+          <aside class="panel">
+            <div class="panel-head"><h2>Master-Kette</h2></div>
+            <div class="chain" id="master-chain"></div>
+          </aside>
+          <section class="panel mode-main">
+            <div class="panel-head"><h2>Spektrum</h2></div>
+            <div class="chart" style="flex:1;margin:10px;border-radius:12px">
+              <svg id="master-spectrum" viewBox="0 0 640 280"></svg>
+            </div>
+            <div class="loudness">
+              <div class="stat"><div class="l">Integriert</div><div class="n">−13,8 LUFS</div></div>
+              <div class="stat"><div class="l">True Peak</div><div class="n">−1,1 dBTP</div></div>
+              <div class="stat"><div class="l">Loudness Range</div><div class="n">6,4 LU</div></div>
+              <div class="stat"><div class="l">Ziel</div><div class="n">Streaming</div></div>
+            </div>
+          </section>
+          <aside class="panel master-side">
+            <div class="panel-head"><h2>Stereoanalyse</h2></div>
+            <div class="chart" style="height:220px;margin:10px">
+              <h3>Goniometer</h3>
+              <svg id="master-gonio" viewBox="0 0 240 200"></svg>
+            </div>
+            <div class="rec-controls">
+              <div class="kv">
+                <span>Korrelation</span><strong>+0,72</strong>
+                <span>Breite</span><strong>64 %</strong>
+                <span>Balance</span><strong>L 0,2 dB</strong>
+                <span>Mono-Check</span><strong>stabil</strong>
+              </div>
+              <button class="chip" type="button">Referenz</button>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <div class="split v" id="split-inspector" data-resize="inspector"></div>
+      <aside class="panel" id="inspector">
+        <div class="panel-head">
+          <h2>Inspector</h2>
+          <span class="grow"></span>
+          <button class="close" type="button" data-hide="inspector" title="Ausblenden">×</button>
+        </div>
+        <div class="insp-body" id="insp-body"></div>
+      </aside>
+    </div>
+
+    <footer class="status">
+      <span>Raster <strong>1/16</strong></span>
+      <span>Auswahl <strong id="status-sel">Lead · Take 3</strong></span>
+      <span>Song <strong>32 Takte</strong></span>
+      <span style="margin-left:auto">Nicht gespeichert</span>
+    </footer>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

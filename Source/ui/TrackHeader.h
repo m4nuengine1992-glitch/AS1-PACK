@@ -16,15 +16,17 @@ void setControlTarget (juce::Component&, const juce::String& target);
 
 inline juce::String utf8 (const char* text)     { return juce::String::fromUTF8 (text); }
 
-// The ground is ink blue, controls are blue steel. The colour is in the tracks, their clips and the notes: from wine red over plum
-// to a dusty blue. Bright red is for recording and clipping only.
+// OBSIDIAN STUDIO: dark chrome, teal for the primary actions, violet as the second colour.
+// Track colours stay on the tracks, their clips and the notes. Record red is for recording and clipping.
 namespace Colours
 {
-const juce::Colour background { 0xff273044 }, panel { 0xff333e57 }, lane { 0xff1e2535 }, laneSelected { 0xff29344b },
-                   line { 0xff424e69 }, text { 0xffe6eaf2 }, dim { 0xffa5b0c5 }, key { 0xff465370 }, outline { 0xff7382a0 },
-                   clip { 0xff526180 }, clipSelected { 0xff7689ac }, wave { 0xffc6d1e4 },
+const juce::Colour background { 0xff101217 }, panel { 0xff1B1F27 }, raised { 0xff252B35 },
+                   lane { 0xff141820 }, laneSelected { 0xff1C2430 },
+                   line { 0xff2C3340 }, text { 0xffF2F4F8 }, dim { 0xff929BAA }, key { 0xff252B35 }, outline { 0xff3A4352 },
+                   clip { 0xff24343A }, clipSelected { 0xff2A4A48 }, wave { 0xff00D4C7 },
                    wine { 0xffb03a58 }, berry { 0xff9d3f7c }, violet { 0xff8a50aa }, plum { 0xff6a589c }, smoke { 0xff4a78a8 }, slate { 0xff3f8097 },
-                   accent { 0xffb6c3da }, onAccent { 0xff14181a }, red { 0xffd92f35 };
+                   accent { 0xff00D4C7 }, onAccent { 0xff06221F }, red { 0xffFF5263 },
+                   warning { 0xffFFB454 }, secondary { 0xff7C6CFF };
 
 // To choose from. Track::colour counts from 1, without one a track has the colour of its kind, see Stage::getTint().
 const std::array<std::pair<const char*, juce::Colour>, 8> tracks { { { "Weinrot", wine }, { "Beere", berry }, { "Violett", violet }, { "Pflaume", plum },

@@ -720,7 +720,7 @@ void TrackHeader::FoldButton::paintButton (juce::Graphics& g, bool isOver, bool)
 
 void TrackHeader::paint (juce::Graphics& g)
 {
-    g.fillAll (Colours::tinted (Colours::panel, tint, selected ? 0.5f : 0.24f));
+    g.fillAll (Colours::panel);
 
     const int left = level * (indent - 4);
 
