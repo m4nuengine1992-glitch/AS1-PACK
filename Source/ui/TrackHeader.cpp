@@ -472,26 +472,6 @@ void TrackHeader::showTrackMenu()
 
     menu.addSubMenu ("Farbe", colours);
 
-    juce::PopupMenu heights;
-    const auto addHeights = [this] (juce::PopupMenu& target, bool all)
-    {
-        const auto* track = session.getSong().findTrack (trackID);
-
-        for (const auto& [text, height] : std::initializer_list<std::pair<const char*, int>> { { "Standard", 0 }, { "Klein", smallest }, { "Mittel", 100 }, { "Groß", 200 }, { "Sehr groß", 340 } })
-            target.addItem (utf8 (text), true, ! all && track != nullptr && track->height == height, [this, all, h = height]
-            {
-                session.finishGesture();
-                setTrackHeight (h, all);
-                session.finishGesture();
-            });
-    };
-    addHeights (heights, false);
-    heights.addSeparator();
-    juce::PopupMenu allHeights;
-    addHeights (allHeights, true);
-    heights.addSubMenu ("Alle Spuren dieser Art", allHeights);
-    menu.addSubMenu (utf8 ("Spurhöhe"), heights);
-
     if (const auto* track = session.getSong().findTrack (trackID); track != nullptr && track->role == Track::Role::track)
     {
         const auto current = track->output;
@@ -577,45 +557,19 @@ void TrackHeader::showTrackMenu()
     menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
 }
 
-int TrackHeader::getMainHeight (const Track& track)
+int TrackHeader::getMainHeight (const Track&)
 {
-    return track.height > 0 ? juce::jlimit (smallest, highest, track.height)
-         : track.role == Track::Role::track && ! track.isInstrument() ? audioHeight : usualHeight;
+    return usualHeight;
 }
 
 int TrackHeader::getMainHeight() const
 {
-    const auto* track = session.getSong().findTrack (trackID);
-    return track != nullptr ? getMainHeight (*track) : usualHeight;
-}
-
-void TrackHeader::setTrackHeight (int height, bool all)
-{
-    session.edit ([=, id = trackID] (Song& song)
-    {
-        const auto* chosen = song.findTrack (id);
-
-        if (chosen == nullptr)
-            return;
-
-        const bool audio = ! chosen->isInstrument();
-        const auto role = chosen->role;
-
-        for (auto& track : song.tracks)
-            if (track.id == id || (all && track.role == role && track.isInstrument() != audio))
-                track.height = height > 0 ? juce::jlimit (smallest, highest, height) : 0;
-    }, "height" + juce::String (trackID));
-}
-
-bool TrackHeader::isOnEdge (const juce::MouseEvent& e) const
-{
-    return e.eventComponent == this && std::abs (e.getMouseDownY() - getMainHeight()) <= 6 && trackID != Song::masterID;
+    return usualHeight;
 }
 
 void TrackHeader::mouseMove (const juce::MouseEvent& e)
 {
-    setMouseCursor (e.eventComponent == this && std::abs (e.y - getMainHeight()) <= 6 ? juce::MouseCursor::UpDownResizeCursor
-                  : e.eventComponent == this && trackID != Song::masterID && e.y < getMainHeight() ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+    setMouseCursor (e.eventComponent == this && trackID != Song::masterID && e.y < getMainHeight() ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
 
     if (const bool lit = trackID != Song::masterID && e.getEventRelativeTo (this).y < getMainHeight(); std::exchange (gripLit, lit) != lit)
         repaint (gripArea);
@@ -632,26 +586,12 @@ juce::String TrackHeader::getTooltip()
     return gripArea.contains (getMouseXYRelative()) ? utf8 ("Ziehen, um die Spur zu verschieben") : juce::String();
 }
 
-void TrackHeader::mouseDoubleClick (const juce::MouseEvent& e)
+void TrackHeader::mouseDoubleClick (const juce::MouseEvent&)
 {
-    if (isOnEdge (e))
-    {
-        session.finishGesture();
-        setTrackHeight (0, e.mods.isShiftDown());
-        session.finishGesture();
-    }
 }
 
 void TrackHeader::mouseDown (const juce::MouseEvent& e)
 {
-    if (isOnEdge (e) && ! e.mods.isPopupMenu())
-    {
-        session.finishGesture();
-        resizing = true;
-        heightBefore = getMainHeight();
-        return;
-    }
-
     if (onSelect)
         onSelect();
 
@@ -670,14 +610,6 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
 
 void TrackHeader::mouseDrag (const juce::MouseEvent& e)
 {
-    if (resizing)
-    {
-        if (std::abs (e.getDistanceFromDragStartY()) > 2)
-            setTrackHeight (juce::jlimit (smallest, highest, heightBefore + e.getDistanceFromDragStartY()), e.mods.isShiftDown());
-
-        return;
-    }
-
     if (trackID == Song::masterID || session.isRecording() || e.mods.isPopupMenu() || (e.eventComponent == this && e.getMouseDownY() >= getMainHeight()) || name.isBeingEdited())
         return;
 
@@ -693,12 +625,6 @@ void TrackHeader::mouseDrag (const juce::MouseEvent& e)
 
 void TrackHeader::mouseUp (const juce::MouseEvent&)
 {
-    if (std::exchange (resizing, false))
-    {
-        session.finishGesture();
-        return;
-    }
-
     if (std::exchange (dragging, false))
         if (const auto drop = onDrop) // may delete this header
             drop();

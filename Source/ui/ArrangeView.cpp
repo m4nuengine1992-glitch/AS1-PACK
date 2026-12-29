@@ -394,15 +394,9 @@ int ArrangeView::getMainHeight (int row) const
     return juce::isPositiveAndBelow (row, (int) tracks.size()) ? TrackHeader::getMainHeight (tracks[(size_t) row]) : TrackHeader::usualHeight;
 }
 
-/** All audio tracks at once. */
-void ArrangeView::zoomTracks (double factor)
+/** Track lanes share one height, so a wheel zoom must not stretch a single track. */
+void ArrangeView::zoomTracks (double)
 {
-    session.edit ([factor] (Song& song)
-    {
-        for (auto& track : song.tracks)
-            if (track.role == Track::Role::track && ! track.isInstrument())
-                track.height = juce::jlimit (TrackHeader::smallest, TrackHeader::highest, juce::roundToInt (TrackHeader::getMainHeight (track) * factor));
-    }, "heights");
 }
 
 int ArrangeView::trackAt (int y) const

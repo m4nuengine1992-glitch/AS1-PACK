@@ -178,7 +178,7 @@ private:
     int trackAt (int y) const;
     int getRowY (int row) const                 { return rulerHeight + rowTops[juce::jmin ((size_t) row, rowTops.size() - 1)] - scrollY; } // a new track may not have its row yet
     int getMainHeight (int row) const;          // without the takes
-    void zoomTracks (double factor);
+    void zoomTracks (double factor);            // kept so Alt-wheel still reaches this; track heights stay equal
     int getRowHeight (int row) const            { return getRowY (row + 1) - getRowY (row); }
 
     /** The take under the mouse, as its number in the track's list. -1: none. */

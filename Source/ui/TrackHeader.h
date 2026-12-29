@@ -65,11 +65,8 @@ class TrackHeader final : public juce::Component, public juce::TooltipClient
 public:
     static constexpr int usualHeight = 78, audioHeight = 140, smallest = 44, highest = 600, takeHeight = 30;
 
-    /** Without the takes. Audio gets more room than patterns, unless the user has chosen something else. */
+    /** Without the takes. Every track uses the same height. */
     static int getMainHeight (const Track&);
-
-    /** This track, or all of its kind. 0: back to the usual height. */
-    void setTrackHeight (int height, bool all);
 
     TrackHeader (Session&, PlaybackEngine&, juce::int64 trackID);
 
@@ -114,7 +111,6 @@ public:
 
 private:
     int getMainHeight() const;
-    bool isOnEdge (const juce::MouseEvent&) const;
     void editTrack (const std::function<void (Track&)>&, const juce::String& mergeKey);
     void showInputMenu();
     void showTrackMenu();
@@ -128,8 +124,7 @@ private:
     static constexpr int indent = 14;               // of tracks in a group
     int colour = 0;
     juce::Colour tint { Colours::outline };         // that colour, or the one for its kind
-    bool isGroup = false, folded = false, dragging = false, gripLit = false, resizing = false;
-    int heightBefore = 0;
+    bool isGroup = false, folded = false, dragging = false, gripLit = false;
     int level = 0;      // how deep it lies in groups and drum tracks
     bool plain = false, selected = false, automatedVolume = false, automatedPan = false;
 

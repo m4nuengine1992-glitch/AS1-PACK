@@ -58,8 +58,9 @@ public:
     void setPanelWanted (DockId, bool);
     bool isPanelWanted (DockId) const;
     bool isPanelFloating (DockId) const;
+    void dockPanel (DockId);
 
-    /** The browser sits in a side drawer unless it was docked somewhere else. */
+    /** The browser sits in a side drawer unless it is a floating window. */
     void setBrowserDrawerOpen (bool);
     bool isBrowserDrawerOpen() const noexcept           { return drawerOpen; }
     bool isBrowserInDrawer() const noexcept             { return browserDrawer; }
@@ -127,6 +128,7 @@ private:
     Node* hitNode (Node&, juce::Point<int>, juce::Rectangle<int>, juce::Rectangle<int>& area) const;
     void showFloat (DockId, juce::Rectangle<int>);
     void hideFloat (DockId, bool keepBounds);
+    void keepBrowserInDrawer (bool open);
     void rememberFloat (DockId);
     void changed();
     juce::XmlElement* writeNode (const Node&) const;

@@ -32,6 +32,7 @@ public:
 
     /** How big everything is drawn, 1 is the size it was designed in. */
     static float getViewScale (juce::PropertiesFile&);
+    void applyWindowScale();
 
     /** A project or an audio file. */
     void openFile (const juce::File&);
@@ -304,6 +305,8 @@ private:
     int dockHeight = 0, heightBefore = 0;           // of the editor below the song. 0: as it fits
     int browserWidth = 268, inspectorWidth = 292, widthBefore = 0;
     int workspace = 0;                              // 0 Produktion, 1 Aufnahme, 2 Mix, 3 Mastering
+    bool mixerWanted = true;                        // Produktion/Aufnahme choice, restored after Mix/Mastering
+    bool applyingScale = false;
 
     juce::int64 openEmpty = 0;                      // the empty track the piano roll is open for
     std::set<juce::int64> openInstruments;          // tracks that have it beside the piano roll
