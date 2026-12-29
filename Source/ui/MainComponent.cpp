@@ -513,6 +513,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
 
         updateDock();
     };
+    dockHost.onPanelOpened = [this] (DockId id) { setPanelOpen (id, true); };
     dockHost.onLayoutChanged = [this]
     {
         settings.setValue ("dockLayout", dockHost.save());

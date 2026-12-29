@@ -103,6 +103,7 @@ public:
 
     std::function<void()> onLayoutChanged;
     std::function<void (DockId)> onPanelClosed;
+    std::function<void (DockId)> onPanelOpened;
     std::function<bool (const juce::KeyPress&)> onKey;
 
     void paint (juce::Graphics&) override;

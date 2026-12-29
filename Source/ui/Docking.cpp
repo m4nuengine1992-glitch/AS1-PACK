@@ -421,7 +421,13 @@ void DockHost::showClosedMenu (juce::Component& target)
             continue;
 
         const auto id = (DockId) i;
-        menu.addItem (dockTitle (id), [this, id] { setPanelWanted (id, true); });
+        menu.addItem (dockTitle (id), [this, id]
+        {
+            if (onPanelOpened)
+                onPanelOpened (id);
+            else
+                setPanelWanted (id, true);
+        });
         ++added;
     }
 
