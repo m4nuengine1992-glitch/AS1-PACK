@@ -3,11 +3,13 @@
 
 namespace
 {
-constexpr int headerH = 28;
-constexpr int splitW = 6;
-constexpr int minPanel = 120;
-
-int indexOf (DockId id)     { return (int) id; }
+constexpr int edge = 6;
+constexpr int snap = 16;
+constexpr int minW = 160;
+constexpr int minH = 120;
+constexpr int closeSize = 18;
+constexpr int topBand = 22;
+constexpr int laneH = TrackHeader::usualHeight;
 
 juce::String idName (DockId id)
 {
@@ -33,30 +35,10 @@ DockId idFrom (const juce::String& name)
     return DockId::Browser;
 }
 
-class SplitBar final : public juce::Component
+bool overlap1D (int a0, int a1, int b0, int b1)
 {
-public:
-    SplitBar (bool uprightIn, std::function<void()> start, std::function<void (int)> move)
-        : upright (uprightIn), onStart (std::move (start)), onMove (std::move (move))
-    {
-        setMouseCursor (upright ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::UpDownResizeCursor);
-    }
-
-    void paint (juce::Graphics& g) override
-    {
-        g.setColour (isMouseOverOrDragging() ? Colours::accent : Colours::outline);
-        g.fillRoundedRectangle ((upright ? getLocalBounds().withSizeKeepingCentre (3, 36)
-                                         : getLocalBounds().withSizeKeepingCentre (36, 3)).toFloat(), 1.5f);
-    }
-
-    void mouseDown (const juce::MouseEvent&) override    { if (onStart) onStart(); }
-    void mouseDrag (const juce::MouseEvent& e) override  { if (onMove) onMove (upright ? e.getDistanceFromDragStartX() : e.getDistanceFromDragStartY()); }
-
-private:
-    bool upright = false;
-    std::function<void()> onStart;
-    std::function<void (int)> onMove;
-};
+    return a0 < b1 && b0 < a1;
+}
 }
 
 juce::String dockTitle (DockId id)
@@ -78,95 +60,98 @@ juce::String dockTitle (DockId id)
 DockFrame::DockFrame (DockId which, juce::Component& view)  : id (which), content (&view)
 {
     addAndMakeVisible (*content);
+    close.onClose = [this]
+    {
+        if (onClose)
+            onClose (id);
+    };
+    addAndMakeVisible (close);
     setWantsKeyboardFocus (false);
+    setOpaque (true);
 }
 
-void DockFrame::setTabs (const juce::StringArray& names, int active)
+juce::Rectangle<int> DockFrame::closeArea() const
 {
-    tabs = names;
-    activeTab = juce::jlimit (0, juce::jmax (0, names.size() - 1), active);
-    resized();
-    repaint();
+    return { getWidth() - closeSize - 4, 4, closeSize, closeSize };
 }
 
-void DockFrame::setFloating (bool now)
+DockFrame::Hit DockFrame::hitTestEdge (juce::Point<int> p) const
 {
-    floating = now;
-    repaint();
+    const bool left = p.x <= edge;
+    const bool right = p.x >= getWidth() - edge;
+    const bool top = p.y <= edge;
+    const bool bottom = p.y >= getHeight() - edge;
+
+    if (top && left)     return Hit::TopLeft;
+    if (top && right)    return Hit::TopRight;
+    if (bottom && left)  return Hit::BottomLeft;
+    if (bottom && right) return Hit::BottomRight;
+    if (left)            return Hit::Left;
+    if (right)           return Hit::Right;
+    if (top)             return Hit::Top;
+    if (bottom)          return Hit::Bottom;
+    return Hit::None;
 }
 
 void DockFrame::paint (juce::Graphics& g)
 {
-    g.setColour (Colours::raised);
-    g.fillRect (0, 0, getWidth(), headerH);
+    g.fillAll (Colours::panel);
+}
+
+void DockFrame::paintOverChildren (juce::Graphics& g)
+{
     g.setColour (Colours::line);
-    g.drawHorizontalLine (headerH - 1, 0.0f, (float) getWidth());
-
-    g.setColour (Colours::dim);
-    for (int i = 0; i < 3; ++i)
-        g.fillRoundedRectangle (8.0f, 8.0f + (float) i * 5.0f, 10.0f, 2.0f, 1.0f);
-
-    if (tabs.size() > 1)
-    {
-        int x = 26;
-
-        for (int i = 0; i < tabs.size(); ++i)
-        {
-            const int w = juce::jmax (72, tabs[i].length() * 8 + 16);
-            auto tab = juce::Rectangle<int> (x, 3, w, headerH - 6);
-            g.setColour (i == activeTab ? Colours::accent.withAlpha (0.22f) : Colours::panel);
-            g.fillRoundedRectangle (tab.toFloat(), 6.0f);
-            g.setColour (i == activeTab ? Colours::accent : Colours::text);
-            g.setFont (juce::FontOptions (12.0f, i == activeTab ? juce::Font::bold : juce::Font::plain));
-            g.drawText (tabs[i], tab, juce::Justification::centred);
-            x += w + 4;
-        }
-    }
-    else
-    {
-        g.setColour (Colours::text);
-        g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
-        g.drawText (dockTitle (id), 26, 0, getWidth() - 34, headerH, juce::Justification::centredLeft);
-    }
+    g.drawRect (getLocalBounds(), 1);
 }
 
 void DockFrame::resized()
 {
     if (content != nullptr)
-        content->setBounds (getLocalBounds().withTrimmedTop (headerH));
+    {
+        content->setBounds (getLocalBounds().reduced (edge).withTrimmedTop (topBand - edge));
+        content->toBack();
+    }
+
+    close.setBounds (closeArea());
+    close.toFront (false);
 }
 
 void DockFrame::mouseDown (const juce::MouseEvent& e)
 {
     dragging = false;
+    active = Hit::None;
 
-    if (e.y >= headerH || onDragStart == nullptr)
+    if (onRaise)
+        onRaise (*this);
+
+    if (closeArea().contains (e.getPosition()))
         return;
 
-    if (tabs.size() > 1)
+    active = hitTestEdge (e.getPosition());
+
+    if (active != Hit::None && active != Hit::Move)
     {
-        int x = 26;
-
-        for (int i = 0; i < tabs.size(); ++i)
-        {
-            const int w = juce::jmax (72, tabs[i].length() * 8 + 16);
-
-            if (e.x >= x && e.x < x + w)
-            {
-                if (onTab)
-                    onTab (i);
-
-                return;
-            }
-
-            x += w + 4;
-        }
+        if (onResizeStart)
+            onResizeStart (*this, e);
+        return;
     }
+
+    active = Hit::Move;
 }
 
 void DockFrame::mouseDrag (const juce::MouseEvent& e)
 {
-    if (e.getDistanceFromDragStart() < 6 && ! dragging)
+    if (active == Hit::None)
+        return;
+
+    if (active != Hit::Move)
+    {
+        if (onResize)
+            onResize (*this, e);
+        return;
+    }
+
+    if (e.getDistanceFromDragStart() < 4 && ! dragging)
         return;
 
     if (! dragging && onDragStart)
@@ -180,208 +165,71 @@ void DockFrame::mouseDrag (const juce::MouseEvent& e)
 
 void DockFrame::mouseUp (const juce::MouseEvent& e)
 {
+    if (closeArea().contains (e.getPosition()) && e.getDistanceFromDragStart() < 4)
+    {
+        if (onClose)
+            onClose (id);
+
+        active = Hit::None;
+        dragging = false;
+        return;
+    }
+
     if (dragging && onDragEnd)
         onDragEnd (*this, e);
+    else if (active != Hit::None && active != Hit::Move && onResizeEnd)
+        onResizeEnd (*this, e);
 
     dragging = false;
+    active = Hit::None;
 }
 
-//==============================================================================
-class DockHost::Overlay final : public juce::Component
+void DockFrame::mouseMove (const juce::MouseEvent& e)
 {
-public:
-    Overlay()     { setInterceptsMouseClicks (false, false); }
+    const bool hot = closeArea().contains (e.getPosition());
 
-    juce::Rectangle<int> area;
-    int side = -1;
-
-    void paint (juce::Graphics& g) override
+    if (hot != closeHot)
     {
-        if (area.isEmpty())
-            return;
-
-        g.setColour (Colours::accent.withAlpha (0.12f));
-        g.fillRect (area);
-
-        const auto mark = [&] (juce::Rectangle<int> r, bool on)
-        {
-            g.setColour (on ? Colours::accent.withAlpha (0.55f) : Colours::raised.withAlpha (0.92f));
-            g.fillRoundedRectangle (r.toFloat(), 8.0f);
-            g.setColour (on ? Colours::onAccent : Colours::text);
-            g.drawRoundedRectangle (r.toFloat(), 8.0f, 1.2f);
-        };
-
-        const int s = 36;
-        const auto c = area.getCentre();
-        mark ({ area.getX() + 10, c.y - s / 2, s, s }, side == 0);
-        mark ({ area.getRight() - 10 - s, c.y - s / 2, s, s }, side == 1);
-        mark ({ c.x - s / 2, area.getY() + 10, s, s }, side == 2);
-        mark ({ c.x - s / 2, area.getBottom() - 10 - s, s, s }, side == 3);
-        mark ({ c.x - s / 2, c.y - s / 2, s, s }, side == 4);
-
-        g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
-        g.setColour (Colours::text);
-        g.drawText (utf8 ("Links"), area.getX() + 10, c.y - s / 2, s, s, juce::Justification::centred);
-        g.drawText (utf8 ("Rechts"), area.getRight() - 10 - s, c.y - s / 2, s, s, juce::Justification::centred);
-        g.drawText (utf8 ("Oben"), c.x - s / 2, area.getY() + 10, s, s, juce::Justification::centred);
-        g.drawText (utf8 ("Unten"), c.x - s / 2, area.getBottom() - 10 - s, s, s, juce::Justification::centred);
-        g.drawText ("Tab", c.x - s / 2, c.y - s / 2, s, s, juce::Justification::centred);
+        closeHot = hot;
+        repaint (closeArea());
     }
-};
+
+    hover = hot ? Hit::None : hitTestEdge (e.getPosition());
+    setMouseCursor (getMouseCursor());
+}
+
+juce::MouseCursor DockFrame::getMouseCursor()
+{
+    switch (hover)
+    {
+        case Hit::Left:
+        case Hit::Right:        return juce::MouseCursor::LeftRightResizeCursor;
+        case Hit::Top:
+        case Hit::Bottom:       return juce::MouseCursor::UpDownResizeCursor;
+        case Hit::TopLeft:
+        case Hit::BottomRight:  return juce::MouseCursor::TopLeftCornerResizeCursor;
+        case Hit::TopRight:
+        case Hit::BottomLeft:   return juce::MouseCursor::TopRightCornerResizeCursor;
+        default:                return juce::MouseCursor::NormalCursor;
+    }
+}
 
 //==============================================================================
 DockHost::DockHost()
 {
-    root = makeDefault();
-    overlay = std::make_unique<Overlay>();
-    addChildComponent (*overlay);
-
-    struct Handle final : public juce::Component
-    {
-        explicit Handle (DockHost& hostIn) : host (hostIn)
-        {
-            setMouseCursor (juce::MouseCursor::PointingHandCursor);
-        }
-
-        void paint (juce::Graphics& g) override
-        {
-            g.setColour (isMouseOver() ? Colours::raised : Colours::panel);
-            g.fillRect (getLocalBounds());
-            g.setColour (Colours::accent);
-            g.fillRoundedRectangle (getLocalBounds().reduced (6, 18).toFloat(), 3.0f);
-            g.setColour (Colours::text);
-            g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
-            g.saveState();
-            g.addTransform (juce::AffineTransform::rotation (-juce::MathConstants<float>::halfPi,
-                                                             (float) getWidth() * 0.5f, (float) getHeight() * 0.5f));
-            g.drawText ("Browser", getLocalBounds().withSizeKeepingCentre (getHeight(), getWidth()), juce::Justification::centred);
-            g.restoreState();
-        }
-
-        void mouseUp (const juce::MouseEvent&) override
-        {
-            host.setBrowserDrawerOpen (! host.isBrowserDrawerOpen());
-        }
-
-        DockHost& host;
-    };
-
-    drawerHandle = std::make_unique<Handle> (*this);
-    addChildComponent (*drawerHandle);
-
-    drawerSplit = std::make_unique<SplitBar> (true,
-        [this] { drawerWidthBefore = drawerWidth; },
-        [this] (int distance)
-        {
-            drawerWidth = juce::jlimit (180, 420, drawerWidthBefore + distance);
-            relayout();
-            changed();
-        });
-    addChildComponent (*drawerSplit);
-
-    want.fill (true);
-    want[indexOf (DockId::Editor)] = false;
-    want[indexOf (DockId::Browser)] = true;
+    setOpaque (true);
+    slots[indexOf (DockId::Editor)].open = false;
+    slots[indexOf (DockId::Browser)].open = true;
+    slots[indexOf (DockId::Arrange)].open = true;
+    slots[indexOf (DockId::Mixer)].open = true;
+    slots[indexOf (DockId::Inspector)].open = true;
 }
 
-DockHost::~DockHost()
-{
-    closeFloats();
-}
-
-std::unique_ptr<DockHost::Node> DockHost::makeLeaf (DockId id)
-{
-    auto node = std::make_unique<Node>();
-    node->kind = Node::Leaf;
-    node->panel = id;
-    return node;
-}
-
-std::unique_ptr<DockHost::Node> DockHost::makeDefault()
-{
-    auto centre = std::make_unique<Node>();
-    centre->kind = Node::Split;
-    centre->vertical = true;
-    centre->ratio = 0.58f;
-    centre->first = makeLeaf (DockId::Arrange);
-    auto bottom = std::make_unique<Node>();
-    bottom->kind = Node::Split;
-    bottom->vertical = true;
-    bottom->ratio = 0.46f;
-    bottom->first = makeLeaf (DockId::Editor);
-    bottom->second = makeLeaf (DockId::Mixer);
-    centre->second = std::move (bottom);
-
-    auto body = std::make_unique<Node>();
-    body->kind = Node::Split;
-    body->ratio = 0.78f;
-    body->first = std::move (centre);
-    body->second = makeLeaf (DockId::Inspector);
-
-    auto all = std::make_unique<Node>();
-    all->kind = Node::Split;
-    all->ratio = 0.18f;
-    all->first = makeLeaf (DockId::Browser);
-    all->second = std::move (body);
-    return all;
-}
-
-std::unique_ptr<DockHost::Node> DockHost::clone (const Node& node)
-{
-    auto copy = std::make_unique<Node>();
-    copy->kind = node.kind;
-    copy->vertical = node.vertical;
-    copy->ratio = node.ratio;
-    copy->panel = node.panel;
-    copy->tabs = node.tabs;
-    copy->active = node.active;
-
-    if (node.first != nullptr)
-        copy->first = clone (*node.first);
-
-    if (node.second != nullptr)
-        copy->second = clone (*node.second);
-
-    return copy;
-}
-
-bool DockHost::contains (const Node& node, DockId id)
-{
-    if (node.kind == Node::Leaf)
-        return node.panel == id;
-
-    if (node.kind == Node::Tabs)
-        return std::find (node.tabs.begin(), node.tabs.end(), id) != node.tabs.end();
-
-    return (node.first != nullptr && contains (*node.first, id))
-        || (node.second != nullptr && contains (*node.second, id));
-}
-
-DockId DockHost::firstPanel (const Node& node)
-{
-    if (node.kind == Node::Leaf)
-        return node.panel;
-
-    if (node.kind == Node::Tabs && ! node.tabs.empty())
-        return node.tabs.front();
-
-    if (node.first != nullptr)
-        return firstPanel (*node.first);
-
-    if (node.second != nullptr)
-        return firstPanel (*node.second);
-
-    return DockId::Arrange;
-}
+DockHost::~DockHost() = default;
 
 bool DockHost::wanted (DockId id) const
 {
-    return id != DockId::Count && want[indexOf (id)];
-}
-
-bool DockHost::floating (DockId id) const
-{
-    return id != DockId::Count && floats[indexOf (id)].open;
+    return id != DockId::Count && slots[indexOf (id)].open;
 }
 
 DockFrame* DockHost::frame (DockId id)
@@ -390,409 +238,204 @@ DockFrame* DockHost::frame (DockId id)
 }
 
 bool DockHost::isPanelWanted (DockId id) const     { return wanted (id); }
-bool DockHost::isPanelFloating (DockId id) const    { return floating (id); }
+bool DockHost::isPanelFloating (DockId id) const    { return wanted (id); }
 
-std::unique_ptr<DockHost::Node> DockHost::pruned (const Node& node) const
+juce::Rectangle<int> DockHost::defaultBounds (DockId id) const
 {
-    if (node.kind == Node::Leaf)
-        return wanted (node.panel) && ! floating (node.panel) ? makeLeaf (node.panel) : nullptr;
+    const auto area = getLocalBounds();
+    const int w = juce::jmax (1, area.getWidth());
+    const int h = juce::jmax (1, area.getHeight());
+    const int browserW = juce::jlimit (200, 320, w / 5);
+    const int inspectorW = juce::jlimit (220, 340, w / 5);
+    const int mixerH = juce::jlimit (180, 280, h / 3);
+    const int editorH = juce::jlimit (180, 280, h / 3);
 
-    if (node.kind == Node::Tabs)
+    switch (id)
     {
-        auto copy = std::make_unique<Node>();
-        copy->kind = Node::Tabs;
-
-        for (auto id : node.tabs)
-            if (wanted (id) && ! floating (id))
-                copy->tabs.push_back (id);
-
-        if (copy->tabs.empty())
-            return nullptr;
-
-        if (copy->tabs.size() == 1)
-            return makeLeaf (copy->tabs.front());
-
-        copy->active = juce::jlimit (0, (int) copy->tabs.size() - 1, node.active);
-        copy->panel = copy->tabs[(size_t) copy->active];
-        return copy;
-    }
-
-    auto left = node.first != nullptr ? pruned (*node.first) : nullptr;
-    auto right = node.second != nullptr ? pruned (*node.second) : nullptr;
-
-    if (left == nullptr)
-        return right;
-
-    if (right == nullptr)
-        return left;
-
-    auto copy = std::make_unique<Node>();
-    copy->kind = Node::Split;
-    copy->vertical = node.vertical;
-    copy->ratio = node.ratio;
-    copy->first = std::move (left);
-    copy->second = std::move (right);
-    return copy;
-}
-
-void DockHost::removeFrom (std::unique_ptr<Node>& node, DockId id)
-{
-    if (node == nullptr)
-        return;
-
-    if (node->kind == Node::Leaf)
-    {
-        if (node->panel == id)
-            node.reset();
-
-        return;
-    }
-
-    if (node->kind == Node::Tabs)
-    {
-        node->tabs.erase (std::remove (node->tabs.begin(), node->tabs.end(), id), node->tabs.end());
-
-        if (node->tabs.empty())
-            node.reset();
-        else if (node->tabs.size() == 1)
-            node = makeLeaf (node->tabs.front());
-        else
-            node->active = juce::jlimit (0, (int) node->tabs.size() - 1, node->active);
-
-        return;
-    }
-
-    removeFrom (node->first, id);
-    removeFrom (node->second, id);
-
-    if (node->first == nullptr)
-        node = std::move (node->second);
-    else if (node->second == nullptr)
-        node = std::move (node->first);
-}
-
-void DockHost::insertBeside (std::unique_ptr<Node>& node, DockId moving, DockId target, int side)
-{
-    if (node == nullptr)
-    {
-        node = makeLeaf (moving);
-        return;
-    }
-
-    if ((node->kind == Node::Leaf && node->panel == target)
-        || (node->kind == Node::Tabs && std::find (node->tabs.begin(), node->tabs.end(), target) != node->tabs.end()))
-    {
-        auto existing = std::move (node);
-        auto split = std::make_unique<Node>();
-        split->kind = Node::Split;
-        split->vertical = side >= 2;
-        const bool movingFirst = side == 0 || side == 2;
-        split->ratio = movingFirst ? 0.28f : 0.72f;
-        split->first = movingFirst ? makeLeaf (moving) : std::move (existing);
-        split->second = movingFirst ? std::move (existing) : makeLeaf (moving);
-        node = std::move (split);
-        return;
-    }
-
-    if (node->kind == Node::Split)
-    {
-        if (node->first != nullptr && contains (*node->first, target))
-            insertBeside (node->first, moving, target, side);
-        else
-            insertBeside (node->second, moving, target, side);
+        case DockId::Browser:   return { 0, 0, browserW, h };
+        case DockId::Inspector: return { w - inspectorW, 0, inspectorW, h };
+        case DockId::Mixer:     return { browserW, h - mixerH, juce::jmax (minW, w - browserW - inspectorW), mixerH };
+        case DockId::Editor:    return { browserW, h - mixerH - editorH, juce::jmax (minW, w - browserW - inspectorW), editorH };
+        case DockId::Arrange:
+        default:                return { browserW, 0, juce::jmax (minW, w - browserW - inspectorW), juce::jmax (minH, h - mixerH) };
     }
 }
 
-void DockHost::insertTab (std::unique_ptr<Node>& node, DockId moving, DockId target)
+void DockHost::placeDefaults()
 {
-    if (node == nullptr)
-    {
-        node = makeLeaf (moving);
+    if (getWidth() < 400 || getHeight() < 240)
         return;
-    }
 
-    if (node->kind == Node::Leaf && node->panel == target)
+    for (int i = 0; i < dockPanelCount; ++i)
     {
-        auto tabs = std::make_unique<Node>();
-        tabs->kind = Node::Tabs;
-        tabs->tabs = { target, moving };
-        tabs->active = 1;
-        tabs->panel = moving;
-        node = std::move (tabs);
-        return;
+        auto& slot = slots[(size_t) i];
+
+        if (! slot.placed || slot.bounds.getWidth() < minW || slot.bounds.getHeight() < minH)
+        {
+            slot.bounds = defaultBounds ((DockId) i);
+            slot.placed = true;
+        }
     }
 
-    if (node->kind == Node::Tabs && std::find (node->tabs.begin(), node->tabs.end(), target) != node->tabs.end())
-    {
-        if (std::find (node->tabs.begin(), node->tabs.end(), moving) == node->tabs.end())
-            node->tabs.push_back (moving);
-
-        node->active = (int) node->tabs.size() - 1;
-        node->panel = moving;
-        return;
-    }
-
-    if (node->kind == Node::Split)
-    {
-        if (node->first != nullptr && contains (*node->first, target))
-            insertTab (node->first, moving, target);
-        else
-            insertTab (node->second, moving, target);
-    }
+    laidOut = true;
 }
 
-void DockHost::restoreDefaultSlot (DockId id)
+void DockHost::clampSlot (Slot& slot)
 {
-    if (root != nullptr && contains (*root, id))
+    auto area = getLocalBounds();
+
+    if (area.isEmpty())
         return;
 
-    auto fallback = makeDefault();
+    slot.bounds.setWidth (juce::jlimit (minW, juce::jmax (minW, area.getWidth()), slot.bounds.getWidth()));
+    slot.bounds.setHeight (juce::jlimit (minH, juce::jmax (minH, area.getHeight()), slot.bounds.getHeight()));
+    slot.bounds.setX (juce::jlimit (area.getX(), juce::jmax (area.getX(), area.getRight() - slot.bounds.getWidth()), slot.bounds.getX()));
+    slot.bounds.setY (juce::jlimit (area.getY(), juce::jmax (area.getY(), area.getBottom() - slot.bounds.getHeight()), slot.bounds.getY()));
+}
 
-    if (root == nullptr)
+void DockHost::applyBounds()
+{
+    if (getWidth() <= 0 || getHeight() <= 0)
+        return;
+
+    if (! laidOut)
+        placeDefaults();
+
+    for (int i = 0; i < dockPanelCount; ++i)
     {
-        root = std::move (fallback);
-        return;
-    }
+        auto* panel = frames[(size_t) i].get();
 
-    // Put it back where the production layout expects it.
-    const DockId neighbour = id == DockId::Browser ? DockId::Arrange
-                           : id == DockId::Inspector ? DockId::Arrange
-                           : id == DockId::Mixer ? DockId::Arrange
-                           : id == DockId::Editor ? DockId::Arrange
-                           : DockId::Browser;
-    const int side = id == DockId::Browser ? 0 : id == DockId::Inspector ? 1 : 3;
-    insertBeside (root, id, contains (*root, neighbour) ? neighbour : firstPanel (*root), side);
+        if (panel == nullptr)
+            continue;
+
+        auto& slot = slots[(size_t) i];
+        clampSlot (slot);
+        panel->setVisible (slot.open);
+        panel->setBounds (slot.bounds);
+
+        if (slot.open)
+            panel->toFront (false);
+    }
 }
 
 void DockHost::setPanel (DockId id, juce::Component& content)
 {
     auto& slot = frames[indexOf (id)];
     slot = std::make_unique<DockFrame> (id, content);
+    slot->onRaise = [this] (DockFrame& f) { raisePanel (f.getId()); };
+    slot->onClose = [this] (DockId which) { closePanel (which); };
     slot->onDragStart = [this] (DockFrame& f, const juce::MouseEvent& e) { beginDrag (f, e); };
     slot->onDrag = [this] (DockFrame&, const juce::MouseEvent& e) { dragTo (e); };
     slot->onDragEnd = [this] (DockFrame&, const juce::MouseEvent& e) { endDrag (e); };
-    slot->onTab = [this, id] (int tab) { selectTab (id, tab); };
+    slot->onResizeStart = [this] (DockFrame& f, const juce::MouseEvent& e) { beginResize (f, e); };
+    slot->onResize = [this] (DockFrame&, const juce::MouseEvent& e) { resizeTo (e); };
+    slot->onResizeEnd = [this] (DockFrame&, const juce::MouseEvent& e) { endResize (e); };
     addChildComponent (*slot);
-}
-
-void DockHost::keepBrowserInDrawer (bool open)
-{
-    browserDrawer = true;
-    drawerOpen = open;
-    want[indexOf (DockId::Browser)] = true;
-    hideFloat (DockId::Browser, true);
-    floats[indexOf (DockId::Browser)].bounds = {};
 }
 
 void DockHost::setPanelWanted (DockId id, bool should)
 {
-    if (id == DockId::Browser)
+    if (id == DockId::Count)
+        return;
+
+    auto& slot = slots[indexOf (id)];
+    slot.open = should;
+
+    if (should)
     {
-        if (should && floating (id) && floats[indexOf (id)].bounds.getWidth() > 40)
+        if (getWidth() >= 400 && getHeight() >= 240
+            && (! slot.placed || slot.bounds.getWidth() < minW))
         {
-            want[indexOf (id)] = true;
-            showFloat (id, floats[indexOf (id)].bounds);
-            rebuild();
-            changed();
-            return;
+            slot.bounds = defaultBounds (id);
+            slot.placed = true;
         }
 
-        keepBrowserInDrawer (should);
-        rebuild();
-        changed();
-        return;
+        clampSlot (slot);
+        raisePanel (id);
     }
 
-    want[indexOf (id)] = should;
-
-    if (! should)
-        hideFloat (id, true);
-    else if (floating (id) || floats[indexOf (id)].open)
-        showFloat (id, floats[indexOf (id)].bounds.getWidth() > 40 ? floats[indexOf (id)].bounds
-                                                                   : juce::Rectangle<int> (80, 80, 420, 320));
-    else if (floats[indexOf (id)].bounds.getWidth() > 40 && floats[indexOf (id)].open)
-        showFloat (id, floats[indexOf (id)].bounds);
-    else if (root == nullptr || ! contains (*root, id))
-        restoreDefaultSlot (id);
-
-    rebuild();
+    applyBounds();
     changed();
 }
 
 void DockHost::dockPanel (DockId id)
 {
-    if (id == DockId::Browser)
-    {
-        keepBrowserInDrawer (true);
-        rebuild();
-        changed();
-        return;
-    }
-
-    hideFloat (id, true);
-    floats[indexOf (id)].bounds = {};
-    want[indexOf (id)] = true;
-
-    if (root == nullptr || ! contains (*root, id))
-        restoreDefaultSlot (id);
-
-    rebuild();
-    changed();
+    setPanelWanted (id, true);
 }
 
 void DockHost::setBrowserDrawerOpen (bool open)
 {
-    keepBrowserInDrawer (open);
-    rebuild();
-    changed();
+    setPanelWanted (DockId::Browser, open);
 }
 
-void DockHost::showFloat (DockId id, juce::Rectangle<int> bounds)
+void DockHost::closePanel (DockId id)
 {
-    auto* panel = frame (id);
-
-    if (panel == nullptr)
+    if (id == DockId::Count)
         return;
 
-    auto& slot = floats[indexOf (id)];
-    slot.bounds = bounds;
-    slot.open = true;
-
-    if (slot.window == nullptr)
-    {
-        struct FloatWindow final : public juce::DocumentWindow
-        {
-            FloatWindow (DockHost& hostIn, DockId which)
-                : DocumentWindow (dockTitle (which), Colours::background, allButtons), host (hostIn), id (which)
-            {
-                setUsingNativeTitleBar (true);
-                setResizable (true, false);
-                setResizeLimits (240, 160, 4000, 3000);
-            }
-
-            void closeButtonPressed() override
-            {
-                host.dismissFloat (id);
-            }
-
-            bool keyPressed (const juce::KeyPress& key) override
-            {
-                return host.onKey != nullptr && host.onKey (key);
-            }
-
-            void moved() override
-            {
-                DocumentWindow::moved();
-                host.floatMoved (id);
-            }
-
-            void resized() override
-            {
-                DocumentWindow::resized();
-                host.floatMoved (id);
-            }
-
-            DockHost& host;
-            DockId id;
-        };
-
-        slot.window = std::make_unique<FloatWindow> (*this, id);
-        WindowLook::darkenTitleBar (*slot.window);
-        slot.window->setAlwaysOnTop (true);
-    }
-
-    panel->setFloating (true);
-    panel->setTabs ({}, 0);
-    slot.window->setContentNonOwned (panel, true);
-    slot.window->setBounds (bounds);
-    slot.window->setVisible (true);
-    slot.window->setAlwaysOnTop (true);
-    slot.window->toFront (true);
-}
-
-void DockHost::hideFloat (DockId id, bool keepBounds)
-{
-    auto& slot = floats[indexOf (id)];
-
-    if (slot.window != nullptr)
-    {
-        if (keepBounds)
-            slot.bounds = slot.window->getBounds();
-
-        slot.window->clearContentComponent();
-        slot.window->setVisible (false);
-    }
-
-    slot.open = false;
-
-    if (auto* panel = frame (id))
-    {
-        panel->setFloating (false);
-        addChildComponent (*panel);
-    }
-}
-
-void DockHost::dismissFloat (DockId id)
-{
-    hideFloat (id, true);
-
-    if (id == DockId::Browser)
-        keepBrowserInDrawer (false);
-    else
-        want[indexOf (id)] = false;
-
-    rebuild();
+    slots[indexOf (id)].open = false;
+    applyBounds();
     changed();
 
     if (onPanelClosed)
         onPanelClosed (id);
 }
 
-void DockHost::floatMoved (DockId id)
+void DockHost::raisePanel (DockId id)
 {
-    rememberFloat (id);
+    if (auto* panel = frame (id))
+        panel->toFront (false);
 }
 
-void DockHost::rememberFloat (DockId id)
+void DockHost::dismissFloat (DockId id)
 {
-    auto& slot = floats[indexOf (id)];
-
-    if (slot.window != nullptr && slot.open)
-    {
-        slot.bounds = slot.window->getBounds();
-        changed();
-    }
+    closePanel (id);
 }
+
+void DockHost::floatMoved (DockId) {}
 
 void DockHost::closeFloats()
 {
-    for (int i = 0; i < dockPanelCount; ++i)
-        hideFloat ((DockId) i, true);
+    applyBounds();
+}
 
-    for (auto& slot : floats)
-        slot.window.reset();
+juce::StringArray DockHost::closedTitles() const
+{
+    juce::StringArray names;
+
+    for (int i = 0; i < dockPanelCount; ++i)
+        if (! slots[(size_t) i].open)
+            names.add (dockTitle ((DockId) i));
+
+    return names;
+}
+
+void DockHost::showClosedMenu (juce::Component& target)
+{
+    juce::PopupMenu menu;
+    int added = 0;
+
+    for (int i = 0; i < dockPanelCount; ++i)
+    {
+        if (slots[(size_t) i].open)
+            continue;
+
+        const auto id = (DockId) i;
+        menu.addItem (dockTitle (id), [this, id] { setPanelWanted (id, true); });
+        ++added;
+    }
+
+    if (added == 0)
+        menu.addItem (utf8 ("Keine entfernten Elemente"), false, false, nullptr);
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withDeletionCheck (target));
 }
 
 void DockHost::beginDrag (DockFrame& panel, const juce::MouseEvent& e)
 {
     dragging = panel.getId();
     dragOffset = e.getEventRelativeTo (&panel).getPosition();
-
-    if (! floating (dragging))
-    {
-        auto screen = panel.localPointToGlobal (juce::Point<int>());
-        const int w = juce::jmax (280, panel.getWidth());
-        const int h = juce::jmax (200, panel.getHeight());
-        if (dragging == DockId::Browser)
-            browserDrawer = false;
-
-        removeFrom (root, dragging);
-        showFloat (dragging, { screen.x, screen.y, w, h });
-        rebuild();
-    }
-
-    overlay->setVisible (true);
-    overlay->toFront (false);
+    raisePanel (dragging);
 }
 
 void DockHost::dragTo (const juce::MouseEvent& e)
@@ -800,559 +443,235 @@ void DockHost::dragTo (const juce::MouseEvent& e)
     if (dragging == DockId::Count)
         return;
 
-    const auto screen = e.getScreenPosition();
-    auto& slot = floats[indexOf (dragging)];
+    const auto local = e.getEventRelativeTo (this).getPosition();
+    auto& slot = slots[indexOf (dragging)];
+    slot.bounds.setPosition (local.x - dragOffset.x, local.y - dragOffset.y);
+    keepOnSurface (dragging);
 
-    if (slot.window != nullptr)
-        slot.window->setTopLeftPosition (screen.x - dragOffset.x, screen.y - dragOffset.y);
-
-    const auto local = getLocalPoint (nullptr, screen);
-    hoverSide = -1;
-    hoverTarget = DockId::Count;
-    hoverArea = {};
-
-    if (root != nullptr && getLocalBounds().contains (local))
-    {
-        juce::Rectangle<int> area;
-        if (auto* node = hitNode (*root, local, workArea(), area))
-        {
-            hoverArea = area;
-            hoverTarget = firstPanel (*node);
-            const int s = 36;
-            const auto c = area.getCentre();
-            const juce::Rectangle<int> left { area.getX() + 10, c.y - s / 2, s, s };
-            const juce::Rectangle<int> right { area.getRight() - 10 - s, c.y - s / 2, s, s };
-            const juce::Rectangle<int> top { c.x - s / 2, area.getY() + 10, s, s };
-            const juce::Rectangle<int> bottom { c.x - s / 2, area.getBottom() - 10 - s, s, s };
-            const juce::Rectangle<int> tab { c.x - s / 2, c.y - s / 2, s, s };
-
-            if (left.contains (local)) hoverSide = 0;
-            else if (right.contains (local)) hoverSide = 1;
-            else if (top.contains (local)) hoverSide = 2;
-            else if (bottom.contains (local)) hoverSide = 3;
-            else if (tab.contains (local) || area.contains (local)) hoverSide = tab.contains (local) ? 4 : -1;
-
-            if (hoverSide < 0)
-            {
-                const int edge = 28;
-                if (local.x < area.getX() + edge) hoverSide = 0;
-                else if (local.x > area.getRight() - edge) hoverSide = 1;
-                else if (local.y < area.getY() + edge) hoverSide = 2;
-                else if (local.y > area.getBottom() - edge) hoverSide = 3;
-            }
-        }
-    }
-
-    overlay->area = hoverArea;
-    overlay->side = hoverSide;
-    overlay->repaint();
+    if (auto* panel = frame (dragging))
+        panel->setBounds (slot.bounds);
 }
 
 void DockHost::endDrag (const juce::MouseEvent&)
 {
-    overlay->setVisible (false);
-    overlay->area = {};
-    overlay->side = -1;
-
     if (dragging == DockId::Count)
         return;
 
     const auto id = dragging;
     dragging = DockId::Count;
-
-    const auto local = getLocalPoint (nullptr, juce::Desktop::getMousePosition());
-
-    if (id == DockId::Browser)
-    {
-        if (getLocalBounds().contains (local) && local.x < 48)
-            keepBrowserInDrawer (true);
-    }
-    else if (hoverSide >= 0 && hoverTarget != DockId::Count && hoverTarget != id)
-    {
-        hideFloat (id, true);
-        floats[indexOf (id)].bounds = {};
-
-        if (root == nullptr)
-            root = makeDefault();
-
-        removeFrom (root, id);
-
-        if (hoverSide == 4)
-            insertTab (root, id, hoverTarget);
-        else
-            insertBeside (root, id, hoverTarget, hoverSide);
-    }
-
-    hoverSide = -1;
-    hoverTarget = DockId::Count;
-    rebuild();
+    snapPanel (id);
+    applyBounds();
+    raisePanel (id);
     changed();
 }
 
-void DockHost::selectTab (DockId group, int tab)
+void DockHost::beginResize (DockFrame& panel, const juce::MouseEvent& e)
 {
-    const auto walk = [&] (auto&& self, Node& node) -> bool
-    {
-        if (node.kind == Node::Tabs && std::find (node.tabs.begin(), node.tabs.end(), group) != node.tabs.end())
-        {
-            node.active = juce::jlimit (0, (int) node.tabs.size() - 1, tab);
-            node.panel = node.tabs[(size_t) node.active];
-            return true;
-        }
+    resizing = panel.getId();
+    resizeStart = slots[indexOf (resizing)].bounds;
+    resizeOrigin = e.getEventRelativeTo (this).getPosition();
+    const auto hit = panel.getLocalPoint (this, resizeOrigin);
+    resizeHit = hit.x <= edge ? 1 : 0;
+    if (hit.x >= panel.getWidth() - edge) resizeHit |= 2;
+    if (hit.y <= edge) resizeHit |= 4;
+    if (hit.y >= panel.getHeight() - edge) resizeHit |= 8;
+    raisePanel (resizing);
+}
 
-        return (node.first != nullptr && self (self, *node.first))
-            || (node.second != nullptr && self (self, *node.second));
+void DockHost::resizeTo (const juce::MouseEvent& e)
+{
+    if (resizing == DockId::Count)
+        return;
+
+    const auto local = e.getEventRelativeTo (this).getPosition();
+    const int dx = local.x - resizeOrigin.x;
+    const int dy = local.y - resizeOrigin.y;
+    auto next = resizeStart;
+
+    if ((resizeHit & 1) != 0)
+    {
+        const int right = next.getRight();
+        next.setX (juce::jmin (right - minW, next.getX() + dx));
+        next.setWidth (right - next.getX());
+    }
+
+    if ((resizeHit & 2) != 0)
+        next.setWidth (juce::jmax (minW, resizeStart.getWidth() + dx));
+
+    if ((resizeHit & 4) != 0)
+    {
+        const int bottom = next.getBottom();
+        next.setY (juce::jmin (bottom - minH, next.getY() + dy));
+        next.setHeight (bottom - next.getY());
+    }
+
+    if ((resizeHit & 8) != 0)
+        next.setHeight (juce::jmax (minH, resizeStart.getHeight() + dy));
+
+    slots[indexOf (resizing)].bounds = next;
+    clampSlot (slots[indexOf (resizing)]);
+
+    if (auto* panel = frame (resizing))
+        panel->setBounds (slots[indexOf (resizing)].bounds);
+}
+
+void DockHost::endResize (const juce::MouseEvent&)
+{
+    if (resizing == DockId::Count)
+        return;
+
+    const auto id = resizing;
+    resizing = DockId::Count;
+    snapPanel (id);
+    separateFromOthers (id);
+    applyBounds();
+    raisePanel (id);
+    changed();
+}
+
+void DockHost::keepOnSurface (DockId id)
+{
+    clampSlot (slots[indexOf (id)]);
+}
+
+void DockHost::snapPanel (DockId id)
+{
+    auto& moving = slots[indexOf (id)].bounds;
+    const auto host = getLocalBounds();
+
+    const auto snapEdge = [&] (int& value, int target)
+    {
+        if (std::abs (value - target) <= snap)
+            value = target;
     };
 
-    if (root != nullptr)
-        walk (walk, *root);
+    int x = moving.getX(), y = moving.getY(), r = moving.getRight(), b = moving.getBottom();
+    snapEdge (x, host.getX());
+    snapEdge (y, host.getY());
+    snapEdge (r, host.getRight());
+    snapEdge (b, host.getBottom());
+    moving.setBounds (x, y, juce::jmax (minW, r - x), juce::jmax (minH, b - y));
 
-    rebuild();
-    changed();
-}
-
-DockHost::Node* DockHost::hitNode (Node& node, juce::Point<int> point, juce::Rectangle<int> area, juce::Rectangle<int>& found) const
-{
-    if (! area.contains (point) || ! nodeShown (node))
-        return nullptr;
-
-    if (node.kind != Node::Split)
+    for (int i = 0; i < dockPanelCount; ++i)
     {
-        found = area;
-        return &node;
-    }
+        if ((DockId) i == id || ! slots[(size_t) i].open)
+            continue;
 
-    const bool leftShown = node.first != nullptr && nodeShown (*node.first);
-    const bool rightShown = node.second != nullptr && nodeShown (*node.second);
+        const auto other = slots[(size_t) i].bounds;
+        x = moving.getX();
+        y = moving.getY();
+        r = moving.getRight();
+        b = moving.getBottom();
 
-    if (leftShown && ! rightShown)
-        return hitNode (*node.first, point, area, found);
-
-    if (rightShown && ! leftShown)
-        return hitNode (*node.second, point, area, found);
-
-    auto first = area, second = area;
-
-    if (node.vertical)
-    {
-        const int cut = juce::jlimit (minPanel, juce::jmax (minPanel, area.getHeight() - minPanel),
-                                      juce::roundToInt ((float) area.getHeight() * node.ratio));
-        first = area.removeFromTop (cut);
-        area.removeFromTop (splitW);
-        second = area;
-    }
-    else
-    {
-        const int cut = juce::jlimit (minPanel, juce::jmax (minPanel, area.getWidth() - minPanel),
-                                      juce::roundToInt ((float) area.getWidth() * node.ratio));
-        first = area.removeFromLeft (cut);
-        area.removeFromLeft (splitW);
-        second = area;
-    }
-
-    if (first.contains (point) && node.first != nullptr)
-        return hitNode (*node.first, point, first, found);
-
-    if (second.contains (point) && node.second != nullptr)
-        return hitNode (*node.second, point, second, found);
-
-    found = first;
-    return node.first.get();
-}
-
-void DockHost::layoutNode (Node& node, juce::Rectangle<int> area)
-{
-    if (! nodeShown (node) || area.isEmpty())
-        return;
-
-    if (node.kind == Node::Leaf)
-    {
-        if (auto* panel = frame (node.panel))
+        if (overlap1D (y, b, other.getY(), other.getBottom()))
         {
-            panel->setTabs ({}, 0);
-            panel->setVisible (true);
-            panel->setBounds (area);
-            panel->toFront (false);
+            if (std::abs (x - other.getRight()) <= snap)
+                x = other.getRight();
+            else if (std::abs (r - other.getX()) <= snap)
+                r = other.getX();
+            else if (std::abs (x - other.getX()) <= snap)
+                x = other.getX();
+            else if (std::abs (r - other.getRight()) <= snap)
+                r = other.getRight();
         }
 
-        return;
-    }
-
-    if (node.kind == Node::Tabs)
-    {
-        juce::StringArray names;
-
-        for (auto id : node.tabs)
-            names.add (dockTitle (id));
-
-        for (int i = 0; i < (int) node.tabs.size(); ++i)
-            if (auto* panel = frame (node.tabs[(size_t) i]))
-            {
-                const bool active = i == node.active;
-                panel->setTabs (active ? names : juce::StringArray(), node.active);
-                panel->setVisible (active);
-                panel->setBounds (area);
-
-                if (active)
-                    panel->toFront (false);
-            }
-
-        return;
-    }
-
-    const bool leftShown = node.first != nullptr && nodeShown (*node.first);
-    const bool rightShown = node.second != nullptr && nodeShown (*node.second);
-
-    if (leftShown && ! rightShown)
-    {
-        layoutNode (*node.first, area);
-        return;
-    }
-
-    if (rightShown && ! leftShown)
-    {
-        layoutNode (*node.second, area);
-        return;
-    }
-
-    auto first = area, second = area;
-
-    if (node.vertical)
-    {
-        const int cut = juce::jlimit (minPanel, juce::jmax (minPanel, area.getHeight() - minPanel),
-                                      juce::roundToInt ((float) area.getHeight() * node.ratio));
-        first = area.removeFromTop (cut);
-        area.removeFromTop (splitW);
-        second = area;
-    }
-    else
-    {
-        const int cut = juce::jlimit (minPanel, juce::jmax (minPanel, area.getWidth() - minPanel),
-                                      juce::roundToInt ((float) area.getWidth() * node.ratio));
-        first = area.removeFromLeft (cut);
-        area.removeFromLeft (splitW);
-        second = area;
-    }
-
-    if (node.first != nullptr)
-        layoutNode (*node.first, first);
-
-    if (node.second != nullptr)
-        layoutNode (*node.second, second);
-}
-
-void DockHost::collectSplitters (Node& node, juce::Rectangle<int> area)
-{
-    if (node.kind != Node::Split || ! nodeShown (node))
-        return;
-
-    const bool leftShown = node.first != nullptr && nodeShown (*node.first);
-    const bool rightShown = node.second != nullptr && nodeShown (*node.second);
-
-    if (! leftShown || ! rightShown)
-    {
-        if (leftShown)
-            collectSplitters (*node.first, area);
-        else if (rightShown)
-            collectSplitters (*node.second, area);
-
-        return;
-    }
-
-    auto first = area, second = area;
-    juce::Rectangle<int> bar;
-
-    if (node.vertical)
-    {
-        const int cut = juce::jlimit (minPanel, juce::jmax (minPanel, area.getHeight() - minPanel),
-                                      juce::roundToInt ((float) area.getHeight() * node.ratio));
-        first = area.removeFromTop (cut);
-        bar = area.removeFromTop (splitW);
-        second = area;
-    }
-    else
-    {
-        const int cut = juce::jlimit (minPanel, juce::jmax (minPanel, area.getWidth() - minPanel),
-                                      juce::roundToInt ((float) area.getWidth() * node.ratio));
-        first = area.removeFromLeft (cut);
-        bar = area.removeFromLeft (splitW);
-        second = area;
-    }
-
-    Node* split = &node;
-    const int span = node.vertical ? first.getHeight() + splitW + second.getHeight()
-                                   : first.getWidth() + splitW + second.getWidth();
-    auto divider = std::make_unique<SplitBar> (! node.vertical,
-        [this, split]
+        if (overlap1D (x, r, other.getX(), other.getRight()) || overlap1D (moving.getX(), moving.getRight(), other.getX(), other.getRight()))
         {
-            dragSplit = split;
-            dragRatio = split->ratio;
-        },
-        [this, split, span] (int distance)
+            if (std::abs (y - other.getBottom()) <= snap)
+                y = other.getBottom();
+            else if (std::abs (b - other.getY()) <= snap)
+                b = other.getY();
+            else if (std::abs (y - other.getY()) <= snap)
+                y = other.getY();
+            else if (std::abs (b - other.getBottom()) <= snap)
+                b = other.getBottom();
+        }
+
+        moving.setBounds (x, y, juce::jmax (minW, r - x), juce::jmax (minH, b - y));
+    }
+
+    clampSlot (slots[indexOf (id)]);
+}
+
+void DockHost::separateFromOthers (DockId id)
+{
+    auto& moving = slots[indexOf (id)].bounds;
+
+    for (int i = 0; i < dockPanelCount; ++i)
+    {
+        if ((DockId) i == id || ! slots[(size_t) i].open)
+            continue;
+
+        const auto other = slots[(size_t) i].bounds;
+        const auto hit = moving.getIntersection (other);
+
+        if (hit.isEmpty())
+            continue;
+
+        if (hit.getWidth() <= hit.getHeight())
         {
-            const float delta = span > 0 ? (float) distance / (float) span : 0.0f;
-            split->ratio = juce::jlimit (0.12f, 0.88f, dragRatio + delta);
-            relayout();
-            changed();
-        });
-    divider->setBounds (bar);
-    addAndMakeVisible (*divider);
-    splitters.push_back (std::move (divider));
+            if (moving.getCentreX() < other.getCentreX())
+                moving.setRight (other.getX());
+            else
+                moving.setX (other.getRight());
+        }
+        else if (moving.getCentreY() < other.getCentreY())
+            moving.setBottom (other.getY());
+        else
+            moving.setY (other.getBottom());
 
-    collectSplitters (*node.first, first);
-    collectSplitters (*node.second, second);
-}
+        if (moving.getWidth() < minW)
+            moving.setWidth (minW);
 
-void DockHost::placeSplitters (Node& node, juce::Rectangle<int> area, int& index)
-{
-    if (node.kind != Node::Split || ! nodeShown (node))
-        return;
-
-    const bool leftShown = node.first != nullptr && nodeShown (*node.first);
-    const bool rightShown = node.second != nullptr && nodeShown (*node.second);
-
-    if (! leftShown || ! rightShown)
-    {
-        if (leftShown)
-            placeSplitters (*node.first, area, index);
-        else if (rightShown)
-            placeSplitters (*node.second, area, index);
-
-        return;
+        if (moving.getHeight() < minH)
+            moving.setHeight (minH);
     }
 
-    auto first = area, second = area;
-    juce::Rectangle<int> bar;
-
-    if (node.vertical)
-    {
-        const int cut = juce::jlimit (minPanel, juce::jmax (minPanel, area.getHeight() - minPanel),
-                                      juce::roundToInt ((float) area.getHeight() * node.ratio));
-        first = area.removeFromTop (cut);
-        bar = area.removeFromTop (splitW);
-        second = area;
-    }
-    else
-    {
-        const int cut = juce::jlimit (minPanel, juce::jmax (minPanel, area.getWidth() - minPanel),
-                                      juce::roundToInt ((float) area.getWidth() * node.ratio));
-        first = area.removeFromLeft (cut);
-        bar = area.removeFromLeft (splitW);
-        second = area;
-    }
-
-    if (index < (int) splitters.size())
-        splitters[(size_t) index++]->setBounds (bar);
-
-    placeSplitters (*node.first, first, index);
-    placeSplitters (*node.second, second, index);
-}
-
-bool DockHost::nodeShown (const Node& node) const
-{
-    if (node.kind == Node::Leaf)
-    {
-        if (node.panel == DockId::Browser && ! floating (DockId::Browser))
-            return false;
-
-        return wanted (node.panel) && ! floating (node.panel);
-    }
-
-    if (node.kind == Node::Tabs)
-    {
-        for (auto id : node.tabs)
-            if (id != DockId::Browser && wanted (id) && ! floating (id))
-                return true;
-
-        return false;
-    }
-
-    return (node.first != nullptr && nodeShown (*node.first))
-        || (node.second != nullptr && nodeShown (*node.second));
-}
-
-juce::Rectangle<int> DockHost::workArea() const
-{
-    auto area = getLocalBounds();
-
-    if (! floating (DockId::Browser))
-        area.removeFromLeft (drawerOpen ? drawerWidth + splitW : 18);
-
-    return area;
-}
-
-void DockHost::layoutDrawer (juce::Rectangle<int>& area)
-{
-    const bool showDrawer = ! floating (DockId::Browser);
-    auto* panel = frame (DockId::Browser);
-
-    if (drawerHandle != nullptr)
-        drawerHandle->setVisible (showDrawer && ! drawerOpen);
-
-    if (drawerSplit != nullptr)
-        drawerSplit->setVisible (showDrawer && drawerOpen);
-
-    if (! showDrawer)
-    {
-        if (panel != nullptr && ! floating (DockId::Browser))
-            panel->setVisible (false);
-
-        return;
-    }
-
-    if (! drawerOpen)
-    {
-        if (drawerHandle != nullptr)
-            drawerHandle->setBounds (area.removeFromLeft (18));
-
-        if (panel != nullptr)
-            panel->setVisible (false);
-
-        return;
-    }
-
-    if (panel != nullptr)
-    {
-        panel->setTabs ({}, 0);
-        panel->setVisible (true);
-        panel->setBounds (area.removeFromLeft (drawerWidth));
-        panel->toFront (false);
-    }
-
-    if (drawerSplit != nullptr)
-        drawerSplit->setBounds (area.removeFromLeft (splitW));
-}
-
-void DockHost::rebuild()
-{
-    splitters.clear();
-
-    for (auto& panel : frames)
-        if (panel != nullptr && ! floating (panel->getId()))
-            panel->setVisible (false);
-
-    auto area = getLocalBounds();
-    layoutDrawer (area);
-
-    if (root != nullptr)
-        layoutNode (*root, area);
-
-    if (root != nullptr)
-        collectSplitters (*root, area);
-
-    overlay->setBounds (getLocalBounds());
-    overlay->toFront (false);
-
-    if (drawerHandle != nullptr)
-        drawerHandle->toFront (false);
-}
-
-void DockHost::relayout()
-{
-    for (auto& panel : frames)
-        if (panel != nullptr && ! floating (panel->getId()))
-            panel->setVisible (false);
-
-    auto area = getLocalBounds();
-    layoutDrawer (area);
-
-    if (root != nullptr)
-        layoutNode (*root, area);
-
-    int index = 0;
-
-    if (root != nullptr)
-        placeSplitters (*root, area, index);
-
-    overlay->setBounds (getLocalBounds());
-    overlay->toFront (false);
-
-    if (drawerHandle != nullptr)
-        drawerHandle->toFront (false);
+    clampSlot (slots[indexOf (id)]);
 }
 
 void DockHost::resized()
 {
-    rebuild();
+    if (laidOut && lastHostSize.x > 0 && lastHostSize.y > 0
+        && (getWidth() != lastHostSize.x || getHeight() != lastHostSize.y))
+    {
+        const float sx = (float) getWidth() / (float) lastHostSize.x;
+        const float sy = (float) getHeight() / (float) lastHostSize.y;
+
+        for (auto& slot : slots)
+        {
+            if (! slot.placed)
+                continue;
+
+            slot.bounds = juce::Rectangle<float> ((float) slot.bounds.getX() * sx,
+                                                  (float) slot.bounds.getY() * sy,
+                                                  (float) slot.bounds.getWidth() * sx,
+                                                  (float) slot.bounds.getHeight() * sy).toNearestInt();
+        }
+    }
+
+    lastHostSize = { getWidth(), getHeight() };
+    applyBounds();
 }
 
 void DockHost::paint (juce::Graphics& g)
 {
-    g.fillAll (Colours::background);
+    g.fillAll (Colours::lane);
+
+    for (int y = 0; y < getHeight(); y += laneH)
+    {
+        const bool selected = ((y / laneH) % 2) == 1;
+        g.setColour (selected ? Colours::laneSelected : Colours::lane);
+        g.fillRect (0, y, getWidth(), laneH - 1);
+        g.setColour (Colours::line);
+        g.fillRect (0, y + laneH - 1, getWidth(), 1);
+    }
 }
 
 void DockHost::changed()
 {
-    if (onLayoutChanged)
+    if (onLayoutChanged && laidOut)
         onLayoutChanged();
-}
-
-juce::XmlElement* DockHost::writeNode (const Node& node) const
-{
-    auto* xml = new juce::XmlElement (node.kind == Node::Split ? "split" : node.kind == Node::Tabs ? "tabs" : "panel");
-
-    if (node.kind == Node::Leaf)
-        xml->setAttribute ("id", idName (node.panel));
-    else if (node.kind == Node::Tabs)
-    {
-        xml->setAttribute ("active", node.active);
-        juce::StringArray names;
-
-        for (auto id : node.tabs)
-            names.add (idName (id));
-
-        xml->setAttribute ("ids", names.joinIntoString (","));
-    }
-    else
-    {
-        xml->setAttribute ("vertical", node.vertical);
-        xml->setAttribute ("ratio", node.ratio);
-
-        if (node.first != nullptr)
-            xml->addChildElement (writeNode (*node.first));
-
-        if (node.second != nullptr)
-            xml->addChildElement (writeNode (*node.second));
-    }
-
-    return xml;
-}
-
-std::unique_ptr<DockHost::Node> DockHost::readNode (const juce::XmlElement& xml) const
-{
-    if (xml.hasTagName ("panel"))
-        return makeLeaf (idFrom (xml.getStringAttribute ("id")));
-
-    if (xml.hasTagName ("tabs"))
-    {
-        auto node = std::make_unique<Node>();
-        node->kind = Node::Tabs;
-
-        for (const auto& name : juce::StringArray::fromTokens (xml.getStringAttribute ("ids"), ",", {}))
-            node->tabs.push_back (idFrom (name));
-
-        if (node->tabs.empty())
-            return nullptr;
-
-        node->active = juce::jlimit (0, (int) node->tabs.size() - 1, xml.getIntAttribute ("active"));
-        node->panel = node->tabs[(size_t) node->active];
-        return node;
-    }
-
-    if (! xml.hasTagName ("split") || xml.getNumChildElements() < 2)
-        return nullptr;
-
-    auto node = std::make_unique<Node>();
-    node->kind = Node::Split;
-    node->vertical = xml.getBoolAttribute ("vertical");
-    node->ratio = (float) xml.getDoubleAttribute ("ratio", 0.5);
-    node->first = readNode (*xml.getChildElement (0));
-    node->second = readNode (*xml.getChildElement (1));
-
-    if (node->first == nullptr || node->second == nullptr)
-        return node->first != nullptr ? std::move (node->first) : std::move (node->second);
-
-    return node;
 }
 
 void DockHost::load (const juce::String& text)
@@ -1360,59 +679,34 @@ void DockHost::load (const juce::String& text)
     if (text.isEmpty())
         return;
 
-    if (auto xml = juce::parseXML (text))
+    auto xml = juce::parseXML (text);
+
+    if (xml == nullptr || ! xml->hasTagName ("windows"))
+        return;
+
+    for (auto* item : xml->getChildWithTagNameIterator ("panel"))
     {
-        browserDrawer = xml->getBoolAttribute ("browserDrawer", true);
-        drawerOpen = xml->getBoolAttribute ("drawerOpen", false);
-        drawerWidth = juce::jlimit (180, 420, xml->getIntAttribute ("drawerWidth", 268));
-        want[indexOf (DockId::Browser)] = true;
-
-        if (auto* layout = xml->getChildByName ("layout"))
-            if (layout->getNumChildElements() > 0)
-                if (auto parsed = readNode (*layout->getChildElement (0)))
-                    root = std::move (parsed);
-
-        for (auto* item : xml->getChildWithTagNameIterator ("float"))
-        {
-            const auto id = idFrom (item->getStringAttribute ("id"));
-            floats[indexOf (id)].bounds = { item->getIntAttribute ("x"), item->getIntAttribute ("y"),
-                                            item->getIntAttribute ("w", 420), item->getIntAttribute ("h", 320) };
-
-            if (item->getBoolAttribute ("open") && wanted (id))
-            {
-                removeFrom (root, id);
-                showFloat (id, floats[indexOf (id)].bounds);
-            }
-        }
+        const auto id = idFrom (item->getStringAttribute ("id"));
+        auto& slot = slots[indexOf (id)];
+        slot.open = item->getBoolAttribute ("open", slot.open);
+        const int w = item->getIntAttribute ("w", 0);
+        const int h = item->getIntAttribute ("h", 0);
+        slot.bounds = { item->getIntAttribute ("x"), item->getIntAttribute ("y"), w, h };
+        slot.placed = w >= minW && h >= minH;
     }
 
-    if (! floating (DockId::Browser))
-        keepBrowserInDrawer (drawerOpen);
-
-    rebuild();
+    laidOut = false;
+    applyBounds();
 }
 
 juce::String DockHost::save() const
 {
-    juce::XmlElement xml ("dock");
-    xml.setAttribute ("browserDrawer", browserDrawer);
-    xml.setAttribute ("drawerOpen", drawerOpen);
-    xml.setAttribute ("drawerWidth", drawerWidth);
-
-    if (root != nullptr)
-    {
-        auto* layout = xml.createNewChildElement ("layout");
-        layout->addChildElement (writeNode (*root));
-    }
+    juce::XmlElement xml ("windows");
 
     for (int i = 0; i < dockPanelCount; ++i)
     {
-        const auto& slot = floats[(size_t) i];
-
-        if (slot.bounds.isEmpty() && ! slot.open)
-            continue;
-
-        auto* item = xml.createNewChildElement ("float");
+        const auto& slot = slots[(size_t) i];
+        auto* item = xml.createNewChildElement ("panel");
         item->setAttribute ("id", idName ((DockId) i));
         item->setAttribute ("open", slot.open);
         item->setAttribute ("x", slot.bounds.getX());

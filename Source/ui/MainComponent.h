@@ -173,8 +173,8 @@ private:
 
     Stage::MenuButton recordButton, undoButton, redoButton;
     juce::TextButton fileButton, startButton, playButton, stopButton,
-                     metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, mixerButton, pocketButton, lyricsButton, browserButton, inspectorButton, snapButton, monitorButton, addTrackButton;
-    std::array<juce::TextButton, 4> workspaceButtons;
+                     metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, mixerButton, pocketButton, lyricsButton, browserButton, inspectorButton, snapButton, monitorButton, addTrackButton, openButton;
+    std::array<juce::TextButton, 3> workspaceButtons;
     juce::Label brandName, brandSub, projectLabel, cpuLabel, latencyLabel, rasterLabel, songLabel, saveLabel;
     Stage::ArrowButton recordMenuButton;            // everything about recording, beside the button that starts it
     juce::TextButton updateButton;                  // only there when the website has a newer version
@@ -304,9 +304,11 @@ private:
     Divider dockDivider, browserDivider { true }, inspectorDivider { true };
     int dockHeight = 0, heightBefore = 0;           // of the editor below the song. 0: as it fits
     int browserWidth = 268, inspectorWidth = 292, widthBefore = 0;
-    int workspace = 0;                              // 0 Produktion, 1 Aufnahme, 2 Mix, 3 Mastering
-    bool mixerWanted = true;                        // Produktion/Aufnahme choice, restored after Mix/Mastering
+    int workspace = 0;                              // 0 Produktion, 1 Aufnahme, 2 Mix
+    bool mixerWanted = true;
     bool applyingScale = false;
+    void showOpenMenu();
+    void setPanelOpen (DockId, bool);
 
     juce::int64 openEmpty = 0;                      // the empty track the piano roll is open for
     std::set<juce::int64> openInstruments;          // tracks that have it beside the piano roll

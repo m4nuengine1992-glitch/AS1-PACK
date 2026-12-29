@@ -14,7 +14,7 @@ inline constexpr int dockPanelCount = (int) DockId::Count;
 
 juce::String dockTitle (DockId);
 
-/** One dockable panel: a header to drag, and the existing view underneath. */
+/** One movable panel. The close cross sits in the top-right of the panel itself. */
 class DockFrame final : public juce::Component
 {
 public:
@@ -24,30 +24,58 @@ public:
     juce::Component& getContent() noexcept              { return *content; }
 
     std::function<void (DockFrame&, const juce::MouseEvent&)> onDragStart, onDrag, onDragEnd;
-    std::function<void (int tab)> onTab;
-
-    void setTabs (const juce::StringArray& names, int active);
-    void setFloating (bool);
-    bool isFloating() const noexcept                    { return floating; }
+    std::function<void (DockFrame&, const juce::MouseEvent&)> onResizeStart, onResize, onResizeEnd;
+    std::function<void (DockId)> onClose;
+    std::function<void (DockFrame&)> onRaise;
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    juce::MouseCursor getMouseCursor() override;
 
 private:
+    enum class Hit { None, Move, Left, Right, Top, Bottom, TopLeft, TopRight, BottomLeft, BottomRight };
+
+    Hit hitTestEdge (juce::Point<int>) const;
+    juce::Rectangle<int> closeArea() const;
+
+    struct CloseButton final : public juce::Component
+    {
+        std::function<void()> onClose;
+        bool hot = false;
+
+        void paint (juce::Graphics& g) override
+        {
+            g.setColour (hot ? Colours::text : Colours::dim);
+            g.drawLine (4.0f, 4.0f, (float) getWidth() - 4.0f, (float) getHeight() - 4.0f, 1.6f);
+            g.drawLine ((float) getWidth() - 4.0f, 4.0f, 4.0f, (float) getHeight() - 4.0f, 1.6f);
+        }
+
+        void mouseEnter (const juce::MouseEvent&) override { hot = true; repaint(); }
+        void mouseExit (const juce::MouseEvent&) override  { hot = false; repaint(); }
+        void mouseUp (const juce::MouseEvent& e) override
+        {
+            if (getLocalBounds().contains (e.getPosition()) && onClose)
+                onClose();
+        }
+    };
+
     DockId id;
     juce::Component* content = nullptr;
-    juce::StringArray tabs;
-    int activeTab = 0;
-    bool floating = false;
+    CloseButton close;
+    Hit hover = Hit::None;
+    Hit active = Hit::None;
     bool dragging = false;
+    bool closeHot = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DockFrame)
 };
 
-/** Docks, floats, splits and tabs for the main panels. */
+/** Free windows on the track-lane surface. Nearby edges dock; a docked panel can be dragged free. */
 class DockHost final : public juce::Component
 {
 public:
@@ -60,16 +88,18 @@ public:
     bool isPanelFloating (DockId) const;
     void dockPanel (DockId);
 
-    /** The browser sits in a side drawer unless it is a floating window. */
     void setBrowserDrawerOpen (bool);
-    bool isBrowserDrawerOpen() const noexcept           { return drawerOpen; }
-    bool isBrowserInDrawer() const noexcept             { return browserDrawer; }
+    bool isBrowserDrawerOpen() const noexcept           { return wanted (DockId::Browser); }
+    bool isBrowserInDrawer() const noexcept             { return false; }
 
     void load (const juce::String& xml);
     juce::String save() const;
     void closeFloats();
     void dismissFloat (DockId);
     void floatMoved (DockId);
+
+    juce::StringArray closedTitles() const;
+    void showClosedMenu (juce::Component& target);
 
     std::function<void()> onLayoutChanged;
     std::function<void (DockId)> onPanelClosed;
@@ -81,80 +111,43 @@ public:
     void beginDrag (DockFrame&, const juce::MouseEvent&);
     void dragTo (const juce::MouseEvent&);
     void endDrag (const juce::MouseEvent&);
-    void selectTab (DockId group, int tab);
+    void beginResize (DockFrame&, const juce::MouseEvent&);
+    void resizeTo (const juce::MouseEvent&);
+    void endResize (const juce::MouseEvent&);
+    void closePanel (DockId);
+    void raisePanel (DockId);
 
 private:
-    struct Node
+    struct Slot
     {
-        enum Kind { Split, Tabs, Leaf } kind = Leaf;
-        bool vertical = false;
-        float ratio = 0.5f;
-        DockId panel = DockId::Browser;
-        std::vector<DockId> tabs;
-        int active = 0;
-        std::unique_ptr<Node> first, second;
-    };
-
-    struct FloatSlot
-    {
-        std::unique_ptr<juce::DocumentWindow> window;
         juce::Rectangle<int> bounds;
         bool open = false;
+        bool placed = false;
     };
 
-    class Overlay;
-
-    static std::unique_ptr<Node> makeLeaf (DockId);
-    static std::unique_ptr<Node> makeDefault();
-    static std::unique_ptr<Node> clone (const Node&);
-    static bool contains (const Node&, DockId);
-    static DockId firstPanel (const Node&);
-    std::unique_ptr<Node> pruned (const Node&) const;
-    void removeFrom (std::unique_ptr<Node>&, DockId);
-    void insertBeside (std::unique_ptr<Node>&, DockId moving, DockId target, int side);
-    void insertTab (std::unique_ptr<Node>&, DockId moving, DockId target);
-    void restoreDefaultSlot (DockId);
+    static int indexOf (DockId id)                      { return (int) id; }
     bool wanted (DockId) const;
-    bool floating (DockId) const;
     DockFrame* frame (DockId);
-    void rebuild();
-    void relayout();
-    bool nodeShown (const Node&) const;
-    juce::Rectangle<int> workArea() const;
-    void layoutDrawer (juce::Rectangle<int>&);
-    void layoutNode (Node&, juce::Rectangle<int>);
-    void collectSplitters (Node&, juce::Rectangle<int>);
-    void placeSplitters (Node&, juce::Rectangle<int>, int& index);
-    Node* hitNode (Node&, juce::Point<int>, juce::Rectangle<int>, juce::Rectangle<int>& area) const;
-    void showFloat (DockId, juce::Rectangle<int>);
-    void hideFloat (DockId, bool keepBounds);
-    void keepBrowserInDrawer (bool open);
-    void rememberFloat (DockId);
+    void placeDefaults();
+    void applyBounds();
+    void clampSlot (Slot&);
+    void snapPanel (DockId);
+    void keepOnSurface (DockId);
+    void separateFromOthers (DockId);
+    juce::Rectangle<int> defaultBounds (DockId) const;
     void changed();
-    juce::XmlElement* writeNode (const Node&) const;
-    std::unique_ptr<Node> readNode (const juce::XmlElement&) const;
 
     std::array<std::unique_ptr<DockFrame>, dockPanelCount> frames;
-    std::array<bool, dockPanelCount> want {};
-    std::array<FloatSlot, dockPanelCount> floats;
-    std::unique_ptr<Node> root;
-    std::unique_ptr<Overlay> overlay;
-    std::unique_ptr<juce::Component> drawerHandle;
-    std::unique_ptr<juce::Component> drawerSplit;
-    std::vector<std::unique_ptr<juce::Component>> splitters;
-
-    bool browserDrawer = true;
-    bool drawerOpen = false;
-    int drawerWidth = 268;
-    int drawerWidthBefore = 268;
-    Node* dragSplit = nullptr;
-    float dragRatio = 0.5f;
+    std::array<Slot, dockPanelCount> slots {};
+    bool laidOut = false;
+    juce::Point<int> lastHostSize;
 
     DockId dragging = DockId::Count;
+    DockId resizing = DockId::Count;
     juce::Point<int> dragOffset;
-    int hoverSide = -1;          // 0 left, 1 right, 2 top, 3 bottom, 4 tab
-    DockId hoverTarget = DockId::Count;
-    juce::Rectangle<int> hoverArea;
+    juce::Rectangle<int> resizeStart;
+    juce::Point<int> resizeOrigin;
+    int resizeHit = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DockHost)
 };

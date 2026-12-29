@@ -57,10 +57,7 @@ void MainComponent::openNotes (juce::int64 trackID)
     if (arrange.getSelectedTrack() != trackID)
         arrange.select (trackID, 0);
 
-    if (dockButton.getToggleState())
-        updateDock();
-    else
-        dockButton.triggerClick();
+    setPanelOpen (DockId::Editor, true);
 }
 
 void MainComponent::showRecordMenu()
