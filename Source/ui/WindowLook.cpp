@@ -15,7 +15,7 @@
 
 namespace
 {
-constexpr float corner = 8.0f;
+constexpr float corner = 0.0f;
 
 void applyStudioColours (juce::LookAndFeel& look)
 {
@@ -261,7 +261,7 @@ void WindowLook::drawResizableWindowBorder (juce::Graphics& g, int w, int h, con
 void WindowLook::drawPopupMenuBackgroundWithOptions (juce::Graphics& g, int w, int h, const juce::PopupMenu::Options&)
 {
     g.setColour (findColour (juce::PopupMenu::backgroundColourId));
-    g.fillRoundedRectangle (juce::Rectangle<float> (0.0f, 0.0f, (float) w, (float) h), 8.0f);
+    g.fillRect (0, 0, w, h);
     g.setColour (Colours::line);
-    g.drawRoundedRectangle (juce::Rectangle<float> (0.5f, 0.5f, (float) w - 1.0f, (float) h - 1.0f), 8.0f, 1.0f);
+    g.drawRect (0, 0, w, h, 1);
 }
