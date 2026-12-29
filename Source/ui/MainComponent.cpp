@@ -255,7 +255,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
 
     for (const auto& [id, colour] : std::initializer_list<std::pair<int, juce::Colour>> {
              { juce::ResizableWindow::backgroundColourId, Colours::background },
-             { juce::TextButton::buttonColourId, Colours::raised },          { juce::TextButton::buttonOnColourId, juce::Colour (0xff1E3A38) },
+             { juce::TextButton::buttonColourId, Colours::raised },          { juce::TextButton::buttonOnColourId, Colours::raised },
              { juce::TextButton::textColourOffId, Colours::text },           { juce::TextButton::textColourOnId, Colours::accent },
              { juce::ComboBox::backgroundColourId, Colours::key },           { juce::ComboBox::outlineColourId, Colours::outline },
              { juce::ComboBox::textColourId, Colours::text },                { juce::ComboBox::arrowColourId, Colours::dim },
@@ -408,7 +408,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         button->setColour (juce::TextButton::textColourOnId, juce::Colours::white);
     }
 
-    playButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff163532));
+    playButton.setColour (juce::TextButton::buttonColourId, Colours::raised);
     playButton.setColour (juce::TextButton::textColourOffId, Colours::accent);
     playButton.setClickingTogglesState (true);
     recordButton.setColour (juce::TextButton::textColourOffId, Colours::red);
@@ -1596,7 +1596,12 @@ void MainComponent::setWorkspace (int next)
     settings.setValue ("workspace", workspace);
 
     for (int i = 0; i < 3; ++i)
-        workspaceButtons[(size_t) i].setToggleState (i == workspace, juce::dontSendNotification);
+    {
+        auto& button = workspaceButtons[(size_t) i];
+        button.setToggleState (i == workspace, juce::dontSendNotification);
+        button.setColour (juce::TextButton::buttonOnColourId, Colours::raised);
+        button.setColour (juce::TextButton::textColourOnId, i == 1 ? Colours::red : i == 2 ? Colours::secondary : Colours::accent);
+    }
 
     inspector.setWorkspace (workspace);
     updateDock();
@@ -2085,13 +2090,14 @@ void MainComponent::paint (juce::Graphics& g)
     g.setColour (Colours::panel);
     g.fillRect (0, 0, getWidth(), 40);
     g.fillRect (0, 40, getWidth(), 56);
-    g.fillRect (0, getHeight() - 28, getWidth(), 28);
+    g.fillRect (0, getHeight() - 58, getWidth(), 58);
     g.setColour (Colours::line);
     g.drawHorizontalLine (39, 0.0f, (float) getWidth());
     g.drawHorizontalLine (95, 0.0f, (float) getWidth());
+    g.drawHorizontalLine (getHeight() - 58, 0.0f, (float) getWidth());
     g.drawHorizontalLine (getHeight() - 28, 0.0f, (float) getWidth());
     g.setColour (Colours::raised);
-    g.fillRoundedRectangle (10.0f, 9.0f, 22.0f, 22.0f, 7.0f);
+    g.fillRect (10, 9, 22, 22);
     g.setColour (Colours::accent);
     g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
     g.drawText ("A1", 10, 9, 22, 22, juce::Justification::centred);
@@ -2113,42 +2119,62 @@ void MainComponent::resized()
     title.removeFromLeft (6);
     openButton.setBounds (title.removeFromLeft (72).withSizeKeepingCentre (72, 28));
     title.removeFromLeft (10);
-    const int projectW = juce::jlimit (40, 220, title.getWidth() - 280);
+    const int projectW = juce::jlimit (40, 220, title.getWidth() - 140);
     projectLabel.setBounds (title.removeFromLeft (juce::jmax (0, projectW)));
 
     updateButton.setBounds (title.removeFromRight (updateButton.isVisible() ? juce::jmin (120, title.getWidth()) : 0));
 
-    auto spaces = title.withSizeKeepingCentre (juce::jmin (title.getWidth(), 280), 32);
-    const int spaceW = juce::jmax (1, spaces.getWidth() / 3);
-
-    for (auto& button : workspaceButtons)
-    {
-        button.setBounds (spaces.removeFromLeft (spaceW).reduced (2, 2));
-        button.toFront (false);
-    }
-
     auto transport = bounds.removeFromTop (56).reduced (10, 8);
-    const auto place = [&transport] (juce::Component& component, int width, int gap = 6)
+    const int rowH = transport.getHeight();
+    const bool tight = getWidth() < 1500;
+    const int gap = tight ? 4 : 6;
+    const auto place = [&transport, rowH] (juce::Component& component, int width, int after = 6)
     {
-        component.setBounds (transport.removeFromLeft (width));
-        transport.removeFromLeft (gap);
+        component.setBounds (transport.removeFromLeft (juce::jmax (1, width)).withHeight (rowH));
+        transport.removeFromLeft (after);
     };
 
-    place (startButton, 36);
-    place (playButton, 64);
-    place (stopButton, 64);
-    place (recordButton, 88, 2);
-    place (recordMenuButton, 24, 10);
-    place (timeLabel, 168, 8);
-    tempoLabel.setBounds (transport.removeFromLeft (36));
-    place (tempo, 108, 8);
-    place (metre, 64, 8);
-    place (metronomeButton, 84);
-    place (loopButton, 52);
-    place (undoButton, 56);
-    place (redoButton, 56);
-    latencyLabel.setBounds (transport.removeFromRight (110));
-    cpuLabel.setBounds (transport.removeFromRight (80));
+    place (startButton, 36, gap);
+    place (playButton, tight ? 56 : 64, gap);
+    place (stopButton, tight ? 56 : 64, gap);
+    place (recordButton, tight ? 80 : 88, 2);
+    place (recordMenuButton, 24, tight ? 6 : 10);
+    place (timeLabel, tight ? 128 : 168, tight ? 6 : 8);
+    tempoLabel.setBounds (transport.removeFromLeft (36).withHeight (rowH));
+    place (tempo, tight ? 88 : 108, tight ? 6 : 8);
+    place (metre, 64, tight ? 6 : 8);
+    place (metronomeButton, tight ? 76 : 84, gap);
+    place (loopButton, 52, gap);
+    place (undoButton, 56, gap);
+    place (redoButton, 56, gap);
+
+    const int spaceGap = 4;
+    int spaceW[] { 96, 88, 52 };
+    const int spaceNeed = spaceW[0] + spaceW[1] + spaceW[2] + spaceGap * 2;
+    int latW = tight ? 96 : 110, cpuW = tight ? 68 : 80;
+
+    if (transport.getWidth() < spaceNeed + latW + cpuW)
+    {
+        latW = juce::jlimit (0, latW, transport.getWidth() - spaceNeed - cpuW);
+        cpuW = juce::jlimit (0, cpuW, transport.getWidth() - spaceNeed - latW);
+    }
+
+    latencyLabel.setBounds (transport.removeFromRight (juce::jmax (0, latW)).withHeight (rowH));
+    cpuLabel.setBounds (transport.removeFromRight (juce::jmax (0, cpuW)).withHeight (rowH));
+
+    if (spaceNeed > transport.getWidth() && transport.getWidth() > 0)
+    {
+        const int fit = juce::jmax (40, (transport.getWidth() - spaceGap * 2) / 3);
+        spaceW[0] = juce::jmin (spaceW[0], juce::jmax (fit, 72));
+        spaceW[1] = juce::jmin (spaceW[1], juce::jmax (fit, 68));
+        spaceW[2] = juce::jmin (spaceW[2], juce::jmax (fit, 40));
+    }
+
+    for (int i = 0; i < 3; ++i)
+    {
+        place (workspaceButtons[(size_t) i], spaceW[i], i == 2 ? 0 : spaceGap);
+        workspaceButtons[(size_t) i].toFront (false);
+    }
 
     auto status = bounds.removeFromBottom (28).reduced (10, 2);
     saveLabel.setBounds (status.removeFromRight (140));

@@ -4,6 +4,7 @@
 
 ArrangeView::ArrangeView (Session& s, PlaybackEngine& e)  : session (s), engine (e)
 {
+    setOpaque (true);
     setWantsKeyboardFocus (true); // otherwise a click hands the keys to the next best slider
     formats.registerBasicFormats();
     addAndMakeVisible (headerArea);
@@ -2357,6 +2358,8 @@ void ArrangeView::paint (juce::Graphics& g)
     paintLyrics (g);
 
     const auto lanes = getLanes();
+    paintTrackSurface (g, getLocalBounds().withTrimmedLeft (headerWidth).withTrimmedTop (rulerHeight),
+                       lanes.getY(), lanes.getX(), false);
     const auto& song = session.getSong();
     const juce::Graphics::ScopedSaveState state (g);
     g.reduceClipRegion (lanes);

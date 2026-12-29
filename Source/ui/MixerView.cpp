@@ -741,7 +741,7 @@ void MixerView::update()
     master->update();
 }
 
-void MixerView::paint (juce::Graphics& g)       { g.fillAll (juce::Colour (0xff141820)); }
+void MixerView::paint (juce::Graphics& g)       { g.fillAll (Colours::lane); }
 
 void MixerView::resized()
 {

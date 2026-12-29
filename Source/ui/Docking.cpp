@@ -9,7 +9,6 @@ constexpr int minW = 160;
 constexpr int minH = 120;
 constexpr int closeSize = 18;
 constexpr int topBand = 22;
-constexpr int laneH = TrackHeader::usualHeight;
 
 juce::String idName (DockId id)
 {
@@ -662,16 +661,7 @@ void DockHost::resized()
 
 void DockHost::paint (juce::Graphics& g)
 {
-    g.fillAll (Colours::lane);
-
-    for (int y = 0; y < getHeight(); y += laneH)
-    {
-        const bool selected = ((y / laneH) % 2) == 1;
-        g.setColour (selected ? Colours::laneSelected : Colours::lane);
-        g.fillRect (0, y, getWidth(), laneH - 1);
-        g.setColour (Colours::line);
-        g.fillRect (0, y + laneH - 1, getWidth(), 1);
-    }
+    paintTrackSurface (g, getLocalBounds());
 }
 
 void DockHost::changed()
