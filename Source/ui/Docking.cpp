@@ -162,15 +162,15 @@ void DockFrame::mouseDown (const juce::MouseEvent& e)
             x += w + 4;
         }
     }
-
-    if (onDragStart)
-        onDragStart (*this, e);
 }
 
 void DockFrame::mouseDrag (const juce::MouseEvent& e)
 {
     if (e.getDistanceFromDragStart() < 6 && ! dragging)
         return;
+
+    if (! dragging && onDragStart)
+        onDragStart (*this, e);
 
     dragging = true;
 
@@ -575,20 +575,65 @@ void DockHost::setPanel (DockId id, juce::Component& content)
     addChildComponent (*slot);
 }
 
+void DockHost::keepBrowserInDrawer (bool open)
+{
+    browserDrawer = true;
+    drawerOpen = open;
+    want[indexOf (DockId::Browser)] = true;
+    hideFloat (DockId::Browser, true);
+    floats[indexOf (DockId::Browser)].bounds = {};
+}
+
 void DockHost::setPanelWanted (DockId id, bool should)
 {
-    if (want[indexOf (id)] == should)
+    if (id == DockId::Browser)
+    {
+        if (should && floating (id) && floats[indexOf (id)].bounds.getWidth() > 40)
+        {
+            want[indexOf (id)] = true;
+            showFloat (id, floats[indexOf (id)].bounds);
+            rebuild();
+            changed();
+            return;
+        }
+
+        keepBrowserInDrawer (should);
+        rebuild();
+        changed();
         return;
+    }
 
     want[indexOf (id)] = should;
 
     if (! should)
         hideFloat (id, true);
-    else if (floats[indexOf (id)].bounds.getWidth() > 40)
+    else if (floating (id) || floats[indexOf (id)].open)
+        showFloat (id, floats[indexOf (id)].bounds.getWidth() > 40 ? floats[indexOf (id)].bounds
+                                                                   : juce::Rectangle<int> (80, 80, 420, 320));
+    else if (floats[indexOf (id)].bounds.getWidth() > 40 && floats[indexOf (id)].open)
         showFloat (id, floats[indexOf (id)].bounds);
-    else if (id == DockId::Browser && browserDrawer)
-        drawerOpen = true;
     else if (root == nullptr || ! contains (*root, id))
+        restoreDefaultSlot (id);
+
+    rebuild();
+    changed();
+}
+
+void DockHost::dockPanel (DockId id)
+{
+    if (id == DockId::Browser)
+    {
+        keepBrowserInDrawer (true);
+        rebuild();
+        changed();
+        return;
+    }
+
+    hideFloat (id, true);
+    floats[indexOf (id)].bounds = {};
+    want[indexOf (id)] = true;
+
+    if (root == nullptr || ! contains (*root, id))
         restoreDefaultSlot (id);
 
     rebuild();
@@ -597,11 +642,7 @@ void DockHost::setPanelWanted (DockId id, bool should)
 
 void DockHost::setBrowserDrawerOpen (bool open)
 {
-    browserDrawer = true;
-    drawerOpen = open;
-    want[indexOf (DockId::Browser)] = true;
-    hideFloat (DockId::Browser, true);
-    floats[indexOf (DockId::Browser)].bounds = {};
+    keepBrowserInDrawer (open);
     rebuild();
     changed();
 }
@@ -657,6 +698,7 @@ void DockHost::showFloat (DockId id, juce::Rectangle<int> bounds)
 
         slot.window = std::make_unique<FloatWindow> (*this, id);
         WindowLook::darkenTitleBar (*slot.window);
+        slot.window->setAlwaysOnTop (true);
     }
 
     panel->setFloating (true);
@@ -664,6 +706,7 @@ void DockHost::showFloat (DockId id, juce::Rectangle<int> bounds)
     slot.window->setContentNonOwned (panel, true);
     slot.window->setBounds (bounds);
     slot.window->setVisible (true);
+    slot.window->setAlwaysOnTop (true);
     slot.window->toFront (true);
 }
 
@@ -692,7 +735,12 @@ void DockHost::hideFloat (DockId id, bool keepBounds)
 void DockHost::dismissFloat (DockId id)
 {
     hideFloat (id, true);
-    want[indexOf (id)] = false;
+
+    if (id == DockId::Browser)
+        keepBrowserInDrawer (false);
+    else
+        want[indexOf (id)] = false;
+
     rebuild();
     changed();
 
@@ -814,21 +862,15 @@ void DockHost::endDrag (const juce::MouseEvent&)
 
     const auto local = getLocalPoint (nullptr, juce::Desktop::getMousePosition());
 
-    if (id == DockId::Browser && getLocalBounds().contains (local) && local.x < 48)
+    if (id == DockId::Browser)
     {
-        hideFloat (id, true);
-        floats[indexOf (id)].bounds = {};
-        browserDrawer = true;
-        drawerOpen = true;
-        want[indexOf (id)] = true;
+        if (getLocalBounds().contains (local) && local.x < 48)
+            keepBrowserInDrawer (true);
     }
     else if (hoverSide >= 0 && hoverTarget != DockId::Count && hoverTarget != id)
     {
         hideFloat (id, true);
         floats[indexOf (id)].bounds = {};
-
-        if (id == DockId::Browser)
-            browserDrawer = false;
 
         if (root == nullptr)
             root = makeDefault();
@@ -1110,7 +1152,7 @@ bool DockHost::nodeShown (const Node& node) const
 {
     if (node.kind == Node::Leaf)
     {
-        if (node.panel == DockId::Browser && browserDrawer && ! floating (DockId::Browser))
+        if (node.panel == DockId::Browser && ! floating (DockId::Browser))
             return false;
 
         return wanted (node.panel) && ! floating (node.panel);
@@ -1119,7 +1161,7 @@ bool DockHost::nodeShown (const Node& node) const
     if (node.kind == Node::Tabs)
     {
         for (auto id : node.tabs)
-            if (wanted (id) && ! floating (id) && ! (id == DockId::Browser && browserDrawer))
+            if (id != DockId::Browser && wanted (id) && ! floating (id))
                 return true;
 
         return false;
@@ -1133,7 +1175,7 @@ juce::Rectangle<int> DockHost::workArea() const
 {
     auto area = getLocalBounds();
 
-    if (browserDrawer && wanted (DockId::Browser) && ! floating (DockId::Browser))
+    if (! floating (DockId::Browser))
         area.removeFromLeft (drawerOpen ? drawerWidth + splitW : 18);
 
     return area;
@@ -1141,11 +1183,11 @@ juce::Rectangle<int> DockHost::workArea() const
 
 void DockHost::layoutDrawer (juce::Rectangle<int>& area)
 {
-    const bool showDrawer = browserDrawer && wanted (DockId::Browser) && ! floating (DockId::Browser);
+    const bool showDrawer = ! floating (DockId::Browser);
     auto* panel = frame (DockId::Browser);
 
     if (drawerHandle != nullptr)
-        drawerHandle->setVisible (showDrawer);
+        drawerHandle->setVisible (showDrawer && ! drawerOpen);
 
     if (drawerSplit != nullptr)
         drawerSplit->setVisible (showDrawer && drawerOpen);
@@ -1323,6 +1365,7 @@ void DockHost::load (const juce::String& text)
         browserDrawer = xml->getBoolAttribute ("browserDrawer", true);
         drawerOpen = xml->getBoolAttribute ("drawerOpen", false);
         drawerWidth = juce::jlimit (180, 420, xml->getIntAttribute ("drawerWidth", 268));
+        want[indexOf (DockId::Browser)] = true;
 
         if (auto* layout = xml->getChildByName ("layout"))
             if (layout->getNumChildElements() > 0)
@@ -1342,6 +1385,9 @@ void DockHost::load (const juce::String& text)
             }
         }
     }
+
+    if (! floating (DockId::Browser))
+        keepBrowserInDrawer (drawerOpen);
 
     rebuild();
 }

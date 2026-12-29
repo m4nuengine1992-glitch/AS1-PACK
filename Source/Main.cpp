@@ -78,6 +78,13 @@ private:
 
         MainComponent& getMain()            { return *static_cast<MainComponent*> (getContentComponent()); }
         void closeButtonPressed() override  { getInstance()->systemRequestedQuit(); }
+        void resized() override
+        {
+            DocumentWindow::resized();
+
+            if (auto* main = dynamic_cast<MainComponent*> (getContentComponent()))
+                main->applyWindowScale();
+        }
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Window)
     };
