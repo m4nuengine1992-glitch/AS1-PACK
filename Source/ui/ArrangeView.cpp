@@ -648,6 +648,7 @@ void ArrangeView::mouseMove (const juce::MouseEvent& e)
         case Drag::fadeOut:     setMouseCursor (juce::MouseCursor::PointingHandCursor); break;
         case Drag::none:
         case Drag::seek:
+        case Drag::zoomRuler:
         case Drag::range:
         case Drag::point:
         case Drag::gain:
@@ -700,7 +701,12 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
         dragTime = juce::jmax (0.0, snap (dragTime, e.mods));
 
         if (drag == Drag::seek)
+        {
+            zoomDragAnchorX = e.x;
+            zoomDragStartY = e.y;
+            zoomDragLastY = e.y;
             engine.seek (dragTime);
+        }
 
         return;
     }
@@ -1372,7 +1378,25 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
 
     if (drag == Drag::seek)
     {
-        engine.seek (juce::jmax (0.0, snap (time, e.mods)));
+        if (std::abs (e.y - zoomDragStartY) > 4 && std::abs (e.y - zoomDragStartY) >= std::abs (e.x - zoomDragAnchorX))
+        {
+            drag = Drag::zoomRuler;
+            zoomDragLastY = e.y;
+            setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+        }
+        else
+        {
+            engine.seek (juce::jmax (0.0, snap (time, e.mods)));
+            return;
+        }
+    }
+
+    if (drag == Drag::zoomRuler)
+    {
+        const int dy = e.y - zoomDragLastY;
+        zoomDragLastY = e.y;
+        if (dy != 0)
+            zoom (std::exp ((double) dy * 0.015), zoomDragAnchorX);
         return;
     }
 
@@ -1497,6 +1521,7 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
 
         case Drag::none:
         case Drag::seek:
+        case Drag::zoomRuler:
         case Drag::range:
         case Drag::move:
         case Drag::point:
@@ -1662,7 +1687,7 @@ void ArrangeView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWh
 {
     if (e.mods.isAltDown())
         zoomTracks (std::exp (wheel.deltaY * 0.8));
-    else if (e.mods.isCtrlDown())
+    else if (e.mods.isCtrlDown() || e.y < rulerHeight)
         zoom (std::exp (wheel.deltaY * 1.2), e.x);
     else if (e.mods.isShiftDown() || std::abs (wheel.deltaX) > std::abs (wheel.deltaY))
         horizontal.setCurrentRangeStart (scrollSeconds - (e.mods.isShiftDown() ? wheel.deltaY : wheel.deltaX) * 300.0 / pixelsPerSecond, juce::sendNotificationSync);
@@ -2339,17 +2364,22 @@ void ArrangeView::paintRuler (juce::Graphics& g)
 
 void ArrangeView::paint (juce::Graphics& g)
 {
-    g.fillAll (Colours::background);
-    g.setColour (Colours::panel);
-    g.fillRect (0, rulerHeight, headerWidth, getHeight() - rulerHeight);
+    g.fillAll (Colours::lane);
+    const auto lanes = getLanes();
+    paintTrackSurface (g, getLocalBounds().withTrimmedTop (rulerHeight),
+                       lanes.getY(), lanes.getX(), true);
+
+    const int headersBottom = headers.empty() ? rulerHeight : juce::jmin (getHeight(), getRowY ((int) headers.size() - 1) + getRowHeight ((int) headers.size() - 1));
+    if (headersBottom > rulerHeight)
+    {
+        g.setColour (Colours::panel);
+        g.fillRect (0, rulerHeight, headerWidth, headersBottom - rulerHeight);
+    }
+
     paintRuler (g);
     paintSections (g);
     paintTempo (g);
     paintLyrics (g);
-
-    const auto lanes = getLanes();
-    paintTrackSurface (g, getLocalBounds().withTrimmedLeft (headerWidth).withTrimmedTop (rulerHeight),
-                       lanes.getY(), lanes.getX(), false);
     const auto& song = session.getSong();
     const juce::Graphics::ScopedSaveState state (g);
     g.reduceClipRegion (lanes);

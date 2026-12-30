@@ -20,17 +20,17 @@ inline juce::String utf8 (const char* text)     { return juce::String::fromUTF8 
 // restrained orange primary accent, professional green meters, low-saturation track colours.
 namespace Colours
 {
-const juce::Colour background { 0xff131519 }, panel { 0xff1B1E23 }, raised { 0xff252931 },
-                   lane { 0xff16181D }, laneSelected { 0xff1E2229 },
-                   line { 0xff303540 }, text { 0xffE6E8EC }, dim { 0xff9299A5 }, key { 0xff262A32 }, outline { 0xff434A57 },
-                   clip { 0xff2A323D }, clipSelected { 0xff35414F }, wave { 0xff2CC96F },
-                   wine { 0xff7E5555 }, berry { 0xff705678 }, violet { 0xff55627E }, plum { 0xff4A6B8A }, smoke { 0xff43727A }, slate { 0xff4D7B65 },
-                   accent { 0xffE07A2F }, onAccent { 0xff14161A }, red { 0xffD94A43 },
-                   warning { 0xffD9A93A }, secondary { 0xff8C6F43 };
+const juce::Colour background { 0xff111417 }, panel { 0xff252A30 }, raised { 0xff323840 },
+                   lane { 0xff161A1E }, laneSelected { 0xff1E2329 },
+                   line { 0xff464E57 }, text { 0xffE6EAEE }, dim { 0xff89929A }, key { 0xff2C323A }, outline { 0xff89929A },
+                   clip { 0xff2E353E }, clipSelected { 0xff3D4752 }, wave { 0xffC69A35 },
+                   wine { 0xffD04B32 }, berry { 0xffA64C65 }, violet { 0xff8870B4 }, plum { 0xff347EA8 }, smoke { 0xff287DAD }, slate { 0xff729347 },
+                   accent { 0xffD8DFE6 }, onAccent { 0xff111417 }, red { 0xffA9322B },
+                   warning { 0xffC69A35 }, secondary { 0xffC18A32 };
 
 // To choose from. Track::colour counts from 1, without one a track has the colour of its kind, see Stage::getTint().
-const std::array<std::pair<const char*, juce::Colour>, 8> tracks { { { "Stahlblau", plum }, { "Salbei", slate }, { "Bernstein", secondary }, { "Pflaume", berry },
-    { "Schiefer", smoke }, { "Altrosa", wine }, { "Indigo", violet }, { "Stahl", juce::Colour (0xff6D7480) } } };
+const std::array<std::pair<const char*, juce::Colour>, 8> tracks { { { "Synth", plum }, { "Guitar", slate }, { "Bass", secondary }, { "Vocals", berry },
+    { "FX", violet }, { "Drums", wine }, { "Electric", smoke }, { "Steel", juce::Colour (0xff89929A) } } };
 
 inline juce::Colour forTrack (int colour)       { return colour > 0 ? tracks[(size_t) juce::jlimit (1, 8, colour) - 1].second : juce::Colours::transparentBlack; }
 

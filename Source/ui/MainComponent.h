@@ -174,7 +174,7 @@ private:
 
     Stage::MenuButton recordButton, undoButton, redoButton;
     juce::TextButton fileButton, startButton, playButton, stopButton,
-                     metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, mixerButton, pocketButton, lyricsButton, browserButton, inspectorButton, snapButton, monitorButton, addTrackButton, openButton;
+                     metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, mixerButton, pocketButton, lyricsButton, mixerChannelsButton, mixerWidthButton, browserButton, inspectorButton, snapButton, monitorButton, addTrackButton, openButton;
     std::array<juce::TextButton, 3> workspaceButtons;
     juce::Label brandName, brandSub, projectLabel, cpuLabel, latencyLabel, rasterLabel, songLabel, saveLabel;
     Stage::ArrowButton recordMenuButton;            // everything about recording, beside the button that starts it

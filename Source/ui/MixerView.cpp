@@ -3,7 +3,7 @@
 
 namespace
 {
-constexpr int wideChannel = 168, tallChannel = 118, tallFrom = 360, rowHeight = 17;
+constexpr int wideChannel = 132, tallChannel = 104, tallFrom = 220, rowHeight = 17;
 const juce::Colour ledGreen { 0xff3fbe74 }, ledAmber { 0xffd2ae4e }, capSteel { 0xffc5cedd };
 const juce::Colour plate { 0xff252B35 }, plateDark { 0xff1B1F27 }, recess { 0xff101217 };
 
@@ -427,11 +427,20 @@ public:
 
         list.setInterceptsMouseClicks (false, true);
         scroller.setViewedComponent (&list, false);
-        scroller.setScrollBarsShown (true, false);
+        scroller.setScrollBarsShown (false, false);
         scroller.setScrollBarThickness (7);
 
         for (auto* component : std::initializer_list<juce::Component*> { &name, &scroller, &volume, &pan, &level, &mute, &solo, &arm, &automation, &output })
             addAndMakeVisible (component);
+
+        if (trackID != Song::masterID)
+        {
+            closeBtn.setButtonText (juce::String::fromUTF8 ("\xc3\x97"));
+            closeBtn.setTooltip ("Kanal ausblenden (Audio bleibt aktiv)");
+            closeBtn.setWantsKeyboardFocus (false);
+            closeBtn.onClick = [this] { view.setChannelCollapsed (trackID, true); };
+            addAndMakeVisible (closeBtn);
+        }
 
         list.addAndMakeVisible (addSend);
         list.addAndMakeVisible (addPlugin);
@@ -441,6 +450,7 @@ public:
     }
 
     juce::int64 getTrackID() const noexcept     { return trackID; }
+    float slideProgress = 0.0f; // 0 = visible, 1 = slid down below bottom edge
 
     void refresh (bool isSelected)
     {
@@ -572,10 +582,12 @@ public:
         const float in = view.engine.readInputPeak (trackID);
         const float left = showsInput ? in : view.engine.getTrackPeak (trackID, 0);
         const float right = showsInput ? in : view.engine.getTrackPeak (trackID, 1);
+        const float prevL = held[0], prevR = held[1];
         meter.update (left, right);
         held[0] = juce::jmax (left, held[0] * 0.96f);
         held[1] = juce::jmax (right, held[1] * 0.96f);
-        repaint (meterArea);
+        if (left > 0.001f || right > 0.001f || prevL > 0.001f || prevR > 0.001f)
+            repaint (meterArea);
 
         if (automatedVolume || automatedPan)
         {
@@ -591,22 +603,25 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        const auto area = getLocalBounds().withTrimmedRight (4);
-        g.setColour (Colours::tinted (Colours::raised, tint, selected ? 0.28f : 0.12f));
-        g.fillRoundedRectangle (area.toFloat(), 8.0f);
-        g.setColour (tint);
-        g.fillRoundedRectangle (area.toFloat().withHeight (4.0f), 2.0f);
-        if (selected)
-        {
-            g.setColour (Colours::accent);
-            g.fillRoundedRectangle (juce::Rectangle<float> ((float) area.getX(), (float) area.getY(), 2.0f, (float) area.getHeight()), 1.0f);
-        }
+        const auto area = getLocalBounds();
+        const auto topCol = Colours::tinted (Colours::raised, tint, selected ? 0.24f : 0.10f);
+        const auto botCol = Colours::tinted (Colours::panel, tint, selected ? 0.16f : 0.06f);
+        g.setGradientFill (juce::ColourGradient::vertical (topCol, 0.0f, botCol, (float) area.getHeight()));
+        g.fillRoundedRectangle (area.toFloat(), 2.0f);
 
-        auto scribble = (isTall() ? name.getBounds().withX (area.getX()).withWidth (area.getWidth())
-                                  : juce::Rectangle<int> (area.getX(), area.getY() + 4, area.getWidth(), 20));
-        g.setColour (tint.darker (selected ? 0.05f : 0.25f));
+        g.setColour (selected ? Colours::accent : Colours::line);
+        g.drawRoundedRectangle (area.toFloat().reduced (0.5f), 2.0f, 1.0f);
+
+        g.setColour (tint);
+        g.fillRect (area.getX() + 1, area.getY() + 1, area.getWidth() - 2, 3);
+        g.setColour (juce::Colours::white.withAlpha (0.08f));
+        g.fillRect (area.getX() + 1, area.getY() + 4, area.getWidth() - 2, 1);
+
+        auto scribble = (isTall() ? name.getBounds().withX (area.getX() + 1).withWidth (area.getWidth() - 2)
+                                  : juce::Rectangle<int> (area.getX() + 1, area.getY() + 4, area.getWidth() - 2, 20));
+        g.setColour (tint.darker (selected ? 0.05f : 0.28f));
         g.fillRect (scribble);
-        g.setColour (juce::Colours::white.withAlpha (0.12f));
+        g.setColour (juce::Colours::white.withAlpha (0.10f));
         g.fillRect (scribble.withHeight (1));
         g.setColour (Colours::text);
         g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
@@ -614,18 +629,21 @@ public:
 
         auto bank = mute.getBounds().getUnion (solo.getBounds()).getUnion (arm.getBounds()).getUnion (automation.getBounds()).expanded (3, 2);
         g.setColour (recess);
-        g.fillRoundedRectangle (bank.toFloat(), 2.0f);
+        g.fillRect (bank);
+        g.setColour (Colours::line.withAlpha (0.6f));
+        g.drawRect (bank, 1);
 
         if (isTall() || volume.getWidth() >= 28)
         {
-            g.setFont (juce::FontOptions (10.0f));
+            g.setFont (juce::FontOptions (9.5f));
 
             for (const int dB : { 6, 0, -6, -12, -24, -36, -60 })
             {
                 const int y = volume.getY() + (int) volume.getPositionOfValue (dB);
                 g.setColour (dB == 0 ? Colours::text : Colours::dim);
+                g.fillRect (volume.getX() - 4, y, 3, 1);
                 g.drawText (dB == -60 ? juce::String (juce::CharPointer_UTF8 ("-\xe2\x88\x9e")) : juce::String (std::abs (dB)),
-                            volume.getX() - 20, y - 6, 18, 12, juce::Justification::centredRight, false);
+                            volume.getX() - 22, y - 6, 17, 12, juce::Justification::centredRight, false);
             }
         }
 
@@ -669,7 +687,10 @@ public:
     void placeTall()
     {
         auto area = getLocalBounds().withTrimmedRight (1);
-        name.setBounds (area.removeFromBottom (22).withTrimmedLeft (16).withTrimmedRight (3));
+        auto nameRow = area.removeFromBottom (22).withTrimmedLeft (16).withTrimmedRight (3);
+        if (role != Track::Role::master)
+            closeBtn.setBounds (nameRow.removeFromRight (18).reduced (1, 2));
+        name.setBounds (nameRow);
         area = area.reduced (5, 6);
         auto buttons = area.removeFromBottom (20);
         int x = buttons.getX();
@@ -682,22 +703,23 @@ public:
             }
 
         area.removeFromBottom (4);
-        const int needed = ((int) inserts.size() + 1 + (int) sends.size() + (addSend.isVisible() ? 1 : 0)) * rowHeight + 5;
-        placeRows (area.removeFromTop (juce::jlimit (rowHeight, juce::jmax (rowHeight, area.getHeight() - 168), needed)));
+        const int minRows = area.getHeight() >= 260 ? (rowHeight * 2 + 5) : (rowHeight + 4);
+        const int needed = juce::jmax (minRows, ((int) inserts.size() + 1 + (int) sends.size() + (addSend.isVisible() ? 1 : 0)) * rowHeight + 5);
+        placeRows (area.removeFromTop (juce::jlimit (minRows, juce::jmax (minRows, area.getHeight() - 150), needed)));
         area.removeFromTop (4);
 
+        auto outRow = area.removeFromTop (15);
         if (role != Track::Role::master)
-        {
-            output.setBounds (area.removeFromTop (16));
-            area.removeFromTop (6);
-        }
+            output.setBounds (outRow);
+        area.removeFromTop (4);
 
-        pan.setBounds (area.removeFromTop (42).withSizeKeepingCentre (42, 42));
-        area.removeFromTop (6);
-        level.setBounds (area.removeFromBottom (18));
-        meterArea = area.removeFromRight (28).withTrimmedTop (4).withTrimmedBottom (4);
+        const int panSize = juce::jlimit (26, 36, getHeight() / 9);
+        pan.setBounds (area.removeFromTop (panSize).withSizeKeepingCentre (panSize, panSize));
+        area.removeFromTop (4);
+        level.setBounds (area.removeFromBottom (16));
+        meterArea = area.removeFromRight (22).withTrimmedTop (4).withTrimmedBottom (4);
         area.removeFromRight (4);
-        area.removeFromLeft (20);
+        area.removeFromLeft (18);
         volume.setBounds (area);
     }
 
@@ -746,9 +768,115 @@ public:
         placeRows (area);
     }
 
-    void mouseDown (const juce::MouseEvent&) override
+    enum class DragMode { none, move, left, right, top, bottom, topLeft, topRight, bottomLeft, bottomRight };
+
+    DragMode hitEdge (juce::Point<int> p) const noexcept
+    {
+        constexpr int edge = 6;
+        const bool l = p.x < edge;
+        const bool r = p.x >= getWidth() - edge;
+        const bool t = p.y < edge;
+        const bool b = p.y >= getHeight() - edge;
+
+        if (t && l) return DragMode::topLeft;
+        if (t && r) return DragMode::topRight;
+        if (b && l) return DragMode::bottomLeft;
+        if (b && r) return DragMode::bottomRight;
+        if (l) return DragMode::left;
+        if (r) return DragMode::right;
+        if (t) return DragMode::top;
+        if (b) return DragMode::bottom;
+        return DragMode::none;
+    }
+
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        switch (hitEdge (e.getPosition()))
+        {
+            case DragMode::left:
+            case DragMode::right:       setMouseCursor (juce::MouseCursor::LeftRightResizeCursor); break;
+            case DragMode::top:
+            case DragMode::bottom:      setMouseCursor (juce::MouseCursor::UpDownResizeCursor); break;
+            case DragMode::topLeft:
+            case DragMode::bottomRight: setMouseCursor (juce::MouseCursor::TopLeftCornerResizeCursor); break;
+            case DragMode::topRight:
+            case DragMode::bottomLeft:  setMouseCursor (juce::MouseCursor::TopRightCornerResizeCursor); break;
+            case DragMode::none:
+            default:                    setMouseCursor (juce::MouseCursor::DraggingHandCursor); break;
+        }
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
     {
         view.select (trackID);
+        toFront (false);
+
+        if (auto* parent = getParentComponent())
+            dragStartParentPos = e.getEventRelativeTo (parent).getPosition();
+
+        dragStartBounds = getBounds();
+        dragMode = hitEdge (e.getPosition());
+        if (dragMode == DragMode::none)
+            dragMode = DragMode::move;
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        auto* parent = getParentComponent();
+        if (parent == nullptr || dragMode == DragMode::none)
+            return;
+
+        const auto pos = e.getEventRelativeTo (parent).getPosition();
+        const int dx = pos.x - dragStartParentPos.x;
+        const int dy = pos.y - dragStartParentPos.y;
+        const int maxH = juce::jmax (140, parent->getHeight());
+
+        auto b = dragStartBounds;
+        if (dragMode == DragMode::move)
+        {
+            b.setX (juce::jmax (0, b.getX() + dx));
+            b.setY (juce::jlimit (0, juce::jmax (0, maxH - b.getHeight()), b.getY() + dy));
+        }
+        else
+        {
+            const bool hasL = dragMode == DragMode::left || dragMode == DragMode::topLeft || dragMode == DragMode::bottomLeft;
+            const bool hasR = dragMode == DragMode::right || dragMode == DragMode::topRight || dragMode == DragMode::bottomRight;
+            const bool hasT = dragMode == DragMode::top || dragMode == DragMode::topLeft || dragMode == DragMode::topRight;
+            const bool hasB = dragMode == DragMode::bottom || dragMode == DragMode::bottomLeft || dragMode == DragMode::bottomRight;
+
+            if (hasL)
+            {
+                const int newW = juce::jlimit (76, 320, dragStartBounds.getWidth() - dx);
+                b.setX (juce::jmax (0, dragStartBounds.getRight() - newW));
+                b.setWidth (newW);
+            }
+            if (hasR)
+                b.setWidth (juce::jlimit (76, 320, dragStartBounds.getWidth() + dx));
+            if (hasT)
+            {
+                const int newH = juce::jlimit (140, maxH, dragStartBounds.getHeight() - dy);
+                b.setY (juce::jlimit (0, juce::jmax (0, maxH - newH), dragStartBounds.getBottom() - newH));
+                b.setHeight (newH);
+            }
+            if (hasB)
+                b.setHeight (juce::jlimit (140, juce::jmax (140, maxH - b.getY()), dragStartBounds.getHeight() + dy));
+        }
+
+        auto& layout = view.customLayouts[trackID];
+        layout.x = b.getX();
+        layout.y = b.getY();
+        layout.width = b.getWidth();
+        layout.height = b.getHeight();
+        layout.custom = true;
+        view.resized();
+    }
+
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        const bool hadDrag = dragMode != DragMode::none;
+        dragMode = DragMode::none;
+        if (hadDrag && view.onLayoutChanged)
+            view.onLayoutChanged();
     }
 
 private:
@@ -846,7 +974,7 @@ private:
     Fader volume;
     PanKnob pan;
     std::array<float, 2> held {};
-    DeskButton mute { "M" }, solo { "S" }, arm { "R" }, automation { "A" };
+    DeskButton mute { "M" }, solo { "S" }, arm { "R" }, automation { "A" }, closeBtn;
     SlotButton output, addPlugin { "+ Plugin" }, addSend { "+ Send" };
     int channelNumber = 0;
     juce::Component list;
@@ -855,6 +983,9 @@ private:
     std::vector<std::unique_ptr<SendRow>> sends;
     LevelMeter meter;
     juce::Rectangle<int> meterArea;
+    DragMode dragMode = DragMode::none;
+    juce::Rectangle<int> dragStartBounds;
+    juce::Point<int> dragStartParentPos;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Channel)
 };
@@ -867,49 +998,26 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (juce::Colour (0xff141820));
-
-        if (slotWidth <= 0)
-            return;
-
-        const bool tall = getHeight() >= tallFrom;
-
-        for (int x = usedWidth; x < getWidth(); x += slotWidth)
-        {
-            auto bay = juce::Rectangle<int> (x, 0, juce::jmin (slotWidth, getWidth() - x), getHeight()).withTrimmedRight (1);
-            g.setGradientFill (juce::ColourGradient::vertical (plate.darker (0.08f), 0.0f, plateDark.darker (0.12f), (float) getHeight()));
-            g.fillRect (bay);
-            g.setColour (juce::Colours::black.withAlpha (0.55f));
-            g.fillRect (bay.getRight(), bay.getY(), 1, bay.getHeight());
-            g.setColour (juce::Colours::white.withAlpha (0.04f));
-            g.fillRect (bay.getX(), bay.getY(), 1, bay.getHeight());
-            g.setColour (juce::Colour (0xff2a3344));
-            g.fillRect (bay.withHeight (4));
-
-            auto well = bay.reduced (tall ? 28 : 18, tall ? 86 : 28);
-            if (well.getWidth() > 8 && well.getHeight() > 24)
-            {
-                g.setColour (recess);
-                g.fillRoundedRectangle (well.toFloat(), 3.0f);
-                g.setColour (juce::Colours::white.withAlpha (0.05f));
-                g.drawRoundedRectangle (well.toFloat().reduced (0.5f), 3.0f, 1.0f);
-            }
-        }
+        paintTrackSurface (g, getLocalBounds());
     }
 };
 
 MixerView::MixerView (Session& s, PlaybackEngine& e, PluginRack& r)  : session (s), engine (e), rack (r)
 {
+    setOpaque (true);
     setWantsKeyboardFocus (true);
     strip = std::make_unique<DeskStrip>();
+    strip->setOpaque (true);
     viewport.setViewedComponent (strip.get(), false);
-    viewport.setScrollBarsShown (false, true);
+    viewport.setScrollBarsShown (false, false);
     viewport.setScrollBarThickness (10);
     addAndMakeVisible (viewport);
     master = std::make_unique<Channel> (*this, Song::masterID);
-    addAndMakeVisible (*master);
+    strip->addAndMakeVisible (*master);
+
     session.addChangeListener (this);
     refresh();
+    startTimerHz (60);
 }
 
 MixerView::~MixerView()
@@ -936,6 +1044,148 @@ void MixerView::select (juce::int64 trackID)
         onSelect (trackID);
 }
 
+int MixerView::getChannelWidth() const noexcept
+{
+    static constexpr int widths[] { 84, 104, 132 };
+    return widths[juce::jlimit (0, 2, widthMode)];
+}
+
+juce::String MixerView::currentWidthLabel() const
+{
+    static const char* names[] { "Schmal", "Normal", "Breit" };
+    return names[juce::jlimit (0, 2, widthMode)];
+}
+
+juce::String MixerView::cycleWidth()
+{
+    widthMode = (widthMode + 1) % 3;
+    resized();
+    if (onLayoutChanged)
+        onLayoutChanged();
+    return currentWidthLabel();
+}
+
+void MixerView::setChannelCollapsed (juce::int64 trackID, bool collapsed)
+{
+    if (collapsed)
+        collapsedIds.insert (trackID);
+    else
+        collapsedIds.erase (trackID);
+
+    if (onLayoutChanged)
+        onLayoutChanged();
+}
+
+juce::String MixerView::saveLayout() const
+{
+    juce::XmlElement xml ("mixerLayout");
+    xml.setAttribute ("widthMode", widthMode);
+
+    for (const auto id : collapsedIds)
+    {
+        auto* item = xml.createNewChildElement ("collapsed");
+        item->setAttribute ("id", juce::String (id));
+    }
+
+    for (const auto& [id, layout] : customLayouts)
+    {
+        if (! layout.custom)
+            continue;
+        auto* item = xml.createNewChildElement ("channel");
+        item->setAttribute ("id", juce::String (id));
+        item->setAttribute ("x", layout.x);
+        item->setAttribute ("y", layout.y);
+        item->setAttribute ("w", layout.width);
+        item->setAttribute ("h", layout.height);
+    }
+
+    return xml.toString();
+}
+
+void MixerView::loadLayout (const juce::String& text)
+{
+    if (text.isEmpty())
+        return;
+
+    auto xml = juce::parseXML (text);
+    if (xml == nullptr || ! xml->hasTagName ("mixerLayout"))
+        return;
+
+    widthMode = juce::jlimit (0, 2, xml->getIntAttribute ("widthMode", 1));
+    collapsedIds.clear();
+    customLayouts.clear();
+
+    for (auto* item : xml->getChildWithTagNameIterator ("collapsed"))
+        collapsedIds.insert (item->getStringAttribute ("id").getLargeIntValue());
+
+    for (auto* item : xml->getChildWithTagNameIterator ("channel"))
+    {
+        const auto id = item->getStringAttribute ("id").getLargeIntValue();
+        ChannelLayout l;
+        l.x = item->getIntAttribute ("x");
+        l.y = item->getIntAttribute ("y");
+        l.width = juce::jlimit (76, 320, item->getIntAttribute ("w", 104));
+        l.height = juce::jmax (140, item->getIntAttribute ("h", 260));
+        l.custom = true;
+        customLayouts[id] = l;
+    }
+
+    resized();
+}
+
+void MixerView::showChannelsMenu (juce::Component& target)
+{
+    juce::PopupMenu menu;
+    const auto& tracks = session.getSong().tracks;
+    int hiddenCount = 0;
+
+    for (size_t i = 0; i < tracks.size(); ++i)
+    {
+        const auto id = tracks[i].id;
+        const bool isHidden = collapsedIds.count (id) > 0;
+        if (isHidden) ++hiddenCount;
+        menu.addItem (juce::String ((int) i + 1) + "  " + tracks[i].name, true, ! isHidden, [this, id, isHidden]
+        {
+            setChannelCollapsed (id, ! isHidden);
+        });
+    }
+
+    if (hiddenCount > 0 || ! customLayouts.empty())
+    {
+        menu.addSeparator();
+        if (hiddenCount > 0)
+            menu.addItem ("Alle einblenden", [this] { collapsedIds.clear(); if (onLayoutChanged) onLayoutChanged(); });
+        if (! customLayouts.empty())
+            menu.addItem (utf8 ("Mixer-Layout zurücksetzen"), [this] { customLayouts.clear(); resized(); if (onLayoutChanged) onLayoutChanged(); });
+    }
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withDeletionCheck (*this));
+}
+
+void MixerView::timerCallback()
+{
+    bool moved = false;
+    for (auto& channel : channels)
+    {
+        const float target = collapsedIds.count (channel->getTrackID()) > 0 ? 1.0f : 0.0f;
+        const float next = channel->slideProgress + (target - channel->slideProgress) * 0.28f;
+        const float snapped = std::abs (target - next) < 0.005f ? target : next;
+        if (snapped != channel->slideProgress)
+        {
+            channel->slideProgress = snapped;
+            moved = true;
+        }
+    }
+    if (moved)
+        resized();
+}
+
+void MixerView::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
+{
+    const float delta = std::abs (wheel.deltaX) > std::abs (wheel.deltaY) ? wheel.deltaX : wheel.deltaY;
+    viewport.setViewPosition (juce::jmax (0, viewport.getViewPositionX() - juce::roundToInt (delta * 180.0f)), 0);
+}
+
 void MixerView::refresh()
 {
     const auto& tracks = session.getSong().tracks;
@@ -946,6 +1196,13 @@ void MixerView::refresh()
 
         for (const auto& track : tracks)
             strip->addAndMakeVisible (*channels.emplace_back (std::make_unique<Channel> (*this, track.id)));
+
+        const auto trackExists = [&] (juce::int64 id)
+        {
+            return id == Song::masterID || std::any_of (tracks.begin(), tracks.end(), [id] (const Track& t) { return t.id == id; });
+        };
+        std::erase_if (collapsedIds, [&] (juce::int64 id) { return ! trackExists (id); });
+        std::erase_if (customLayouts, [&] (const auto& kv) { return ! trackExists (kv.first); });
 
         resized();
     }
@@ -959,7 +1216,9 @@ void MixerView::refresh()
         // Pad channels are there for the mixer, so only a group hides them.
         const auto* drums = tracks[i].role == Track::Role::pads ? session.getSong().findTrack (tracks[i].output) : nullptr;
 
-        if (const bool shows = ! session.getSong().isFolded (drums != nullptr ? *drums : tracks[i]); shows != channels[i]->isVisible())
+        const bool shows = ! session.getSong().isFolded (drums != nullptr ? *drums : tracks[i]);
+
+        if (shows != channels[i]->isVisible())
         {
             channels[i]->setVisible (shows);
             changed = true;
@@ -982,37 +1241,67 @@ void MixerView::update()
 
 void MixerView::paint (juce::Graphics& g)
 {
-    g.fillAll (Colours::lane);
-    g.setColour (juce::Colours::black.withAlpha (0.45f));
-    g.drawHorizontalLine (0, 0.0f, (float) getWidth());
-    g.setColour (juce::Colours::white.withAlpha (0.04f));
-    g.drawHorizontalLine (1, 0.0f, (float) getWidth());
+    paintTrackSurface (g, getLocalBounds());
 }
 
 void MixerView::resized()
 {
     auto area = getLocalBounds();
-    const int usual = area.getHeight() >= tallFrom + 10 ? tallChannel : wideChannel;
-    int width = 0;
+    const int usual = getChannelWidth();
+    constexpr int gap = 8;
 
+    int visibleCount = 0;
     for (const auto& channel : channels)
-        width += channel->isVisible() ? usual : 0;
+        visibleCount += channel->isVisible() ? 1 : 0;
 
-    master->setBounds (area.removeFromRight (usual));
-    area.removeFromRight (2);
+    const int stripHeight = juce::jmax (140, area.getHeight());
+    const int defaultTotalW = (visibleCount + 1) * (usual + gap) + gap;
+    int maxRight = juce::jmax (area.getWidth(), defaultTotalW);
+
+    for (const auto& [id, layout] : customLayouts)
+        if (layout.custom)
+            maxRight = juce::jmax (maxRight, layout.x + layout.width + gap);
+
+    viewport.setVisible (true);
     viewport.setBounds (area);
-    const int stripHeight = area.getHeight() - (width > area.getWidth() ? 10 : 0);
-    strip->usedWidth = width;
+    strip->usedWidth = defaultTotalW;
     strip->slotWidth = usual;
-    strip->setSize (juce::jmax (width, area.getWidth()), stripHeight);
+    strip->setSize (maxRight, stripHeight);
 
-    int x = 0;
+    int autoX = juce::jmax (gap, maxRight - usual - gap);
 
-    for (auto& channel : channels)
-        if (channel->isVisible())
+    const auto placeStrip = [&] (Channel& ch)
+    {
+        const auto it = customLayouts.find (ch.getTrackID());
+        if (it != customLayouts.end() && it->second.custom)
         {
-            channel->setBounds (std::exchange (x, x + usual), 0, usual, strip->getHeight());
+            const auto& l = it->second;
+            const int chW = juce::jlimit (76, juce::jmax (76, area.getWidth()), l.width);
+            const int minChH = juce::jmin (140, stripHeight);
+            const int chH = juce::jlimit (minChH, stripHeight, l.height > 0 ? l.height : stripHeight);
+            const int chX = juce::jlimit (0, juce::jmax (0, maxRight - chW), l.x);
+            const int chY = juce::jlimit (0, juce::jmax (0, stripHeight - chH), l.y);
+            const int yOffset = juce::roundToInt (ch.slideProgress * (float) stripHeight);
+            ch.setBounds (chX, chY + yOffset, chW, chH);
         }
+        else
+        {
+            const int yOffset = juce::roundToInt (ch.slideProgress * (float) stripHeight);
+            ch.setBounds (autoX, yOffset, usual, stripHeight);
+            autoX -= (usual + gap);
+        }
+    };
+
+    master->setVisible (true);
+    placeStrip (*master);
+
+    for (int i = (int) channels.size() - 1; i >= 0; --i)
+    {
+        auto& channel = channels[(size_t) i];
+        if (! channel->isVisible())
+            continue;
+        placeStrip (*channel);
+    }
 
     strip->repaint();
 }

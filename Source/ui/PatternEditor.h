@@ -124,8 +124,8 @@ public:
     juce::String getTooltip() override;
 
 private:
-    static constexpr int keyWidth = 58, rowHeight = 13, velocityHeight = 44, barSize = 12, rulerHeight = 18;
-    enum class Drag { none, move, resize, erase, select, velocity, keys, length, seek };
+    static constexpr int keyWidth = 58, rowHeight = 13, velocityHeight = 44, barSize = 0, rulerHeight = 18;
+    enum class Drag { none, move, resize, erase, select, velocity, keys, length, seek, zoomRuler };
 
     juce::Rectangle<int> getVelocityArea() const;
     juce::Rectangle<int> getRuler() const;
@@ -159,6 +159,7 @@ private:
     double viewStart = 0.0, viewLength = 0.0;   // beats
     double newLength = 0.0, dragStartBeat = 0.0, lastBeat = 0.0;
     int scrollY = 0, middlePitch = -1, chord = 0;
+    int zoomDragAnchorX = 0, zoomDragStartY = 0, zoomDragLastY = 0;
     double grid = 0.25, lastLength = 0.25;
     std::vector<juce::int64> selection;
     Drag drag = Drag::none;

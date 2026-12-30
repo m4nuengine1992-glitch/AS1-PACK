@@ -147,7 +147,7 @@ public:
     void itemDropped (const SourceDetails&) override;
 
 private:
-    enum class Drag { none, seek, range, move, trimStart, trimEnd, fadeIn, fadeOut, slip, point, gain, warp, take, marquee, tempo, beatLine, sectionNew, sectionMove, sectionStart, sectionEnd };
+    enum class Drag { none, seek, zoomRuler, range, move, trimStart, trimEnd, fadeIn, fadeOut, slip, point, gain, warp, take, marquee, tempo, beatLine, sectionNew, sectionMove, sectionStart, sectionEnd };
     enum class Sweep { none, erase, mute, unmute };
 
     struct Hit
@@ -157,7 +157,7 @@ private:
     };
 
     static constexpr int fullHeader = 280, plainHeader = 184, sectionHeight = 22, rulerEnd = sectionHeight + 30, tempoHeight = 62, lyricsHeight = 22, // the ruler is below the sections, then the tempo, then the lyrics
-                          takeHeight = TrackHeader::takeHeight, barSize = 12;
+                          takeHeight = TrackHeader::takeHeight, barSize = 0;
 
     int rulerHeight = rulerEnd;                              // with all lanes that are there
     bool tempoShown = false;
@@ -302,6 +302,7 @@ private:
     std::map<juce::String, std::unique_ptr<juce::AudioThumbnail>> thumbnails;
 
     double pixelsPerSecond = 40.0, scrollSeconds = 0.0;
+    int zoomDragAnchorX = 0, zoomDragStartY = 0, zoomDragLastY = 0;
     int scrollY = 0, playheadX = 0;
     bool snapping = true;
     double fixedGrid = 0.0;

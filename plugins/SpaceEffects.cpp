@@ -190,7 +190,8 @@ const std::vector<BuiltInPlugin>& getBuiltInPlugins()
             { "compressor", "Kompressor", {}, false, createCompressor, false },
             { "limiter", "Limiter", utf8 ("True Peak, für den Master"), false, createLimiter },
             { "hall", "Hall", utf8 ("algorithmisch"), false, [] { return std::make_unique<Hall>(); } },
-            { "delay", "Delay", utf8 ("temposynchron"), false, [] { return std::make_unique<Echo>(); } } };
+            { "delay", "Delay", utf8 ("temposynchron"), false, [] { return std::make_unique<Echo>(); } },
+            { "abyss", "ABYSS", utf8 ("Flaggschiff Dark-Synth"), true, createAbyss } };
 
         for (auto& plugin : made)
             plugin.isOurs = true;

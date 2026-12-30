@@ -294,6 +294,8 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     setUp (recordButton, "Aufnahme", "", [this] { toggleRecord(); });
     setUp (pocketButton, "Groove", "", [this] { showPocket(); });
     setUp (lyricsButton, "Lyrics", "", [this] { showLyrics(); });
+    setUp (mixerChannelsButton, "Kanäle", "Ausgeblendete Mixer-Kanäle wieder einblenden", [this] { mixer.showChannelsMenu (mixerChannelsButton); });
+    setUp (mixerWidthButton, "Normal", "Kanalbreite umschalten (Schmal / Normal / Breit)", [this] { mixerWidthButton.setButtonText (mixer.cycleWidth()); });
     arrange.onLyrics = [this] (int bar) { showLyrics (bar); };
     setUp (recordMenuButton, "", "Aufnahme-Menü: Vorzähler, Punch, Monitoring, Retake, Pre-Roll, Pegel, Latenz und Raum, Audiogerät", [this] { showRecordMenu(); });
     recordMenuButton.setTitle (utf8 ("Aufnahme-Menü"));
@@ -364,6 +366,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         setUp (workspaceButtons[(size_t) i], workspaceNames[i], "", [this, i] { setWorkspace (i); });
         workspaceButtons[(size_t) i].setClickingTogglesState (false);
         workspaceButtons[(size_t) i].setRadioGroupId (0x0B51D1A);
+        workspaceButtons[(size_t) i].setVisible (false);
     }
 
     setWorkspace (settings.getIntValue ("workspace", 0));
@@ -523,10 +526,14 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         dockButton.setToggleState (dockHost.isPanelWanted (DockId::Editor), juce::dontSendNotification);
     };
     dockHost.load (settings.getValue ("dockLayout"));
+    mixer.loadLayout (settings.getValue ("mixerLayout"));
+    mixerWidthButton.setButtonText (mixer.currentWidthLabel());
+    mixer.onLayoutChanged = [this] { settings.setValue ("mixerLayout", mixer.saveLayout()); };
     dockHost.setPanelWanted (DockId::Browser, browserButton.getToggleState());
     dockHost.setPanelWanted (DockId::Mixer, mixerButton.getToggleState());
     dockHost.setPanelWanted (DockId::Inspector, inspectorButton.getToggleState());
-    dockHost.setPanelWanted (DockId::Editor, dockButton.getToggleState());
+    dockButton.setToggleState (false, juce::dontSendNotification);
+    dockHost.setPanelWanted (DockId::Editor, false);
     dockHost.setPanelWanted (DockId::Arrange, true);
 
     for (auto* component : std::initializer_list<juce::Component*> { &metre, &volume, &tempo })
@@ -2097,15 +2104,18 @@ void MainComponent::timerCallback()
 
     recordMenuButton.setToggleState (monitorButton.getToggleState() || punchButton.getToggleState(), juce::dontSendNotification);
 
-    const float left = engine.readPeak (0), right = engine.readPeak (1);
-    meter.update (left, right);
-    repaint (meterArea);
+    if (! meterArea.isEmpty())
+    {
+        const float left = engine.readPeak (0), right = engine.readPeak (1);
+        meter.update (left, right);
+        repaint (meterArea);
+    }
 }
 
 //==============================================================================
 void MainComponent::paint (juce::Graphics& g)
 {
-    g.fillAll (Colours::background);
+    g.fillAll (Colours::lane);
     g.setColour (Colours::panel);
     g.fillRect (0, 0, getWidth(), 40);
     g.fillRect (0, 40, getWidth(), 56);
@@ -2203,13 +2213,20 @@ void MainComponent::resized()
     statusLabel.setBounds (status);
 
     auto tools = bounds.removeFromBottom (30).reduced (8, 2);
-    addTrackButton.setBounds (tools.removeFromLeft (70));
-    tools.removeFromLeft (6);
-    typingButton.setBounds (tools.removeFromLeft (132));
-    tools.removeFromLeft (6);
-    pocketButton.setBounds (tools.removeFromLeft (66));
-    tools.removeFromLeft (6);
-    lyricsButton.setBounds (tools.removeFromLeft (54));
+    const int toolGap = 6;
+    const int totalFixed = 70 + 132 + 66 + 54 + 66 + 66 + toolGap * 5;
+    const float scale = tools.getWidth() < totalFixed ? (float) juce::jmax (120, tools.getWidth()) / (float) totalFixed : 1.0f;
+    const auto takeBtn = [&] (juce::Component& btn, int w)
+    {
+        btn.setBounds (tools.removeFromLeft (juce::jmax (36, juce::roundToInt ((float) w * scale))));
+        tools.removeFromLeft (toolGap);
+    };
+    takeBtn (addTrackButton, 70);
+    takeBtn (typingButton, 132);
+    takeBtn (pocketButton, 66);
+    takeBtn (lyricsButton, 54);
+    takeBtn (mixerChannelsButton, 66);
+    mixerWidthButton.setBounds (tools.removeFromLeft (juce::jmax (36, juce::roundToInt (66.0f * scale))));
     tools.removeFromLeft (12);
     volumeLabel.setBounds (tools.removeFromLeft (56));
     volume.setBounds (tools.removeFromLeft (juce::jmin (220, tools.getWidth())));
@@ -2735,7 +2752,7 @@ void MainComponent::updateDock()
     volume.setVisible (! mixerNow);
 
     mixer.setVisible (mixerNow);
-    mixStage.setVisible (mixerNow);
+    mixStage.setVisible (false);
     audioEditor.setVisible (pictureNow);
     instrumentPanel.setVisible (showInstrument);
     patternEditor.setVisible (editorNow);

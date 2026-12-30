@@ -172,6 +172,7 @@ if(M4NU_BUILD_APP)
         plugins/MasterChannel.cpp
         plugins/Vok4lz.cpp
         plugins/Bummble.cpp
+        plugins/Abyss.cpp
         plugins/Mda.cpp
         plugins/AmpFace.cpp
         plugins/GalaxyFace.cpp

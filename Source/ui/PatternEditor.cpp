@@ -649,7 +649,7 @@ void PianoGrid::scrollBarMoved (juce::ScrollBar* moved, double start)
 
 void PianoGrid::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
-    if (e.mods.isCtrlDown())
+    if (e.mods.isCtrlDown() || e.y < rulerHeight)
         zoom (std::exp2 ((double) wheel.deltaY * 1.5), e.x);
     else if (e.mods.isShiftDown() || std::abs (wheel.deltaX) > std::abs (wheel.deltaY))
         setView (viewStart - (std::abs (wheel.deltaX) > std::abs (wheel.deltaY) ? wheel.deltaX : wheel.deltaY) * viewLength * 0.5, viewLength);
@@ -921,6 +921,9 @@ void PianoGrid::mouseDown (const juce::MouseEvent& e)
         if (e.x >= keyWidth)
         {
             drag = Drag::seek;
+            zoomDragAnchorX = e.x;
+            zoomDragStartY = e.y;
+            zoomDragLastY = e.y;
             seekTo (e.x);
         }
 
@@ -1042,7 +1045,25 @@ void PianoGrid::mouseDrag (const juce::MouseEvent& e)
 {
     if (drag == Drag::seek)
     {
-        seekTo (e.x);
+        if (std::abs (e.y - zoomDragStartY) > 4 && std::abs (e.y - zoomDragStartY) >= std::abs (e.x - zoomDragAnchorX))
+        {
+            drag = Drag::zoomRuler;
+            zoomDragLastY = e.y;
+            setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+        }
+        else
+        {
+            seekTo (e.x);
+            return;
+        }
+    }
+
+    if (drag == Drag::zoomRuler)
+    {
+        const int dy = e.y - zoomDragLastY;
+        zoomDragLastY = e.y;
+        if (dy != 0)
+            zoom (std::exp ((double) dy * 0.015), zoomDragAnchorX);
         return;
     }
 

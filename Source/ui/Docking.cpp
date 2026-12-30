@@ -10,6 +10,11 @@ constexpr int minH = 120;
 constexpr int closeSize = 18;
 constexpr int topBand = 22;
 
+bool isBaseZone (DockId id) noexcept
+{
+    return id == DockId::Arrange || id == DockId::Mixer;
+}
+
 juce::String idName (DockId id)
 {
     switch (id)
@@ -76,6 +81,9 @@ juce::Rectangle<int> DockFrame::closeArea() const
 
 DockFrame::Hit DockFrame::hitTestEdge (juce::Point<int> p) const
 {
+    if (isBaseZone (id))
+        return Hit::None;
+
     const bool left = p.x <= edge;
     const bool right = p.x >= getWidth() - edge;
     const bool top = p.y <= edge;
@@ -94,11 +102,28 @@ DockFrame::Hit DockFrame::hitTestEdge (juce::Point<int> p) const
 
 void DockFrame::paint (juce::Graphics& g)
 {
+    if (isBaseZone (id))
+    {
+        paintTrackSurface (g, getLocalBounds());
+        return;
+    }
+
     g.fillAll (Colours::panel);
+    auto header = getLocalBounds().withHeight (topBand);
+    g.setColour (Colours::raised);
+    g.fillRect (header);
+    g.setColour (Colours::line);
+    g.fillRect (header.getX(), header.getBottom() - 1, header.getWidth(), 1);
+    g.setColour (Colours::text);
+    g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
+    g.drawText (dockTitle (id), header.withTrimmedLeft (8).withTrimmedRight (closeSize + 10), juce::Justification::centredLeft, true);
 }
 
 void DockFrame::paintOverChildren (juce::Graphics& g)
 {
+    if (isBaseZone (id))
+        return;
+
     g.setColour (Colours::line);
     g.drawRect (getLocalBounds(), 1);
 }
@@ -107,10 +132,12 @@ void DockFrame::resized()
 {
     if (content != nullptr)
     {
-        content->setBounds (getLocalBounds().reduced (edge).withTrimmedTop (topBand - edge));
+        const int topTrim = (id == DockId::Arrange || id == DockId::Mixer) ? 0 : (topBand - edge);
+        content->setBounds (getLocalBounds().reduced (edge).withTrimmedTop (topTrim));
         content->toBack();
     }
 
+    close.setVisible (id != DockId::Arrange && id != DockId::Mixer);
     close.setBounds (closeArea());
     close.toFront (false);
 }
@@ -119,6 +146,9 @@ void DockFrame::mouseDown (const juce::MouseEvent& e)
 {
     dragging = false;
     active = Hit::None;
+
+    if (isBaseZone (id))
+        return;
 
     if (onRaise)
         onRaise (*this);
@@ -185,6 +215,9 @@ void DockFrame::mouseUp (const juce::MouseEvent& e)
 
 void DockFrame::mouseMove (const juce::MouseEvent& e)
 {
+    if (isBaseZone (id))
+        return;
+
     const bool hot = closeArea().contains (e.getPosition());
 
     if (hot != closeHot)
@@ -244,23 +277,22 @@ juce::Rectangle<int> DockHost::defaultBounds (DockId id) const
     const auto area = getLocalBounds();
     const int w = juce::jmax (1, area.getWidth());
     const int h = juce::jmax (1, area.getHeight());
-    const int browserW = juce::jlimit (200, 320, w / 5);
-    const int inspectorW = juce::jlimit (220, 340, w / 5);
-    const int centerW = juce::jmax (minW, w - browserW - inspectorW);
+    const int browserW = juce::jlimit (220, 320, w / 5);
+    const int inspectorW = juce::jlimit (240, 340, w / 5);
     const bool mixerOpen = wanted (DockId::Mixer);
-    const bool editorOpen = wanted (DockId::Editor);
-    const int mixerH = mixerOpen ? juce::jlimit (minH, 260, editorOpen ? h / 3 : h / 3) : 0;
-    const int editorH = editorOpen ? juce::jlimit (minH, 240, (h - mixerH) / 2) : 0;
-    const int arrangeH = juce::jmax (minH, h - mixerH - editorH);
+    const int mixerH = mixerOpen ? juce::jlimit (juce::jmin (h / 2, 320), 540, h * 46 / 100) : 0;
+    const int workH = juce::jmax (minH, h - mixerH);
+    const int floatW = juce::jlimit (minW, juce::jmax (minW, w - 48), 660);
+    const int floatH = juce::jlimit (minH, juce::jmax (minH, workH - 32), 360);
 
     switch (id)
     {
-        case DockId::Browser:   return { 0, 0, browserW, h };
-        case DockId::Inspector: return { w - inspectorW, 0, inspectorW, h };
-        case DockId::Mixer:     return { browserW, h - mixerH, centerW, mixerH };
-        case DockId::Editor:    return { browserW, h - mixerH - editorH, centerW, editorH };
+        case DockId::Browser:   return { 16, 16, browserW, juce::jmax (minH, workH - 32) };
+        case DockId::Inspector: return { juce::jmax (16, w - inspectorW - 16), 16, inspectorW, juce::jmax (minH, workH - 32) };
+        case DockId::Mixer:     return { 0, h - mixerH, w, mixerH };
+        case DockId::Editor:    return { juce::jmax (16, (w - floatW) / 2), juce::jmax (16, (workH - floatH) / 2), floatW, floatH };
         case DockId::Arrange:
-        default:                return { browserW, 0, centerW, arrangeH };
+        default:                return { 0, 0, w, workH };
     }
 }
 
@@ -290,8 +322,8 @@ void DockHost::clampSlot (Slot& slot)
     if (area.isEmpty())
         return;
 
-    slot.bounds.setWidth (juce::jlimit (minW, juce::jmax (minW, area.getWidth()), slot.bounds.getWidth()));
-    slot.bounds.setHeight (juce::jlimit (minH, juce::jmax (minH, area.getHeight()), slot.bounds.getHeight()));
+    slot.bounds.setWidth (juce::jlimit (juce::jmin (minW, area.getWidth()), juce::jmax (1, area.getWidth()), slot.bounds.getWidth()));
+    slot.bounds.setHeight (juce::jlimit (juce::jmin (minH, area.getHeight()), juce::jmax (1, area.getHeight()), slot.bounds.getHeight()));
     slot.bounds.setX (juce::jlimit (area.getX(), juce::jmax (area.getX(), area.getRight() - slot.bounds.getWidth()), slot.bounds.getX()));
     slot.bounds.setY (juce::jlimit (area.getY(), juce::jmax (area.getY(), area.getBottom() - slot.bounds.getHeight()), slot.bounds.getY()));
 }
@@ -304,53 +336,47 @@ void DockHost::applyBounds()
     if (! laidOut)
         placeDefaults();
 
-    // Never let the Piano Roll (Editor) cover the Mixer.
+    // Base workspace: Arrange on top, Mixer statically across the bottom, zero overlap.
+    auto& arrangeSlot = slots[indexOf (DockId::Arrange)];
     auto& mixerSlot = slots[indexOf (DockId::Mixer)];
-    auto& editorSlot = slots[indexOf (DockId::Editor)];
+    const int hostW = getWidth(), hostH = getHeight();
+    const int targetMixerH = juce::jlimit (juce::jmin (hostH / 2, 320), 540, hostH * 46 / 100);
+    const int mixerH = mixerSlot.open ? targetMixerH : 0;
 
-    if (mixerSlot.open && editorSlot.open)
-    {
-        clampSlot (mixerSlot);
-        clampSlot (editorSlot);
-        const auto hit = editorSlot.bounds.getIntersection (mixerSlot.bounds);
+    if (mixerSlot.open)
+        mixerSlot.bounds = { 0, hostH - mixerH, hostW, mixerH };
 
-        if (! hit.isEmpty())
-        {
-            const int availableTop = juce::jmax (minH, mixerSlot.bounds.getY());
-            if (availableTop >= minH)
-            {
-                const int newH = juce::jlimit (minH, availableTop, editorSlot.bounds.getHeight());
-                editorSlot.bounds.setHeight (newH);
-                editorSlot.bounds.setBottom (availableTop);
-                if (editorSlot.bounds.getY() < 0)
-                    editorSlot.bounds.setY (0);
-            }
-            else
-            {
-                mixerSlot.bounds = defaultBounds (DockId::Mixer);
-                editorSlot.bounds = defaultBounds (DockId::Editor);
-            }
-        }
-    }
+    arrangeSlot.bounds = { 0, 0, hostW, juce::jmax (minH, hostH - mixerH) };
 
-    static constexpr DockId zOrder[dockPanelCount] {
-        DockId::Arrange, DockId::Editor, DockId::Mixer, DockId::Browser, DockId::Inspector
-    };
-
-    for (const auto id : zOrder)
+    // Apply base zones first (background layer), then freely positioned floating modules on top.
+    for (const auto id : { DockId::Arrange, DockId::Mixer })
     {
         auto* panel = frames[indexOf (id)].get();
+        if (panel == nullptr)
+            continue;
 
+        const auto& slot = slots[indexOf (id)];
+        panel->setVisible (slot.open);
+        panel->setBounds (slot.bounds);
+        panel->toBack();
+    }
+
+    for (const auto id : { DockId::Browser, DockId::Inspector, DockId::Editor })
+    {
+        auto* panel = frames[indexOf (id)].get();
         if (panel == nullptr)
             continue;
 
         auto& slot = slots[indexOf (id)];
+        if (slot.open && (! slot.placed || slot.bounds.getWidth() < minW || slot.bounds.getHeight() < minH))
+        {
+            slot.bounds = defaultBounds (id);
+            slot.placed = true;
+        }
+
         clampSlot (slot);
         panel->setVisible (slot.open);
         panel->setBounds (slot.bounds);
-
-        if (slot.open)
-            panel->toFront (false);
     }
 }
 
@@ -470,6 +496,22 @@ void DockHost::showClosedMenu (juce::Component& target)
     if (added == 0)
         menu.addItem (utf8 ("Keine entfernten Elemente"), false, false, nullptr);
 
+    menu.addSeparator();
+    menu.addItem (utf8 ("Fenster-Layout zurücksetzen"), [this]
+    {
+        for (int i = 0; i < dockPanelCount; ++i)
+        {
+            const auto id = (DockId) i;
+            if (! isBaseZone (id))
+            {
+                slots[(size_t) i].bounds = defaultBounds (id);
+                slots[(size_t) i].placed = true;
+            }
+        }
+        applyBounds();
+        changed();
+    });
+
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withDeletionCheck (target));
 }
 
@@ -502,7 +544,10 @@ void DockHost::endDrag (const juce::MouseEvent&)
     const auto id = dragging;
     dragging = DockId::Count;
     snapPanel (id);
-    applyBounds();
+    clampSlot (slots[indexOf (id)]);
+    slots[indexOf (id)].placed = true;
+    if (auto* panel = frame (id))
+        panel->setBounds (slots[indexOf (id)].bounds);
     raisePanel (id);
     changed();
 }
@@ -550,60 +595,11 @@ void DockHost::resizeTo (const juce::MouseEvent& e)
     if ((resizeHit & 8) != 0)
         next.setHeight (juce::jmax (minH, resizeStart.getHeight() + dy));
 
-    auto& cur = slots[indexOf (resizing)];
-    const auto prev = cur.bounds;
-    cur.bounds = next;
-    clampSlot (cur);
-    next = cur.bounds;
+    slots[indexOf (resizing)].bounds = next;
+    clampSlot (slots[indexOf (resizing)]);
 
     if (auto* panel = frame (resizing))
-        panel->setBounds (next);
-
-    // Couple vertically adjacent panels (e.g. Arrange & Piano Roll/Editor) when dragging their shared edge.
-    const auto overlapsX = [] (const juce::Rectangle<int>& a, const juce::Rectangle<int>& b)
-    {
-        return juce::jmin (a.getRight(), b.getRight()) - juce::jmax (a.getX(), b.getX()) > 40;
-    };
-    if ((resizeHit & 4) != 0) // dragging top edge
-    {
-        const int delta = next.getY() - prev.getY();
-        if (delta != 0)
-            for (int i = 0; i < dockPanelCount; ++i)
-            {
-                if (i == indexOf (resizing) || ! slots[(size_t) i].open)
-                    continue;
-                auto& other = slots[(size_t) i];
-                if (std::abs (other.bounds.getBottom() - prev.getY()) <= 12 && overlapsX (other.bounds, prev))
-                {
-                    const int newH = juce::jmax (minH, other.bounds.getHeight() + delta);
-                    other.bounds.setHeight (newH);
-                    clampSlot (other);
-                    if (auto* f = frame ((DockId) i))
-                        f->setBounds (other.bounds);
-                }
-            }
-    }
-    if ((resizeHit & 8) != 0) // dragging bottom edge
-    {
-        const int delta = next.getBottom() - prev.getBottom();
-        if (delta != 0)
-            for (int i = 0; i < dockPanelCount; ++i)
-            {
-                if (i == indexOf (resizing) || ! slots[(size_t) i].open)
-                    continue;
-                auto& other = slots[(size_t) i];
-                if (std::abs (other.bounds.getY() - prev.getBottom()) <= 12 && overlapsX (other.bounds, prev))
-                {
-                    const int bottom = other.bounds.getBottom();
-                    const int newY = juce::jmin (bottom - minH, other.bounds.getY() + delta);
-                    other.bounds.setY (newY);
-                    other.bounds.setHeight (bottom - newY);
-                    clampSlot (other);
-                    if (auto* f = frame ((DockId) i))
-                        f->setBounds (other.bounds);
-                }
-            }
-    }
+        panel->setBounds (slots[indexOf (resizing)].bounds);
 }
 
 void DockHost::endResize (const juce::MouseEvent&)
@@ -614,8 +610,10 @@ void DockHost::endResize (const juce::MouseEvent&)
     const auto id = resizing;
     resizing = DockId::Count;
     snapPanel (id);
-    separateFromOthers (id);
-    applyBounds();
+    clampSlot (slots[indexOf (id)]);
+    slots[indexOf (id)].placed = true;
+    if (auto* panel = frame (id))
+        panel->setBounds (slots[indexOf (id)].bounds);
     raisePanel (id);
     changed();
 }
@@ -729,9 +727,10 @@ void DockHost::resized()
         const float sx = (float) getWidth() / (float) lastHostSize.x;
         const float sy = (float) getHeight() / (float) lastHostSize.y;
 
-        for (auto& slot : slots)
+        for (int i = 0; i < dockPanelCount; ++i)
         {
-            if (! slot.placed)
+            auto& slot = slots[(size_t) i];
+            if (! slot.placed || isBaseZone ((DockId) i))
                 continue;
 
             slot.bounds = juce::Rectangle<float> ((float) slot.bounds.getX() * sx,
@@ -771,10 +770,14 @@ void DockHost::load (const juce::String& text)
         const auto id = idFrom (item->getStringAttribute ("id"));
         auto& slot = slots[indexOf (id)];
         slot.open = item->getBoolAttribute ("open", slot.open);
-        const int w = item->getIntAttribute ("w", 0);
-        const int h = item->getIntAttribute ("h", 0);
-        slot.bounds = { item->getIntAttribute ("x"), item->getIntAttribute ("y"), w, h };
-        slot.placed = w >= minW && h >= minH;
+
+        if (! isBaseZone (id))
+        {
+            const int w = item->getIntAttribute ("w", 0);
+            const int h = item->getIntAttribute ("h", 0);
+            slot.bounds = { item->getIntAttribute ("x"), item->getIntAttribute ("y"), w, h };
+            slot.placed = w >= minW && h >= minH;
+        }
     }
 
     laidOut = false;
