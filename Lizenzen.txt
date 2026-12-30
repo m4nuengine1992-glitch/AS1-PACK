@@ -4,8 +4,8 @@ Urheberrecht, Echtheit und Lizenzen von AS1 PAC. Dieser Text wird mit AS1 PAC we
 
 Product: AS1 PAC - Digital Audio Workstation
 Name in the Microsoft Store: AS1-PAC by M4NN4M
-Developer and publisher: Manuel Steinke (M4NN4M)
-Copyright (c) 2026 Manuel Steinke (M4NN4M). All rights reserved, except for the third-party components listed below.
+Developer and publisher: Manuel Steinke (FINSTA AUDIOWORKS)
+Copyright (c) 2026 Manuel Steinke (FINSTA AUDIOWORKS). All rights reserved, except for the third-party components listed below.
 
 1. Copyright ownership
 AS1 PAC, including its own software code, architecture, graphical user interface, visual elements, original designs and documentation, is protected by applicable copyright and intellectual property laws. All rights remain with their respective rights holders.
@@ -26,21 +26,21 @@ Downloading or installing AS1 PAC does not transfer ownership of the software or
 AS1 PAC contains third-party libraries, frameworks, fonts and recordings. They remain subject to their own licenses and copyright notices, which are listed below and take precedence over this notice for the component concerned. Their original authors retain their respective rights.
 
 5. Trademarks and branding
-M4NN4M and its associated branding, logos and visual identity belong to their respective rights holders. Unauthorized commercial use or misleading representation of the M4NN4M brand is prohibited.
+FINSTA AUDIOWORKS and its associated branding, logos and visual identity belong to their respective rights holders. Unauthorized commercial use or misleading representation of the FINSTA AUDIOWORKS brand is prohibited.
 
 ==== AS1 PAC: Software Authenticity ====
 
 1. Digital signature
-Packages installed from the Microsoft Store are signed by Microsoft. The signature confirms that the package has not been modified since signing. Downloads from other official M4NN4M channels are digitally signed only where this is stated.
+Packages installed from the Microsoft Store are signed by Microsoft. The signature confirms that the package has not been modified since signing. Downloads from other official FINSTA AUDIOWORKS channels are digitally signed only where this is stated.
 
 2. Software integrity
-Official releases are distributed exclusively through authorized M4NN4M distribution channels. Where SHA-256 checksums are provided, they can be used to verify the integrity of a downloaded file.
+Official releases are distributed exclusively through authorized FINSTA AUDIOWORKS distribution channels. Where SHA-256 checksums are provided, they can be used to verify the integrity of a downloaded file.
 
 3. Security and certification notice
 Digital signatures and checksums do not guarantee that software is free from vulnerabilities or security risks. Distribution through the Microsoft Store does not constitute an independent security certification or an endorsement by Microsoft.
 
 4. Official sources
-Users are advised to obtain AS1 PAC exclusively from official M4NN4M distribution channels.
+Users are advised to obtain AS1 PAC exclusively from official FINSTA AUDIOWORKS distribution channels.
 
 ==== Third-party components ====
 

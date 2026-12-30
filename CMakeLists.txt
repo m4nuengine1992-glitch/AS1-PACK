@@ -192,9 +192,9 @@ if(M4NU_BUILD_APP)
     juce_add_binary_data(M4NUTexts HEADER_NAME TextData.h NAMESPACE TextData SOURCES README.md Lizenzen.txt)
 
     juce_add_gui_app(M4NUDAW
-        COMPANY_NAME "Manuel Steinke"
+        COMPANY_NAME "FINSTA AUDIOWORKS"
         BUNDLE_ID "com.M4NU.M4NUDAW"
-        COMPANY_COPYRIGHT "(c) 2026 Manuel Steinke"
+        COMPANY_COPYRIGHT "(c) 2026 Manuel Steinke (FINSTA AUDIOWORKS)"
         PRODUCT_NAME "AS1 PAC"
         ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.png"
         NEEDS_WEB_BROWSER FALSE
