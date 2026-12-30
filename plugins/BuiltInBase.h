@@ -54,14 +54,26 @@ public:
         for (const auto* p : all)
             xml.setAttribute (p->paramID, p->get());
 
+        for (const auto* p : getParameters())
+            if (const auto* id = dynamic_cast<const juce::AudioProcessorParameterWithID*> (p))
+                if (std::find (all.begin(), all.end(), p) == all.end())
+                    xml.setAttribute (id->paramID, (double) p->getValue());
+
         copyXmlToBinary (xml, block);
     }
 
     void setStateInformation (const void* data, int size) override
     {
         if (const auto xml = getXmlFromBinary (data, size); xml != nullptr && xml->hasTagName ("REGLER"))
+        {
             for (auto* p : all)
                 *p = (float) xml->getDoubleAttribute (p->paramID, p->get());
+
+            for (auto* p : getParameters())
+                if (const auto* id = dynamic_cast<const juce::AudioProcessorParameterWithID*> (p))
+                    if (std::find (all.begin(), all.end(), p) == all.end() && xml->hasAttribute (id->paramID))
+                        p->setValue ((float) xml->getDoubleAttribute (id->paramID, (double) p->getValue()));
+        }
     }
 
 private:
