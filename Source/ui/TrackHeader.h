@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DesignSystem.h"
 #include "Session.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -16,15 +17,37 @@ void setControlTarget (juce::Component&, const juce::String& target);
 
 inline juce::String utf8 (const char* text)     { return juce::String::fromUTF8 (text); }
 
-// The ground is ink blue, controls are blue steel. The colour is in the tracks, their clips and the notes: from wine red over plum
-// to a dusty blue. Bright red is for recording and clipping only.
+// Studio-hardware design system mapped directly from DesignTokens.
+// Deep graphite/charcoal workspace, brushed-metal controls, restrained amber active states,
+// professional green meters, muted amber warnings and controlled red clipping/recording.
 namespace Colours
 {
-const juce::Colour background { 0xff273044 }, panel { 0xff333e57 }, lane { 0xff1e2535 }, laneSelected { 0xff29344b },
-                   line { 0xff424e69 }, text { 0xffe6eaf2 }, dim { 0xffa5b0c5 }, key { 0xff465370 }, outline { 0xff7382a0 },
-                   clip { 0xff526180 }, clipSelected { 0xff7689ac }, wave { 0xffc6d1e4 },
-                   wine { 0xffb03a58 }, berry { 0xff9d3f7c }, violet { 0xff8a50aa }, plum { 0xff6a589c }, smoke { 0xff4a78a8 }, slate { 0xff3f8097 },
-                   accent { 0xffb6c3da }, onAccent { 0xff14181a }, red { 0xffd92f35 };
+const juce::Colour background   = DesignTokens::background,
+                   panel        = DesignTokens::panel,
+                   lane         = DesignTokens::surface,
+                   laneSelected = DesignTokens::surfaceActive,
+                   line         = DesignTokens::border,
+                   text         = DesignTokens::textPrimary,
+                   dim          = DesignTokens::textSecondary,
+                   key          = DesignTokens::control,
+                   outline      = DesignTokens::borderStrong,
+                   clip         = juce::Colour (0xff343b46),
+                   clipSelected = DesignTokens::amberSoft,
+                   wave         = juce::Colour (0xffcfd5de),
+                   wine         = juce::Colour (0xff8c4f55),
+                   berry        = juce::Colour (0xff7e576c),
+                   violet       = juce::Colour (0xff5c677d),
+                   plum         = juce::Colour (0xff636c7a),
+                   smoke        = juce::Colour (0xff4e6274),
+                   slate        = juce::Colour (0xff4b6e6d),
+                   accent       = DesignTokens::amber,
+                   secondary    = DesignTokens::amberSoft,
+                   warning      = DesignTokens::signalWarn,
+                   onAccent     = DesignTokens::onAmber,
+                   red          = DesignTokens::signalRed;
+
+inline constexpr float cornerRadius = DesignTokens::controlRadius;
+inline constexpr float panelRadius  = DesignTokens::panelRadius;
 
 // To choose from. Track::colour counts from 1, without one a track has the colour of its kind, see Stage::getTint().
 const std::array<std::pair<const char*, juce::Colour>, 8> tracks { { { "Weinrot", wine }, { "Beere", berry }, { "Violett", violet }, { "Pflaume", plum },

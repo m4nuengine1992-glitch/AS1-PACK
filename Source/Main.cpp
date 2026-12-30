@@ -70,10 +70,16 @@ private:
             setContentOwned (new MainComponent (s), true);
             setResizable (true, false);
             setResizeLimits (1240, 400, 10000, 10000);
-            centreWithSize (getWidth(), getHeight());
+            getMain().getWindowManager().restoreMainWindow (*this, 1240, 400, getWidth(), getHeight());
             setVisible (true);
             WindowLook::darkenTitleBar (*this);
             getMain().grabKeyboardFocus();
+        }
+
+        ~Window() override
+        {
+            getMain().getWindowManager().saveMainWindow (*this);
+            getMain().getWindowManager().save();
         }
 
         MainComponent& getMain()            { return *static_cast<MainComponent*> (getContentComponent()); }

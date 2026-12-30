@@ -8,8 +8,31 @@
  #include <windows.h>
 #endif
 
+#include "MasterData.h"
 #include "SteadyWindow.h"
 #include "WindowLook.h"
+
+WindowLook::WindowLook()
+{
+    interRegular = juce::Typeface::createSystemTypefaceFor (MasterData::InterRegular_ttf, MasterData::InterRegular_ttfSize);
+    interMedium = juce::Typeface::createSystemTypefaceFor (MasterData::InterMedium_ttf, MasterData::InterMedium_ttfSize);
+    setDefaultSansSerifTypefaceName ("Inter");
+}
+
+juce::Typeface::Ptr WindowLook::getTypefaceForFont (const juce::Font& font)
+{
+    // Preserve monospace fonts (e.g. time display).
+    if (font.getTypefaceName() == juce::Font::getDefaultMonospacedFontName())
+        return LookAndFeel_V4::getTypefaceForFont (font);
+
+    if (font.isBold() && interMedium != nullptr)
+        return interMedium;
+
+    if (interRegular != nullptr)
+        return interRegular;
+
+    return LookAndFeel_V4::getTypefaceForFont (font);
+}
 
 void WindowLook::darkenTitleBar (juce::Component& window)
 {
@@ -89,9 +112,49 @@ void WindowLook::drawResizableWindowBorder (juce::Graphics& g, int w, int h, con
     g.restoreState();
 }
 
+void WindowLook::drawButtonBackground (juce::Graphics& g, juce::Button& button, const juce::Colour& backgroundColour, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown)
+{
+    auto bounds = button.getLocalBounds().toFloat().reduced (0.5f, 0.5f);
+    StudioControls::drawStudioButton (g, bounds, backgroundColour, shouldDrawButtonAsHighlighted, shouldDrawButtonAsDown,
+                                      button.isEnabled(),
+                                      button.isConnectedOnLeft(), button.isConnectedOnRight(),
+                                      button.isConnectedOnTop(), button.isConnectedOnBottom());
+}
+
+void WindowLook::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
+                                   float sliderPosProportional, float, float, juce::Slider& slider)
+{
+    const bool bipolar = slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0;
+    StudioControls::drawRotaryKnob (g, juce::Rectangle<int> (x, y, width, height).toFloat(),
+                                    sliderPosProportional, slider.isMouseOver(), slider.isMouseButtonDown(),
+                                    slider.isEnabled(), bipolar);
+}
+
+void WindowLook::drawComboBox (juce::Graphics& g, int width, int height, bool, int, int, int, int, juce::ComboBox& box)
+{
+    const auto corner = juce::jmin (Colours::cornerRadius, (float) height * 0.4f);
+    const auto bounds = juce::Rectangle<float> (0.5f, 0.5f, (float) width - 1.0f, (float) height - 1.0f);
+
+    g.setColour (box.findColour (juce::ComboBox::backgroundColourId));
+    g.fillRoundedRectangle (bounds, corner);
+    g.setColour (box.findColour (juce::ComboBox::outlineColourId).withAlpha (box.isEnabled() ? 0.75f : 0.35f));
+    g.drawRoundedRectangle (bounds, corner, 1.0f);
+
+    const auto arrowZone = juce::Rectangle<float> ((float) width - 22.0f, 0.0f, 16.0f, (float) height);
+    juce::Path path;
+    path.startNewSubPath (arrowZone.getX() + 3.0f, arrowZone.getCentreY() - 2.0f);
+    path.lineTo (arrowZone.getCentreX(), arrowZone.getCentreY() + 2.5f);
+    path.lineTo (arrowZone.getRight() - 3.0f, arrowZone.getCentreY() - 2.0f);
+
+    g.setColour (box.findColour (juce::ComboBox::arrowColourId).withAlpha (box.isEnabled() ? 0.9f : 0.25f));
+    g.strokePath (path, juce::PathStrokeType (1.6f));
+}
+
 void WindowLook::drawPopupMenuBackgroundWithOptions (juce::Graphics& g, int w, int h, const juce::PopupMenu::Options&)
 {
-    g.fillAll (findColour (juce::PopupMenu::backgroundColourId));
+    const auto area = juce::Rectangle<float> (0.5f, 0.5f, (float) w - 1.0f, (float) h - 1.0f);
+    g.setColour (findColour (juce::PopupMenu::backgroundColourId));
+    g.fillRoundedRectangle (area, Colours::panelRadius);
     g.setColour (Colours::outline);
-    g.drawRect (0, 0, w, h);
+    g.drawRoundedRectangle (area, Colours::panelRadius, 1.0f);
 }

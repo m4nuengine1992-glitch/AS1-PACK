@@ -155,6 +155,14 @@ private:
     int getPlayheadX (double beat) const override;
     void targetChanged() override;
 
+    struct SavedView
+    {
+        double viewStart = 0.0, viewLength = 0.0;
+        int scrollY = 0;
+        std::vector<juce::int64> selection;
+    };
+
+    std::map<juce::int64, SavedView> savedViews;
     juce::ScrollBar scrollBar { true }, timeBar { false };
     double viewStart = 0.0, viewLength = 0.0;   // beats
     double newLength = 0.0, dragStartBeat = 0.0, lastBeat = 0.0;

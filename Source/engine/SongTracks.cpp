@@ -456,6 +456,67 @@ void Song::removeLostChannels()
         removeTrack (id);
 }
 
+void Song::validateRouting (int availableHardwareInputs)
+{
+    master.id = masterID;
+    master.role = Track::Role::master;
+    master.inputLeft = -1;
+    master.inputRight = -1;
+    master.output = 0;
+    master.sends.clear();
+
+    for (auto& track : tracks)
+    {
+        const bool isAudioTrack = track.role == Track::Role::track && ! track.isInstrument();
+
+        if (! isAudioTrack)
+        {
+            // Instruments, MIDI channels, groups, effects and pad buses never use hardware inputs.
+            track.inputLeft = -1;
+            track.inputRight = -1;
+        }
+        else if (availableHardwareInputs >= 0)
+        {
+            if (availableHardwareInputs == 0)
+            {
+                track.inputLeft = -1;
+                track.inputRight = -1;
+            }
+            else
+            {
+                if (track.inputLeft < 0 || track.inputLeft >= availableHardwareInputs)
+                    track.inputLeft = 0;
+
+                if (track.inputRight >= availableHardwareInputs || track.inputRight == track.inputLeft)
+                    track.inputRight = -1;
+            }
+        }
+
+        if (track.role == Track::Role::group || track.role == Track::Role::effect)
+            track.output = 0;
+        else if (track.role == Track::Role::track && track.output != 0)
+        {
+            const auto* target = findTrack (track.output);
+
+            if (target == nullptr || target->role != Track::Role::group)
+                track.output = 0;
+        }
+
+        if (track.role == Track::Role::effect)
+        {
+            track.sends.clear();
+        }
+        else
+        {
+            std::erase_if (track.sends, [this] (const Send& s)
+            {
+                const auto* target = findTrack (s.target);
+                return target == nullptr || target->role != Track::Role::effect;
+            });
+        }
+    }
+}
+
 bool Song::isHeardInKit (const Track& track) const noexcept
 {
     const bool isChannel = track.role == Track::Role::pads;

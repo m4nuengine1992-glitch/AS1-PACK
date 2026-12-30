@@ -596,23 +596,46 @@ int PianoGrid::getScale() const
 
 void PianoGrid::targetChanged()
 {
-    selection.clear();
     drag = Drag::none;
+
+    // Save the previous track's editor state so switching channels preserves zoom, scroll and selection.
+    if (scrolledTrack != 0 && scrolledTrack != trackID)
+        savedViews[scrolledTrack] = { viewStart, viewLength, scrollY, selection };
+
+    const bool sameTrack = scrolledTrack == trackID;
+    scrolledTrack = trackID;
+
+    if (! sameTrack && trackID != 0)
+    {
+        if (const auto found = savedViews.find (trackID); found != savedViews.end())
+        {
+            const auto& view = found->second;
+            selection = view.selection;
+            setView (view.viewStart, view.viewLength > 0.0 ? view.viewLength : getPatternLength());
+            scrollY = view.scrollY;
+            middlePitch = -1;
+            resized();
+            return;
+        }
+    }
+
+    if (sameTrack)
+    {
+        selection.clear();
+        return;
+    }
+
+    selection.clear();
     const int bar = session.getSong().beatsPerBar;
     setView (0.0, juce::jlimit (2.0 * bar, 8.0 * bar, getPatternLength() + bar));
 
     // Show what is there, otherwise the range the letter keys play.
-    const bool sameTrack = std::exchange (scrolledTrack, trackID) == trackID;
     int middle = 60;
 
     if (const auto* clip = getClip(); clip != nullptr && ! clip->notes.empty())
     {
         const auto [low, high] = std::minmax_element (clip->notes.begin(), clip->notes.end(), [] (const auto& a, const auto& b) { return a.pitch < b.pitch; });
         middle = (low->pitch + high->pitch) / 2;
-    }
-    else if (sameTrack)
-    {
-        return;
     }
     else if (const auto* track = getTrack(); track != nullptr && track->instrument.type == Instrument::Type::drums)
     {

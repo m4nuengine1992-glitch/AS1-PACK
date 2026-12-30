@@ -3,66 +3,50 @@
 
 namespace
 {
-constexpr int wideChannel = 172, tallChannel = 124, tallFrom = 350, rowHeight = 21;
+constexpr int channelWidth = DesignTokens::mixerChannelWidth,
+              masterWidth  = DesignTokens::mixerMasterWidth,
+              rowHeight    = DesignTokens::rowHeight;
 
 juce::String toDecibels (double v)
 {
     return v <= Song::silentDb ? juce::String ("aus") : juce::String (v, 1).replaceCharacter ('.', ',') + " dB";
 }
 
-/** With a cap to take hold of and a line at each step of the scale. */
+/** Hardware-inspired vertical channel fader with recessed slot, dB scale ticks and brushed-metal cap. */
 struct Fader final : public juce::Slider
 {
     Fader()  : Slider (LinearVertical, NoTextBox) {}
 
     void paint (juce::Graphics& g) override
     {
-        const auto area = getLocalBounds();
-        const int middle = area.getCentreX();
-        g.setColour (Colours::lane);
-        g.fillRoundedRectangle (juce::Rectangle<int> (middle - 2, 6, 4, juce::jmax (0, area.getHeight() - 12)).toFloat(), 2.0f);
-
-        if (area.getWidth() >= 40)
-            for (const int dB : { 6, 3, 0, -3, -6, -12, -18, -24, -36, -60 })
-            {
-                g.setColour (dB == 0 ? Colours::text : Colours::outline);
-                const auto y = (int) getPositionOfValue (dB);
-                g.fillRect (middle - 13, y, 8, 1);
-                g.fillRect (middle + 5, y, 8, 1);
-            }
-
-        const auto cap = juce::Rectangle<int> (juce::jmin (30, area.getWidth() - 4), area.getWidth() >= 40 ? 30 : 20).withCentre ({ middle, (int) getPositionOfValue (getValue()) }).toFloat();
-        const auto colour = isEnabled() ? Colours::accent : Colours::outline;
-        g.setGradientFill (juce::ColourGradient::vertical (colour.brighter (isMouseOverOrDragging() ? 0.35f : 0.15f), cap.getY(), colour.darker (0.45f), cap.getBottom()));
-        g.fillRoundedRectangle (cap, 3.0f);
-        g.setColour (Colours::lane);
-        g.drawRoundedRectangle (cap, 3.0f, 1.0f);
-        g.fillRect (cap.withSizeKeepingCentre (cap.getWidth() - 4.0f, 2.0f));
+        StudioControls::drawVerticalFader (g, *this, getLocalBounds());
     }
 };
 
-/** A plugin: switch on the left, name on the right. */
+/** A plugin insert slot: restrained LED bypass indicator on the left, plugin name on the right. */
 struct InsertRow final : public juce::Component,
                          public juce::SettableTooltipClient
 {
     void paint (juce::Graphics& g) override
     {
         const auto area = getLocalBounds().reduced (0, 1);
-        g.setColour (isMouseOver() ? Colours::key.brighter (0.1f) : Colours::key);
-        g.fillRoundedRectangle (area.toFloat(), 3.0f);
+        g.setColour (isMouseOver() ? DesignTokens::controlHover : DesignTokens::control);
+        g.fillRoundedRectangle (area.toFloat(), DesignTokens::capRadius);
+        g.setColour (DesignTokens::border);
+        g.drawRoundedRectangle (area.toFloat(), DesignTokens::capRadius, 0.75f);
 
         const bool on = ! bypass && ! failed;
-        const auto light = juce::Rectangle<float> (8.0f, 8.0f).withCentre ({ 10.0f, (float) area.getCentreY() });
-        g.setColour (on ? Colours::wave : Colours::outline);
+        const auto light = juce::Rectangle<float> (6.0f, 6.0f).withCentre ({ 9.0f, (float) area.getCentreY() });
+        g.setColour (failed ? DesignTokens::signalRed : on ? DesignTokens::signalGreen : DesignTokens::borderStrong);
 
-        if (on)
+        if (on || failed)
             g.fillEllipse (light);
         else
-            g.drawEllipse (light, 1.2f);
+            g.drawEllipse (light, 1.0f);
 
-        g.setColour (on ? Colours::text : Colours::dim);
-        g.setFont (juce::FontOptions (12.5f));
-        g.drawText (failed ? "fehlt: " + name : name, area.withTrimmedLeft (20).withTrimmedRight (4), juce::Justification::centredLeft);
+        g.setColour (failed ? DesignTokens::signalRed : on ? DesignTokens::textPrimary : DesignTokens::textMuted);
+        g.setFont (juce::FontOptions (DesignTokens::fontValue));
+        g.drawText (failed ? "fehlt: " + name : name, area.withTrimmedLeft (17).withTrimmedRight (3), juce::Justification::centredLeft);
     }
 
     void mouseEnter (const juce::MouseEvent&) override  { repaint(); }
@@ -194,21 +178,36 @@ class MixerView::Channel final : public juce::Component
 public:
     Channel (MixerView& v, juce::int64 id)  : view (v), session (v.session), trackID (id)
     {
-        name.setColour (juce::Label::textColourId, Colours::text);
+        name.setColour (juce::Label::textColourId, DesignTokens::textPrimary);
         name.setInterceptsMouseClicks (false, false);
-        name.setFont (juce::FontOptions (13.5f, juce::Font::bold));
+        name.setFont (juce::FontOptions (DesignTokens::fontLabel, juce::Font::bold));
+        name.setJustificationType (juce::Justification::centredLeft);
+
+        indexLabel.setColour (juce::Label::textColourId, DesignTokens::textSecondary);
+        indexLabel.setInterceptsMouseClicks (false, false);
+        indexLabel.setFont (juce::FontOptions (DesignTokens::fontMicro, juce::Font::bold));
+        indexLabel.setJustificationType (juce::Justification::centredLeft);
+
+        inputBadge.setColour (juce::Label::textColourId, DesignTokens::textSecondary);
+        inputBadge.setColour (juce::Label::backgroundColourId, DesignTokens::background);
+        inputBadge.setColour (juce::Label::outlineColourId, DesignTokens::border);
+        inputBadge.setInterceptsMouseClicks (false, false);
+        inputBadge.setFont (juce::FontOptions (DesignTokens::fontMicro));
+        inputBadge.setJustificationType (juce::Justification::centred);
 
         volume.setRange (-60.0, 6.0, 0.1);
         volume.setSkewFactorFromMidPoint (-12.0);
         volume.setDoubleClickReturnValue (true, 0.0);
         volume.textFromValueFunction = toDecibels;
         volume.onValueChange = [this] { edit ([this] (Track& t) { t.volume = (float) volume.getValue(); }, "volume"); };
+
+        pan.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         pan.setRange (-1.0, 1.0, 0.01);
         pan.setDoubleClickReturnValue (true, 0.0);
         pan.textFromValueFunction = [] (double value)
         {
             const int percent = juce::roundToInt (std::abs (value) * 100.0);
-            return percent == 0 ? juce::String ("Mitte") : (value < 0.0 ? "L " : "R ") + juce::String (percent);
+            return percent == 0 ? juce::String ("C") : (value < 0.0 ? "L" : "R") + juce::String (percent);
         };
         pan.onValueChange = [this] { edit ([this] (Track& t) { t.pan = (float) pan.getValue(); }, "pan"); };
 
@@ -219,22 +218,24 @@ public:
             slider->setPopupDisplayEnabled (true, true, nullptr);
         }
 
-        level.setFont (juce::FontOptions (11.0f));
-        level.setColour (juce::Label::textColourId, Colours::dim);
+        level.setFont (juce::FontOptions (DesignTokens::fontValue, juce::Font::bold));
+        level.setColour (juce::Label::textColourId, DesignTokens::textPrimary);
+        level.setColour (juce::Label::backgroundColourId, DesignTokens::background);
+        level.setColour (juce::Label::outlineColourId, DesignTokens::border);
         level.setJustificationType (juce::Justification::centred);
         level.setBorderSize ({});
 
         mute.setTooltip ("Stumm");
-        mute.setColour (juce::TextButton::buttonOnColourId, Colours::accent);
-        mute.setColour (juce::TextButton::textColourOnId, Colours::onAccent);
+        mute.setColour (juce::TextButton::buttonOnColourId, DesignTokens::amber);
+        mute.setColour (juce::TextButton::textColourOnId, DesignTokens::onAmber);
         solo.setTooltip ("Solo");
-        solo.setColour (juce::TextButton::buttonOnColourId, Colours::wave);
-        solo.setColour (juce::TextButton::textColourOnId, Colours::onAccent);
+        solo.setColour (juce::TextButton::buttonOnColourId, DesignTokens::textPrimary);
+        solo.setColour (juce::TextButton::textColourOnId, DesignTokens::onAmber);
         mute.onClick = [this] { edit ([] (Track& t) { t.mute = ! t.mute; }, "mute"); session.finishGesture(); };
         solo.onClick = [this] { edit ([] (Track& t) { t.solo = ! t.solo; }, "solo"); session.finishGesture(); };
         arm.setTooltip (utf8 ("Aufnahmebereit (Strg: mehrere Spuren)"));
-        arm.setColour (juce::TextButton::buttonOnColourId, Colours::red);
-        arm.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+        arm.setColour (juce::TextButton::buttonOnColourId, DesignTokens::signalRed);
+        arm.setColour (juce::TextButton::textColourOnId, DesignTokens::textPrimary);
         arm.onClick = [this]
         {
             const auto id = trackID;
@@ -253,9 +254,9 @@ public:
         list.setInterceptsMouseClicks (false, true);
         scroller.setViewedComponent (&list, false);
         scroller.setScrollBarsShown (true, false);
-        scroller.setScrollBarThickness (7);
+        scroller.setScrollBarThickness (6);
 
-        for (auto* component : std::initializer_list<juce::Component*> { &name, &scroller, &volume, &pan, &level, &mute, &solo, &arm, &automation, &output })
+        for (auto* component : std::initializer_list<juce::Component*> { &indexLabel, &name, &inputBadge, &scroller, &volume, &pan, &level, &mute, &solo, &arm, &automation, &output })
             addAndMakeVisible (component);
 
         list.addAndMakeVisible (addSend);
@@ -278,7 +279,19 @@ public:
         selected = isSelected;
         role = track->role;
         const auto at = std::find_if (song.tracks.begin(), song.tracks.end(), [this] (const auto& t) { return t.id == trackID; });
-        const auto channel = at != song.tracks.end() ? "channel/" + juce::String ((int) (at - song.tracks.begin()) + 1) + "/" : juce::String ("master/");
+        const int chNum = at != song.tracks.end() ? (int) (at - song.tracks.begin()) + 1 : 0;
+        const auto channel = at != song.tracks.end() ? "channel/" + juce::String (chNum) + "/" : juce::String ("master/");
+        indexLabel.setText (role == Track::Role::master ? juce::String ("M") : juce::String (chNum).paddedLeft ('0', 2), juce::dontSendNotification);
+
+        const juce::String inText = role == Track::Role::master ? juce::String ("SUM")
+                                  : role == Track::Role::group  ? juce::String ("BUS")
+                                  : role == Track::Role::effect ? juce::String ("FX")
+                                  : role == Track::Role::pads   ? juce::String ("PADS")
+                                  : track->isInstrument()       ? juce::String ("MIDI")
+                                  : track->inputLeft < 0        ? juce::String ("NO IN")
+                                  : track->inputRight >= 0      ? ("IN " + juce::String (track->inputLeft + 1) + "/" + juce::String (track->inputRight + 1))
+                                                                : ("IN " + juce::String (track->inputLeft + 1));
+        inputBadge.setText (inText, juce::dontSendNotification);
         setControlTarget (volume, channel + "volume");
         setControlTarget (pan, channel + "pan");
         setControlTarget (mute, channel + "mute");
@@ -415,41 +428,24 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        const auto area = getLocalBounds().withTrimmedRight (4);
-        g.setColour (Colours::tinted (Colours::panel, tint, selected ? 0.42f : 0.18f));
-        g.fillRect (area);
-        g.setColour (tint);
-        g.fillRect (area.withHeight (4));
+        const auto area = getLocalBounds();
+        StudioControls::drawChannelFrame (g, area, selected, tint);
+        StudioControls::drawStereoMeter (g, meterArea, meter.levels[0], meter.levels[1], true);
 
-        if (isTall())
+        // Subtle dB labels beside fader when there is vertical headroom
+        if (volume.getHeight() >= 100)
         {
-            g.setColour (Colours::dim);
-            g.setFont (juce::FontOptions (10.5f));
+            g.setColour (DesignTokens::textMuted);
+            g.setFont (juce::FontOptions (DesignTokens::fontMicro));
 
-            for (const int dB : { 6, 0, -6, -12, -24, -36, -60 })
-                g.drawText (dB == -60 ? juce::String (juce::CharPointer_UTF8 ("-\xe2\x88\x9e")) : juce::String (std::abs (dB)), 4, volume.getY() + (int) volume.getPositionOfValue (dB) - 6, 20, 12, juce::Justification::centredRight, false);
-
-            // The strip for the name at the bottom, like on a desk
-            g.setColour (selected ? Colours::accent : tint.darker (0.2f));
-            g.fillRect (name.getBounds().withX (0).withWidth (area.getWidth()));
-        }
-
-        // Two upright bars
-        auto bars = meterArea;
-
-        for (const float value : meter.levels)
-        {
-            const auto bar = bars.removeFromLeft (isTall() ? 7 : 4);
-            bars.removeFromLeft (1);
-            const float dB = juce::Decibels::gainToDecibels (value, -60.0f);
-            g.setColour (Colours::lane);
-            g.fillRect (bar);
-            g.setColour (dB >= 0.0f ? Colours::red : Colours::clipContent (tint));
-            g.fillRect (bar.withTop (bar.getBottom() - juce::roundToInt ((float) bar.getHeight() * juce::jlimit (0.0f, 1.0f, (dB + 60.0f) / 60.0f))));
+            for (const int dB : { 6, 0, -6, -12, -24, -60 })
+            {
+                const int y = volume.getY() + (int) volume.getPositionOfValue (dB) - 5;
+                g.drawText (dB == -60 ? juce::String (juce::CharPointer_UTF8 ("-\xe2\x88\x9e")) : juce::String (std::abs (dB)),
+                            6, y, 16, 10, juce::Justification::centredRight, false);
+            }
         }
     }
-
-    bool isTall() const     { return getHeight() >= tallFrom; }
 
     void placeRows (juce::Rectangle<int> area)
     {
@@ -457,14 +453,14 @@ public:
 
         int y = 0;
         const int rows = (int) inserts.size() + 1 + (int) sends.size() + (addSend.isVisible() ? 1 : 0);
-        const int width = area.getWidth() - (rows * rowHeight + 5 > area.getHeight() ? 8 : 0);
+        const int width = juce::jmax (1, area.getWidth() - (rows * rowHeight + 4 > area.getHeight() ? 7 : 0));
         const auto place = [&] (juce::Component& component) { component.setBounds (0, y, width, rowHeight - 1); y += rowHeight; };
 
         for (auto& row : inserts)
             place (*row);
 
         place (addPlugin);
-        y += 5;
+        y += 4;
 
         for (auto& row : sends)
             place (*row);
@@ -475,83 +471,72 @@ public:
         list.setSize (width, y);
     }
 
-    /** From the top down: plugins and sends, output, pan, switches, fader, name. */
-    void placeTall()
-    {
-        auto area = getLocalBounds().withTrimmedRight (4);
-        name.setBounds (area.removeFromBottom (24).withTrimmedLeft (4).withTrimmedRight (4));
-        area = area.reduced (6, 5);
-        placeRows (area.removeFromTop (juce::jlimit (4 * rowHeight + 5, 12 * rowHeight, area.getHeight() * 36 / 100)));
-        area.removeFromTop (5);
-
-        if (role != Track::Role::master)
-        {
-            output.setBounds (area.removeFromTop (22));
-            area.removeFromTop (5);
-        }
-
-        pan.setBounds (area.removeFromTop (20));
-        area.removeFromTop (4);
-        auto buttons = area.removeFromTop (22);
-        const int count = arm.isVisible() ? 4 : solo.isVisible() ? 3 : 2, width = (buttons.getWidth() - (count - 1) * 3) / count;
-
-        for (auto* button : { &arm, &mute, &solo, &automation })
-            if (button->isVisible())
-            {
-                button->setBounds (buttons.removeFromLeft (width));
-                buttons.removeFromLeft (3);
-            }
-
-        area.removeFromTop (6);
-        level.setBounds (area.removeFromBottom (18));
-        meterArea = area.removeFromRight (15).withTrimmedTop (6).withTrimmedBottom (6);
-        area.removeFromRight (4);
-        area.removeFromLeft (20);
-        volume.setBounds (area);
-    }
-
+    /** Uniform professional console strip layout:
+        1. Channel number & name
+        2. Input / routing selector
+        3. Inserts & sends
+        4. Rotary pan knob
+        5. Stereo LED meter + vertical fader
+        6. Numeric gain display
+        7. M / S / R / A switches
+        8. Output routing */
     void resized() override
     {
-        name.setJustificationType (isTall() ? juce::Justification::centred : juce::Justification::centredLeft);
-        name.setColour (juce::Label::textColourId, isTall() && selected ? Colours::onAccent : Colours::text);
-        if (isTall())
-        {
-            placeTall();
-            return;
-        }
+        auto area = getLocalBounds().reduced (5, 5);
 
-        auto area = getLocalBounds().withTrimmedRight (4).reduced (6, 5);
-        name.setBounds (area.removeFromTop (20));
+        // 1. Channel number & name
+        auto header = area.removeFromTop (18);
+        indexLabel.setBounds (header.removeFromLeft (20));
+        name.setBounds (header);
         area.removeFromTop (3);
-        auto buttons = area.removeFromBottom (22);
 
-        if (arm.isVisible())
-        {
-            arm.setBounds (buttons.removeFromLeft (24));
-            buttons.removeFromLeft (3);
-        }
+        // 2. Input / routing badge
+        inputBadge.setBounds (area.removeFromTop (16));
+        area.removeFromTop (4);
 
-        mute.setBounds (buttons.removeFromLeft (24));
+        // 8. Output routing (fixed at bottom)
+        if (role != Track::Role::master)
+            output.setBounds (area.removeFromBottom (18));
+        else
+            area.removeFromBottom (18);
+        area.removeFromBottom (3);
+
+        // 7. Uniform M / S / R / A switches
+        auto buttons = area.removeFromBottom (20);
+        const int bw = (buttons.getWidth() - 9) / 4;
+        mute.setBounds (buttons.removeFromLeft (bw));
         buttons.removeFromLeft (3);
-
         if (solo.isVisible())
-        {
-            solo.setBounds (buttons.removeFromLeft (24));
-            buttons.removeFromLeft (3);
-        }
-
-        automation.setBounds (buttons.removeFromLeft (24));
+            solo.setBounds (buttons.removeFromLeft (bw));
+        else
+            buttons.removeFromLeft (bw);
         buttons.removeFromLeft (3);
-        output.setBounds (buttons);
+        if (arm.isVisible())
+            arm.setBounds (buttons.removeFromLeft (bw));
+        else
+            buttons.removeFromLeft (bw);
+        buttons.removeFromLeft (3);
+        automation.setBounds (buttons);
         area.removeFromBottom (4);
 
-        auto left = area.removeFromLeft (46);
-        area.removeFromLeft (4);
-        pan.setBounds (left.removeFromTop (18));
-        level.setBounds (left.removeFromBottom (15));
-        meterArea = left.removeFromRight (10).reduced (0, 4);
-        volume.setBounds (left);
-        placeRows (area);
+        // 6. Numeric gain display
+        level.setBounds (area.removeFromBottom (17));
+        area.removeFromBottom (4);
+
+        // 3. Inserts & sends (fixed proportion so every channel matches)
+        const int insertsH = juce::jlimit (42, 120, area.getHeight() * 34 / 100);
+        placeRows (area.removeFromTop (insertsH));
+        area.removeFromTop (4);
+
+        // 4. Rotary pan knob
+        pan.setBounds (area.removeFromTop (28).withSizeKeepingCentre (28, 28));
+        area.removeFromTop (2);
+
+        // 5. Stereo LED meter + precision fader
+        meterArea = area.removeFromRight (14).reduced (0, 6);
+        area.removeFromRight (4);
+        area.removeFromLeft (16); // room for dB labels
+        volume.setBounds (area);
     }
 
     void mouseDown (const juce::MouseEvent&) override
@@ -650,9 +635,9 @@ private:
     juce::Colour tint { Colours::outline };
     bool selected = false, automatedVolume = false, automatedPan = false, showsInput = false;
 
-    juce::Label name, level;
+    juce::Label indexLabel, name, inputBadge, level;
     Fader volume;
-    juce::Slider pan { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
+    juce::Slider pan;
     juce::TextButton mute { "M" }, solo { "S" }, arm { "R" }, automation { "A" }, output, addPlugin { "+ Plugin" }, addSend { "+ Send" };
     juce::Component list;
     MouseViewport scroller;
@@ -745,19 +730,18 @@ void MixerView::update()
     master->update();
 }
 
-void MixerView::paint (juce::Graphics& g)       { g.fillAll (Colours::lane); }
+void MixerView::paint (juce::Graphics& g)       { g.fillAll (DesignTokens::background); }
 
 void MixerView::resized()
 {
     auto area = getLocalBounds();
-    const int usual = area.getHeight() >= tallFrom + 10 ? tallChannel : wideChannel;
     int width = 0;
 
     for (const auto& channel : channels)
-        width += channel->isVisible() ? usual : 0;
+        width += channel->isVisible() ? channelWidth : 0;
 
-    master->setBounds (area.removeFromRight (usual));
-    area.removeFromRight (6);
+    master->setBounds (area.removeFromRight (masterWidth));
+    area.removeFromRight (4);
     viewport.setBounds (area);
     strip.setSize (width, area.getHeight() - (width > area.getWidth() ? 10 : 0));
 
@@ -766,6 +750,6 @@ void MixerView::resized()
     for (auto& channel : channels)
         if (channel->isVisible())
         {
-            channel->setBounds (std::exchange (x, x + usual), 0, usual, strip.getHeight());
+            channel->setBounds (std::exchange (x, x + channelWidth), 0, channelWidth, strip.getHeight());
         }
 }

@@ -974,7 +974,7 @@ juce::Result Session::recordAudio (double playFrom, double countInEnd)
 
     for (auto& track : playing.tracks)
     {
-        if (! track.armed || track.isInstrument())
+        if (! track.armed || track.isInstrument() || track.inputLeft < 0)
             continue;
 
         files.push_back (makeTakeFile (track, stamp, files));
@@ -1420,6 +1420,19 @@ void Session::thaw (const std::set<juce::int64>& trackIDs)
     });
 }
 
+void Session::validateRouting (int availableHardwareInputs)
+{
+    auto checked = song;
+    checked.validateRouting (availableHardwareInputs);
+
+    if (checked != song)
+    {
+        song = std::move (checked);
+        engine.setSong (song);
+        sendChangeMessage();
+    }
+}
+
 void Session::newProject (Start start)
 {
     Song empty;
@@ -1448,6 +1461,7 @@ void Session::newProject (Start start)
         }
     }
 
+    empty.validateRouting();
     file = juce::File();
     replaceSong (std::move (empty), true);
     engine.seek (0.0);

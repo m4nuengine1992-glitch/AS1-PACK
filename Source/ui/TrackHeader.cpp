@@ -7,21 +7,9 @@ void LevelMeter::update (float left, float right) noexcept
     levels[1] = juce::jmax (right, levels[1] * 0.85f);
 }
 
-void LevelMeter::paint (juce::Graphics& g, juce::Rectangle<int> area, juce::Colour colour) const
+void LevelMeter::paint (juce::Graphics& g, juce::Rectangle<int> area, juce::Colour) const
 {
-    const int barHeight = juce::jmax (1, (area.getHeight() - 1) / 2);
-
-    for (const auto level : levels)
-    {
-        const auto bar = area.removeFromTop (barHeight);
-        area.removeFromTop (1);
-        g.setColour (Colours::lane.darker (0.5f));
-        g.fillRect (bar);
-
-        const float dB = juce::Decibels::gainToDecibels (level, -60.0f);
-        g.setColour (dB >= 0.0f ? Colours::red : dB > -6.0f ? colour.brighter (0.5f) : colour);
-        g.fillRect (bar.withWidth (juce::roundToInt ((float) bar.getWidth() * juce::jlimit (0.0f, 1.0f, (dB + 60.0f) / 60.0f))));
-    }
+    StudioControls::drawStereoMeter (g, area, levels[0], levels[1], false);
 }
 
 juce::String getKindName (Instrument::Type type)
@@ -37,12 +25,12 @@ TrackHeader::TrackHeader (Session& s, PlaybackEngine& e, juce::int64 id)  : sess
     name.addMouseListener (this, false);
     name.onTextChange = [this] { editTrack ([this] (Track& t) { t.name = name.getText().trim(); }, {}); };
 
-    mute.setColour (juce::TextButton::buttonOnColourId, Colours::accent);
-    mute.setColour (juce::TextButton::textColourOnId, Colours::onAccent);
-    solo.setColour (juce::TextButton::buttonOnColourId, Colours::wave);
-    solo.setColour (juce::TextButton::textColourOnId, Colours::onAccent);
-    arm.setColour (juce::TextButton::buttonOnColourId, Colours::red);
-    arm.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+    mute.setColour (juce::TextButton::buttonOnColourId, DesignTokens::amber);
+    mute.setColour (juce::TextButton::textColourOnId, DesignTokens::onAmber);
+    solo.setColour (juce::TextButton::buttonOnColourId, DesignTokens::textPrimary);
+    solo.setColour (juce::TextButton::textColourOnId, DesignTokens::onAmber);
+    arm.setColour (juce::TextButton::buttonOnColourId, DesignTokens::signalRed);
+    arm.setColour (juce::TextButton::textColourOnId, DesignTokens::textPrimary);
     mute.setTooltip ("Stumm");
     solo.setTooltip ("Solo");
     arm.setTooltip (utf8 ("Aufnahmebereit (Strg: mehrere Spuren)"));
@@ -225,6 +213,7 @@ void TrackHeader::refresh (bool isSelected)
                        : track->role == Track::Role::effect ? juce::String ("Effekt")
                        : track->role == Track::Role::master ? juce::String ("Master")
                        : track->isInstrument() ? getKindName (track->instrument.type)
+                       : track->inputLeft < 0 ? juce::String ("Kein Ein")
                        : track->inputRight >= 0 ? "Ein " + juce::String (track->inputLeft + 1) + "/" + juce::String (track->inputRight + 1)
                                                 : "Ein " + juce::String (track->inputLeft + 1));
     repaint();
@@ -733,19 +722,14 @@ void TrackHeader::paint (juce::Graphics& g)
         g.fillRect (0, 0, left, getHeight());
     }
 
-    g.setColour (tint);
-    g.fillRect (left, 0, 5, getHeight() - 1);
+    g.setColour (selected ? DesignTokens::amber : tint.withAlpha (0.85f));
+    g.fillRect (left, 0, 3, getHeight() - 1);
 
-    if (selected)
-    {
-        g.setColour (Colours::text);
-        g.fillRect (left + 5, 0, 2, getHeight());
-    }
-
-    g.setColour (Colours::line);
+    g.setColour (DesignTokens::border);
     g.fillRect (0, getHeight() - 1, getWidth(), 1);
+    g.fillRect (getWidth() - 1, 0, 1, getHeight());
 
-    meter.paint (g, plain ? juce::Rectangle<int>() : meterArea, Colours::clipContent (tint));
+    meter.paint (g, plain ? juce::Rectangle<int>() : meterArea, DesignTokens::signalGreen);
 
     // Under the button, which has no colour of its own
     if (remove.isVisible())

@@ -34,6 +34,7 @@ public:
     std::function<void (const MidiFiles::Content&, const LoopInfo&, const juce::File&)> onUseMidi;
     std::function<void (const juce::String&)> onProblem;
     std::function<const Instrument*()> getCurrentSound;     // of the selected track, or null
+    std::function<void()> onCollapse;                       // optional collapse button inside header
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -61,7 +62,7 @@ private:
         bool isUsable() const   { return kind == Kind::file || kind == Kind::sound || kind == Kind::midi; }
     };
 
-    enum class Page { samples, midi, sounds };
+    enum class Page { instruments, synthesizers, drums, oneShots, samples, midi, presets };
 
     class List;
     class PreviewJob;
@@ -79,7 +80,8 @@ private:
     void refresh();
     void addFiles();
     void addMidi();
-    void addSounds();
+    void addSounds (Page);
+    bool isSoundPage() const noexcept;
     bool isFlat() const;                    // searching, not going through folders
     bool isInOpenFolder (const juce::String& folder);
     void addGroups();
@@ -113,7 +115,10 @@ private:
     std::vector<Item> items;
     bool scanned = false, wasScanning = false, muted = false;
 
-    juce::TextButton filesButton { "Samples" }, midiButton { "MIDI" }, soundsButton { "Sounds" }, starButton, folderButton { "+ Ordner" }, saveButton { "Sound speichern" }, listenButton { utf8 ("Vorhören") };
+    juce::TextButton instrumentsButton { "Instruments" }, synthsButton { "Synths" }, drumsButton { "Drums" }, oneShotsButton { "One Shots" },
+                     filesButton { "Samples" }, midiButton { "MIDI" }, presetsButton { "Presets" },
+                     starButton, collapseButton { "<" },
+                     folderButton { "+ Ordner" }, saveButton { "Sound speichern" }, listenButton { utf8 ("Vorhören") };
     juce::TextEditor search;
     juce::ComboBox categoryBox, keyBox, tempoBox;
     std::tuple<int, int, double> shownSong; // key and tempo the list was made for

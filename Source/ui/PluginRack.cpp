@@ -1,6 +1,7 @@
 #include "PluginRack.h"
 #include "PluginEditors.h"
 #include "SteadyWindow.h"
+#include "WindowManager.h"
 
 struct PluginRack::Window final : public juce::DocumentWindow
 {
@@ -18,7 +19,8 @@ struct PluginRack::Window final : public juce::DocumentWindow
         const int step = (int) (rack.windows.size() % 6) * 28;
         const auto screen = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
         const auto area = screen != nullptr ? screen->userBounds.toNearestInt() : juce::Rectangle<int> (0, 0, 1280, 720);
-        setTopLeftPosition (juce::jmax (area.getX(), area.getCentreX() - getWidth() / 2 + step), juce::jmax (area.getY() + 30, area.getCentreY() - getHeight() / 2 + step));
+        const auto proposed = area.withSizeKeepingCentre (getWidth(), getHeight()).translated (step, step);
+        setBounds (WindowManager::clampToDisplays (proposed, juce::jmin (getWidth(), 200), juce::jmin (getHeight(), 120)));
         setAlwaysOnTop (true); // in front of the main window
         SteadyWindow::show (*this);
     }
@@ -313,6 +315,8 @@ juce::int64 PluginRack::addInstrumentTrackNow (const PluginLibrary::Entry& entry
 
         auto& track = song.addTrack (entry.name);
         track.instrument.type = Instrument::Type::plugin;
+        track.inputLeft = -1;
+        track.inputRight = -1;
         track.armed = true;
         track.volume = -6.0f;
         track.inserts.push_back (makeInsert (entry, song));
