@@ -250,13 +250,16 @@ void TrackHeader::updateMeters()
     const float left = engine.getTrackPeak (trackID, 0), right = engine.getTrackPeak (trackID, 1);
     const float in = engine.readInputPeak (trackID);
 
+    const float prevL = meter.levels[0], prevR = meter.levels[1];
+
     // An armed track shows what comes in, so the level can be set before recording.
     if (track != nullptr && track->armed && ! track->isInstrument())
         meter.update (in, in);
     else
         meter.update (left, right);
 
-    repaint (meterArea);
+    if (prevL > 1.0e-3f || prevR > 1.0e-3f || meter.levels[0] > 1.0e-3f || meter.levels[1] > 1.0e-3f)
+        repaint (meterArea);
 }
 
 void TrackHeader::showInputMenu()

@@ -1078,7 +1078,7 @@ void Voice::renderSynth (float* left, float* right, int numFrames) noexcept
         {
             deep = p.sub * (float) std::sin (2.0 * pi * subPhase);
             subPhase += extraStep1 * 0.5;
-            subPhase -= std::floor (subPhase);
+            if (subPhase >= 1.0) subPhase -= 1.0;
         }
 
         for (int n = 0; n < numExtras; ++n)
@@ -1092,8 +1092,8 @@ void Voice::renderSynth (float* left, float* right, int numFrames) noexcept
             unison[1] += sum * e.right;
             e.phase1 += first;
             e.phase2 += other;
-            e.phase1 -= std::floor (e.phase1);
-            e.phase2 -= std::floor (e.phase2);
+            if (e.phase1 >= 1.0) e.phase1 -= 1.0;
+            if (e.phase2 >= 1.0) e.phase2 -= 1.0;
         }
 
         for (size_t side = 0; side < 2; ++side)
@@ -1108,8 +1108,8 @@ void Voice::renderSynth (float* left, float* right, int numFrames) noexcept
 
             s.phase1 += step1[side];
             s.phase2 += step2[side];
-            s.phase1 -= std::floor (s.phase1);
-            s.phase2 -= std::floor (s.phase2);
+            if (s.phase1 >= 1.0) s.phase1 -= 1.0;
+            if (s.phase2 >= 1.0) s.phase2 -= 1.0;
 
             // State variable low-pass (trapezoidal)
             const float high = (x - (k + g) * s.band - s.low) / (1.0f + g * (g + k));
@@ -1118,7 +1118,17 @@ void Voice::renderSynth (float* left, float* right, int numFrames) noexcept
             s.band = g * high + band;
             s.low = g * band + low;
 
-            out[side][i] += (p.drive > 0.0f ? std::tanh (low * driveGain) * driveMakeUp : low) * amount;
+            float shaped = low;
+
+            if (p.drive > 0.0f)
+            {
+                // 2x oversampled tanh saturation to suppress foldback aliasing
+                const float mid = 0.5f * (s.prevLow + low);
+                shaped = 0.5f * (std::tanh (mid * driveGain) + std::tanh (low * driveGain)) * driveMakeUp;
+            }
+
+            s.prevLow = low;
+            out[side][i] += shaped * amount;
         }
     }
 }

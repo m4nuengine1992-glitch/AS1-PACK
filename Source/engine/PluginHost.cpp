@@ -264,9 +264,9 @@ void PluginHost::Slot::process (float* left, float* right, int numFrames, juce::
     bool working = false;
 
     {
-        const juce::ScopedLock lock (processor->getCallbackLock());
+        const juce::ScopedTryLock lock (processor->getCallbackLock());
 
-        if (! processor->isSuspended())
+        if (lock.isLocked() && ! processor->isSuspended())
         {
             juce::AudioBuffer<float> view (work.getArrayOfWritePointers(), work.getNumChannels(), numFrames);
             const auto start = juce::Time::getHighResolutionTicks();

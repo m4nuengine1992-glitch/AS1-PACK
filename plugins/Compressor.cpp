@@ -72,6 +72,11 @@ public:
         const float listening = toStep (juce::jlimit (2.0f, 20.0f, attack->get())), knee = isSmooth ? 18.0f : 6.0f;
         const float remember = toStep (400.0f), forget = toStep (release->get() * 6.0f);
 
+        // Fast log2/exp2 constants for per-sample dB conversion (20 / log2(10) and log2(10) / 20).
+        constexpr float kLog2ToDb = 6.020599913f;
+        constexpr float kDbToLog2 = 0.166096405f;
+        const float minLevel = 1.0e-6f; // -120 dB
+
         for (int i = 0; i < numFrames; ++i)
         {
             float level = 0.0f;
@@ -97,13 +102,15 @@ public:
             }
 
             // How far over, with a soft bend
-            const float over = juce::Decibels::gainToDecibels (level, -120.0f) - start;
+            const float levelDb = level > minLevel ? kLog2ToDb * std::log2 (level) : -120.0f;
+            const float over = levelDb - start;
             const float wanted = slope * (over <= -0.5f * knee ? 0.0f : over >= 0.5f * knee ? over : juce::square (over + 0.5f * knee) / (2.0f * knee));
             reduction += (wanted > reduction ? down : up) * (wanted - reduction);
             memory += (wanted > memory ? remember : forget) * (wanted - memory);
             const float taken = isSmooth ? juce::jmax (reduction, 0.75f * memory) : reduction;
             most = juce::jmax (most, taken);
-            const float factor = juce::Decibels::decibelsToGain (gain - taken, -200.0f);
+            const float totalDb = gain - taken;
+            const float factor = totalDb > -200.0f ? std::exp2 (totalDb * kDbToLog2) : 0.0f;
 
             for (int c = 0; c < 2; ++c)
                 audio.getWritePointer (c)[i] *= factor;

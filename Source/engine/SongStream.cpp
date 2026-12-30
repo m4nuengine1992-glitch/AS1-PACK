@@ -912,6 +912,12 @@ bool SongStream::addTo (int offset, int numFrames, float startGain, float endGai
         if (! reader.strip->connected.load (std::memory_order_relaxed))
             continue;
 
+        const bool constantGain = juce::exactlyEqual (startGain, endGain) && juce::exactlyEqual (before, opened);
+        const float flatGain = startGain * opened;
+
+        if (constantGain && flatGain <= 0.0f)
+            continue;
+
         track.forEachPiece (now, ready, [&] (int inRing, int inBlock, int count)
         {
             for (size_t channel = 0; channel < 2; ++channel)
@@ -919,10 +925,20 @@ bool SongStream::addTo (int offset, int numFrames, float startGain, float endGai
                 const float* in = track.ring.getReadPointer ((int) channel, inRing);
                 float* out = reader.strip->input[channel].data() + offset + inBlock;
 
-                for (int i = 0; i < count; ++i)
+                if (constantGain)
                 {
-                    const auto along = (float) (inBlock + i);
-                    out[i] += in[i] * (startGain + fadeStep * along) * (before + openStep * along);
+                    if (juce::exactlyEqual (flatGain, 1.0f))
+                        juce::FloatVectorOperations::add (out, in, count);
+                    else
+                        juce::FloatVectorOperations::addWithMultiply (out, in, flatGain, count);
+                }
+                else
+                {
+                    for (int i = 0; i < count; ++i)
+                    {
+                        const auto along = (float) (inBlock + i);
+                        out[i] += in[i] * (startGain + fadeStep * along) * (before + openStep * along);
+                    }
                 }
             }
         });

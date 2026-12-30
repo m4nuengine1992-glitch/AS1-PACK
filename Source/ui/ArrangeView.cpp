@@ -2398,19 +2398,26 @@ void ArrangeView::paint (juce::Graphics& g)
     }
 
     const bool recording = session.isRecording();
+    const auto clipRect = g.getClipBounds();
 
     for (int i = 0; i < (int) song.tracks.size(); ++i)
     {
         const auto& track = song.tracks[(size_t) i];
+        const int rowHeight = getRowHeight (i);
+        const int rowY = getRowY (i);
 
-        if (getRowHeight (i) == 0)
+        if (rowHeight == 0 || rowY + rowHeight <= clipRect.getY() || rowY >= clipRect.getBottom())
             continue;
 
         if (track.role == Track::Role::group)
             paintGroup (g, track, i);
 
         for (const auto& clip : track.clips)
-            paintClip (g, clip, getClipBounds (clip.start, clip.end, i), Stage::getTint (track));
+        {
+            const auto b = getClipBounds (clip.start, clip.end, i);
+            if (b.intersects (clipRect))
+                paintClip (g, clip, b, Stage::getTint (track));
+        }
 
         for (const auto& clip : track.clips)
             for (const auto& other : track.clips)
@@ -2418,7 +2425,11 @@ void ArrangeView::paint (juce::Graphics& g)
                     paintCrossfade (g, clip, other, i);
 
         for (const auto& clip : track.noteClips)
-            paintPattern (g, track, clip, getClipBounds (song.toSeconds (clip.start), song.toSeconds (clip.end), i));
+        {
+            const auto b = getClipBounds (song.toSeconds (clip.start), song.toSeconds (clip.end), i);
+            if (b.intersects (clipRect))
+                paintPattern (g, track, clip, b);
+        }
 
         if (track.isFrozen())
         {

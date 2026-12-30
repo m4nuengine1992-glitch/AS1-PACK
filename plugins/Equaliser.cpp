@@ -228,14 +228,14 @@ private:
         }
 
         stage.fresh = false;
-        auto next = stage.now;
-        const auto approach = [] (double value, double target, double close) { return std::abs (target - value) < close ? target : value + (target - value) * 0.15; };
-        next.frequency = std::exp (approach (std::log (stage.now.frequency), std::log (wish.frequency), 1.0e-4));
-        next.dB = approach (stage.now.dB, wish.dB, 1.0e-3);
-        next.q = approach (stage.now.q, wish.q, 1.0e-3);
 
-        if (! juce::exactlyEqual (next.frequency, stage.now.frequency) || ! juce::exactlyEqual (next.dB, stage.now.dB) || ! juce::exactlyEqual (next.q, stage.now.q))
+        if (! juce::exactlyEqual (stage.now.frequency, wish.frequency) || ! juce::exactlyEqual (stage.now.dB, wish.dB) || ! juce::exactlyEqual (stage.now.q, wish.q))
         {
+            auto next = stage.now;
+            const auto approach = [] (double value, double target, double close) { return std::abs (target - value) < close ? target : value + (target - value) * 0.15; };
+            next.frequency = std::exp (approach (std::log (stage.now.frequency), std::log (wish.frequency), 1.0e-4));
+            next.dB = approach (stage.now.dB, wish.dB, 1.0e-3);
+            next.q = approach (stage.now.q, wish.q, 1.0e-3);
             stage.now = next;
             stage.c = Coefficients::make (next.shape, next.frequency, next.dB, next.q, getSampleRate());
         }

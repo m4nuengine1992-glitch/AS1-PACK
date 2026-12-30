@@ -1827,11 +1827,26 @@ void MainComponent::timerCallback()
 
     lastDeviceXRuns = xRuns;
 
-    playButton.setButtonText (engine.isPlaying() ? "Stopp" : "Play");
+    const auto playText = juce::String (engine.isPlaying() ? "Stopp" : "Play");
+    if (playButton.getButtonText() != playText)
+        playButton.setButtonText (playText);
+
     showTempo();
-    timeLabel.setText (formatTime (position) + "  " + formatBars (position, session.getSong()), juce::dontSendNotification);
-    clipLabel.setText (arrange.describeSelection(), juce::dontSendNotification);
-    statusLabel.setText (juce::Time::getMillisecondCounterHiRes() < noticeEnd ? notice : library.isSearching() ? "Plugin-Suche: " + library.getSearchStatus() : describeDevice(), juce::dontSendNotification);
+
+    const auto timeText = formatTime (position) + "  " + formatBars (position, session.getSong());
+    if (timeLabel.getText() != timeText)
+        timeLabel.setText (timeText, juce::dontSendNotification);
+
+    const auto clipText = arrange.describeSelection();
+    if (clipLabel.getText() != clipText)
+        clipLabel.setText (clipText, juce::dontSendNotification);
+
+    const auto statusText = juce::Time::getMillisecondCounterHiRes() < noticeEnd ? notice
+                          : library.isSearching() ? "Plugin-Suche: " + library.getSearchStatus()
+                          : describeDevice();
+    if (statusLabel.getText() != statusText)
+        statusLabel.setText (statusText, juce::dontSendNotification);
+
     engine.collectTrackPeaks();
     arrange.update();
 
@@ -1865,9 +1880,12 @@ void MainComponent::timerCallback()
 
     recordMenuButton.setToggleState (monitorButton.getToggleState() || punchButton.getToggleState(), juce::dontSendNotification);
 
+    const float prevL = meter.levels[0], prevR = meter.levels[1];
     const float left = engine.readPeak (0), right = engine.readPeak (1);
     meter.update (left, right);
-    repaint (meterArea);
+
+    if (! meterArea.isEmpty() && (prevL > 1.0e-3f || prevR > 1.0e-3f || meter.levels[0] > 1.0e-3f || meter.levels[1] > 1.0e-3f))
+        repaint (meterArea);
 }
 
 //==============================================================================

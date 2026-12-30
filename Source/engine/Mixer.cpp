@@ -511,7 +511,6 @@ void Mixer::processNode (Graph& g, size_t index, juce::int64 arrivalFrame, juce:
 
             automation.last = value;
             automation.parameter->setValue (value);
-            automation.parameter->sendValueChangedMessageToListeners (value);
         }
 
         if (plugin.hold != nullptr)

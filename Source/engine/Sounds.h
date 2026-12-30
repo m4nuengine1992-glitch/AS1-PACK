@@ -143,7 +143,7 @@ private:
     struct Side
     {
         double phase1 = 0.0, phase2 = 0.0;
-        float low = 0.0f, band = 0.0f;
+        float low = 0.0f, band = 0.0f, prevLow = 0.0f;
     };
 
     std::array<Side, 2> sides;
