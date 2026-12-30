@@ -742,7 +742,9 @@ public:
         g.fillAll (back);
         g.setColour (print);
         g.setFont (makeFont (20.0f, true));
-        g.drawText ("Auto EQ", juce::Rectangle<int> (14, 14, 120, 32), juce::Justification::centredLeft, false);
+        g.drawText ("Auto EQ", juce::Rectangle<int> (14, 14, 104, 32), juce::Justification::centredLeft, false);
+        if (const auto logo = juce::ImageCache::getFromMemory (BinaryData::m4nuenginewatermark_png, BinaryData::m4nuenginewatermark_pngSize); logo.isValid())
+            g.drawImageWithin (logo, 118, 16, 100, 28, juce::RectanglePlacement::centred | juce::RectanglePlacement::onlyReduceInSize);
         g.setColour (listener != nullptr ? print : quiet);
         g.setFont (makeFont (14.0f));
         g.drawText (status, statusArea, juce::Justification::centredRight, true);
