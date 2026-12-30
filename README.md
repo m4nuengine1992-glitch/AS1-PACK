@@ -4,4 +4,4 @@ Regel: hier liegt nur die aktuelle Version mit Quellcode. Die letzte fehlerfreie
 
 | Ordner | Inhalt |
 | --- | --- |
-| AKTUELL_0.75.0 | 32 und 64 Bit ohne ASIO, je 7 von 7 Prüfungen bestanden, Quellcode Commit f6178f0 |
+| AKTUELL_0.75.0 | 32 und 64 Bit ohne ASIO + NSIS Setup, Quellcode Commit 61001da (ohne grosse Sample-Pakete, diese liegen auf main) |
