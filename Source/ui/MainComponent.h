@@ -46,6 +46,7 @@ public:
     WindowManager::Workspace getWorkspace() const noexcept { return workspace; }
     void setWorkspace (WindowManager::Workspace);
     void setBrowserOpen (bool);
+    void populatePreviewDemo();
 
     void paint (juce::Graphics&) override;
     void resized() override;
