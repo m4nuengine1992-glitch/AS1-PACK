@@ -33,7 +33,7 @@ namespace
     Others may play by themselves, and nobody would notice that they want to start. */
 bool onlyAnswers (const juce::String& plugin)
 {
-    static const juce::StringArray keys { "vok4lz", "eq", "as1eq", "smooth", "fet", "compressor", "limiter", "hall", "delay", "demon", "aw-GrindAmp", "aw-Galactic3" };
+    static const juce::StringArray keys { "vok4lz", "eq", "as1eq", "smooth", "fet", "compressor", "limiter", "preamp", "hall", "delay", "demon", "aw-GrindAmp", "aw-Galactic3" };
     return plugin.startsWith ("m4nu:") && keys.contains (plugin.fromFirstOccurrenceOf (":", false, false));
 }
 

@@ -27,6 +27,7 @@ const Layout& getLayout (const juce::String& plugin)
 {
     static const std::map<juce::String, Layout> layouts {
         { "limiter",         { Kind::dynamics } },
+        { "preamp",          { Kind::waveform } },
         { "hall",            { Kind::decay } },
         { "delay",           { Kind::decay } },
         { "demon",           { Kind::spectrum } },

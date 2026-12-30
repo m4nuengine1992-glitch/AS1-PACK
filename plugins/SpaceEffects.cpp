@@ -189,6 +189,7 @@ const std::vector<BuiltInPlugin>& getBuiltInPlugins()
             { "fet", "Bummble-G", utf8 ("FET-Kompressor"), false, createFetCompressor },
             { "compressor", "Kompressor", {}, false, createCompressor, false },
             { "limiter", "Limiter", utf8 ("True Peak, für den Master"), false, createLimiter },
+            { "preamp", "Preamp", utf8 ("Vorverstärker (Clean, Tube, Console, Tape)"), false, createPreamp },
             { "hall", "Hall", utf8 ("algorithmisch"), false, [] { return std::make_unique<Hall>(); } },
             { "delay", "Delay", utf8 ("temposynchron"), false, [] { return std::make_unique<Echo>(); } } };
 

@@ -68,7 +68,7 @@ struct Coefficients
 class Equaliser final : public BuiltInBase
 {
 public:
-    struct Band { juce::AudioParameterFloat *frequency = nullptr, *gain = nullptr, *q = nullptr; };
+    struct Band { juce::AudioParameterFloat *frequency = nullptr, *gain = nullptr, *q = nullptr; juce::AudioParameterBool* active = nullptr; };
 
     Equaliser()  : BuiltInBase ("EQ")
     {
@@ -81,6 +81,8 @@ public:
             const bool cut = infos[i].shape == Shape::lowCut;
             bands[i].frequency = add ("f" + number, label, lowest, highest, 0.0f, infos[i].frequency,
                                       cut ? ToText ([hertz] (float v) { return v < lowest * 1.02f ? juce::String ("aus") : hertz (v); }) : ToText (hertz));
+            bands[i].active = new juce::AudioParameterBool (juce::ParameterID ("b" + number, 1), label + " Aktiv", true);
+            addParameter (bands[i].active);
 
             if (cut)
                 continue;
@@ -90,6 +92,8 @@ public:
         }
 
         highCut = add ("f6", utf8 ("Tiefpass"), lowest, highest, 0.0f, highest, [hertz] (float v) { return v > highest * 0.98f ? juce::String ("aus") : hertz (v); });
+        highCutActive = new juce::AudioParameterBool (juce::ParameterID ("b6", 1), utf8 ("Tiefpass Aktiv"), true);
+        addParameter (highCutActive);
         output = add ("out", "Ausgang", -24.0f, 24.0f, 0.0f, 0.0f, dB);
     }
 
@@ -165,6 +169,7 @@ public:
 
     std::array<Band, numBands> bands;
     juce::AudioParameterFloat *highCut = nullptr, *output = nullptr;
+    juce::AudioParameterBool* highCutActive = nullptr;
     std::atomic<bool> watched { false };
 
 private:
@@ -186,13 +191,13 @@ private:
         static constexpr double steep[] { 0.5411961, 1.3065630 }; // together 24 dB per octave without a peak
 
         if (stage < 2)
-            return { Shape::lowCut, bands[0].frequency->get(), 0.0, steep[stage], bands[0].frequency->get() >= lowest * 1.02f };
+            return { Shape::lowCut, bands[0].frequency->get(), 0.0, steep[stage], bands[0].active->get() && bands[0].frequency->get() >= lowest * 1.02f };
 
         if (stage >= 7)
-            return { Shape::highCut, highCut->get(), 0.0, steep[stage - 7], highCut->get() <= highest * 0.98f };
+            return { Shape::highCut, highCut->get(), 0.0, steep[stage - 7], highCutActive->get() && highCut->get() <= highest * 0.98f };
 
         const auto& band = bands[stage - 1];
-        return { infos[stage - 1].shape, band.frequency->get(), band.gain->get(), band.q->get(), std::abs (band.gain->get()) > 0.02f };
+        return { infos[stage - 1].shape, band.frequency->get(), band.gain->get(), band.q->get(), band.active->get() && std::abs (band.gain->get()) > 0.02f };
     }
 
     void run (Stage& stage, Wish wish, juce::AudioBuffer<float>& audio, int from, int count) const
@@ -282,7 +287,32 @@ public:
         for (auto* label : { &name, &frequencyLabel, &gainLabel, &widthLabel, &outputLabel })
             addAndMakeVisible (label);
 
-        name.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+        addAndMakeVisible (bandActive);
+        bandActive.setButtonText ("Aktiv");
+        bandActive.setClickingTogglesState (true);
+        bandActive.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffd98b2b));
+        bandActive.setColour (juce::TextButton::textColourOnId, juce::Colour (0xff121417));
+        addAndMakeVisible (resetBand);
+        resetBand.setButtonText ("Reset");
+        resetBand.onClick = [this]
+        {
+            const auto band = getBand (selected);
+            for (auto* p : { band.frequency, band.gain, band.q })
+                if (p != nullptr)
+                {
+                    p->beginChangeGesture();
+                    p->setValueNotifyingHost (static_cast<juce::AudioProcessorParameter*> (p)->getDefaultValue());
+                    p->endChangeGesture();
+                }
+            if (band.active != nullptr)
+            {
+                band.active->beginChangeGesture();
+                band.active->setValueNotifyingHost (1.0f);
+                band.active->endChangeGesture();
+            }
+        };
+
+        name.setFont (juce::FontOptions (14.0f, juce::Font::bold));
         frequencyLabel.setText ("Frequenz", juce::dontSendNotification);
         gainLabel.setText ("Pegel", juce::dontSendNotification);
         widthLabel.setText (utf8 ("Schärfe"), juce::dontSendNotification);
@@ -290,6 +320,7 @@ public:
         outputAttachment = std::make_unique<juce::SliderParameterAttachment> (*eq.output, output);
         recent.assign (size, 0.0f);
         shown.assign (size / 2, -100.0f);
+        fftWork.assign (size * 2, 0.0f);
         select (3);
         setSize (720, 450);
         eq.watched = true;
@@ -303,7 +334,12 @@ public:
         auto area = getLocalBounds().reduced (12);
         auto lower = area.removeFromBottom (96);
         curve = area.withTrimmedBottom (6);
-        name.setBounds (lower.removeFromTop (28));
+        auto topRow = lower.removeFromTop (26);
+        resetBand.setBounds (topRow.removeFromRight (64));
+        topRow.removeFromRight (6);
+        bandActive.setBounds (topRow.removeFromRight (64));
+        name.setBounds (topRow);
+        lower.removeFromTop (2);
         auto first = lower.removeFromTop (34), second = lower;
         const auto put = [] (juce::Rectangle<int> line, juce::Label& label, juce::Slider& slider)
         {
@@ -364,7 +400,7 @@ public:
 
         sound.lineTo ((float) curve.getRight(), bottom);
         sound.closeSubPath();
-        g.setColour (text.withAlpha (0.12f));
+        g.setColour (juce::Colour (0xff4e8c6f).withAlpha (0.18f));
         g.fillPath (sound);
 
         juce::Path path;
@@ -380,15 +416,17 @@ public:
                 path.lineTo (p);
         }
 
-        g.setColour (text);
+        const auto amber = juce::Colour (0xffd98b2b);
+        g.setColour (amber);
         g.strokePath (path, juce::PathStrokeType (2.0f));
 
         for (int i = 0; i < numPoints; ++i)
         {
             const auto area = juce::Rectangle<float> (16.0f, 16.0f).withCentre (getPoint (i));
-            g.setColour (i == selected ? text : back.brighter (0.25f));
+            const bool active = isUsed (i);
+            g.setColour (i == selected ? amber : back.brighter (0.25f));
             g.fillEllipse (area);
-            g.setColour (i == selected ? back : text.withAlpha (isUsed (i) ? 1.0f : 0.55f));
+            g.setColour (i == selected ? back : active ? text : text.withAlpha (0.4f));
             g.drawEllipse (area, 1.0f);
             g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
             g.drawText (juce::String (i + 1), area, juce::Justification::centred);
@@ -473,11 +511,13 @@ public:
 private:
     static constexpr int order = 12, size = 1 << order, numPoints = numBands + 1;
 
-    Equaliser::Band getBand (int i) const       { return i < numBands ? eq.bands[(size_t) i] : Equaliser::Band { eq.highCut, nullptr, nullptr }; }
+    Equaliser::Band getBand (int i) const       { return i < numBands ? eq.bands[(size_t) i] : Equaliser::Band { eq.highCut, nullptr, nullptr, eq.highCutActive }; }
 
     bool isUsed (int i) const
     {
         const auto band = getBand (i);
+        if (band.active != nullptr && ! band.active->get())
+            return false;
         return band.gain != nullptr ? std::abs (band.gain->get()) > 0.02f : i == 0 ? band.frequency->get() >= lowest * 1.02f : band.frequency->get() <= highest * 0.98f;
     }
 
@@ -515,9 +555,12 @@ private:
         selected = i;
         const auto band = getBand (i);
         name.setText (juce::String (i + 1) + "  " + utf8 (i < numBands ? infos[(size_t) i].name : "Tiefpass"), juce::dontSendNotification);
+        activeAttachment.reset();
         frequencyAttachment.reset(); // all of the old ones first, or the band before takes over the values of this one
         gainAttachment.reset();
         widthAttachment.reset();
+        if (band.active != nullptr)
+            activeAttachment = std::make_unique<juce::ButtonParameterAttachment> (*band.active, bandActive);
         frequencyAttachment = std::make_unique<juce::SliderParameterAttachment> (*band.frequency, frequency);
         gain.setEnabled (band.gain != nullptr);
         width.setEnabled (band.q != nullptr);
@@ -549,17 +592,17 @@ private:
             any = true;
         }
 
-        std::vector<float> work (size * 2, 0.0f);
+        std::fill (fftWork.begin(), fftWork.end(), 0.0f);
 
         if (any)
         {
-            std::copy (recent.begin(), recent.end(), work.begin());
-            window.multiplyWithWindowingTable (work.data(), size);
-            fft.performFrequencyOnlyForwardTransform (work.data(), true);
+            std::copy (recent.begin(), recent.end(), fftWork.begin());
+            window.multiplyWithWindowingTable (fftWork.data(), size);
+            fft.performFrequencyOnlyForwardTransform (fftWork.data(), true);
         }
 
         for (size_t i = 0; i < shown.size(); ++i)
-            shown[i] = juce::jmax (shown[i] - 1.5f, juce::Decibels::gainToDecibels (work[i] * 4.0f / (float) size, -100.0f));
+            shown[i] = juce::jmax (shown[i] - 1.5f, juce::Decibels::gainToDecibels (fftWork[i] * 4.0f / (float) size, -100.0f));
 
         repaint (curve);
     }
@@ -567,11 +610,13 @@ private:
     Equaliser& eq;
     juce::Rectangle<int> curve;
     juce::Slider frequency, gain, width, output;
+    juce::TextButton bandActive, resetBand;
     juce::Label name, frequencyLabel, gainLabel, widthLabel, outputLabel;
+    std::unique_ptr<juce::ButtonParameterAttachment> activeAttachment;
     std::unique_ptr<juce::SliderParameterAttachment> frequencyAttachment, gainAttachment, widthAttachment, outputAttachment;
     int selected = -1, dragged = -1;
     juce::Point<float> grabbed;
-    std::vector<float> recent, shown;
+    std::vector<float> recent, shown, fftWork;
     juce::dsp::FFT fft { order };
     juce::dsp::WindowingFunction<float> window { (size_t) size, juce::dsp::WindowingFunction<float>::hann, false };
 };
