@@ -50,6 +50,10 @@ public:
     /** Makes room for a dialog of the system. */
     void setDialogOpen (bool isOpen)            { dialogOpen = isOpen; update(); }
 
+    /** Hosts plugin windows inside the main application window instead of separate OS windows. */
+    void setHost (juce::Component* hostComponent, juce::Component* areaComponent = nullptr);
+    void clampToHost();
+
     PluginLibrary& getLibrary() noexcept        { return library; }
 
 private:
@@ -68,6 +72,8 @@ private:
     Session& session;
     PlaybackEngine& engine;
     PluginLibrary& library;
+    juce::Component* host = nullptr;
+    juce::Component* areaSource = nullptr;
     bool dialogOpen = false, showsInstalled = false;
     std::shared_ptr<int> lifetime = std::make_shared<int> (0);
     std::map<juce::int64, std::unique_ptr<Window>> windows;

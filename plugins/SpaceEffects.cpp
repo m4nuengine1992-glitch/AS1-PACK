@@ -189,6 +189,8 @@ const std::vector<BuiltInPlugin>& getBuiltInPlugins()
             { "fet", "Bummble-G", utf8 ("FET-Kompressor"), false, createFetCompressor },
             { "compressor", "Kompressor", {}, false, createCompressor, false },
             { "limiter", "Limiter", utf8 ("True Peak, für den Master"), false, createLimiter },
+            { "preamp", "Preamp", utf8 ("Vorverstärker (Clean, Tube, Console, Tape)"), false, createPreamp },
+            { "irig", "iRig HD2 Shine", utf8 ("9-stufiger Vocal- & Mic-Preamp"), false, createIrigHd2Shine },
             { "hall", "Hall", utf8 ("algorithmisch"), false, [] { return std::make_unique<Hall>(); } },
             { "delay", "Delay", utf8 ("temposynchron"), false, [] { return std::make_unique<Echo>(); } },
             { "abyss", "ABYSS", utf8 ("Flaggschiff Dark-Synth"), true, createAbyss } };
@@ -200,9 +202,9 @@ const std::vector<BuiltInPlugin>& getBuiltInPlugins()
         addAirwindows (made);
         addMda (made);
 
-        // The menu offers our own effects plus the built-in playable instruments.
+        // The menu offers only our own FINSTA plugins.
         for (auto& plugin : made)
-            plugin.isListed = plugin.isListed && (plugin.isOurs || plugin.isInstrument);
+            plugin.isListed = plugin.isListed && plugin.isOurs;
 
         return made;
     }();

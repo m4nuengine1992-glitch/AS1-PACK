@@ -52,12 +52,15 @@ TrackHeader::TrackHeader (Session& s, PlaybackEngine& e, juce::int64 id)  : sess
     name.addMouseListener (this, false);
     name.onTextChange = [this] { editTrack ([this] (Track& t) { t.name = name.getText().trim(); }, {}); };
 
-    mute.setColour (juce::TextButton::buttonOnColourId, Colours::accent);
-    mute.setColour (juce::TextButton::textColourOnId, Colours::onAccent);
-    solo.setColour (juce::TextButton::buttonOnColourId, Colours::wave);
-    solo.setColour (juce::TextButton::textColourOnId, Colours::onAccent);
-    arm.setColour (juce::TextButton::buttonOnColourId, Colours::red);
-    arm.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+    mute.setColour (juce::TextButton::buttonColourId, findColour (juce::TextButton::buttonColourId));
+    mute.setColour (juce::TextButton::buttonOnColourId, findColour (juce::TextButton::buttonOnColourId));
+    mute.setColour (juce::TextButton::textColourOnId, findColour (juce::TextButton::textColourOnId));
+    solo.setColour (juce::TextButton::buttonColourId, findColour (juce::TextButton::buttonColourId));
+    solo.setColour (juce::TextButton::buttonOnColourId, findColour (juce::TextButton::buttonOnColourId));
+    solo.setColour (juce::TextButton::textColourOnId, findColour (juce::TextButton::textColourOnId));
+    arm.setColour (juce::TextButton::buttonColourId, findColour (juce::TextButton::buttonColourId));
+    arm.setColour (juce::TextButton::buttonOnColourId, findColour (juce::TextButton::buttonOnColourId));
+    arm.setColour (juce::TextButton::textColourOnId, findColour (juce::TextButton::textColourOnId));
     mute.setTooltip ("Stumm");
     solo.setTooltip ("Solo");
     arm.setTooltip (utf8 ("Aufnahmebereit (Strg: mehrere Spuren)"));
@@ -99,12 +102,18 @@ TrackHeader::TrackHeader (Session& s, PlaybackEngine& e, juce::int64 id)  : sess
         });
     };
     automation.setTooltip ("Automation anzeigen und bearbeiten");
-    automation.setColour (juce::TextButton::buttonOnColourId, Colours::clipSelected);
+    automation.setColour (juce::TextButton::buttonColourId, findColour (juce::TextButton::buttonColourId));
+    automation.setColour (juce::TextButton::buttonOnColourId, findColour (juce::TextButton::buttonOnColourId));
+    automation.setColour (juce::TextButton::textColourOnId, findColour (juce::TextButton::textColourOnId));
     automation.onClick = [this] { if (onAutomation) onAutomation (automation); };
     input.setTooltip ("Eingang");
-    input.setColour (juce::TextButton::buttonOnColourId, Colours::clipSelected);
+    input.setColour (juce::TextButton::buttonColourId, findColour (juce::TextButton::buttonColourId));
+    input.setColour (juce::TextButton::buttonOnColourId, findColour (juce::TextButton::buttonOnColourId));
+    input.setColour (juce::TextButton::textColourOnId, findColour (juce::TextButton::textColourOnId));
     takes.setTooltip ("Takes anzeigen und Comp erstellen");
-    takes.setColour (juce::TextButton::buttonOnColourId, Colours::clipSelected);
+    takes.setColour (juce::TextButton::buttonColourId, findColour (juce::TextButton::buttonColourId));
+    takes.setColour (juce::TextButton::buttonOnColourId, findColour (juce::TextButton::buttonOnColourId));
+    takes.setColour (juce::TextButton::textColourOnId, findColour (juce::TextButton::textColourOnId));
     takes.onClick = [this] { if (onTakes) onTakes(); };
     takeName.setColour (juce::Label::textColourId, Colours::text);
     takeName.onEditorHide = [this]
@@ -572,14 +581,16 @@ void TrackHeader::showTrackMenu()
     menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this));
 }
 
-int TrackHeader::getMainHeight (const Track&)
+int TrackHeader::getMainHeight (const Track& track)
 {
-    return usualHeight;
+    // If track has a custom height set (non-zero), use it. Otherwise use default.
+    return track.height != 0 ? juce::jlimit (TrackHeader::smallest, TrackHeader::highest, track.height) : usualHeight;
 }
 
 int TrackHeader::getMainHeight() const
 {
-    return usualHeight;
+    const auto* track = session.getSong().findTrack (trackID);
+    return track != nullptr ? getMainHeight (*track) : usualHeight;
 }
 
 void TrackHeader::mouseMove (const juce::MouseEvent& e)

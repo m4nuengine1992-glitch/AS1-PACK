@@ -346,14 +346,14 @@ std::vector<PlaybackEngine::PlayedNote> PlaybackEngine::readPlayedNotes()
 
 void PlaybackEngine::startNoteRecording (double startSeconds, double newCountInEnd)
 {
-    playing = false;
+    playing.store (false, std::memory_order_release);
     dropRange();
     readPlayedNotes();
-    countInEnd = newCountInEnd;
-    runPastEnd = true;
-    capturingNotes = true;
+    countInEnd.store (newCountInEnd, std::memory_order_release);
+    runPastEnd.store (true, std::memory_order_release);
+    capturingNotes.store (true, std::memory_order_release);
     requestJump (startSeconds, true);
-    playing = true;
+    playing.store (true, std::memory_order_release);
 }
 
 //==============================================================================
@@ -372,16 +372,16 @@ void PlaybackEngine::play()
     if (const auto end = getLengthSeconds(); end > 0.0 && (stoppedAtEnd.load() || std::abs (getPositionSeconds() - end) < 1.0e-3))
         seek (0.0);
 
-    playing = true;
+    playing.store (true, std::memory_order_release);
 }
 
 void PlaybackEngine::stop()
 {
-    playing = false;
+    playing.store (false, std::memory_order_release);
     forgetRange();
-    runPastEnd = false;
-    capturingNotes = false;
-    countInEnd = -1.0e9;
+    runPastEnd.store (false, std::memory_order_release);
+    capturingNotes.store (false, std::memory_order_release);
+    countInEnd.store (-1.0e9, std::memory_order_release);
 }
 
 void PlaybackEngine::seek (double seconds)
@@ -398,18 +398,18 @@ void PlaybackEngine::playRange (double from, double to, bool around, double runU
     if (isRecording() || to <= from)
         return;
 
-    playing = false;
-    rangeEnd = noRangeEnd;
+    playing.store (false, std::memory_order_release);
+    rangeEnd.store (noRangeEnd, std::memory_order_release);
     playedRange = Range { from, to, around && to - from > 0.06 };
     requestJump (juce::jmax (0.0, from - runUp), false);
 
     if (! playedRange->around)
     {
-        rangeID = requestedID.load();
-        rangeEnd = (juce::int64) std::llround (to * sampleRate.load());
+        rangeID.store (requestedID.load (std::memory_order_relaxed), std::memory_order_release);
+        rangeEnd.store ((juce::int64) std::llround (to * sampleRate.load()), std::memory_order_release);
     }
 
-    playing = true;
+    playing.store (true, std::memory_order_release);
 }
 
 void PlaybackEngine::dropRange() noexcept
@@ -520,14 +520,14 @@ void PlaybackEngine::postRequest (double seconds, bool isJump, bool blockOlderSt
 
         if (isJump)
         {
-            targetSeconds = seconds;
-            stoppedAtEnd = false;
+            targetSeconds.store (seconds, std::memory_order_release);
+            stoppedAtEnd.store (false, std::memory_order_release);
         }
 
         if (blockOlderStreams)
-            firstPlayableID = id;
+            firstPlayableID.store (id, std::memory_order_release);
 
-        requestedID = id;
+        requestedID.store (id, std::memory_order_release);
     }
 
     notify();
@@ -562,7 +562,7 @@ juce::Result PlaybackEngine::startRecording (const Song& songWhileRecording, con
                                              double startSeconds, double newCountInEnd)
 {
     jassert (! isRecording());
-    playing = false;
+    playing.store (false, std::memory_order_release);
     dropRange();
 
     // The singer hears the song later by what the plugins need.
@@ -574,7 +574,7 @@ juce::Result PlaybackEngine::startRecording (const Song& songWhileRecording, con
 
     song = songWhileRecording;
     mixer.updateStrips (song, monitoring);
-    countInEnd = newCountInEnd;
+    countInEnd.store (newCountInEnd, std::memory_order_release);
     requestJump (startSeconds, true); // nothing older may play, or the take would start in the wrong place
 
     keepInputs ({}); // it is all in the take
@@ -584,14 +584,14 @@ juce::Result PlaybackEngine::startRecording (const Song& songWhileRecording, con
         recordingToDrain = currentRecording.get();
     }
     recording = currentRecording.get();
-    playing = true;
+    playing.store (true, std::memory_order_release);
     return juce::Result::ok();
 }
 
 std::vector<RecordedTake> PlaybackEngine::stopRecording()
 {
-    playing = false;
-    countInEnd = -1.0e9;
+    playing.store (false, std::memory_order_release);
+    countInEnd.store (-1.0e9, std::memory_order_release);
 
     if (currentRecording == nullptr)
         return {};
@@ -820,9 +820,9 @@ void PlaybackEngine::adoptPending (int numFrames) noexcept
 
     active = std::exchange (incoming, nullptr);
     activeLevel = 0.0f;
-    audioPosition = active->getPosition();
-    audioFrame = active->toSongFrame (active->getPosition());
-    adoptedID = active->getID();
+    audioPosition.store (active->getPosition(), std::memory_order_release);
+    audioFrame.store (active->toSongFrame (active->getPosition()), std::memory_order_release);
+    adoptedID.store (active->getID(), std::memory_order_release);
 }
 
 bool PlaybackEngine::render (SongStream& stream, float& level, float target, int numFrames) noexcept
@@ -1002,7 +1002,7 @@ void PlaybackEngine::process (const float* const* inputs, int numInputs, int inp
                               float* left, float* right, int numFrames) noexcept
 {
     const juce::ScopedNoDenormals noDenormals;
-    audioBusy = true;
+    audioBusy.store (true, std::memory_order_release);
 
     // Plugins get blocks of a size they were prepared for.
     for (int done = 0; done < numFrames;)
@@ -1011,13 +1011,13 @@ void PlaybackEngine::process (const float* const* inputs, int numInputs, int inp
         const int framesLeft = getFramesToRangeEnd(), count = juce::jmin (ChannelStrip::blockSize, numFrames - done, framesLeft > 0 ? framesLeft : numFrames);
 
         if (framesLeft <= 0)
-            playing = false;
+            playing.store (false, std::memory_order_release);
 
         processBlock (inputs, numInputs, inputOffset + done, left + done, right + done, count);
         done += count;
     }
 
-    audioBusy = false;
+    audioBusy.store (false, std::memory_order_release);
 }
 
 void PlaybackEngine::processBlock (const float* const* inputs, int numInputs, int inputOffset,
@@ -1089,8 +1089,8 @@ void PlaybackEngine::processBlock (const float* const* inputs, int numInputs, in
             // With a jump on its way, playback carries on in the next stream.
             if (active->getID() == requestedID.load())
             {
-                stoppedAtEnd = true;
-                playing = false;
+                stoppedAtEnd.store (true, std::memory_order_release);
+                playing.store (false, std::memory_order_release);
             }
         }
     }
@@ -1101,11 +1101,11 @@ void PlaybackEngine::processBlock (const float* const* inputs, int numInputs, in
 
     if (usable)
     {
-        audioPosition = active->getPosition();
-        audioFrame = active->toSongFrame (active->getPosition());
+        audioPosition.store (active->getPosition(), std::memory_order_release);
+        audioFrame.store (active->toSongFrame (active->getPosition()), std::memory_order_release);
     }
 
-    playLiveNotes (usable && playing.load() && capturingNotes.load(), numFrames);
+    playLiveNotes (usable && playing.load (std::memory_order_acquire) && capturingNotes.load (std::memory_order_relaxed), numFrames);
     mixer.addInputs (inputs, numInputs, inputOffset, numFrames);
 
     plugins.playHead.beats = active != nullptr ? &active->getBeats() : nullptr; // right after the start there is nothing yet

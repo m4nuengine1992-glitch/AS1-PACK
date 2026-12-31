@@ -321,9 +321,11 @@ private:
     void drawWatermark(juce::Graphics& g, juce::Rectangle<float> plot) const
     {
         g.saveState();
-        g.setOpacity(0.24f);
-        g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
-        g.drawImage(watermark, plot.expanded(0.0f, plot.getHeight() * 0.17f), juce::RectanglePlacement::centred);
+        g.setColour(juce::Colour(0xffeceeef).withAlpha(0.06f));
+        auto f = juce::Font(juce::FontOptions(juce::jmin(plot.getWidth() * 0.16f, plot.getHeight() * 0.36f), juce::Font::bold));
+        f.setExtraKerningFactor(0.18f);
+        g.setFont(f);
+        g.drawText("FINSTA", plot, juce::Justification::centred, false);
         g.restoreState();
     }
 

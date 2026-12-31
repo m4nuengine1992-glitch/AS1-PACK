@@ -137,11 +137,13 @@ juce_add_binary_data(M4NUInstruments HEADER_NAME InstrumentData.h NAMESPACE Inst
 if(M4NU_BUILD_APP)
     # V0K4LZ and Master Channel
     juce_add_binary_data(M4NUVok4lzData HEADER_NAME Vok4lzData.h NAMESPACE Vok4lzData SOURCES
+        plugins/vok4lz/Assets/finsta-audioworks-logo.png
         plugins/vok4lz/Assets/m4nu-engine-logo-steel.png
         plugins/vok4lz/Assets/fonts/SairaSemiCondensed-Medium.ttf
         plugins/vok4lz/Assets/fonts/SairaSemiCondensed-SemiBold.ttf
         plugins/vok4lz/Assets/fonts/SairaSemiCondensed-Bold.ttf)
     juce_add_binary_data(M4NUMasterData HEADER_NAME MasterData.h NAMESPACE MasterData SOURCES
+        plugins/master/Assets/finsta-audioworks-logo.png
         plugins/master/Assets/m4nu-engine-watermark.png
         plugins/master/Assets/fonts/Inter-Light.ttf
         plugins/master/Assets/fonts/Inter-Regular.ttf
@@ -149,8 +151,10 @@ if(M4NU_BUILD_APP)
 
     juce_add_binary_data(M4NUBummbleData HEADER_NAME BummbleData.h NAMESPACE BummbleData SOURCES
         plugins/bummble/Assets/m4nn4m-logo.png)
+    juce_add_binary_data(M4NUIrigData HEADER_NAME IrigData.h NAMESPACE IrigData SOURCES
+        plugins/irighd2shine/Assets/finsta-audioworks-logo.png)
     # Their source is the same as in the plugin projects, so our warnings do not apply to it.
-    set_source_files_properties(plugins/Vok4lz.cpp plugins/MasterChannel.cpp plugins/Bummble.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>")
+    set_source_files_properties(plugins/Vok4lz.cpp plugins/MasterChannel.cpp plugins/Bummble.cpp plugins/IrigHd2Shine.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>")
 
     # Free effects by Airwindows. Built apart, so our warnings do not apply to them.
     file(GLOB M4NU_AIRWINDOWS_SOURCES CONFIGURE_DEPENDS plugins/airwindows/*.cpp plugins/airwindows/effects/*.cpp)
@@ -169,6 +173,8 @@ if(M4NU_BUILD_APP)
         plugins/as1eq/Source/EqAdvice.cpp
         plugins/as1eq/Source/EqAdvice.h
         plugins/Limiter.cpp
+        plugins/Preamp.cpp
+        plugins/IrigHd2Shine.cpp
         plugins/MasterChannel.cpp
         plugins/Vok4lz.cpp
         plugins/Bummble.cpp
@@ -191,9 +197,9 @@ if(M4NU_BUILD_APP)
         design/obsidian-studio/fonts/InterVariable.ttf)
 
     juce_add_gui_app(M4NUDAW
-        COMPANY_NAME "Manuel Steinke"
+        COMPANY_NAME "FINSTA AUDIOWORKS"
         BUNDLE_ID "com.M4NU.M4NUDAW"
-        COMPANY_COPYRIGHT "(c) 2026 Manuel Steinke"
+        COMPANY_COPYRIGHT "(c) 2026 Manuel Steinke (FINSTA AUDIOWORKS)"
         PRODUCT_NAME "AS1 PAC"
         ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.png"
         NEEDS_WEB_BROWSER FALSE
@@ -296,6 +302,7 @@ if(M4NU_BUILD_APP)
         M4NUVok4lzData
         M4NUMasterData
         M4NUBummbleData
+        M4NUIrigData
         M4NUTexts
         M4NUObsidianData
         juce::juce_audio_utils
@@ -350,6 +357,7 @@ if(BUILD_TESTING)
             M4NUVok4lzData
             M4NUMasterData
             M4NUBummbleData
+            M4NUIrigData
             juce::juce_audio_utils
             juce::juce_dsp
             juce::juce_recommended_config_flags
@@ -368,6 +376,7 @@ if(BUILD_TESTING)
             M4NUVok4lzData
             M4NUMasterData
             M4NUBummbleData
+            M4NUIrigData
             juce::juce_audio_utils
             juce::juce_dsp
             juce::juce_recommended_config_flags
@@ -386,6 +395,7 @@ if(BUILD_TESTING)
             M4NUVok4lzData
             M4NUMasterData
             M4NUBummbleData
+            M4NUIrigData
             juce::juce_audio_utils
             juce::juce_dsp
             juce::juce_recommended_config_flags
@@ -403,6 +413,7 @@ if(BUILD_TESTING)
                 M4NUVok4lzData
                 M4NUMasterData
                 M4NUBummbleData
+                M4NUIrigData
                 juce::juce_audio_utils
                 juce::juce_dsp
                 juce::juce_recommended_config_flags

@@ -598,6 +598,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     instrumentPanel.onPadSelected = [this] (int pad) { patternEditor.selectPad (pad); };
     instrumentPanel.onProblem = rack.onProblem = [this] (const juce::String& message) { showProblem (message); };
     instrumentPanel.onOpenPlugin = [this] (juce::int64 insertID) { rack.open (insertID); };
+    rack.setHost (this, &dockHost);
     rack.setShowsInstalled (settings.getBoolValue ("showInstalledPlugins"));
     rack.onBusy = [this] (const juce::String& text)
     {
@@ -2239,6 +2240,7 @@ void MainComponent::resized()
     arrangePane.resized();
     editorPane.resized();
     mixerPane.resized();
+    rack.clampToHost();
 }
 
 //==============================================================================
@@ -3111,4 +3113,123 @@ bool MainComponent::perform (Action action)
     }
 
     return true;
+}
+
+void MainComponent::populatePreviewDemo()
+{
+    session.edit ([&] (Song& song)
+    {
+        song.tracks.clear();
+        song.sections.clear();
+        song.bpm = 92.0;
+        song.beatsPerBar = 4;
+
+        song.sections.push_back ({ song.nextID++, "Intro", 0.0, 8.0, 0 });
+        song.sections.push_back ({ song.nextID++, "Part",  8.0, 24.0, 0 });
+        song.sections.push_back ({ song.nextID++, "Hook",  24.0, 40.0, 0 });
+
+        auto addInsert = [&] (Track& t, const juce::String& key, const juce::String& label)
+        {
+            Insert ins;
+            ins.id = song.nextID++;
+            ins.plugin = "m4nu:" + key;
+            ins.name = label;
+            t.inserts.push_back (std::move (ins));
+        };
+
+        auto& drums = song.addTrack ("Drums");
+        drums.colour = 1;
+        drums.volume = -1.5f;
+        drums.instrument.type = Instrument::Type::drums;
+        addInsert (drums, "fet", "Bummble-G");
+        {
+            NoteClip clip;
+            clip.id = song.nextID++;
+            clip.start = 0.0;
+            clip.end = 32.0;
+            clip.patternLength = 8.0;
+            for (int bar = 0; bar < 2; ++bar)
+            {
+                const double base = bar * 4.0;
+                for (double b : { 0.0, 1.5, 2.5 })
+                    clip.notes.push_back ({ song.nextID++, base + b, 0.25, 36, 0.92f });
+                for (double b : { 1.0, 3.0 })
+                    clip.notes.push_back ({ song.nextID++, base + b, 0.25, 38, 0.88f });
+                for (int s = 0; s < 8; ++s)
+                    clip.notes.push_back ({ song.nextID++, base + s * 0.5, 0.15, 42, s % 2 == 0 ? 0.72f : 0.45f });
+            }
+            drums.noteClips.push_back (std::move (clip));
+        }
+
+        auto& bass = song.addTrack ("Bass");
+        bass.colour = 2;
+        bass.volume = -2.5f;
+        bass.instrument.type = Instrument::Type::synth;
+        addInsert (bass, "eq", "EQ");
+        {
+            NoteClip clip;
+            clip.id = song.nextID++;
+            clip.start = 8.0;
+            clip.end = 32.0;
+            clip.patternLength = 8.0;
+            const int pitches[] { 33, 33, 36, 38, 40, 38, 36, 31 };
+            for (int i = 0; i < 8; ++i)
+                clip.notes.push_back ({ song.nextID++, (double) i, 0.85, pitches[i], 0.84f });
+            bass.noteClips.push_back (std::move (clip));
+        }
+
+        auto& keys = song.addTrack ("Keys");
+        keys.colour = 3;
+        keys.volume = -4.0f;
+        keys.instrument.type = Instrument::Type::synth;
+        addInsert (keys, "hall", "Hall");
+        {
+            NoteClip clip;
+            clip.id = song.nextID++;
+            clip.start = 0.0;
+            clip.end = 32.0;
+            clip.patternLength = 8.0;
+            for (int p : { 57, 60, 64, 67 })
+                clip.notes.push_back ({ song.nextID++, 0.0, 3.75, p, 0.72f });
+            for (int p : { 53, 57, 60, 64 })
+                clip.notes.push_back ({ song.nextID++, 4.0, 3.75, p, 0.68f });
+            keys.noteClips.push_back (std::move (clip));
+        }
+
+        auto& vocals = song.addTrack ("Vocals");
+        vocals.colour = 4;
+        vocals.volume = 0.0f;
+        vocals.inputLeft = 0;
+        vocals.inputRight = 0;
+        addInsert (vocals, "irig", "iRig HD2 Shine");
+        addInsert (vocals, "vok4lz", "V0K4LZ");
+
+        auto& dbl = song.addTrack ("Double");
+        dbl.colour = 5;
+        dbl.volume = -6.0f;
+        dbl.pan = -0.35f;
+        dbl.inputLeft = 0;
+        dbl.inputRight = 0;
+        addInsert (dbl, "fet", "Bummble-G");
+
+        auto& adlibs = song.addTrack ("Adlibs");
+        adlibs.colour = 6;
+        adlibs.volume = -5.5f;
+        adlibs.pan = 0.35f;
+        adlibs.inputLeft = 0;
+        adlibs.inputRight = 0;
+        addInsert (adlibs, "delay", "Delay");
+
+        song.master.inserts.clear();
+        addInsert (song.master, "master", "Master Channel");
+    }, "preview");
+
+    setWorkspace (2);
+    if (! browserButton.getToggleState())
+        browserButton.setToggleState (true, juce::sendNotificationSync);
+    arrange.zoomToFit();
+    resized();
+    arrange.repaint();
+    mixer.repaint();
+    repaint();
 }

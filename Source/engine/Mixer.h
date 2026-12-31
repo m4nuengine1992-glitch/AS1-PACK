@@ -46,20 +46,32 @@ struct ChannelStrip
             peak.store (level, std::memory_order_relaxed);
     }
 
-    /** A gain that moves in a straight line. */
+    /** A gain that moves in a straight line. Thread-safe for audio thread use. */
     struct Ramp
     {
-        float value = 0.0f, target = 0.0f, step = 0.0f;
-        int framesLeft = -1;        // -1: never set, so the first value counts at once
+        std::atomic<float> value { 0.0f };
+        std::atomic<float> target { 0.0f };
+        std::atomic<float> step { 0.0f };
+        std::atomic<int> framesLeft { -1 };        // -1: never set, so the first value counts at once
 
         void moveTo (float newTarget, int frames) noexcept;
 
         float next() noexcept
         {
-            if (framesLeft > 0)
-                value = --framesLeft == 0 ? target : value + step;
+            int frames = framesLeft.load(std::memory_order_relaxed);
+            if (frames > 0)
+            {
+                frames--;
+                framesLeft.store(frames, std::memory_order_release);
 
-            return value;
+                float v = value.load(std::memory_order_relaxed);
+                if (frames == 0)
+                    value.store(target.load(std::memory_order_relaxed), std::memory_order_release);
+                else
+                    value.store(v + step.load(std::memory_order_relaxed), std::memory_order_release);
+            }
+
+            return value.load(std::memory_order_relaxed);
         }
     };
 

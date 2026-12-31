@@ -49,6 +49,7 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
     bool keyStateChanged (bool isKeyDown) override;
     bool handleAppKey (const juce::KeyPress& key)            { return keyPressed (key); }
+    void populatePreviewDemo();
 
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;

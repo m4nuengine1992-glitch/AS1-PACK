@@ -391,13 +391,67 @@ void ArrangeView::updateScrollBars()
 
 int ArrangeView::getMainHeight (int row) const
 {
-    const auto& tracks = session.getSong().tracks;
+    const auto& song = session.getSong();
+    const auto& tracks = song.tracks;
+
+    // Check if this row corresponds to the master track
+    if (row == (int) headers.size() - 1 && headers.size() > tracks.size())
+    {
+        // Last header is the master track
+        const auto* masterHeader = headers.back().get();
+        if (masterHeader && masterHeader->getTrackID() == Song::masterID)
+            return TrackHeader::getMainHeight (song.master);
+    }
+
     return juce::isPositiveAndBelow (row, (int) tracks.size()) ? TrackHeader::getMainHeight (tracks[(size_t) row]) : TrackHeader::usualHeight;
 }
 
-/** Track lanes share one height, so a wheel zoom must not stretch a single track. */
-void ArrangeView::zoomTracks (double)
+/** Track lanes share one height. Alt+Wheel zooms all tracks together. */
+void ArrangeView::zoomTracks (double factor)
 {
+    // Track height is shared across all tracks (TrackHeader::usualHeight).
+    // Zoom by adjusting the global usualHeight and triggering a rebuild.
+    int newHeight = juce::jlimit (TrackHeader::smallest, TrackHeader::highest,
+                                  juce::roundToInt (TrackHeader::usualHeight * factor));
+
+    if (newHeight != TrackHeader::usualHeight)
+    {
+        // We need to change the static usualHeight. Since it's a static const,
+        // we can't change it directly. Instead, we'll use the track's individual
+        // height property (Track::height) which overrides the default when non-zero.
+        // For a global zoom, we apply the factor to all tracks that don't have
+        // a custom height set (height == 0).
+
+        session.edit ([&] (Song& s)
+        {
+            for (auto& track : s.tracks)
+            {
+                if (track.height == 0)
+                {
+                    // Store the zoomed height. 0 means "use default".
+                    // We'll use a convention: negative height = use default * -1
+                    // But simpler: just use the global usualHeight as base and
+                    // let each track scale from there. Since we can't change
+                    // the static, we'll set height on tracks explicitly.
+
+                    // Actually, the cleanest approach: Track::height = 0 means default.
+                    // For zoom, we set height on ALL tracks proportionally.
+                    track.height = juce::jlimit (TrackHeader::smallest, TrackHeader::highest,
+                                                  juce::roundToInt (TrackHeader::usualHeight * factor));
+                }
+                else
+                {
+                    // Track already has custom height, scale it
+                    track.height = juce::jlimit (TrackHeader::smallest, TrackHeader::highest,
+                                                  juce::roundToInt (track.height * factor));
+                }
+            }
+        }, "trackHeight");
+
+        // Also update the static usualHeight for new tracks
+        // Note: This is a workaround since usualHeight is static const.
+        // We'll just let the next rebuild pick up the track heights.
+    }
 }
 
 int ArrangeView::trackAt (int y) const
@@ -422,7 +476,18 @@ int ArrangeView::takeAt (juce::Point<int> point) const
 void ArrangeView::scrollBarMoved (juce::ScrollBar* bar, double start)
 {
     if (bar == &horizontal)
+    {
+        // If a drag is in progress, update dragTime to reflect the new scroll position
+        // so that delta calculations in dragSelection/dragPattern remain correct.
+        const double oldScrollSeconds = scrollSeconds;
         scrollSeconds = start;
+
+        if (drag != Drag::none && drag != Drag::seek && drag != Drag::zoomRuler && drag != Drag::range)
+        {
+            // Adjust dragTime by the same amount the scroll changed
+            dragTime += scrollSeconds - oldScrollSeconds;
+        }
+    }
     else
         scrollY = juce::roundToInt (start);
 
@@ -1556,9 +1621,15 @@ void ArrangeView::dragSelection (const juce::MouseEvent& e)
     const double grabbed = draggingPattern ? session.getSong().toSeconds (dragPatternOriginal.start) : dragOriginal.start;
     const double moved = snap (grabbed + toTime (e.x) - dragTime, e.mods) - grabbed;
     const int row = trackAt (juce::jmax (rulerHeight, e.y));
+
+    // Fix: trackAt() returns -1 when mouse is below all tracks (in empty space).
+    // Only apply vertical track offset if we're actually over a valid track row.
+    // Otherwise keep clips on their original tracks (vertical offset = 0).
+    const int verticalOffset = (row >= 0 && row < (int)session.getSong().tracks.size()) ? row - dragTrack : 0;
+
     session.edit ([&] (Song& s)
     {
-        s.moveClips (dragClips, juce::jmax (0.0, dragClips.start + moved), row >= 0 ? row - dragTrack : 0);
+        s.moveClips (dragClips, juce::jmax (0.0, dragClips.start + moved), verticalOffset);
         s.updateCrossfades (selection);
     }, "move");
 
@@ -1583,12 +1654,17 @@ void ArrangeView::dragMarquee (const juce::MouseEvent& e)
     const auto lanes = getLanes();
     marquee = juce::Rectangle<int> ({ toX (marqueeStart.first), marqueeStart.second - scrollY }, e.getPosition());
     auto ids = marqueeKept;
-    const auto& tracks = session.getSong().tracks;
     const auto& song = session.getSong();
 
-    for (int row = 0; row < (int) tracks.size(); ++row)
+    // Fix: Iterate over headers (which match visible rows) instead of track indices.
+    // When groups are folded, track indices don't match visual row indices.
+    for (int row = 0; row < (int) headers.size(); ++row)
     {
         if (getRowHeight (row) == 0)
+            continue;
+
+        const auto* track = song.findTrack (headers[(size_t) row]->getTrackID());
+        if (track == nullptr)
             continue;
 
         const auto collect = [&] (const auto& clips, auto place)
@@ -1597,8 +1673,8 @@ void ArrangeView::dragMarquee (const juce::MouseEvent& e)
                 if (getClipBounds (place (clip.start), place (clip.end), row).intersects (marquee))
                     ids.insert (clip.id);
         };
-        collect (tracks[(size_t) row].clips, [] (double seconds) { return seconds; });
-        collect (tracks[(size_t) row].noteClips, [&] (double beat) { return song.toSeconds (beat); });
+        collect (track->clips, [] (double seconds) { return seconds; });
+        collect (track->noteClips, [&] (double beat) { return song.toSeconds (beat); });
     }
 
     marquee = marquee.getIntersection (lanes);

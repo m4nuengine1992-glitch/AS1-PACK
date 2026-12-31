@@ -53,7 +53,7 @@ M4NUVOK4LZAudioProcessorEditor::M4NUVOK4LZAudioProcessorEditor(M4NUVOK4LZAudioPr
     setOpaque(true);
 
     brushing = Steel::makeBrushing(designWidth, designHeight);
-    logo = juce::ImageFileFormat::loadFrom(BinaryData::m4nuenginelogosteel_png, BinaryData::m4nuenginelogosteel_pngSize);
+    logo = juce::ImageFileFormat::loadFrom(BinaryData::finstaaudioworkslogo_png, BinaryData::finstaaudioworkslogo_pngSize);
     plate = std::make_unique<Plate>(*this);
     addAndMakeVisible(*plate);
 
@@ -492,10 +492,14 @@ void M4NUVOK4LZAudioProcessorEditor::paintPlate(juce::Graphics& g) const
     {
         g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
         g.setOpacity(1.0f);
-        const float height = 42.0f, width = height * (float) logo.getWidth() / (float) logo.getHeight();
-        g.drawImage(logo, { 36.0f, 25.0f, width, height });
+        const float height = 40.0f, width = height * (float) logo.getWidth() / (float) logo.getHeight();
+        g.drawImage(logo, { 36.0f, 26.0f, width, height }, juce::RectanglePlacement::centred);
+
+        g.setColour(juce::Colour(0xff6b7278).withAlpha(0.5f));
+        g.fillRect(36.0f + width + 10.0f, 34.0f, 1.0f, 24.0f);
+
         g.setFont(Steel::font(24.0f, 700));
-        Steel::drawEngraved(g, "V0K4LZ", { 36.0f + width + 14.0f, 25.0f, 120.0f, 42.0f }, juce::Justification::centredLeft);
+        Steel::drawEngraved(g, "V0K4LZ", { 36.0f + width + 22.0f, 25.0f, 120.0f, 42.0f }, juce::Justification::centredLeft);
     }
     for (const auto& screen : { voiceArea, eqArea, meterArea })
         Steel::drawScreenBase(g, screen.toFloat());

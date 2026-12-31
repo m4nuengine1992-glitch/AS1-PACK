@@ -3,6 +3,12 @@
 #include "BuiltInBase.h"
 #include "BuiltInPlugins.h"
 
+#if __has_include("MasterData.h")
+ #include "MasterData.h"
+#elif __has_include("BinaryData.h")
+ #include "BinaryData.h"
+#endif
+
 #include <juce_dsp/juce_dsp.h>
 
 #include <array>
@@ -382,6 +388,22 @@ public:
 
         g.setColour (text);
         g.strokePath (path, juce::PathStrokeType (2.0f));
+
+       #if __has_include("MasterData.h")
+        if (const auto logo = juce::ImageCache::getFromMemory (MasterData::m4nuenginewatermark_png, MasterData::m4nuenginewatermark_pngSize); logo.isValid())
+        {
+            g.setOpacity (0.82f);
+            g.drawImageWithin (logo, curve.getRight() - 114, curve.getY() + 8, 104, 32, juce::RectanglePlacement::centred | juce::RectanglePlacement::onlyReduceInSize);
+            g.setOpacity (1.0f);
+        }
+       #elif __has_include("BinaryData.h")
+        if (const auto logo = juce::ImageCache::getFromMemory (BinaryData::finstaaudioworkslogo_png, BinaryData::finstaaudioworkslogo_pngSize); logo.isValid())
+        {
+            g.setOpacity (0.82f);
+            g.drawImageWithin (logo, curve.getRight() - 114, curve.getY() + 8, 104, 32, juce::RectanglePlacement::centred | juce::RectanglePlacement::onlyReduceInSize);
+            g.setOpacity (1.0f);
+        }
+       #endif
 
         for (int i = 0; i < numPoints; ++i)
         {

@@ -285,10 +285,8 @@ struct SendRow final : public juce::Slider
 }
 
 //==============================================================================
-void showPluginMenu (juce::Component& button, PluginRack& rack, juce::int64 trackID)
+void buildPluginAddMenu (juce::PopupMenu& menu, PluginRack& rack, juce::int64 trackID)
 {
-    juce::PopupMenu menu;
-
     if (rack.addPresetsTo)
     {
         rack.addPresetsTo (menu, trackID);
@@ -296,7 +294,6 @@ void showPluginMenu (juce::Component& button, PluginRack& rack, juce::int64 trac
     }
 
     rack.addToMenu (menu, false, [&rack, trackID] (const auto& entry) { rack.add (trackID, entry); });
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (button).withDeletionCheck (button));
 }
 
 void switchInsert (Session& session, PluginRack& rack, juce::int64 trackID, juce::int64 insertID)
@@ -313,7 +310,7 @@ void switchInsert (Session& session, PluginRack& rack, juce::int64 trackID, juce
         });
 }
 
-void showInsertMenu (juce::Component& parent, Session& session, PlaybackEngine& engine, PluginRack& rack, juce::int64 trackID, juce::int64 insertID)
+void buildInsertMenu (juce::PopupMenu& menu, Session& session, PlaybackEngine& engine, PluginRack& rack, juce::int64 trackID, juce::int64 insertID)
 {
     const auto* track = session.getSong().findTrack (trackID);
 
@@ -332,7 +329,6 @@ void showInsertMenu (juce::Component& parent, Session& session, PlaybackEngine& 
     const int index = (int) (it - track->inserts.begin()), first = track->playsPlugin() ? 1 : 0; // the instrument stays where it is
     const bool idle = ! session.isRecording();
     const auto moveTo = [edit, insertID] (int place) { edit ([=] (Track& t) { t.moveInsert (insertID, place); }); };
-    juce::PopupMenu menu;
     menu.addItem (utf8 ("Fenster öffnen"), [&rack, insertID] { rack.open (insertID); });
     menu.addItem (it->bypass || track->isFrozen() ? "Aktivieren" : "Bypass", idle, false, [&session, &rack, trackID, insertID] { switchInsert (session, rack, trackID, insertID); });
 
@@ -354,7 +350,6 @@ void showInsertMenu (juce::Component& parent, Session& session, PlaybackEngine& 
     menu.addItem ("Nach vorn", idle && index > first, false, [=] { moveTo (index - 1); });
     menu.addItem ("Nach hinten", idle && index >= first && index + 1 < (int) track->inserts.size(), false, [=] { moveTo (index + 1); });
     menu.addItem ("Entfernen", idle && index >= first, false, [edit, insertID] { edit ([insertID] (Track& t) { std::erase_if (t.inserts, [insertID] (const auto& i) { return i.id == insertID; }); }); });
-    menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (parent));
 }
 
 //==============================================================================
@@ -395,21 +390,21 @@ public:
         level.setBorderSize ({});
 
         mute.setTooltip ("Stumm");
-        mute.setColour (juce::TextButton::buttonColourId, Colours::key);
-        mute.setColour (juce::TextButton::buttonOnColourId, Colours::accent);
-        mute.setColour (juce::TextButton::textColourOnId, Colours::onAccent);
+        mute.setColour (juce::TextButton::buttonColourId, findColour (juce::TextButton::buttonColourId));
+        mute.setColour (juce::TextButton::buttonOnColourId, findColour (juce::TextButton::buttonOnColourId));
+        mute.setColour (juce::TextButton::textColourOnId, findColour (juce::TextButton::textColourOnId));
         solo.setTooltip ("Solo");
-        solo.setColour (juce::TextButton::buttonColourId, Colours::key);
-        solo.setColour (juce::TextButton::buttonOnColourId, ledAmber);
-        solo.setColour (juce::TextButton::textColourOnId, Colours::onAccent);
+        solo.setColour (juce::TextButton::buttonColourId, findColour (juce::TextButton::buttonColourId));
+        solo.setColour (juce::TextButton::buttonOnColourId, findColour (juce::TextButton::buttonOnColourId));
+        solo.setColour (juce::TextButton::textColourOnId, findColour (juce::TextButton::textColourOnId));
         mute.onClick = [this] { edit ([] (Track& t) { t.mute = ! t.mute; }, "mute"); session.finishGesture(); };
         solo.onClick = [this] { edit ([] (Track& t) { t.solo = ! t.solo; }, "solo"); session.finishGesture(); };
         arm.setTooltip (utf8 ("Aufnahmebereit (Strg: mehrere Spuren)"));
-        arm.setColour (juce::TextButton::buttonColourId, Colours::key);
-        arm.setColour (juce::TextButton::buttonOnColourId, Colours::red);
-        arm.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
-        automation.setColour (juce::TextButton::buttonColourId, Colours::key);
-        automation.setColour (juce::TextButton::buttonOnColourId, Colours::clipSelected);
+        arm.setColour (juce::TextButton::buttonColourId, findColour (juce::TextButton::buttonColourId));
+        arm.setColour (juce::TextButton::buttonOnColourId, findColour (juce::TextButton::buttonOnColourId));
+        arm.setColour (juce::TextButton::textColourOnId, findColour (juce::TextButton::textColourOnId));
+        automation.setColour (juce::TextButton::buttonColourId, findColour (juce::TextButton::buttonColourId));
+        automation.setColour (juce::TextButton::buttonOnColourId, findColour (juce::TextButton::buttonOnColourId));
         arm.onClick = [this]
         {
             const auto id = trackID;
@@ -497,34 +492,25 @@ public:
         output.setButtonText (utf8 ("→ ") + (track->output != 0 && group != nullptr ? group->name : juce::String ("Master")));
         addSend.setVisible (role == Track::Role::track || role == Track::Role::group || role == Track::Role::pads);
         const bool idle = ! session.isRecording();
-        addPlugin.setEnabled (idle);
+        addPlugin.setEnabled (idle || ! track->inserts.empty());
         addSend.setEnabled (idle);
         output.setEnabled (idle);
 
-        // Rows are only made anew when their number changes, so none disappears under the mouse.
-        while (inserts.size() > track->inserts.size())
-            inserts.pop_back();
+        // Keep inserts in a submenu so every mixer channel keeps a uniform layout.
+        inserts.clear();
 
-        while (inserts.size() < track->inserts.size())
+        if (track->inserts.empty())
         {
-            auto& row = *inserts.emplace_back (std::make_unique<InsertRow>());
-            row.onOpen = [this, &row] { view.rack.open (row.id); };
-            row.onSwitch = [this, &row] { switchInsert (session, view.rack, trackID, row.id); };
-            row.onMenu = [this, &row] { showInsertMenu (*this, session, view.engine, view.rack, trackID, row.id); };
-            list.addAndMakeVisible (row);
+            addPlugin.setButtonText ("+ Plugin");
+            addPlugin.setTooltip (utf8 ("Plugin hinzufügen"));
         }
-
-        for (size_t i = 0; i < inserts.size(); ++i)
+        else
         {
-            const auto& insert = track->inserts[i];
-            const auto slot = view.engine.getPlugins().find (insert.id);
-            inserts[i]->id = insert.id;
-            const auto* source = insert.sidechain != 0 ? song.findTrack (insert.sidechain) : nullptr;
-            inserts[i]->name = (source != nullptr ? source->name + utf8 (" → ") : juce::String()) + insert.name;
-            inserts[i]->bypass = insert.bypass || track->isFrozen(); // unloaded
-            inserts[i]->failed = slot != nullptr && slot->getProcessor() == nullptr;
-            inserts[i]->setTooltip (insert.name + utf8 (". Punkt: Bypass, Name: Plugin-Fenster, Rechtsklick: Menü"));
-            inserts[i]->repaint();
+            addPlugin.setButtonText ("Plugins (" + juce::String ((int) track->inserts.size()) + ")");
+            juce::StringArray names;
+            for (const auto& insert : track->inserts)
+                names.add (insert.name + (insert.bypass || track->isFrozen() ? " (Bypass)" : ""));
+            addPlugin.setTooltip (names.joinIntoString (", "));
         }
 
         while (sends.size() > track->sends.size())
@@ -704,8 +690,7 @@ public:
 
         area.removeFromBottom (4);
         const int minRows = area.getHeight() >= 260 ? (rowHeight * 2 + 5) : (rowHeight + 4);
-        const int needed = juce::jmax (minRows, ((int) inserts.size() + 1 + (int) sends.size() + (addSend.isVisible() ? 1 : 0)) * rowHeight + 5);
-        placeRows (area.removeFromTop (juce::jlimit (minRows, juce::jmax (minRows, area.getHeight() - 150), needed)));
+        placeRows (area.removeFromTop (minRows));
         area.removeFromTop (4);
 
         auto outRow = area.removeFromTop (15);
@@ -890,7 +875,46 @@ private:
                       mergeKey.isEmpty() ? juce::String() : mergeKey + juce::String (trackID));
     }
 
-    void showPluginMenu()       { ::showPluginMenu (addPlugin, view.rack, trackID); }
+    void showPluginMenu()
+    {
+        const auto* track = session.getSong().findTrack (trackID);
+        juce::PopupMenu menu;
+
+        if (track == nullptr || track->inserts.empty())
+        {
+            buildPluginAddMenu (menu, view.rack, trackID);
+            menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (addPlugin).withDeletionCheck (addPlugin));
+            return;
+        }
+
+        const auto& song = session.getSong();
+
+        for (const auto& insert : track->inserts)
+        {
+            const auto slot = view.engine.getPlugins().find (insert.id);
+            const auto* source = insert.sidechain != 0 ? song.findTrack (insert.sidechain) : nullptr;
+            auto label = (source != nullptr ? source->name + utf8 (" → ") : juce::String()) + insert.name;
+
+            if (slot != nullptr && slot->getProcessor() == nullptr)
+                label += " (!)";
+            else if (insert.bypass || track->isFrozen())
+                label += " (Bypass)";
+
+            juce::PopupMenu sub;
+            buildInsertMenu (sub, session, view.engine, view.rack, trackID, insert.id);
+            menu.addSubMenu (label, sub);
+        }
+
+        if (! session.isRecording())
+        {
+            menu.addSeparator();
+            juce::PopupMenu addSub;
+            buildPluginAddMenu (addSub, view.rack, trackID);
+            menu.addSubMenu ("+ Plugin", addSub);
+        }
+
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (addPlugin).withDeletionCheck (addPlugin));
+    }
 
     void addSendTo (juce::int64 target)
     {
@@ -1268,7 +1292,10 @@ void MixerView::resized()
     strip->slotWidth = usual;
     strip->setSize (maxRight, stripHeight);
 
-    int autoX = juce::jmax (gap, maxRight - usual - gap);
+    // Fix: Ensure master channel is never positioned off-screen left on narrow windows.
+    // maxRight can be < usual + gap when viewport is narrow, making autoX negative.
+    // Clamp to at least 0 so master stays within strip bounds (viewport can scroll if needed).
+    int autoX = juce::jmax (0, maxRight - usual - gap);
 
     const auto placeStrip = [&] (Channel& ch)
     {

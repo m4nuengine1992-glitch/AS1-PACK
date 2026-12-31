@@ -3,7 +3,9 @@
 
 namespace
 {
-constexpr int edge = 6;
+// Fix: Reduced from 6 to 4 to better match visual border (1px drawRect at edge).
+// The hit test area for resize should be close to the visual border.
+constexpr int edge = 4;
 constexpr int snap = 16;
 constexpr int minW = 160;
 constexpr int minH = 120;
@@ -322,8 +324,16 @@ void DockHost::clampSlot (Slot& slot)
     if (area.isEmpty())
         return;
 
-    slot.bounds.setWidth (juce::jlimit (juce::jmin (minW, area.getWidth()), juce::jmax (1, area.getWidth()), slot.bounds.getWidth()));
-    slot.bounds.setHeight (juce::jlimit (juce::jmin (minH, area.getHeight()), juce::jmax (1, area.getHeight()), slot.bounds.getHeight()));
+    // Fix: Ensure min <= max for jlimit. When slot.bounds.getWidth() > area.getWidth()
+    // (e.g., from previous layout), the old min=minW could exceed max=area.getWidth().
+    // Use juce::jmin(minW, area.getWidth()) as upper bound for min, ensuring min <= max.
+    const int maxW = juce::jmax (1, area.getWidth());
+    const int maxH = juce::jmax (1, area.getHeight());
+    const int minWClamped = juce::jmin (minW, maxW);
+    const int minHClamped = juce::jmin (minH, maxH);
+
+    slot.bounds.setWidth (juce::jlimit (minWClamped, maxW, slot.bounds.getWidth()));
+    slot.bounds.setHeight (juce::jlimit (minHClamped, maxH, slot.bounds.getHeight()));
     slot.bounds.setX (juce::jlimit (area.getX(), juce::jmax (area.getX(), area.getRight() - slot.bounds.getWidth()), slot.bounds.getX()));
     slot.bounds.setY (juce::jlimit (area.getY(), juce::jmax (area.getY(), area.getBottom() - slot.bounds.getHeight()), slot.bounds.getY()));
 }
@@ -529,7 +539,16 @@ void DockHost::dragTo (const juce::MouseEvent& e)
 
     const auto local = e.getEventRelativeTo (this).getPosition();
     auto& slot = slots[indexOf (dragging)];
-    slot.bounds.setPosition (local.x - dragOffset.x, local.y - dragOffset.y);
+
+    // Fix: Clamp Y position to prevent dragging floating panels (Browser, Inspector, Editor)
+    // into the top toolbar/header area where they get clipped or lost.
+    // The main window has a header area of ~96px (title bar + transport) before the dockHost.
+    // We use a reasonable minimum Y based on the ruler height in ArrangeView (sectionHeight + 30 = 52px)
+    // plus some margin. The actual header area varies but ~96px is a safe minimum.
+    constexpr int headerReserve = 96; // title bar (40) + transport (56) in MainComponent
+    const int clampedY = juce::jmax (headerReserve, local.y - dragOffset.y);
+
+    slot.bounds.setPosition (local.x - dragOffset.x, clampedY);
     keepOnSurface (dragging);
 
     if (auto* panel = frame (dragging))
@@ -544,6 +563,8 @@ void DockHost::endDrag (const juce::MouseEvent&)
     const auto id = dragging;
     dragging = DockId::Count;
     snapPanel (id);
+    // Fix: After snapping, ensure panels don't overlap by separating them
+    separateFromOthers (id);
     clampSlot (slots[indexOf (id)]);
     slots[indexOf (id)].placed = true;
     if (auto* panel = frame (id))

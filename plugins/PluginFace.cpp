@@ -1,5 +1,6 @@
 #include "PluginFace.h"
 #include "BuiltInPlugins.h"
+#include "MasterData.h"
 #include "MeasuredDisplay.h"
 
 #include <cmath>
@@ -476,7 +477,12 @@ public:
         g.setColour (dim);
 
         if (! presets.isVisible())
-            g.drawText (maker, top, juce::Justification::centredRight);
+        {
+            if (const auto logo = juce::ImageCache::getFromMemory (MasterData::m4nuenginewatermark_png, MasterData::m4nuenginewatermark_pngSize); logo.isValid())
+                g.drawImageWithin (logo, top.getRight() - 108, top.getY() + 6, 108, headHeight - 12, juce::RectanglePlacement::centred | juce::RectanglePlacement::onlyReduceInSize);
+            else
+                g.drawText (maker, top, juce::Justification::centredRight);
+        }
 
         top.removeFromLeft (juce::roundToInt (juce::GlyphArrangement::getStringWidth (big, name)) + 12);
         g.drawText (presets.isVisible() && maker.isNotEmpty() ? description + "  |  " + maker : description,

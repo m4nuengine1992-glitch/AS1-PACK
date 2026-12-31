@@ -944,11 +944,11 @@ void M4NUMasterChannelAudioProcessorEditor::paintInterface(juce::Graphics& g)
     g.setColour(delta || bypassed ? accent : dim);
     g.drawText(delta ? "Delta" : (match ? "Match" : (bypassed ? "Bypass" : "Aktiv")), status.withTrimmedLeft(14.0f), juce::Justification::centredLeft, false);
     {
-        static const juce::Image mark = juce::ImageCache::getFromMemory(BinaryData::m4nuenginewatermark_png, BinaryData::m4nuenginewatermark_pngSize);
+        static const juce::Image mark = juce::ImageCache::getFromMemory(BinaryData::finstaaudioworkslogo_png, BinaryData::finstaaudioworkslogo_pngSize);
         const auto row = headerArea.withTrimmedBottom(8).removeFromBottom(30).toFloat();
-        const float h = 17.0f, w = h * (float) mark.getWidth() / (float) mark.getHeight();
+        const float h = 24.0f, w = h * (float) mark.getWidth() / (float) mark.getHeight();
         g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
-        g.drawImage(mark, juce::Rectangle<float>(row.getX() + 4.0f, row.getCentreY() - h * 0.5f, w, h), juce::RectanglePlacement::stretchToFit);
+        g.drawImage(mark, juce::Rectangle<float>(row.getX() + 4.0f, row.getCentreY() - h * 0.5f, w, h), juce::RectanglePlacement::centred);
         const float line = row.getX() + 4.0f + w + 12.0f;
         g.setColour(juce::Colours::white.withAlpha(0.22f));
         g.fillRect(line, row.getCentreY() - 9.0f, 1.0f, 18.0f);

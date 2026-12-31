@@ -1,55 +1,210 @@
 #include "PluginRack.h"
 #include "PluginEditors.h"
-#include "SteadyWindow.h"
 
-struct PluginRack::Window final : public juce::DocumentWindow
+namespace
 {
-    Window (PluginRack& r, juce::int64 id, const juce::String& title, juce::AudioProcessor& processor, bool isOnBoard)
-        : DocumentWindow (title, Colours::panel, closeButton), rack (r), insertID (id)
-    {
-        // Its own title bar: that of Windows is white and does not know the shape a plugin wants to keep.
-        setTitleBarHeight (26);
-        setTitleBarTextCentred (false);
-        editor = PluginEditors::make (processor);
-        setResizable (editor->isResizable(), false);
-        setContentOwned (isOnBoard ? PluginEditors::fit (editor) : editor, true);
-        setConstrainer (&constrainer);
+constexpr int titleHeight = 26;
+constexpr int borderSize = 1;
+constexpr int resizeGrip = 12;
+}
 
+struct PluginRack::Window final : public juce::Component
+{
+    Window (PluginRack& r, juce::int64 id, const juce::String& windowTitle, juce::AudioProcessor& processor, bool isOnBoard)
+        : rack (r), insertID (id), title (windowTitle)
+    {
+        setWantsKeyboardFocus (true);
+        editor = PluginEditors::make (processor);
+        resizable = editor->isResizable();
+        content.reset ((isOnBoard || resizable) ? PluginEditors::fit (editor) : editor);
+        addAndMakeVisible (*content);
+
+        closeButton.onClose = [this]
+        {
+            juce::MessageManager::callAsync ([&r = rack, id = insertID, safe = juce::Component::SafePointer<Window> (this)]
+            {
+                if (safe != nullptr)
+                    r.close (id);
+            });
+        };
+        addAndMakeVisible (closeButton);
+
+        if (auto* parent = rack.host)
+            parent->addAndMakeVisible (*this);
+
+        const int contentW = juce::jmax (160, content->getWidth());
+        const int contentH = juce::jmax (80, content->getHeight());
+        const int w = contentW + borderSize * 2;
+        const int h = contentH + titleHeight + borderSize;
+
+        const auto area = hostArea();
         const int step = (int) (rack.windows.size() % 6) * 28;
-        const auto screen = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
-        const auto area = screen != nullptr ? screen->userBounds.toNearestInt() : juce::Rectangle<int> (0, 0, 1280, 720);
-        setTopLeftPosition (juce::jmax (area.getX(), area.getCentreX() - getWidth() / 2 + step), juce::jmax (area.getY() + 30, area.getCentreY() - getHeight() / 2 + step));
-        setAlwaysOnTop (true); // in front of the main window
-        SteadyWindow::show (*this);
+        const int x = area.getX() + juce::jmax (0, (area.getWidth() - w) / 2) + step;
+        const int y = area.getY() + juce::jmax (0, (area.getHeight() - h) / 2) + step;
+
+        setBounds (x, y, w, h);
+        clampToArea();
+        toFront (true);
     }
 
     ~Window() override
     {
-        SteadyWindow::hide (*this);
-        setConstrainer (nullptr);
-        PluginEditors::tellClosing (*editor);
-        clearContentComponent();
+        if (editor != nullptr)
+            PluginEditors::tellClosing (*editor);
+        content.reset();
+    }
+
+    juce::Rectangle<int> hostArea() const
+    {
+        if (rack.areaSource != nullptr && ! rack.areaSource->getBounds().isEmpty())
+            return rack.areaSource->getBounds();
+
+        if (rack.host != nullptr && ! rack.host->getLocalBounds().isEmpty())
+            return rack.host->getLocalBounds();
+
+        return { 0, 0, 1280, 720 };
+    }
+
+    void clampToArea()
+    {
+        if (rack.host == nullptr)
+            return;
+
+        const auto area = hostArea();
+        if (area.isEmpty())
+            return;
+
+        auto b = getBounds();
+        b.setX (juce::jlimit (area.getX(), juce::jmax (area.getX(), area.getRight() - b.getWidth()), b.getX()));
+        b.setY (juce::jlimit (area.getY(), juce::jmax (area.getY(), area.getBottom() - b.getHeight()), b.getY()));
+        setBounds (b);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (Colours::panel);
+
+        auto header = getLocalBounds().removeFromTop (titleHeight);
+        g.setColour (Colours::raised);
+        g.fillRect (header);
+
+        g.setColour (Colours::outline);
+        g.drawRect (getLocalBounds(), borderSize);
+        g.drawHorizontalLine (titleHeight - 1, 0.0f, (float) getWidth());
+
+        g.setColour (Colours::text);
+        g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+        g.drawText (title, header.reduced (10, 0).withTrimmedRight (titleHeight), juce::Justification::centredLeft, true);
+
+        if (resizable)
+        {
+            g.setColour (Colours::dim);
+            const float r = (float) getWidth() - 3.0f;
+            const float b = (float) getHeight() - 3.0f;
+            g.drawLine (r - 7.0f, b, r, b - 7.0f, 1.2f);
+            g.drawLine (r - 3.0f, b, r, b - 3.0f, 1.2f);
+        }
+    }
+
+    void resized() override
+    {
+        closeButton.setBounds (getWidth() - titleHeight, 0, titleHeight, titleHeight);
+
+        if (content != nullptr && ! updatingBounds)
+        {
+            const juce::ScopedValueSetter<bool> guard (updatingBounds, true);
+            content->setBounds (borderSize, titleHeight,
+                                juce::jmax (1, getWidth() - borderSize * 2),
+                                juce::jmax (1, getHeight() - titleHeight - borderSize));
+        }
     }
 
     void childBoundsChanged (juce::Component* child) override
     {
-        const juce::ScopedValueSetter<juce::Rectangle<int>> wanted (constrainer.wanted, child != nullptr && child == getContentComponent() ? child->getLocalBounds() : juce::Rectangle<int>());
-        DocumentWindow::childBoundsChanged (child);
+        if (updatingBounds || child == nullptr || child != content.get())
+            return;
+
+        const juce::ScopedValueSetter<bool> guard (updatingBounds, true);
+        setSize (child->getWidth() + borderSize * 2, child->getHeight() + titleHeight + borderSize);
+        clampToArea();
     }
 
-    void closeButtonPressed() override
+    void mouseDown (const juce::MouseEvent& e) override
     {
-        // Deleting the window from inside its own call would pull the floor away.
-        juce::MessageManager::callAsync ([&r = rack, id = insertID, safe = juce::Component::SafePointer<Window> (this)]
+        toFront (true);
+
+        if (resizable && e.x >= getWidth() - resizeGrip && e.y >= getHeight() - resizeGrip)
         {
-            if (safe != nullptr)
-                r.close (id);
-        });
+            mode = Mode::Resize;
+            dragStartBounds = getBounds();
+            dragStartPos = e.getScreenPosition();
+        }
+        else if (e.y < titleHeight)
+        {
+            mode = Mode::Move;
+            dragStartBounds = getBounds();
+            dragStartPos = e.getScreenPosition();
+        }
+        else
+        {
+            mode = Mode::None;
+        }
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        const auto delta = e.getScreenPosition() - dragStartPos;
+        const auto area = hostArea();
+
+        if (mode == Mode::Move)
+        {
+            auto b = dragStartBounds.translated (delta.x, delta.y);
+            b.setX (juce::jlimit (area.getX(), juce::jmax (area.getX(), area.getRight() - b.getWidth()), b.getX()));
+            b.setY (juce::jlimit (area.getY(), juce::jmax (area.getY(), area.getBottom() - b.getHeight()), b.getY()));
+            setBounds (b);
+        }
+        else if (mode == Mode::Resize && resizable)
+        {
+            int newW = juce::jmax (160, dragStartBounds.getWidth() + delta.x);
+            int newH = juce::jmax (100, dragStartBounds.getHeight() + delta.y);
+
+            if (editor != nullptr)
+            {
+                if (auto* c = editor->getConstrainer())
+                {
+                    newW = juce::jlimit (c->getMinimumWidth() + borderSize * 2,
+                                         c->getMaximumWidth() + borderSize * 2, newW);
+                    newH = juce::jlimit (c->getMinimumHeight() + titleHeight + borderSize,
+                                         c->getMaximumHeight() + titleHeight + borderSize, newH);
+                }
+            }
+
+            if (! area.isEmpty())
+            {
+                newW = juce::jmin (newW, area.getRight() - dragStartBounds.getX());
+                newH = juce::jmin (newH, area.getBottom() - dragStartBounds.getY());
+            }
+
+            setSize (juce::jmax (160, newW), juce::jmax (100, newH));
+        }
+    }
+
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        mode = Mode::None;
+    }
+
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        if (resizable && e.x >= getWidth() - resizeGrip && e.y >= getHeight() - resizeGrip)
+            setMouseCursor (juce::MouseCursor::BottomRightCornerResizeCursor);
+        else
+            setMouseCursor (juce::MouseCursor::NormalCursor);
     }
 
     bool keyPressed (const juce::KeyPress& key) override
     {
-        return (rack.onKey && rack.onKey (key)) || DocumentWindow::keyPressed (key);
+        return (rack.onKey && rack.onKey (key)) || Component::keyPressed (key);
     }
 
     bool keyStateChanged (bool isDown) override
@@ -57,36 +212,44 @@ struct PluginRack::Window final : public juce::DocumentWindow
         if (rack.onKeyState)
             rack.onKeyState();
 
-        return DocumentWindow::keyStateChanged (isDown);
+        return Component::keyStateChanged (isDown);
     }
 
-    /** Holds the window to the limits and the shape of the plugin in it. */
-    struct Constrainer final : public juce::BorderedComponentBoundsConstrainer
+    struct CloseButton final : public juce::Component
     {
-        explicit Constrainer (Window& w) : window (w) {}
+        std::function<void()> onClose;
+        bool hot = false;
 
-        juce::AudioProcessorEditor* getEditor() const                           { return window.getContentComponent() != nullptr ? window.editor : nullptr; }
-        juce::ComponentBoundsConstrainer* getWrappedConstrainer() const override { auto* e = getEditor(); return e != nullptr ? e->getConstrainer() : nullptr; }
-        juce::BorderSize<int> getAdditionalBorder() const override              { return window.getContentComponentBorder(); }
-
-        void checkBounds (juce::Rectangle<int>& bounds, const juce::Rectangle<int>& previous, const juce::Rectangle<int>& limits, bool top, bool left, bool bottom, bool right) override
+        void paint (juce::Graphics& g) override
         {
-            if (! wanted.isEmpty()) // the plugin itself asked for this size
-                bounds = getAdditionalBorder().addedTo (wanted).withPosition (previous.getPosition());
-            else if (auto* e = getEditor(); e != nullptr && ! e->isResizable())
-                bounds = previous.withPosition (bounds.getPosition());
-            else
-                BorderedComponentBoundsConstrainer::checkBounds (bounds, previous, limits, top, left, bottom, right);
+            g.setColour (hot ? Colours::text : Colours::dim);
+            const auto b = getLocalBounds().reduced (7).toFloat();
+            g.drawLine (b.getX(), b.getY(), b.getRight(), b.getBottom(), 1.6f);
+            g.drawLine (b.getRight(), b.getY(), b.getX(), b.getBottom(), 1.6f);
         }
 
-        Window& window;
-        juce::Rectangle<int> wanted;
+        void mouseEnter (const juce::MouseEvent&) override { hot = true; repaint(); }
+        void mouseExit (const juce::MouseEvent&) override  { hot = false; repaint(); }
+        void mouseUp (const juce::MouseEvent& e) override
+        {
+            if (getLocalBounds().contains (e.getPosition()) && onClose)
+                onClose();
+        }
     };
+
+    enum class Mode { None, Move, Resize };
 
     PluginRack& rack;
     const juce::int64 insertID;
-    juce::AudioProcessorEditor* editor = nullptr;   // lives in the content
-    Constrainer constrainer { *this };
+    juce::String title;
+    juce::AudioProcessorEditor* editor = nullptr;   // owned via content
+    std::unique_ptr<juce::Component> content;
+    CloseButton closeButton;
+    bool resizable = false;
+    bool updatingBounds = false;
+    Mode mode = Mode::None;
+    juce::Rectangle<int> dragStartBounds;
+    juce::Point<int> dragStartPos;
 };
 
 //==============================================================================
@@ -144,15 +307,21 @@ juce::String PluginRack::getTitle (juce::int64 insertID) const
     return title;
 }
 
+void PluginRack::setHost (juce::Component* hostComponent, juce::Component* areaComponent)
+{
+    host = hostComponent;
+    areaSource = areaComponent;
+}
+
+void PluginRack::clampToHost()
+{
+    for (auto& [id, window] : windows)
+        window->clampToArea();
+}
+
 void PluginRack::update()
 {
-    // On top of our own window, but not of other programs or file dialogs. A menu that is open must not change
-    // this: the window it belongs to would be made anew under it.
-    const bool inFront = juce::Process::isForegroundProcess() && ! dialogOpen;
-
-    for (auto& [id, window] : windows)
-        if (window->isAlwaysOnTop() != inFront)
-            window->setAlwaysOnTop (inFront);
+    // Plugin windows are hosted inside the main window, so no OS-level z-order juggling is needed.
 }
 
 //==============================================================================

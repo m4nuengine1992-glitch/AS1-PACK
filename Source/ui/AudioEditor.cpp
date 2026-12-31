@@ -406,6 +406,11 @@ double AudioEditor::toCut (float x) const
                 return time;
 
     const double rate = engine.getSampleRate();
+    // Fix: guard against sampleRate == 0 (before audio device opens).
+    // Without a valid sample rate we can't snap to samples; just return the raw time.
+    if (rate <= 0.0)
+        return juce::jmax (0.0, toTime (x));
+
     return juce::jmax (0.0, std::round (toTime (x) * rate) / rate);
 }
 
@@ -892,7 +897,22 @@ void AudioEditor::repair (EditRenderer::Kind kind, float decibels)
     if (track == nullptr || session.isRecording() || renderer.isBusy() || (! selection && clip == nullptr))
         return;
 
-    const auto range = selection.value_or (Selection { clip != nullptr ? clip->start : 0.0, clip != nullptr ? clip->end : 0.0 });
+    // Fix: When no selection exists (whole clip), use full frequency range (20 Hz - 20 kHz)
+    // instead of default 0 Hz - 0 Hz which would process silence.
+    Selection range;
+    if (selection)
+    {
+        range = *selection;
+    }
+    else if (clip != nullptr)
+    {
+        range = { clip->start, clip->end, 20.0, 20000.0 }; // full audible range
+    }
+    else
+    {
+        range = { 0.0, 0.0, 20.0, 20000.0 };
+    }
+
     EditRenderer::Job job { kind, decibels, {}, session.getAudioFolder(), roomFile };
 
     for (const auto& c : track->clips)

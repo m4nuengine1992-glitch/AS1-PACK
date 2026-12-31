@@ -176,8 +176,10 @@ void WindowLook::drawLinearSlider (juce::Graphics& g, int x, int y, int width, i
         g.fillRoundedRectangle (track.withTop (sliderPos), 2.0f);
 
     g.setColour (slider.findColour (juce::Slider::thumbColourId));
-    g.fillRoundedRectangle (juce::Rectangle<float> (10.0f, 14.0f).withCentre (horizontal ? juce::Point<float> (sliderPos, (float) y + (float) height * 0.5f)
-                                                                                         : juce::Point<float> ((float) x + (float) width * 0.5f, sliderPos)), 3.0f);
+    // Fix: Use sliderPos for thumb center position instead of hardcoded (10, 14)
+    const float thumbSize = 14.0f;
+    g.fillRoundedRectangle (juce::Rectangle<float> (thumbSize, thumbSize).withCentre (horizontal ? juce::Point<float> (sliderPos, (float) y + (float) height * 0.5f)
+                                                                                                 : juce::Point<float> ((float) x + (float) width * 0.5f, sliderPos)), 3.0f);
 }
 
 void WindowLook::darkenTitleBar (juce::Component& window)

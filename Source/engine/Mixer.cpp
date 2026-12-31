@@ -39,16 +39,23 @@ ChannelStrip::ChannelStrip()
 
 void ChannelStrip::Ramp::moveTo (float newTarget, int frames) noexcept
 {
-    if (framesLeft < 0)
+    const int oldFramesLeft = framesLeft.load(std::memory_order_relaxed);
+    if (oldFramesLeft < 0)
     {
-        value = target = newTarget;
-        framesLeft = 0;
+        value.store(newTarget, std::memory_order_release);
+        target.store(newTarget, std::memory_order_release);
+        framesLeft.store(0, std::memory_order_release);
     }
-    else if (! juce::exactlyEqual (newTarget, target))
+    else
     {
-        target = newTarget;
-        framesLeft = frames;
-        step = (target - value) / (float) frames;
+        const float oldTarget = target.load(std::memory_order_relaxed);
+        if (! juce::exactlyEqual (newTarget, oldTarget))
+        {
+            const float oldValue = value.load(std::memory_order_relaxed);
+            target.store(newTarget, std::memory_order_release);
+            framesLeft.store(frames, std::memory_order_release);
+            step.store((newTarget - oldValue) / (float) frames, std::memory_order_release);
+        }
     }
 }
 
@@ -198,13 +205,13 @@ void Mixer::updateStrips (const Song& song, bool monitoring)
     song.forEachChannel ([&] (const Track& track)
     {
         auto& strip = *strips[track.id];
-        strip.gain = toGain (track.volume);
-        strip.pan = track.pan;
-        strip.audible = song.isAudible (track);
+        strip.gain.store (toGain (track.volume), std::memory_order_release);
+        strip.pan.store (track.pan, std::memory_order_release);
+        strip.audible.store (song.isAudible (track), std::memory_order_release);
         strip.direct = track.role == Track::Role::pads || song.isHeardInKit (track);
-        strip.inputRight = track.armed ? track.inputRight : -1;
-        strip.inputLeft = track.armed && ! track.isInstrument() && ! track.isBus() ? track.inputLeft : -1;
-        strip.monitor = monitoring && track.armed;
+        strip.inputRight.store (track.armed ? track.inputRight : -1, std::memory_order_release);
+        strip.inputLeft.store (track.armed && ! track.isInstrument() && ! track.isBus() ? track.inputLeft : -1, std::memory_order_release);
+        strip.monitor.store (monitoring && track.armed, std::memory_order_release);
 
         for (const auto& send : track.sends)
         {
@@ -558,14 +565,16 @@ void Mixer::processNode (Graph& g, size_t index, juce::int64 arrivalFrame, juce:
         ramp.moveTo (targets[channel], rampFrames);
         float* samples = channels[channel];
 
-        if (ramp.framesLeft > 0)
+        if (ramp.framesLeft.load(std::memory_order_relaxed) > 0)
         {
             for (int i = 0; i < numFrames; ++i)
                 samples[i] *= ramp.next();
         }
-        else if (! juce::exactlyEqual (ramp.value, 1.0f))
+        else
         {
-            juce::FloatVectorOperations::multiply (samples, ramp.value, numFrames);
+            const float v = ramp.value.load(std::memory_order_relaxed);
+            if (! juce::exactlyEqual (v, 1.0f))
+                juce::FloatVectorOperations::multiply (samples, v, numFrames);
         }
 
         const auto range = juce::FloatVectorOperations::findMinAndMax (samples, numFrames);
