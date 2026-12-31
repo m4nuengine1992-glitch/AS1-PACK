@@ -305,7 +305,7 @@ void UsbMicPreampAudioProcessorEditor::paint (juce::Graphics& g)
         g.drawImageWithin (brandLogo, 24, 15, 130, 40, juce::RectanglePlacement::xLeft | juce::RectanglePlacement::yMid);
         g.setColour (kTextMain);
         g.setFont (juce::FontOptions (16.5f, juce::Font::bold));
-        g.drawText ("iRig HD2 SHINE", 162, 18, 160, 22, juce::Justification::centredLeft);
+        g.drawText ("FINSTA PREAMP", 162, 18, 180, 22, juce::Justification::centredLeft);
 
         g.setColour (kAmber);
         g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
@@ -315,7 +315,7 @@ void UsbMicPreampAudioProcessorEditor::paint (juce::Graphics& g)
     {
         g.setColour (kTextMain);
         g.setFont (juce::FontOptions (19.0f, juce::Font::bold));
-        g.drawText ("iRig HD2 SHINE", 26, 18, 220, 24, juce::Justification::centredLeft);
+        g.drawText ("FINSTA PREAMP", 26, 18, 220, 24, juce::Justification::centredLeft);
 
         g.setColour (kAmber);
         g.setFont (juce::FontOptions (10.5f, juce::Font::bold));

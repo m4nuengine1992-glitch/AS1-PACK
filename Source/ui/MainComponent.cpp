@@ -3201,7 +3201,7 @@ void MainComponent::populatePreviewDemo()
         vocals.volume = 0.0f;
         vocals.inputLeft = 0;
         vocals.inputRight = 0;
-        addInsert (vocals, "irig", "iRig HD2 Shine");
+        addInsert (vocals, "irig", "Preamp");
         addInsert (vocals, "vok4lz", "V0K4LZ");
 
         auto& dbl = song.addTrack ("Double");

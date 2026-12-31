@@ -110,7 +110,7 @@ int main (int numArguments, char** arguments)
             if (entry.isListed)
                 listed.add (entry.key);
 
-        check (listed.joinIntoString (" ") == "vok4lz master eq as1eq smooth fet limiter preamp irig hall delay abyss", "Plugin-Auswahl: " + listed.joinIntoString (", "));
+        check (listed.joinIntoString (" ") == "vok4lz master eq as1eq smooth fet limiter irig hall delay abyss", "Plugin-Auswahl: " + listed.joinIntoString (", "));
     }
 
     // The ones that left the menu are checked too: older projects still need them.

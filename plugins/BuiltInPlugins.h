@@ -27,7 +27,6 @@ std::unique_ptr<juce::AudioProcessor> createFetCompressor();
 std::unique_ptr<juce::AudioProcessor> createEqualiser();
 std::unique_ptr<juce::AudioProcessor> createAs1Eq();
 std::unique_ptr<juce::AudioProcessor> createLimiter();
-std::unique_ptr<juce::AudioProcessor> createPreamp();
 std::unique_ptr<juce::AudioProcessor> createIrigHd2Shine();
 std::unique_ptr<juce::AudioProcessor> createAbyss();
 

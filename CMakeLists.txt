@@ -173,7 +173,6 @@ if(M4NU_BUILD_APP)
         plugins/as1eq/Source/EqAdvice.cpp
         plugins/as1eq/Source/EqAdvice.h
         plugins/Limiter.cpp
-        plugins/Preamp.cpp
         plugins/IrigHd2Shine.cpp
         plugins/MasterChannel.cpp
         plugins/Vok4lz.cpp
