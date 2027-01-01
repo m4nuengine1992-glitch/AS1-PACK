@@ -49,7 +49,7 @@ struct Recording::Take
         if (ready == 0)
             return false;
 
-        const auto scope = fifo.read (juce::jmin (ready, 16384));
+        const auto scope = fifo.read (juce::jmin (ready, 65536));
         write (scope.startIndex1, scope.blockSize1);
         write (scope.startIndex2, scope.blockSize2);
 

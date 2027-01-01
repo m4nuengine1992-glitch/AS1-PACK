@@ -32,8 +32,10 @@ private:
     juce::PropertiesFile& properties;
     std::vector<Range> ranges;
     std::function<void (const Choice&)> chosen;
-    std::array<juce::Label, 6> labels;
+    std::array<juce::Label, 8> labels;
     juce::ComboBox target, what, range, format, rate, level;
+    juce::ComboBox quality;
+    juce::ComboBox headroom;
     juce::Label hint;
     juce::TextButton start { "Exportieren..." }, measure { "Lautheit messen" };
 

@@ -22,8 +22,8 @@ public:
     float getTruePeak() const noexcept      { return truePeak; }
 
     /** How many dB to turn a song so that streaming services leave it alone: up to -14 LUFS as far as its peaks allow, with the headroom
-        they ask for. A loud one stays loud, only its peaks come down: 1 dB below full scale, 2 if it is louder than -14. */
-    static double getStreamingGain (double integrated, double truePeakDecibels) noexcept;
+        they ask for (plus optional extraHeadroom in dB). A loud one stays loud, only its peaks come down: 1 dB below full scale, 2 if it is louder than -14. */
+    static double getStreamingGain (double integrated, double truePeakDecibels, double extraHeadroom = 0.0) noexcept;
 
     static constexpr double nothing = -100.0, streaming = -14.0;
 

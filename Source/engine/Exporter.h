@@ -7,6 +7,7 @@
 struct ExportSettings
 {
     enum class Format { wav, flac, mp3 };
+    enum class Quality { medium, high, mastering };
 
     double sampleRate = 44100.0;
     int bits = 24;              // WAV: 16, 24 or 32 (floating point), FLAC: 16 or 24
@@ -15,6 +16,8 @@ struct ExportSettings
     double from = 0.0, to = 0.0; // seconds. to 0: until everything has rung out
 
     bool levelled = false;      // turned to where streaming services leave it alone, see Loudness. Not for stems
+    Quality quality = Quality::medium;
+    float headroomDb = 0.0f;    // extra true-peak reserve in dB (only for levelled exports)
 
     const char* getExtension() const noexcept   { return format == Format::mp3 ? "mp3" : format == Format::flac ? "flac" : "wav"; }
 };

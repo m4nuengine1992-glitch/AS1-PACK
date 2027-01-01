@@ -346,8 +346,8 @@ std::vector<Note> boomBapJazzyKeys()
         for (int p : pitches) n.push_back (hit (p, start, len, vel));
     };
     chord (0.0,  3.5, { 50, 57, 60, 64, 65 }, 0.70f); // Dm9
-    chord (4.0,  3.5, { 55, 59, 62, 65, 69 }, 0.68f); // G9
-    chord (8.0,  3.5, { 48, 55, 59, 62, 64 }, 0.72f); // Cmaj9
+    chord (4.0,  3.5, { 55, 58, 62, 65, 69 }, 0.68f); // Gm9
+    chord (8.0,  3.5, { 48, 55, 58, 62, 64 }, 0.72f); // C9
     chord (12.0, 3.5, { 45, 52, 55, 58, 61 }, 0.66f); // A7b9
     return n;
 }

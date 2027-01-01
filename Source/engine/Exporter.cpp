@@ -14,7 +14,9 @@ namespace
 /** A file in the wanted format. */
 struct FileWriter
 {
-    FileWriter (const juce::File& file, const ExportSettings& s)  : dithers (s.bits == 16 && s.format != ExportSettings::Format::mp3)
+    FileWriter (const juce::File& file, const ExportSettings& s)
+        : dithers (s.bits <= 16 && s.format != ExportSettings::Format::mp3),
+          quality (s.quality)
     {
         if (s.format == ExportSettings::Format::mp3)
         {
@@ -27,26 +29,72 @@ struct FileWriter
                                      .withSampleRate (s.sampleRate)
                                      .withNumChannels (2)
                                      .withBitsPerSample (s.bits)
-                                     .withQualityOptionIndex (s.format == ExportSettings::Format::flac ? 5 : 0)
+                                     .withQualityOptionIndex (s.format == ExportSettings::Format::flac ? getFlacQuality (s.bits, s.quality) : 0)
                                      .withSampleFormat (s.bits == 32 ? SampleFormat::floatingPoint : SampleFormat::integral);
+
             writer = s.format == ExportSettings::Format::flac ? juce::FlacAudioFormat().createWriterFor (output, options)
                                                               : juce::WavAudioFormat().createWriterFor (output, options);
         }
     }
 
+    static int getFlacQuality (int bits, ExportSettings::Quality quality) noexcept
+    {
+        // FLAC is always lossless; higher compression levels (0..8) yield smaller files.
+        if (bits >= 24)
+            return 8;
+
+        switch (quality)
+        {
+            case ExportSettings::Quality::medium:    return 5;
+            case ExportSettings::Quality::high:      return 6;
+            case ExportSettings::Quality::mastering: return 8;
+        }
+
+        return 5;
+    }
+
     bool isOpen() const     { return writer != nullptr || mp3 != nullptr; }
 
-    /** Changes the block: what has 16 bits gets a triangular dither, clamped to [-1, 1] to prevent integer wrap/clip. */
+    /** First-order high-pass TPDF dither (u[n] - u[n-1]): exact [-1, +1] LSB triangular distribution
+        with energy shifted away from the midrange toward Nyquist. */
+    float highPassDither (int channel) noexcept
+    {
+        const float u = random.nextFloat() - 0.5f;
+        const float d = u - previousUniform[channel];
+        previousUniform[channel] = u;
+        return d / 32768.0f;
+    }
+
+    /** Flat TPDF dither in [-1, +1] LSB. */
+    float simpleDither() noexcept
+    {
+        return (random.nextFloat() - random.nextFloat()) / 32768.0f;
+    }
+
+    /** Applies dithering to 16-bit integer outputs, clamped to [-1, 1] to prevent wrap/clip. */
     bool write (juce::AudioBuffer<float>& block, int frames)
     {
         if (dithers)
+        {
+            const bool useHighPass = quality != ExportSettings::Quality::medium;
+
             for (int channel = 0; channel < 2; ++channel)
             {
                 auto* samples = block.getWritePointer (channel);
+
                 for (int i = 0; i < frames; ++i)
-                    if (! juce::exactlyEqual (samples[i], 0.0f))
-                        samples[i] = std::clamp (samples[i] + (random.nextFloat() - random.nextFloat()) / 32768.0f, -1.0f, 1.0f);
+                {
+                    if (juce::exactlyEqual (samples[i], 0.0f))
+                    {
+                        previousUniform[channel] = 0.0f;
+                        continue;
+                    }
+
+                    const float dither = useHighPass ? highPassDither (channel) : simpleDither();
+                    samples[i] = std::clamp (samples[i] + dither, -1.0f, 1.0f);
+                }
             }
+        }
 
         return writer != nullptr ? writer->writeFromAudioSampleBuffer (block, 0, frames) : mp3->write (block, frames);
     }
@@ -54,6 +102,8 @@ struct FileWriter
     bool finish()           { return mp3 == nullptr || mp3->finish(); }
 
     const bool dithers;
+    const ExportSettings::Quality quality;
+    float previousUniform[2] = {};
     juce::Random random { 1 };
     std::unique_ptr<juce::AudioFormatWriter> writer;
     std::unique_ptr<Mp3Writer> mp3;
@@ -258,7 +308,7 @@ ExportReport exportSong (const Song& song, const juce::File& target, const Expor
     if (report.result.failed())
         return report;
 
-    report.gain = Loudness::getStreamingGain (report.loudness, report.truePeak);
+    report.gain = Loudness::getStreamingGain (report.loudness, report.truePeak, settings.headroomDb);
     const float gain = juce::Decibels::decibelsToGain ((float) report.gain);
     const juce::TemporaryFile temporary (target);
     const auto writeError = juce::Result::fail ("Schreiben fehlgeschlagen: " + target.getFullPathName());

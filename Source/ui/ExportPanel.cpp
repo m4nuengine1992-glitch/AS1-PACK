@@ -38,8 +38,8 @@ int findFormat (const juce::String& key)
 
 ExportPanel::ExportPanel (const Song& song, juce::PropertiesFile& p, std::function<void (const Choice&)> c)  : properties (p), chosen (std::move (c))
 {
-    const char* const names[] { "Ziel", "Inhalt", "Bereich", "Format", "Abtastrate", "Pegel" };
-    juce::ComboBox* const boxes[] { &target, &what, &range, &format, &rate, &level };
+    const char* const names[] { "Ziel", "Inhalt", "Bereich", "Format", "Abtastrate", "Pegel", "Qualität", "Reserve" };
+    juce::ComboBox* const boxes[] { &target, &what, &range, &format, &rate, &level, &quality, &headroom };
 
     for (size_t i = 0; i < labels.size(); ++i)
     {
@@ -50,7 +50,7 @@ ExportPanel::ExportPanel (const Song& song, juce::PropertiesFile& p, std::functi
         {
             if (i == 0)
                 takeTarget();
-            else if (i != 2)
+            else if (i != 2 && i < 6)
                 target.setSelectedId (own, juce::dontSendNotification);
 
             update();
@@ -96,6 +96,16 @@ ExportPanel::ExportPanel (const Song& song, juce::PropertiesFile& p, std::functi
     what.setSelectedId (juce::jlimit (1, 3, properties.getIntValue ("exportWhat", 1)), juce::dontSendNotification);
     range.setSelectedId (1, juce::dontSendNotification);
 
+    quality.addItem (utf8 ("Standard (TPDF-Dither, FLAC mittel)"), 1);
+    quality.addItem (utf8 ("Hoch (Hochpass-TPDF-Dither, FLAC hoch)"), 2);
+    quality.addItem (utf8 ("Mastering (Hochpass-TPDF-Dither, FLAC max.)"), 3);
+    quality.setSelectedId (juce::jlimit (1, 3, properties.getIntValue ("exportQuality", 1)), juce::dontSendNotification);
+
+    headroom.addItem (utf8 ("Standard (−1 / −2 dBTP, Spotify-Empfehlung)"), 1);
+    headroom.addItem (utf8 ("+0,5 dB extra (−1,5 / −2,5 dBTP)"), 2);
+    headroom.addItem (utf8 ("+1,0 dB extra (−2,0 / −3,0 dBTP)"), 3);
+    headroom.setSelectedId (juce::jlimit (1, 3, properties.getIntValue ("exportHeadroom", 1)), juce::dontSendNotification);
+
     hint.setColour (juce::Label::textColourId, Colours::dim);
     hint.setJustificationType (juce::Justification::topLeft);
     addAndMakeVisible (hint);
@@ -110,7 +120,7 @@ ExportPanel::ExportPanel (const Song& song, juce::PropertiesFile& p, std::functi
         takeTarget();
     }
 
-    setSize (560, 370);
+    setSize (560, 440);
     update();
 }
 
@@ -136,9 +146,14 @@ void ExportPanel::choose (bool onlyMeasure)
     properties.setValue ("exportRate", rate.getSelectedId());
     properties.setValue ("exportWhat", what.getSelectedId());
     properties.setValue ("exportLevelled", level.getSelectedId() == 2);
+    properties.setValue ("exportQuality", quality.getSelectedId());
+    properties.setValue ("exportHeadroom", headroom.getSelectedId());
     Choice choice;
     choice.what = (What) (what.getSelectedId() - 1);
-    choice.settings = { (double) rate.getSelectedId(), f.bits, f.format, f.kbps, r.from, r.to, level.getSelectedId() == 2 && choice.what == What::mix };
+    const bool levelled = level.getSelectedId() == 2 && choice.what == What::mix;
+    const float extraHeadroom = headroom.getSelectedId() == 2 ? 0.5f : (headroom.getSelectedId() == 3 ? 1.0f : 0.0f);
+    choice.settings = { (double) rate.getSelectedId(), f.bits, f.format, f.kbps, r.from, r.to, levelled,
+                        (ExportSettings::Quality) (quality.getSelectedId() - 1), levelled ? extraHeadroom : 0.0f };
     choice.onlyMeasure = onlyMeasure;
     const auto call = chosen; // closing the window takes this along
 
@@ -151,9 +166,12 @@ void ExportPanel::choose (bool onlyMeasure)
 void ExportPanel::update()
 {
     const bool mix = what.getSelectedId() == 1;
+    const bool levelled = mix && level.getSelectedId() == 2;
     level.setEnabled (mix);
     measure.setEnabled (mix);
-    hint.setText (utf8 (mix && level.getSelectedId() == 2 ? "Reine Pegelanpassung ohne Eingriff in die Dynamik. Der Pegel wird bis −14 LUFS angehoben, soweit die True-Peak-Reserve es zulässt. Lautere Mixe werden nur auf die True-Peak-Grenze abgesenkt."
+    quality.setEnabled (true);
+    headroom.setEnabled (levelled);
+    hint.setText (utf8 (levelled ? "Reine Pegelanpassung ohne Eingriff in die Dynamik. Der Pegel wird bis −14 LUFS angehoben, soweit die True-Peak-Reserve es zulässt. Lautere Mixe werden nur auf die True-Peak-Grenze abgesenkt."
                       : mix ? "Eine Stereodatei mit dem vollständigen Mix."
                       : what.getSelectedId() == 2 ? "Eine Datei je Spur mit Plugins, Pegel und Sends, ohne Master-Bearbeitung. Alle Dateien beginnen am selben Zeitpunkt."
                                                   : "Eine Datei je Spur ohne Plugins, Pegel und Sends. Alle Dateien beginnen am selben Zeitpunkt."), juce::dontSendNotification);
@@ -162,7 +180,7 @@ void ExportPanel::update()
 void ExportPanel::resized()
 {
     auto area = getLocalBounds().reduced (16);
-    juce::Component* const boxes[] { &target, &what, &range, &format, &rate, &level };
+    juce::Component* const boxes[] { &target, &what, &range, &format, &rate, &level, &quality, &headroom };
 
     for (size_t i = 0; i < labels.size(); ++i)
     {

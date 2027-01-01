@@ -70,13 +70,15 @@ double Loudness::getIntegrated() const
     return toLoudness (average());
 }
 
-double Loudness::getStreamingGain (double integrated, double peak) noexcept
+double Loudness::getStreamingGain (double integrated, double peak, double extraHeadroom) noexcept
 {
     if (integrated <= nothing || peak <= nothing)
         return 0.0;
 
-    if (const double loud = juce::jmin (0.0, -2.0 - peak); integrated + loud > streaming)
+    const double reserve = juce::jmax (0.0, extraHeadroom);
+
+    if (const double loud = juce::jmin (0.0, -2.0 - reserve - peak); integrated + loud > streaming)
         return loud;
 
-    return juce::jmin (-1.0 - peak, streaming - integrated);
+    return juce::jmin (-1.0 - reserve - peak, streaming - integrated);
 }

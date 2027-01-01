@@ -181,18 +181,18 @@ const std::vector<BuiltInPlugin>& getBuiltInPlugins()
     static const auto list = []
     {
         std::vector<BuiltInPlugin> made {
-            { "vok4lz", "V0K4LZ", "Vocal-Kette", false, createVok4lz },
-            { "master", "Master Channel", "Mastering-Kette", false, createMasterChannel },
-            { "eq", "EQ", utf8 ("parametrisch, 7 Bänder, mit Analyzer"), false, createEqualiser },
-            { "as1eq", "Auto EQ", utf8 ("4 Bänder, Einstellung per Analyse"), false, createAs1Eq },
-            { "smooth", "Smooth Comp", utf8 ("weicher Kompressor mit Sidechain-Eingang"), false, createSmoothComp },
-            { "fet", "Bummble-G", utf8 ("FET-Kompressor"), false, createFetCompressor },
+            { "vok4lz", "V0K4LZ", "Vocal-Kette", false, createVok4lz, true },
+            { "master", "Master Channel", "Mastering-Kette", false, createMasterChannel, true },
+            { "eq", "EQ", utf8 ("parametrisch, 7 Bänder, mit Analyzer"), false, createEqualiser, false },
+            { "as1eq", "Auto EQ", utf8 ("4 Bänder, Einstellung per Analyse"), false, createAs1Eq, true },
+            { "smooth", "Smooth Comp", utf8 ("weicher Kompressor mit Sidechain-Eingang"), false, createSmoothComp, false },
+            { "fet", "Bummble-G", utf8 ("FET-Kompressor"), false, createFetCompressor, true },
             { "compressor", "Kompressor", {}, false, createCompressor, false },
-            { "limiter", "Limiter", utf8 ("True Peak, für den Master"), false, createLimiter },
-            { "irig", "Preamp", utf8 ("9-stufiger USB-Mic- & Vocal-Preamp"), false, createIrigHd2Shine },
-            { "hall", "Hall", utf8 ("algorithmisch"), false, [] { return std::make_unique<Hall>(); } },
-            { "delay", "Delay", utf8 ("temposynchron"), false, [] { return std::make_unique<Echo>(); } },
-            { "abyss", "ABYSS", utf8 ("Flaggschiff Dark-Synth"), true, createAbyss } };
+            { "limiter", "Limiter", utf8 ("True Peak, für den Master"), false, createLimiter, false },
+            { "irig", "Preamp", utf8 ("9-stufiger USB-Mic- & Vocal-Preamp"), false, createIrigHd2Shine, false },
+            { "hall", "Hall", utf8 ("algorithmisch"), false, [] { return std::make_unique<Hall>(); }, false },
+            { "delay", "Delay", utf8 ("temposynchron"), false, [] { return std::make_unique<Echo>(); }, false },
+            { "abyss", "ABYSS", utf8 ("Flaggschiff Dark-Synth"), true, createAbyss, false } };
 
         for (auto& plugin : made)
             plugin.isOurs = true;

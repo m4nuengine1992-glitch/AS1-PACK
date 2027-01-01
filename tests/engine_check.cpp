@@ -5935,6 +5935,9 @@ static void checkLoudness (const juce::File& folder)
     check (juce::approximatelyEqual (turn (-20.0, -12.0), 6.0), "Leise: bis -14");
     check (juce::approximatelyEqual (turn (-9.0, -0.2), -1.8) && juce::approximatelyEqual (turn (-9.0, -3.0), 0.0), "Laut bleibt laut, nur die Spitzen kommen runter");
     check (juce::approximatelyEqual (turn (-13.5, 0.0), -1.0), "Knapp drueber wird nicht leiser als noetig");
+    check (juce::approximatelyEqual (Loudness::getStreamingGain (-20.0, -5.0, 1.0), 3.0)
+             && juce::approximatelyEqual (Loudness::getStreamingGain (-9.0, -0.2, 1.0), -2.8),
+           "Zusaetzliche True-Peak-Reserve haelt mehr Abstand zu 0 dBTP");
 
     // In a real export
     Song song;
@@ -5967,6 +5970,31 @@ static void checkLoudness (const juce::File& folder)
         Buffer result (2, (int) reader->lengthInSamples);
         reader->read (&result, 0, result.getNumSamples(), 0, true, true);
         check (std::abs (measure (result, 44100.0).first + 14.0) < 0.05, "Die Datei ist so laut wie versprochen");
+    }
+
+    {
+        // High-pass TPDF dither in 16-bit mastering export stays within 1.5 LSB and preserves headroom reserve
+        ExportSettings settings;
+        settings.bits = 16;
+        settings.levelled = true;
+        settings.quality = ExportSettings::Quality::mastering;
+        settings.headroomDb = 1.0f;
+        const auto file16 = folder.getChildFile ("master16.wav");
+        const auto report16 = exportSong (song, file16, settings, host, always);
+        settings.bits = 32;
+        const auto file32 = folder.getChildFile ("master32.wav");
+        const auto report32 = exportSong (song, file32, settings, host, always);
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        const std::unique_ptr<juce::AudioFormatReader> r16 (formats.createReaderFor (file16)), r32 (formats.createReaderFor (file32));
+        Buffer b16 (2, r16 != nullptr ? (int) r16->lengthInSamples : 0), b32 (2, r32 != nullptr ? (int) r32->lengthInSamples : 0);
+        if (r16 != nullptr) r16->read (&b16, 0, b16.getNumSamples(), 0, true, true);
+        if (r32 != nullptr) r32->read (&b32, 0, b32.getNumSamples(), 0, true, true);
+        check (report16.result.wasOk() && report32.result.wasOk()
+                 && report16.truePeak <= -2.0 + 0.05
+                 && b16.getNumSamples() == b32.getNumSamples() && b16.getNumSamples() > 0
+                 && maxDifference (b16, 0, b32, 0, b16.getNumSamples()) < 6.5e-5f,
+               "Mastering-Dither bleibt sauber im 16-Bit-Rahmen und haelt die True-Peak-Reserve");
     }
 
     const int before = folder.getNumberOfChildFiles (juce::File::findFiles);
