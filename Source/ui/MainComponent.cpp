@@ -2264,8 +2264,17 @@ void MainComponent::addInstrumentItems (juce::PopupMenu& menu, juce::int64 track
 
 void MainComponent::showInstrumentMenu (juce::Component& target)
 {
+    juce::int64 targetTrack = openEmpty;
+
+    if (targetTrack == 0)
+    {
+        const auto sel = arrange.getSelectedTrack();
+        if (const auto* t = session.getSong().findTrack (sel); t != nullptr && t->instrument.type == Instrument::Type::empty)
+            targetTrack = sel;
+    }
+
     juce::PopupMenu menu;
-    addInstrumentItems (menu, openEmpty);
+    addInstrumentItems (menu, targetTrack);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withDeletionCheck (*this));
 }
 

@@ -211,7 +211,7 @@ void InstrumentPanel::refresh()
     if (instrument == nullptr || shownType == Type::empty)
     {
         title.setText ({}, juce::dontSendNotification);
-        soundButton.setButtonText (utf8 ("Sound aus dem Browser ziehen"));
+        soundButton.setButtonText (utf8 ("Instrument / Sound wählen"));
         soundButton.setVisible (true);
         loadButton.setVisible (false);
         padButton.setVisible (false);
@@ -267,7 +267,11 @@ void InstrumentPanel::refresh()
 void InstrumentPanel::showSoundMenu()
 {
     if (shownType == Type::none || shownType == Type::empty)
+    {
+        if (onChoose)
+            onChoose (soundButton);
         return;
+    }
 
     if (shownType == Type::plugin)
     {
