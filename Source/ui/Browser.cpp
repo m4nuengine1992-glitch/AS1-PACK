@@ -764,7 +764,10 @@ juce::var Browser::getDragSourceDescription (const juce::SparseSet<int>& rows)
     dragged->midi = item.midi;
 
     if (item.kind == Item::Kind::file)
+    {
         dragged->file = item.file;
+        dragged->setProperty ("filePath", item.file.getFullPathName());
+    }
 
     return dragged;
 }

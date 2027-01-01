@@ -178,6 +178,7 @@ if(M4NU_BUILD_APP)
         plugins/Vok4lz.cpp
         plugins/Bummble.cpp
         plugins/Abyss.cpp
+        plugins/DrumpadPlugin.cpp
         plugins/Mda.cpp
         plugins/AmpFace.cpp
         plugins/GalaxyFace.cpp
@@ -352,6 +353,7 @@ if(BUILD_TESTING)
         target_compile_definitions(daw_plugin_check PRIVATE
             JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1 JUCE_MODAL_LOOPS_PERMITTED=1)
         target_link_libraries(daw_plugin_check PRIVATE
+            M4NUOneShots
             M4NUAirwindows
             M4NUVok4lzData
             M4NUMasterData
@@ -408,6 +410,7 @@ if(BUILD_TESTING)
             target_compile_definitions(daw_window_check PRIVATE
                 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1 JUCE_MODAL_LOOPS_PERMITTED=1)
             target_link_libraries(daw_window_check PRIVATE
+                M4NUOneShots
                 M4NUAirwindows
                 M4NUVok4lzData
                 M4NUMasterData

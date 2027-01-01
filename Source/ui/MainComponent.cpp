@@ -303,7 +303,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     setUp (undoButton, "Undo", "", [this] { session.undo(); });
     setUp (redoButton, "Redo", "", [this] { session.redo(); });
     undoButton.onMenu = redoButton.onMenu = [this] { showHistory(); };
-    setUp (addTrackButton, "+ Spur", "Neue Spur: Audio, Instrument oder Drumpad. Sounds und MIDI aus dem Browser (F8) auf die Spur ziehen", [this] { showTrackMenu(); });
+    setUp (addTrackButton, "+ Spur", "Neue Spur: Audio oder Instrument. Sounds, DRUMPAD, ABYSS und MIDI lassen sich direkt auf die Instrumentenspur laden", [this] { showTrackMenu(); });
 
     setUp (updateButton, "", "Neue Version von AS1 PAC verfügbar", [this] { showUpdate(); });
     updateButton.setColour (juce::TextButton::buttonColourId, Colours::accent);
@@ -2246,14 +2246,11 @@ void MainComponent::resized()
 //==============================================================================
 void MainComponent::addInstrumentItems (juce::PopupMenu& menu, juce::int64 trackID)
 {
-    const auto put = [this, trackID] (const juce::String& name, Instrument instrument) { addInstrumentTrack (name, std::move (instrument), trackID); };
-
-    // Only the kinds of tracks. The sounds come from the browser.
+    // Only the kinds of tracks. Built-in instruments like DRUMPAD & ABYSS live right under Instrument.
     menu.addItem ("Instrument", [this, trackID]
     {
         addEmptyInstrumentTrack (trackID);
     });
-    menu.addItem ("Drumpad", [put] { put ("Drumpad", Instrument::makeDrums (0)); });
 
     if (trackID != 0)
         return;
@@ -2469,7 +2466,6 @@ void MainComponent::showTrackMenu()
     juce::PopupMenu menu;
     menu.addItem ("Audio", [this] { addAudioTrack(); });
     menu.addItem ("Instrument", [this] { addEmptyInstrumentTrack(); });
-    menu.addItem ("Drumpad", [this] { addInstrumentTrack ("Drumpad", Instrument::makeDrums (0)); });
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (addTrackButton).withDeletionCheck (*this));
 }
 

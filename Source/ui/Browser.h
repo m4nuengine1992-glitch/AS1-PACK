@@ -15,7 +15,7 @@ class Browser final : public juce::Component,
 {
 public:
     /** What is being dragged. Ask the drag source description for it. */
-    struct Dragged final : public juce::ReferenceCountedObject
+    struct Dragged final : public juce::DynamicObject
     {
         juce::File file;                    // a sample or a MIDI file, or
         const FactoryMidi* midi = nullptr;  // a built-in pattern, or

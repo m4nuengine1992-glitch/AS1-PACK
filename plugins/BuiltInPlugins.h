@@ -29,6 +29,7 @@ std::unique_ptr<juce::AudioProcessor> createAs1Eq();
 std::unique_ptr<juce::AudioProcessor> createLimiter();
 std::unique_ptr<juce::AudioProcessor> createIrigHd2Shine();
 std::unique_ptr<juce::AudioProcessor> createAbyss();
+std::unique_ptr<juce::AudioProcessor> createDrumpad();
 
 // Free plugins of others that are built in, with their licences next to the source.
 void addAirwindows (std::vector<BuiltInPlugin>&);

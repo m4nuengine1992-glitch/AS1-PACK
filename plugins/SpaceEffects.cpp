@@ -44,7 +44,8 @@ const std::vector<BuiltInPlugin>& getBuiltInPlugins()
             { "irig", "Preamp", utf8 ("9-stufiger USB-Mic- & Vocal-Preamp"), false, createIrigHd2Shine, false },
             { "hall", "REVERB", utf8 ("6 Raum-Modi, Shimmer, Freeze & Ducking"), false, [] { return std::make_unique<finsta_reverb::ReverbAudioProcessor>(); }, true },
             { "delay", "DELAY", utf8 ("5 Echo-Engines, Ping-Pong, Tape & Ducking"), false, [] { return std::make_unique<finsta_delay::DelayAudioProcessor>(); }, true },
-            { "abyss", "ABYSS", utf8 ("Flaggschiff Dark-Synth Instrument"), true, createAbyss, true } };
+            { "abyss", "ABYSS", utf8 ("Flaggschiff Dark-Synth Instrument"), true, createAbyss, true },
+            { "drumpad", "DRUMPAD", utf8 ("16-Pad Studio Drum Machine & Sample-Instrument"), true, createDrumpad, true } };
 
         for (auto& plugin : made)
             plugin.isOurs = true;
