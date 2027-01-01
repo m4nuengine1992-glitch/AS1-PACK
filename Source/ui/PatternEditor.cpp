@@ -17,6 +17,12 @@ juce::Colour getPadColour (int slot)
 
 namespace
 {
+bool isDrumTrack (const Track* t)
+{
+    return t != nullptr && (t->instrument.type == Instrument::Type::drums
+        || (t->playsPlugin() && ! t->inserts.empty() && t->inserts.front().plugin == "m4nu:drumpad"));
+}
+
 /** Drums have the colour of their pad. The harder the hit, the less transparent. */
 juce::Colour getNoteColour (const Instrument& instrument, const Note& note)
 {
@@ -242,6 +248,9 @@ void StepGrid::paint (juce::Graphics& g)
 
         if (index < (int) track->instrument.pads.size())
             g.drawText (track->instrument.pads[(size_t) index].name, name.withTrimmedLeft (10).withTrimmedRight (18), juce::Justification::centredLeft);
+        else
+            g.drawText ("Pad " + juce::String (index + 1) + "  (" + getNoteName (Instrument::firstPadNote + index) + ")",
+                        name.withTrimmedLeft (10).withTrimmedRight (18), juce::Justification::centredLeft);
 
         g.setColour (Colours::dim);
         g.setFont (juce::FontOptions (10.0f));
@@ -1003,7 +1012,7 @@ void PianoGrid::mouseDown (const juce::MouseEvent& e)
             return;
 
         const auto* track = getTrack();
-        const bool drums = track != nullptr && track->instrument.type == Instrument::Type::drums;
+        const bool drums = isDrumTrack (track);
         const auto pitches = drums ? std::vector<int> { note.pitch } : NoteTools::getChordPitches (note.pitch, chord, root, scale);
         selection.clear();
         editClip ([&] (Song& song, NoteClip& clip)
@@ -1766,7 +1775,7 @@ void PatternEditor::refresh()
     if (clip == nullptr)
         clipID = 0;
 
-    const bool drums = track != nullptr && track->instrument.type == Instrument::Type::drums;
+    const bool drums = isDrumTrack (track);
     const bool showSteps = drums && stepsForDrums;
     stepsButton.setVisible (drums);
     rollButton.setVisible (drums);
