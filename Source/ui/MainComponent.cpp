@@ -2246,23 +2246,20 @@ void MainComponent::resized()
 //==============================================================================
 void MainComponent::addInstrumentItems (juce::PopupMenu& menu, juce::int64 trackID)
 {
-    // Only the kinds of tracks. Built-in instruments like DRUMPAD & ABYSS live right under Instrument.
+    // Only the kinds of tracks. Built-in instruments like ABYSS & DRUMPAD live right under Instrument.
     menu.addItem ("Instrument", [this, trackID]
     {
         addEmptyInstrumentTrack (trackID);
     });
 
-    if (trackID != 0)
-        return;
-
-    juce::PopupMenu plugins;
-    rack.addToMenu (plugins, true, [this] (const auto& entry)
+    menu.addSeparator();
+    rack.addToMenu (menu, true, [this, trackID] (const auto& entry)
     {
-        rack.addInstrumentTrack (entry, [this] (juce::int64 made) { arrange.select (made, 0); });
+        if (trackID != 0)
+            rack.replaceInstrument (trackID, entry);
+        else
+            rack.addInstrumentTrack (entry, [this] (juce::int64 made) { arrange.select (made, 0); });
     });
-
-    if (plugins.getNumItems() > 0)
-        menu.addSubMenu ("Weitere Instrumente", plugins);
 }
 
 void MainComponent::showInstrumentMenu (juce::Component& target)
