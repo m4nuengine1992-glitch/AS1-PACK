@@ -13,22 +13,22 @@ namespace ui
 {
 namespace Pal
 {
-    inline const juce::Colour outer     { 0xff0b0c10 };
-    inline const juce::Colour chassis   { 0xff13151b };
-    inline const juce::Colour panel     { 0xff191c24 };
-    inline const juce::Colour panelEdge { 0xff2d3342 };
-    inline const juce::Colour oledBg    { 0xff080a0f };
-    inline const juce::Colour oledRim   { 0xff463225 };
-    inline const juce::Colour ember     { 0xffff6b2b };
-    inline const juce::Colour emberGlow { 0xffff9257 };
-    inline const juce::Colour amber     { 0xfff59e0b };
+    inline const juce::Colour outer     { 0xff06080b };
+    inline const juce::Colour chassis   { 0xff0b0e14 };
+    inline const juce::Colour panel     { 0xff10141c };
+    inline const juce::Colour panelEdge { 0xff222a38 };
+    inline const juce::Colour oledBg    { 0xff040609 };
+    inline const juce::Colour oledRim   { 0xff1d3347 };
+    inline const juce::Colour ember     { 0xff38bdf8 }; // Unified crisp studio cyan-steel
+    inline const juce::Colour emberGlow { 0xff7dd3fc };
+    inline const juce::Colour amber     { 0xff94a3b8 }; // Brushed silver-steel secondary
     inline const juce::Colour cyan      { 0xff38bdf8 };
-    inline const juce::Colour emerald   { 0xff2dd4bf };
-    inline const juce::Colour crimson   { 0xffef4444 };
-    inline const juce::Colour text      { 0xfff1f4f9 };
-    inline const juce::Colour muted     { 0xff8d96ab };
-    inline const juce::Colour padBase   { 0xff232733 };
-    inline const juce::Colour padEdge   { 0xff3c4356 };
+    inline const juce::Colour emerald   { 0xff64748b }; // Gunmetal slate
+    inline const juce::Colour crimson   { 0xffe11d48 }; // Danger / Mute / Clip only
+    inline const juce::Colour text      { 0xffe8eef6 };
+    inline const juce::Colour muted     { 0xff7c8a9e };
+    inline const juce::Colour padBase   { 0xff181d27 };
+    inline const juce::Colour padEdge   { 0xff2b3446 };
 }
 
 class DrumpadLook final : public juce::LookAndFeel_V4
@@ -272,9 +272,9 @@ public:
     {
         auto r = getLocalBounds().toFloat().reduced (1.5f);
 
-        // Pad accent by row/category
-        juce::Colour led = (padIdx < 4) ? Pal::ember : (padIdx < 8 ? Pal::amber : (padIdx < 12 ? Pal::cyan : Pal::emerald));
-        if (cfg.mute) led = Pal::muted.darker (0.3f);
+        // Unified dark studio pad LED (steel-cyan when active/selected, subtle slate when idle)
+        juce::Colour led = (padIdx < 4) ? Pal::cyan : (padIdx < 8 ? Pal::emberGlow : Pal::amber);
+        if (cfg.mute) led = Pal::muted.darker (0.4f);
         if (isLearning) led = Pal::crimson;
 
         // Outer tactile rim glow
@@ -758,12 +758,8 @@ public:
 
         selectPad (0);
 
-#ifdef DRUMPAD_EMBEDDED_IN_DAW
-        setResizable (false, false);
-#else
         setResizable (true, true);
-        setResizeLimits (860, 520, 1480, 920);
-#endif
+        setResizeLimits (820, 500, 1480, 920);
         setSize (1020, 620);
         startTimerHz (30);
     }

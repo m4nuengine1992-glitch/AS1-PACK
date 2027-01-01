@@ -170,10 +170,10 @@ Browser::Browser (Session& s, PlaybackEngine& e, juce::PropertiesFile& p, juce::
     }
 
     filesButton.setConnectedEdges (juce::Button::ConnectedOnRight);
-    midiButton.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
-    soundsButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
-    const auto page = (Page) settings.getIntValue ("browserPage", (int) (settings.getBoolValue ("browserSounds", true) ? Page::sounds : Page::samples));
-    (page == Page::midi ? midiButton : page == Page::samples ? filesButton : soundsButton).setToggleState (true, juce::dontSendNotification);
+    midiButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    soundsButton.setVisible (false);
+    const auto page = (Page) settings.getIntValue ("browserPage", (int) Page::samples);
+    (page == Page::midi ? midiButton : filesButton).setToggleState (true, juce::dontSendNotification);
 
     categoryBox.addItem ("Art", 1);
 
@@ -1022,9 +1022,9 @@ void Browser::resized()
     auto top = area.removeFromTop (24);
     starButton.setBounds (top.removeFromRight (82));
     top.removeFromRight (6);
-    filesButton.setBounds (top.removeFromLeft (top.getWidth() * 38 / 100));
-    midiButton.setBounds (top.removeFromLeft (top.getWidth() * 45 / 100));
-    soundsButton.setBounds (top);
+    filesButton.setBounds (top.removeFromLeft (top.getWidth() / 2));
+    midiButton.setBounds (top);
+    soundsButton.setVisible (false);
     area.removeFromTop (6);
     search.setBounds (area.removeFromTop (32));
 

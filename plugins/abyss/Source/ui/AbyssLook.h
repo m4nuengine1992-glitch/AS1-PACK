@@ -10,28 +10,30 @@
 
 namespace abyss::ui
 {
+// Deep-Sea Trench / Bioluminescent Leviathan Palette (pitch-black void + cold bioluminescent cyan-teal + steel ice)
 namespace Colours
 {
-    inline const juce::Colour bg          { 0xff060509 };
-    inline const juce::Colour chassis     { 0xff0d0b12 };
-    inline const juce::Colour cheek       { 0xff16121d };
-    inline const juce::Colour panel       { 0xff110f17 };
-    inline const juce::Colour panelTop    { 0xff181421 };
-    inline const juce::Colour panelEdge   { 0xff2f2336 };
-    inline const juce::Colour topBar      { 0xff09070d };
-    inline const juce::Colour oledBg      { 0xff050408 };
-    inline const juce::Colour oledBorder  { 0xff5a1c28 };
-    inline const juce::Colour crimson     { 0xffe61e34 };
-    inline const juce::Colour crimsonGlow { 0xffff475b };
-    inline const juce::Colour ember       { 0xffff7a1a };
-    inline const juce::Colour amber       { 0xfff59e0b };
-    inline const juce::Colour ice         { 0xff52b8ff };
-    inline const juce::Colour violet      { 0xffb35cff };
-    inline const juce::Colour emerald     { 0xff2de08a };
-    inline const juce::Colour text        { 0xfff2edf7 };
-    inline const juce::Colour textMuted   { 0xff92849e };
-    inline const juce::Colour knobBody    { 0xff1a1622 };
-    inline const juce::Colour knobRim     { 0xff463650 };
+    inline const juce::Colour bg          { 0xff030508 };
+    inline const juce::Colour chassis     { 0xff070b11 };
+    inline const juce::Colour cheek       { 0xff0b111a };
+    inline const juce::Colour panel       { 0xff0a0f17 };
+    inline const juce::Colour panelTop    { 0xff0f1722 };
+    inline const juce::Colour panelEdge   { 0xff1b293b };
+    inline const juce::Colour topBar      { 0xff05080d };
+    inline const juce::Colour oledBg      { 0xff020407 };
+    inline const juce::Colour oledBorder  { 0xff15394c };
+    inline const juce::Colour crimson     { 0xff00c8e8 }; // Primary bioluminescent abyss cyan
+    inline const juce::Colour crimsonGlow { 0xff5ce8ff }; // Bright bioluminescent highlight
+    inline const juce::Colour ember       { 0xff22a6d4 }; // Deep ocean teal-blue
+    inline const juce::Colour amber       { 0xff6ea8cc }; // Cold steel-blue
+    inline const juce::Colour ice         { 0xff8ec5e8 }; // Abyssal ice
+    inline const juce::Colour violet      { 0xff3b82b6 }; // Trench cobalt
+    inline const juce::Colour emerald     { 0xff2dd4bf }; // Sea-trench aqua
+    inline const juce::Colour danger      { 0xffe11d48 }; // Subtle danger/panic only
+    inline const juce::Colour text        { 0xffe4eef7 };
+    inline const juce::Colour textMuted   { 0xff6c849c };
+    inline const juce::Colour knobBody    { 0xff111822 };
+    inline const juce::Colour knobRim     { 0xff25384d };
 }
 
 class AbyssLook final : public juce::LookAndFeel_V4
@@ -48,8 +50,8 @@ public:
 
         setColour (juce::PopupMenu::backgroundColourId, Colours::chassis);
         setColour (juce::PopupMenu::textColourId, Colours::text);
-        setColour (juce::PopupMenu::highlightedBackgroundColourId, Colours::crimson.withAlpha (0.90f));
-        setColour (juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
+        setColour (juce::PopupMenu::highlightedBackgroundColourId, Colours::crimson.withAlpha (0.85f));
+        setColour (juce::PopupMenu::highlightedTextColourId, juce::Colours::black);
         setColour (juce::ComboBox::backgroundColourId, Colours::oledBg);
         setColour (juce::ComboBox::outlineColourId, Colours::panelEdge);
         setColour (juce::ComboBox::textColourId, Colours::text);
@@ -83,66 +85,62 @@ public:
         const auto accent = s.findColour (juce::Slider::rotarySliderFillColourId);
         const auto useAccent = accent.isTransparent() ? Colours::crimson : accent;
 
-        // Subtle recessed dial well shadow
-        g.setColour (juce::Colours::black.withAlpha (0.65f));
+        // Deep recessed well
+        g.setColour (juce::Colours::black.withAlpha (0.75f));
         g.fillEllipse (cx - bodyR - 1.5f, cy - bodyR + 0.5f, (bodyR + 1.5f) * 2.0f, (bodyR + 1.5f) * 2.0f);
 
-        // Outer dark track arc + 11 micro scale pips
         juce::Path track;
         track.addCentredArc (cx, cy, arcR, arcR, 0.0f, startAngle, endAngle, true);
-        g.setColour (juce::Colour (0xff241c2c));
-        g.strokePath (track, juce::PathStrokeType (2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour (juce::Colour (0xff14202e));
+        g.strokePath (track, juce::PathStrokeType (2.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
         for (int t = 0; t <= 10; ++t)
         {
             const float ta = startAngle + (static_cast<float> (t) / 10.0f) * (endAngle - startAngle);
-            const float p0 = arcR - 1.2f;
-            const float p1 = arcR + 1.2f;
+            const float p0 = arcR - 1.1f;
+            const float p1 = arcR + 1.1f;
             const bool lit = (static_cast<float> (t) / 10.0f) <= sliderPos + 0.02f;
-            g.setColour (lit ? useAccent.withAlpha (0.85f) : juce::Colour (0xff3a2c44));
+            g.setColour (lit ? useAccent.withAlpha (0.85f) : juce::Colour (0xff1c2d40));
             g.drawLine (cx + std::sin (ta) * p0, cy - std::cos (ta) * p0,
                         cx + std::sin (ta) * p1, cy - std::cos (ta) * p1, 1.0f);
         }
 
-        // Glowing active value halo + core arc
         const float angle = startAngle + sliderPos * (endAngle - startAngle);
         juce::Path valArc;
         valArc.addCentredArc (cx, cy, arcR, arcR, 0.0f, startAngle, angle, true);
-        g.setColour (useAccent.withAlpha (0.28f));
-        g.strokePath (valArc, juce::PathStrokeType (5.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour (useAccent.withAlpha (0.24f));
+        g.strokePath (valArc, juce::PathStrokeType (5.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         g.setColour (useAccent);
-        g.strokePath (valArc, juce::PathStrokeType (2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.strokePath (valArc, juce::PathStrokeType (2.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-        // Knurled obsidian-metal cap
-        juce::ColourGradient outerBevel (juce::Colour (0xff34293f), cx - bodyR * 0.45f, cy - bodyR * 0.55f,
-                                         juce::Colour (0xff0a080e), cx + bodyR * 0.55f, cy + bodyR * 0.60f, true);
+        // Forged cold-titanium abyssal cap
+        juce::ColourGradient outerBevel (juce::Colour (0xff1c2838), cx - bodyR * 0.45f, cy - bodyR * 0.55f,
+                                         juce::Colour (0xff05080d), cx + bodyR * 0.55f, cy + bodyR * 0.60f, true);
         g.setGradientFill (outerBevel);
         g.fillEllipse (cx - bodyR, cy - bodyR, bodyR * 2.0f, bodyR * 2.0f);
 
-        // Inner concave forged cap
-        const float innerR = bodyR * 0.78f;
-        juce::ColourGradient innerCap (juce::Colour (0xff120e18), cx - innerR * 0.35f, cy - innerR * 0.35f,
-                                       juce::Colour (0xff231b2c), cx + innerR * 0.45f, cy + innerR * 0.55f, true);
+        const float innerR = bodyR * 0.76f;
+        juce::ColourGradient innerCap (juce::Colour (0xff070c13), cx - innerR * 0.35f, cy - innerR * 0.35f,
+                                       juce::Colour (0xff141f2d), cx + innerR * 0.45f, cy + innerR * 0.55f, true);
         g.setGradientFill (innerCap);
         g.fillEllipse (cx - innerR, cy - innerR, innerR * 2.0f, innerR * 2.0f);
 
-        g.setColour (s.isMouseOverOrDragging() ? useAccent : Colours::knobRim.withAlpha (0.85f));
+        g.setColour (s.isMouseOverOrDragging() ? useAccent : Colours::knobRim);
         g.drawEllipse (cx - bodyR, cy - bodyR, bodyR * 2.0f, bodyR * 2.0f, 1.05f);
 
-        // Glowing pointer blade
         juce::Path ptr;
-        ptr.addRoundedRectangle (-1.35f, -bodyR + 2.0f, 2.7f, bodyR * 0.58f, 1.1f);
+        ptr.addRoundedRectangle (-1.3f, -bodyR + 2.0f, 2.6f, bodyR * 0.58f, 1.1f);
         ptr.applyTransform (juce::AffineTransform::rotation (angle).translated (cx, cy));
         g.setColour (useAccent.withAlpha (0.45f));
-        g.strokePath (ptr, juce::PathStrokeType (2.4f));
-        g.setColour (juce::Colours::white.withAlpha (0.96f));
+        g.strokePath (ptr, juce::PathStrokeType (2.2f));
+        g.setColour (juce::Colours::white.withAlpha (0.95f));
         g.fillPath (ptr);
     }
 
     void drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& box) override
     {
         auto r = juce::Rectangle<float> (0.5f, 0.5f, static_cast<float> (w) - 1.0f, static_cast<float> (h) - 1.0f);
-        juce::ColourGradient grad (juce::Colour (0xff0c0912), 0.0f, 0.0f, Colours::oledBg, 0.0f, static_cast<float> (h), false);
+        juce::ColourGradient grad (juce::Colour (0xff070c14), 0.0f, 0.0f, Colours::oledBg, 0.0f, static_cast<float> (h), false);
         g.setGradientFill (grad);
         g.fillRoundedRectangle (r, 3.5f);
         g.setColour (box.isMouseOver() ? Colours::crimsonGlow : Colours::oledBorder);
@@ -168,10 +166,10 @@ public:
         else if (isHighlighted)
             col = col.brighter (0.10f);
 
-        juce::ColourGradient grad (col.brighter (0.12f), 0.0f, r.getY(), col.darker (0.18f), 0.0f, r.getBottom(), false);
+        juce::ColourGradient grad (col.brighter (0.12f), 0.0f, r.getY(), col.darker (0.20f), 0.0f, r.getBottom(), false);
         g.setGradientFill (grad);
         g.fillRoundedRectangle (r, 4.0f);
-        g.setColour (b.getToggleState() ? Colours::crimsonGlow : (isHighlighted ? Colours::crimsonGlow.withAlpha (0.8f) : Colours::panelEdge));
+        g.setColour (b.getToggleState() ? Colours::crimsonGlow : (isHighlighted ? Colours::crimsonGlow.withAlpha (0.75f) : Colours::panelEdge));
         g.drawRoundedRectangle (r, 4.0f, 1.0f);
     }
 
@@ -297,7 +295,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> attachment;
 };
 
-// Dramatic Abyssal Rift / Spectral Vortex Oscilloscope reacting to live audio & active voices
+// Deep-Sea Bioluminescent Sonar & Leviathan Trench Oscilloscope
 class AbyssScope final : public juce::Component
 {
 public:
@@ -308,7 +306,7 @@ public:
         proc.copyScopeData (samples);
         const float pk = juce::jmax (proc.getPeakL(), proc.getPeakR());
         energy = pk > energy ? pk : energy * 0.88f;
-        phase += 0.055f;
+        phase += 0.045f;
         repaint();
     }
 
@@ -318,27 +316,24 @@ public:
         g.setColour (Colours::oledBg);
         g.fillRoundedRectangle (r, 5.0f);
 
-        // Abyssal radial vortex core glow behind waveform
-        const float glowAlpha = 0.24f + 0.42f * juce::jmin (1.0f, energy * 1.6f);
+        // Deep-sea bioluminescent core glow
+        const float glowAlpha = 0.18f + 0.40f * juce::jmin (1.0f, energy * 1.6f);
         juce::ColourGradient vortex (Colours::crimson.withAlpha (glowAlpha), r.getCentreX(), r.getCentreY(),
-                                     Colours::violet.withAlpha (0.04f), r.getX(), r.getY(), true);
-        vortex.addColour (0.55, Colours::violet.withAlpha (glowAlpha * 0.45f));
+                                     juce::Colours::transparentBlack, r.getX(), r.getY(), true);
         g.setGradientFill (vortex);
         g.fillRoundedRectangle (r.reduced (1.0f), 4.5f);
 
-        // Subtle dark concentric abyss rings
-        const float pulseR = 14.0f + 7.0f * std::sin (phase) + 12.0f * juce::jmin (1.0f, energy);
-        g.setColour (Colours::crimsonGlow.withAlpha (0.14f + 0.16f * energy));
-        g.drawEllipse (r.getCentreX() - pulseR, r.getCentreY() - pulseR * 0.52f, pulseR * 2.0f, pulseR * 1.04f, 1.0f);
-        g.setColour (Colours::violet.withAlpha (0.12f));
-        g.drawEllipse (r.getCentreX() - pulseR * 1.8f, r.getCentreY() - pulseR * 0.9f, pulseR * 3.6f, pulseR * 1.8f, 0.9f);
+        // Sonar depth rings
+        const float pulseR = 14.0f + 6.0f * std::sin (phase) + 12.0f * juce::jmin (1.0f, energy);
+        g.setColour (Colours::crimsonGlow.withAlpha (0.14f + 0.18f * energy));
+        g.drawEllipse (r.getCentreX() - pulseR, r.getCentreY() - pulseR * 0.55f, pulseR * 2.0f, pulseR * 1.1f, 1.0f);
+        g.setColour (Colours::violet.withAlpha (0.15f));
+        g.drawEllipse (r.getCentreX() - pulseR * 1.9f, r.getCentreY() - pulseR * 0.95f, pulseR * 3.8f, pulseR * 1.9f, 0.9f);
 
-        // Center rift axis
-        g.setColour (Colours::crimson.withAlpha (0.28f));
+        g.setColour (Colours::oledBorder.withAlpha (0.7f));
         g.drawHorizontalLine (static_cast<int> (r.getCentreY()), r.getX() + 4.0f, r.getRight() - 4.0f);
 
-        juce::Path wave;
-        juce::Path mirror;
+        juce::Path wave, mirror;
         const auto inner = r.reduced (4.0f, 4.0f);
         constexpr int n = AbyssAudioProcessor::kScopeSize;
         const bool idle = energy < 0.004f;
@@ -349,27 +344,24 @@ public:
             float s = samples[static_cast<size_t> (i)];
             if (idle)
             {
-                // Subtle living abyssal idle shimmer
                 const float env = std::sin (u * juce::MathConstants<float>::pi);
-                s = 0.14f * env * (std::sin (u * 16.0f + phase * 1.3f) + 0.5f * std::sin (u * 31.0f - phase * 2.1f));
+                s = 0.12f * env * (std::sin (u * 14.0f + phase * 1.2f) + 0.45f * std::sin (u * 29.0f - phase * 1.8f));
             }
             const float y  = inner.getCentreY() - juce::jlimit (-1.0f, 1.0f, s) * (inner.getHeight() * 0.44f);
-            const float ym = inner.getCentreY() + juce::jlimit (-1.0f, 1.0f, s) * (inner.getHeight() * 0.24f);
+            const float ym = inner.getCentreY() + juce::jlimit (-1.0f, 1.0f, s) * (inner.getHeight() * 0.22f);
             if (i == 0) { wave.startNewSubPath (x, y); mirror.startNewSubPath (x, ym); }
             else        { wave.lineTo (x, y);          mirror.lineTo (x, ym); }
         }
 
-        // Mirrored violet ghost wave
-        g.setColour (Colours::violet.withAlpha (0.28f));
-        g.strokePath (mirror, juce::PathStrokeType (1.4f));
+        g.setColour (Colours::violet.withAlpha (0.30f));
+        g.strokePath (mirror, juce::PathStrokeType (1.3f));
 
-        // Molten crimson outer aura + bright ember core
-        g.setColour (Colours::crimson.withAlpha (0.35f));
-        g.strokePath (wave, juce::PathStrokeType (4.2f));
+        g.setColour (Colours::crimson.withAlpha (0.32f));
+        g.strokePath (wave, juce::PathStrokeType (4.0f));
         g.setColour (Colours::crimsonGlow);
-        g.strokePath (wave, juce::PathStrokeType (1.7f));
-        g.setColour (Colours::ember.withAlpha (0.55f + 0.45f * juce::jmin (1.0f, energy)));
-        g.strokePath (wave, juce::PathStrokeType (0.9f));
+        g.strokePath (wave, juce::PathStrokeType (1.6f));
+        g.setColour (juce::Colours::white.withAlpha (0.45f + 0.45f * juce::jmin (1.0f, energy)));
+        g.strokePath (wave, juce::PathStrokeType (0.8f));
 
         g.setColour (Colours::oledBorder);
         g.drawRoundedRectangle (r.reduced (0.5f), 5.0f, 1.1f);
@@ -409,9 +401,9 @@ public:
             const float fillH = bar.getHeight() * norm;
             if (fillH <= 0.5f) return;
             auto fill = bar.withTop (bar.getBottom() - fillH);
-            juce::ColourGradient grad (Colours::ember, fill.getX(), bar.getY(),
+            juce::ColourGradient grad (Colours::crimsonGlow, fill.getX(), bar.getY(),
                                        Colours::violet, fill.getX(), bar.getBottom(), false);
-            grad.addColour (0.28, Colours::crimsonGlow);
+            grad.addColour (0.30, Colours::crimson);
             g.setGradientFill (grad);
             g.fillRoundedRectangle (fill, 1.5f);
         };
@@ -439,11 +431,11 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat().reduced (0.5f);
-        juce::ColourGradient grad (hovered ? Colours::crimson.withAlpha (0.45f) : juce::Colour (0xff2b111b),
-                                   0.0f, r.getY(), juce::Colour (0xff12080d), 0.0f, r.getBottom(), false);
+        juce::ColourGradient grad (hovered ? Colours::crimson.withAlpha (0.35f) : juce::Colour (0xff0b1c26),
+                                   0.0f, r.getY(), juce::Colour (0xff050c12), 0.0f, r.getBottom(), false);
         g.setGradientFill (grad);
         g.fillRoundedRectangle (r, 4.0f);
-        g.setColour (hovered ? Colours::crimsonGlow : Colours::crimson.withAlpha (0.85f));
+        g.setColour (hovered ? Colours::crimsonGlow : Colours::crimson.withAlpha (0.75f));
         g.drawRoundedRectangle (r, 4.0f, 1.1f);
 
         g.setFont (look.makeFont (11.8f, true));
@@ -499,7 +491,7 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
-// Dark Obsidian Custom Keybed with smoked charcoal naturals, gloss-black sharps, and crimson backlit glow
+// Pitch-Black Deep-Sea Obsidian Keybed with bioluminescent cyan underglow
 class AbyssKeybed final : public juce::Component
 {
 public:
@@ -519,12 +511,12 @@ public:
         g.setColour (Colours::oledBg);
         g.fillRoundedRectangle (bounds, 4.0f);
 
-        // Molten crimson top felt rail above keys
-        g.setColour (Colours::crimson.withAlpha (0.75f));
-        g.fillRect (bounds.getX() + 1.0f, bounds.getY(), bounds.getWidth() - 2.0f, 3.0f);
+        // Bioluminescent trench felt rail
+        g.setColour (Colours::crimson.withAlpha (0.65f));
+        g.fillRect (bounds.getX() + 1.0f, bounds.getY(), bounds.getWidth() - 2.0f, 2.5f);
 
-        auto keyBounds = bounds.withTrimmedTop (3.0f);
-        constexpr int totalWhite = 21; // 3 full octaves
+        auto keyBounds = bounds.withTrimmedTop (2.5f);
+        constexpr int totalWhite = 21;
         const float whiteW = keyBounds.getWidth() / static_cast<float> (totalWhite);
         const float whiteH = keyBounds.getHeight();
         const float blackW = whiteW * 0.62f;
@@ -532,7 +524,6 @@ public:
 
         static constexpr int whiteSemi[7] = { 0, 2, 4, 5, 7, 9, 11 };
 
-        // Smoked dark-graphite naturals (dark edition monolith keyboard!)
         for (int i = 0; i < totalWhite; ++i)
         {
             const int oct = i / 7;
@@ -545,33 +536,31 @@ public:
             if (active)
             {
                 juce::ColourGradient act (Colours::crimsonGlow, kr.getX(), kr.getY(),
-                                          Colours::crimson.darker (0.25f), kr.getX(), kr.getBottom(), false);
+                                          Colours::violet, kr.getX(), kr.getBottom(), false);
                 g.setGradientFill (act);
             }
             else
             {
-                juce::ColourGradient darkKey (juce::Colour (0xff2d2738), kr.getX(), kr.getY(),
-                                              juce::Colour (0xff1a1622), kr.getX(), kr.getBottom(), false);
+                juce::ColourGradient darkKey (juce::Colour (0xff151e2b), kr.getX(), kr.getY(),
+                                              juce::Colour (0xff0b1018), kr.getX(), kr.getBottom(), false);
                 g.setGradientFill (darkKey);
             }
             g.fillRoundedRectangle (kr, 2.5f);
-            g.setColour (active ? Colours::ember : juce::Colour (0xff413752));
+            g.setColour (active ? juce::Colours::white.withAlpha (0.85f) : juce::Colour (0xff1e2d3f));
             g.drawRoundedRectangle (kr, 2.5f, 0.85f);
 
-            // Subtle bottom specular bevel
-            g.setColour (active ? juce::Colours::white.withAlpha (0.35f) : juce::Colours::white.withAlpha (0.06f));
+            g.setColour (active ? juce::Colours::white.withAlpha (0.4f) : juce::Colours::white.withAlpha (0.04f));
             g.fillRect (kr.getX() + 2.0f, kr.getBottom() - 4.0f, kr.getWidth() - 4.0f, 2.0f);
 
             if (deg == 0)
             {
-                g.setColour (active ? juce::Colours::white : Colours::crimsonGlow.withAlpha (0.8f));
+                g.setColour (active ? juce::Colours::black : Colours::crimsonGlow.withAlpha (0.75f));
                 g.setFont (juce::FontOptions (10.5f));
                 g.drawText ("C" + juce::String (baseOctave + oct),
                             kr.withTop (kr.getBottom() - 18.0f), juce::Justification::centred);
             }
         }
 
-        // Pitch-black glossy sharps with ember edge when pressed
         static constexpr int blackAfter[5] = { 0, 1, 3, 4, 5 };
         static constexpr int blackSemi[5]  = { 1, 3, 6, 8, 10 };
         for (int oct = 0; oct < 3; ++oct)
@@ -586,18 +575,18 @@ public:
                 juce::Rectangle<float> kr (bx, keyBounds.getY() + 0.5f, blackW, blackH);
                 if (active)
                 {
-                    juce::ColourGradient act (Colours::ember, kr.getX(), kr.getY(),
+                    juce::ColourGradient act (Colours::crimsonGlow, kr.getX(), kr.getY(),
                                               Colours::crimson, kr.getX(), kr.getBottom(), false);
                     g.setGradientFill (act);
                 }
                 else
                 {
-                    juce::ColourGradient blk (juce::Colour (0xff120f18), kr.getX(), kr.getY(),
-                                              juce::Colour (0xff050408), kr.getX(), kr.getBottom(), false);
+                    juce::ColourGradient blk (juce::Colour (0xff070b11), kr.getX(), kr.getY(),
+                                              juce::Colour (0xff020305), kr.getX(), kr.getBottom(), false);
                     g.setGradientFill (blk);
                 }
                 g.fillRoundedRectangle (kr, 2.0f);
-                g.setColour (active ? juce::Colours::white.withAlpha (0.7f) : juce::Colour (0xff2b2236));
+                g.setColour (active ? juce::Colours::white.withAlpha (0.8f) : juce::Colour (0xff152232));
                 g.drawRoundedRectangle (kr, 2.0f, 0.9f);
             }
         }
@@ -618,7 +607,7 @@ public:
 private:
     int noteAt (juce::Point<float> p) const noexcept
     {
-        const auto bounds = getLocalBounds().toFloat().withTrimmedTop (3.0f);
+        const auto bounds = getLocalBounds().toFloat().withTrimmedTop (2.5f);
         if (! bounds.contains (p)) return -1;
 
         constexpr int totalWhite = 21;

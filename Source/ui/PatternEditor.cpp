@@ -1342,9 +1342,9 @@ PatternEditor::PatternEditor (Session& s, PlaybackEngine& e)  : session (s), eng
         addChildComponent (target);
     }
 
-    instrumentButton.setTooltip (utf8 ("Sound aus dem Browser auf die Spur oder in die Piano Roll ziehen"));
-    instrumentButton.setTriggeredOnMouseDown (false);
-    instrumentButton.setMouseCursor (juce::MouseCursor::NormalCursor);
+    instrumentButton.setTooltip (utf8 ("Instrument wählen: ABYSS, DRUMPAD, echte Instrumente oder Sample laden"));
+    instrumentButton.onClick = [this] { if (onInstrument) onInstrument (instrumentButton); };
+    instrumentButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
     stepsButton.onClick = [this] { showGrid (true); };
     rollButton.onClick = [this] { showGrid (false); };
 

@@ -40,10 +40,10 @@ AbyssAudioProcessorEditor::AbyssAudioProcessorEditor (AbyssAudioProcessor& p)
     styleBtn (prevPresetBtn, "Previous factory preset");
     styleBtn (presetBtn,     "Click to browse 24 factory presets & user presets", ac::oledBg);
     styleBtn (nextPresetBtn, "Next factory preset");
-    styleBtn (previewBtn,    "Audition current dark patch (Space)", juce::Colour (0xff42181f));
+    styleBtn (previewBtn,    "Audition current dark patch (Space)", juce::Colour (0xff0a2230));
     styleBtn (randomBtn,     "Generate a musical dark random patch");
     styleBtn (undoBtn,       "Undo last parameter or preset change");
-    styleBtn (panicBtn,      "All notes off & clear FX tails");
+    styleBtn (panicBtn,      "All notes off & clear FX tails", juce::Colour (0xff2b0e18));
     styleBtn (saveBtn,       "Save current patch to User Presets");
 
     prevPresetBtn.onClick = [this] { stepPreset (-1); };
@@ -173,12 +173,8 @@ AbyssAudioProcessorEditor::AbyssAudioProcessorEditor (AbyssAudioProcessor& p)
 
     refreshPresetTitle();
 
-#ifdef ABYSS_EMBEDDED_IN_DAW
-    setResizable (false, false);
-#else
     setResizable (true, true);
-    setResizeLimits (1040, 700, 1760, 1140);
-#endif
+    setResizeLimits (820, 540, 1760, 1140);
     setSize (1200, 800);
 
     startTimerHz (30);
@@ -199,83 +195,79 @@ void AbyssAudioProcessorEditor::paint (juce::Graphics& g)
     const float fw = static_cast<float> (full.getWidth());
     const float fh = static_cast<float> (full.getHeight());
 
-    // Deep volcanic obsidian monolith backdrop with subtle crimson-violet underglow
-    juce::ColourGradient bgGrad (juce::Colour (0xff120c1b), fw * 0.5f, 0.0f,
+    // Pitch-black Abyssal Trench backdrop with cold bioluminescent depth gradient
+    juce::ColourGradient bgGrad (juce::Colour (0xff09111a), fw * 0.5f, 0.0f,
                                  ac::bg, fw * 0.5f, fh, false);
     g.setGradientFill (bgGrad);
     g.fillAll();
 
-    // Subtle molten crimson abyssal aura behind center seam
-    juce::ColourGradient abyssAura (ac::crimson.withAlpha (0.14f), fw * 0.5f, fh * 0.48f,
+    // Subtle deep-sea bioluminescent aura in center trench
+    juce::ColourGradient abyssAura (ac::crimson.withAlpha (0.09f), fw * 0.5f, fh * 0.45f,
                                     juce::Colours::transparentBlack, fw * 0.5f, fh * 0.96f, true);
     g.setGradientFill (abyssAura);
     g.fillRect (full);
 
-    // Forged dark-metal side monolith armor cheeks (left & right 16px)
+    // Forged dark-titanium deep-sea pressure hull cheeks (left & right 16px)
     auto drawCheek = [&] (juce::Rectangle<int> cheek, bool isLeft)
     {
-        juce::ColourGradient cg (juce::Colour (0xff231b2d), static_cast<float> (isLeft ? cheek.getRight() : cheek.getX()), 0.0f,
-                                 juce::Colour (0xff0a080f), static_cast<float> (isLeft ? cheek.getX() : cheek.getRight()), 0.0f, false);
+        juce::ColourGradient cg (juce::Colour (0xff121c29), static_cast<float> (isLeft ? cheek.getRight() : cheek.getX()), 0.0f,
+                                 juce::Colour (0xff04070b), static_cast<float> (isLeft ? cheek.getX() : cheek.getRight()), 0.0f, false);
         g.setGradientFill (cg);
         g.fillRect (cheek);
-        g.setColour (ac::crimson.withAlpha (0.45f));
+        g.setColour (ac::crimson.withAlpha (0.35f));
         g.fillRect (isLeft ? cheek.getRight() - 2 : cheek.getX(), 0, 2, full.getHeight());
 
-        // Armor hex bolts along side cheek
         const float bx = cheek.toFloat().getCentreX();
         for (float yf : { 0.05f, 0.50f, 0.95f })
         {
             const float by = fh * yf;
-            g.setColour (juce::Colour (0xff060508));
+            g.setColour (juce::Colour (0xff020406));
             g.fillEllipse (bx - 4.5f, by - 4.5f, 9.0f, 9.0f);
-            g.setColour (juce::Colour (0xff493857));
+            g.setColour (juce::Colour (0xff23364b));
             g.drawEllipse (bx - 4.5f, by - 4.5f, 9.0f, 9.0f, 1.0f);
             g.setColour (ac::crimson.withAlpha (0.55f));
-            g.fillEllipse (bx - 1.5f, by - 1.5f, 3.0f, 3.0f);
+            g.fillEllipse (bx - 1.4f, by - 1.4f, 2.8f, 2.8f);
         }
     };
     drawCheek (full.withWidth (16), true);
     drawCheek (full.withLeft (full.getRight() - 16), false);
 
-    // Top sculpted obsidian-steel monolith header bar (64 px)
+    // Top sculpted deep-sea monolith header bar (64 px)
     auto topBar = full.reduced (16, 0).removeFromTop (64);
-    juce::ColourGradient topGrad (juce::Colour (0xff191324), 0.0f, 0.0f,
+    juce::ColourGradient topGrad (juce::Colour (0xff0b131e), 0.0f, 0.0f,
                                   ac::topBar, 0.0f, static_cast<float> (topBar.getBottom()), false);
     g.setGradientFill (topGrad);
     g.fillRect (topBar);
 
-    // Molten glowing crimson-ember divider line under header
-    juce::ColourGradient seamGrad (ac::violet.withAlpha (0.2f), static_cast<float> (topBar.getX()), 0.0f,
-                                   ac::violet.withAlpha (0.2f), static_cast<float> (topBar.getRight()), 0.0f, false);
+    // Cold bioluminescent trench seam under header
+    juce::ColourGradient seamGrad (ac::violet.withAlpha (0.15f), static_cast<float> (topBar.getX()), 0.0f,
+                                   ac::violet.withAlpha (0.15f), static_cast<float> (topBar.getRight()), 0.0f, false);
     seamGrad.addColour (0.25, ac::crimson);
-    seamGrad.addColour (0.50, ac::ember);
+    seamGrad.addColour (0.50, ac::crimsonGlow);
     seamGrad.addColour (0.75, ac::crimson);
     g.setGradientFill (seamGrad);
     g.fillRect (topBar.getX(), topBar.getBottom() - 2, topBar.getWidth(), 2);
 
-    // Brand logo + sculpted glowing ABYSS wordmark
+    // Brand logo + sculpted ABYSS wordmark
     int textX = topBar.getX() + 10;
     if (brandLogo.isValid())
     {
-        // Subtle crimson halo behind logo
-        g.setColour (ac::crimson.withAlpha (0.18f));
+        g.setColour (ac::crimson.withAlpha (0.14f));
         g.fillEllipse (static_cast<float> (textX - 2), 9.0f, 44.0f, 44.0f);
         g.drawImageWithin (brandLogo, textX, 11, 40, 40, juce::RectanglePlacement::centred);
         textX += 48;
     }
 
-    // Glowing wordmark shadow + metallic foreground
     g.setFont (look.makeFont (29.0f, true));
-    g.setColour (ac::crimson.withAlpha (0.45f));
+    g.setColour (ac::crimson.withAlpha (0.35f));
     g.drawText ("A B Y S S", textX + 1, 7, 175, 30, juce::Justification::centredLeft);
     g.setColour (ac::text);
     g.drawText ("A B Y S S", textX, 6, 175, 30, juce::Justification::centredLeft);
 
     g.setFont (look.makeFont (10.0f, true));
     g.setColour (ac::crimsonGlow);
-    g.drawText ("FINSTA AUDIOWORKS  //  DARK MONOLITH SYNTH", textX, 37, 250, 15, juce::Justification::centredLeft);
+    g.drawText ("FINSTA AUDIOWORKS  //  DEEP-SEA SYNTHESIS", textX, 37, 250, 15, juce::Justification::centredLeft);
 
-    // Forged dark-hardware section panels with corner rivets & crimson-glow tags
     auto drawPanel = [&] (juce::Rectangle<int> area, const juce::String& title, juce::Colour tagCol)
     {
         auto rf = area.toFloat();
@@ -283,21 +275,18 @@ void AbyssAudioProcessorEditor::paint (juce::Graphics& g)
         g.setGradientFill (pGrad);
         g.fillRoundedRectangle (rf, 7.0f);
 
-        // Subtle outer glow edge
-        g.setColour (tagCol.withAlpha (0.16f));
+        g.setColour (tagCol.withAlpha (0.12f));
         g.drawRoundedRectangle (rf.expanded (0.5f), 7.5f, 1.5f);
         g.setColour (ac::panelEdge);
         g.drawRoundedRectangle (rf.reduced (0.5f), 7.0f, 1.0f);
 
-        // Recessed header bar
         auto hdr = area.withHeight (26);
-        juce::ColourGradient hGrad (juce::Colour (0xff0a080f), rf.getX(), rf.getY(),
-                                    juce::Colour (0xff15101d), rf.getRight(), rf.getY(), false);
+        juce::ColourGradient hGrad (juce::Colour (0xff05090e), rf.getX(), rf.getY(),
+                                    juce::Colour (0xff0c141e), rf.getRight(), rf.getY(), false);
         g.setGradientFill (hGrad);
         g.fillRoundedRectangle (hdr.toFloat(), 7.0f);
         g.fillRect (hdr.withTop (hdr.getBottom() - 6));
 
-        // Glowing LED vertical blade + status dot
         g.setColour (tagCol.withAlpha (0.35f));
         g.fillRoundedRectangle (static_cast<float> (hdr.getX() + 7), static_cast<float> (hdr.getY() + 5), 6.0f, 16.0f, 2.5f);
         g.setColour (tagCol);
@@ -307,19 +296,18 @@ void AbyssAudioProcessorEditor::paint (juce::Graphics& g)
         g.setColour (ac::text);
         g.drawText (title, hdr.withTrimmedLeft (20), juce::Justification::centredLeft);
 
-        // Corner micro rivets on right side of panel header
         const float rx = rf.getRight() - 12.0f, ry = static_cast<float> (hdr.getCentreY());
-        g.setColour (tagCol.withAlpha (0.7f));
+        g.setColour (tagCol.withAlpha (0.65f));
         g.fillEllipse (rx - 2.5f, ry - 2.5f, 5.0f, 5.0f);
 
-        g.setColour (tagCol.withAlpha (0.35f));
+        g.setColour (tagCol.withAlpha (0.28f));
         g.drawHorizontalLine (hdr.getBottom(), rf.getX() + 2.0f, rf.getRight() - 2.0f);
     };
 
     drawPanel (oscPanel, "OSCILLATORS, DARK WAVETABLES & UNISON", ac::crimsonGlow);
-    drawPanel (fltPanel, "ZDF FILTER, ENVELOPES & PITCH PUNCH",   ac::ember);
+    drawPanel (fltPanel, "ZDF FILTER, ENVELOPES & PITCH PUNCH",   ac::ice);
     drawPanel (modPanel, "MODULATION, VOICE & DARK ARPEGGIATOR",  ac::violet);
-    drawPanel (fxPanel,  "DARK DIRT, ABYSS FX RACK & SCULPT EQ",  ac::crimson);
+    drawPanel (fxPanel,  "DARK DIRT, ABYSS FX RACK & SCULPT EQ",  ac::emerald);
 }
 
 void AbyssAudioProcessorEditor::resized()

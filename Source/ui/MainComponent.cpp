@@ -590,7 +590,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     patternEditor.onClipCreated = [this] (juce::int64 clipID) { arrange.select (patternEditor.getTrackID(), clipID); };
     patternEditor.onLoadMidi = [this] { chooseImport (true); };
     patternEditor.onSaveMidi = [this] (bool wholeSong) { chooseMidiTarget (wholeSong ? 0 : patternEditor.getClipID()); };
-    patternEditor.onInstrument = {};
+    patternEditor.onInstrument = [this] (juce::Component& btn) { showSoundMenu (getRollTrack(), btn); };
     patternEditor.onFileDropped = [this] (const juce::File& file) { loadIntoRoll (getRollTrack(), file); };
     patternEditor.onSoundDropped = [this] (const NamedSound& sound) { loadIntoRoll (getRollTrack(), sound); };
     patternEditor.onMidiDropped = [this] (const FactoryMidi& midi) { loadIntoRoll (getRollTrack(), midi.content, midi.info); };
@@ -2427,8 +2427,9 @@ void MainComponent::showSoundMenu (juce::int64 trackID, juce::Component& target)
                                                                                   : other.sampler == now.sampler);
         };
 
+        rack.addToMenu (menu, true, [this, trackID] (const auto& entry) { rack.replaceInstrument (trackID, entry); });
+        menu.addSeparator();
         addSoundsTo (menu, sounds, isNow, [this, trackID] (const NamedSound& sound) { replaceInstrument (trackID, sound.name, sound.instrument); });
-        rack.addToMenu (plugins, true, [this, trackID] (const auto& entry) { rack.replaceInstrument (trackID, entry); });
         menu.addSeparator();
         menu.addItem ("Sample laden...", [this, trackID]
         {
@@ -2444,9 +2445,6 @@ void MainComponent::showSoundMenu (juce::int64 trackID, juce::Component& target)
                 loadIntoRoll (trackID, c.getResult());
             });
         });
-
-        if (plugins.getNumItems() > 0)
-            menu.addSubMenu ("Weitere Instrumente", plugins);
     }
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withDeletionCheck (*this));
