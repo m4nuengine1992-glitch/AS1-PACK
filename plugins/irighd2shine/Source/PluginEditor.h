@@ -14,6 +14,10 @@ public:
 
     void drawToggleButton (juce::Graphics& g, juce::ToggleButton& button,
                            bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override;
+
+    void drawButtonBackground (juce::Graphics& g, juce::Button& button,
+                               const juce::Colour& backgroundColour,
+                               bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override;
 };
 
 class LevelMeter : public juce::Component
@@ -51,12 +55,22 @@ private:
     PreampLookAndFeel lookAndFeel;
 
     juce::ComboBox presetBox;
+    juce::ComboBox micTypeBox;
+    juce::ComboBox preampModelBox;
+    juce::TextButton autoSetButton { "AUTO SET" };
+    juce::Label micTypeLabel, preampModelLabel, statusLabel;
 
-    juce::Slider inputGainSlider, hpfSlider, gateSlider, bodySlider, boxCutSlider;
-    juce::Slider compSlider, deEssSlider, warmthSlider, shineSlider, outputGainSlider;
+    // Row 1: Input & Cleanup (6 knobs)
+    juce::Slider inputGainSlider, hpfSlider, deNoiseSlider, gateSlider, plosiveSlider, boxCutSlider;
+    juce::Label  inputGainLabel,  hpfLabel,  deNoiseLabel,  gateLabel,  plosiveLabel,  boxCutLabel;
 
-    juce::Label inputGainLabel, hpfLabel, gateLabel, bodyLabel, boxCutLabel;
-    juce::Label compLabel, deEssLabel, warmthLabel, shineLabel, outputGainLabel;
+    // Row 2: Tone, Dynamics & Air (6 knobs)
+    juce::Slider bodySlider, presenceSlider, compSlider, deEssSlider, warmthSlider, shineSlider;
+    juce::Label  bodyLabel,  presenceLabel,  compLabel,  deEssLabel,  warmthLabel,  shineLabel;
+
+    // Master Output Trim
+    juce::Slider outputGainSlider;
+    juce::Label  outputGainLabel;
 
     juce::ToggleButton phaseButton   { "PHASE" };
     juce::ToggleButton monoButton    { "MONO" };
@@ -69,16 +83,20 @@ private:
 
     juce::Image brandLogo;
 
-    bool gateClosed = false;
-    float compGrDb = 0.0f;
-    float deEssGrDb = 0.0f;
+    bool  gateClosed  = false;
+    float plosiveGrDb = 0.0f;
+    float compGrDb    = 0.0f;
+    float deEssGrDb   = 0.0f;
     float limiterGrDb = 0.0f;
 
-    using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
-    using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
+    using SliderAttachment   = juce::AudioProcessorValueTreeState::SliderAttachment;
+    using ButtonAttachment   = juce::AudioProcessorValueTreeState::ButtonAttachment;
+    using ComboBoxAttachment = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
 
-    std::unique_ptr<SliderAttachment> inputGainAtt, hpfAtt, gateAtt, bodyAtt, boxCutAtt;
-    std::unique_ptr<SliderAttachment> compAtt, deEssAtt, warmthAtt, shineAtt, outputGainAtt;
+    std::unique_ptr<ComboBoxAttachment> micTypeAtt, preampModelAtt;
+    std::unique_ptr<SliderAttachment> inputGainAtt, hpfAtt, deNoiseAtt, gateAtt, plosiveAtt, boxCutAtt;
+    std::unique_ptr<SliderAttachment> bodyAtt, presenceAtt, compAtt, deEssAtt, warmthAtt, shineAtt;
+    std::unique_ptr<SliderAttachment> outputGainAtt;
     std::unique_ptr<ButtonAttachment> phaseAtt, monoAtt, limiterAtt, bypassAtt;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (UsbMicPreampAudioProcessorEditor)

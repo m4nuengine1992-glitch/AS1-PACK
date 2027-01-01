@@ -77,6 +77,8 @@ struct SamplerSettings
     float glide = 0.0f;         // seconds from one pitch to the next while keys overlap. 0: off
     bool oneShot = false, mono = false, reverse = false, loop = false;
     double loopStart = 0.0, loopEnd = 0.0;
+    int polyphony = 16;
+    juce::String studioInstrument;
 
     /** Estimates the fundamental MIDI note (24..96) of a tonal sample; falls back to 60 (C4). */
     static int detectRootNote (const juce::AudioBuffer<float>& buffer, double sampleRate) noexcept;
@@ -95,6 +97,7 @@ struct SynthPatch
     float lfoRate = 5, lfoSync = 0, lfoPitch = 0, lfoFilter = 0, lfoVolume = 0;
     float sub = 0;              // a sine an octave below, in the middle
     float filterVelocity = 0;   // octaves the filter closes for soft notes
+    float polyphony = 16.0f;    // max simultaneous voices (1..48)
 
     /** Beats per turn of the LFO for each value of lfoSync. 0: lfoRate counts. */
     static constexpr std::array<double, 9> lfoBeats { 0.0, 4.0, 2.0, 1.0, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125 };

@@ -122,6 +122,8 @@ set(M4NU_ENGINE_SOURCES
     Source/engine/OneShots.h
     Source/engine/RecordedInstruments.cpp
     Source/engine/RecordedInstruments.h
+    Source/engine/StudioLibrary.cpp
+    Source/engine/StudioLibrary.h
     Source/engine/Sounds.h
     Source/engine/Stretcher.cpp
     Source/engine/Stretcher.h
@@ -431,4 +433,20 @@ if(BUILD_TESTING)
             add_test(NAME DAW.NoAsio COMMAND ${CMAKE_COMMAND} "-DEXE=$<TARGET_FILE:M4NUDAW>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/no-asio.cmake")
         endif()
     endif()
+
+    # Tool to convert verified CC0 WAV multi-samples into embedded 16-bit FLAC packs.
+    juce_add_console_app(daw_flac_builder PRODUCT_NAME "daw_flac_builder")
+    set_target_properties(daw_flac_builder PROPERTIES EXCLUDE_FROM_ALL TRUE)
+    target_sources(daw_flac_builder PRIVATE
+        tools/flac_pack_builder.cpp
+        Source/engine/Resampler.cpp
+        Source/engine/Resampler.h)
+    target_include_directories(daw_flac_builder PRIVATE Source)
+    target_compile_definitions(daw_flac_builder PRIVATE
+        JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
+    target_link_libraries(daw_flac_builder PRIVATE
+        juce::juce_audio_formats
+        juce::juce_core
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags)
 endif()

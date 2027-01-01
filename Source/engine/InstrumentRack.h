@@ -15,6 +15,7 @@ struct InstrumentInstance
     Type type = Type::synth;
     juce::String presetName;
     juce::String pluginKey;             // "m4nu:..." or VST3 PluginDescription XML when type == plugin
+    juce::String instrumentId;          // StudioLibrary ID (e.g. "studio:grand-piano"), if loaded from Studio Library
     juce::int64 audioOutput = 0;        // 0: Master, otherwise group track ID
     int midiInputChannel = 0;           // 0: All channels (Omni), 1..16: specific MIDI channel
     Instrument instrument;              // Internal state for sampler / synth / drumMachine

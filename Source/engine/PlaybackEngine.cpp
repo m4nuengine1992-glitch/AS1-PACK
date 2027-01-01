@@ -967,21 +967,80 @@ void PlaybackEngine::playLiveNotes (bool captureNotes, int numFrames) noexcept
         if (! strip->direct.load (std::memory_order_relaxed)) // another pad is on solo
             return;
 
+        // Per-instrument polyphony voice stealing (zero allocation)
+        const int maxPerInst = juce::jlimit (1, (int) maxLiveVoices, sound->instrument->maxVoices);
+        int soundLive = 0;
+        LiveVoice* instReleased = nullptr;
+        LiveVoice* instActive = nullptr;
         for (auto& v : liveVoices)
         {
-            if (v.voice.isActive())
+            if (v.sound != sound || ! v.voice.isActive() || v.voice.isChoking())
                 continue;
-
-            v.voice.start (*sound->instrument, event.pitch, event.velocity);
-
-            if (v.voice.isActive())
+            ++soundLive;
+            if (v.voice.isReleased())
             {
-                v.sound = sound;
-                v.strip = strip;
+                if (instReleased == nullptr || v.voice.getAge() > instReleased->voice.getAge())
+                    instReleased = &v;
+            }
+            else if (instActive == nullptr || v.voice.getAge() > instActive->voice.getAge())
+            {
+                instActive = &v;
+            }
+        }
+        if (soundLive >= maxPerInst)
+        {
+            if (auto* victim = instReleased != nullptr ? instReleased : instActive)
+                victim->voice.choke();
+        }
+
+        LiveVoice* slot = nullptr;
+        for (auto& v : liveVoices)
+        {
+            if (! v.voice.isActive())
+            {
+                slot = &v;
+                break;
+            }
+        }
+
+        // Global voice pool stealing when all 48 slots are busy
+        if (slot == nullptr)
+        {
+            LiveVoice* bestChoking = nullptr;
+            LiveVoice* bestReleased = nullptr;
+            LiveVoice* bestActive = nullptr;
+            for (auto& v : liveVoices)
+            {
+                if (v.voice.isChoking())
+                {
+                    if (bestChoking == nullptr || v.voice.getAge() > bestChoking->voice.getAge())
+                        bestChoking = &v;
+                }
+                else if (v.voice.isReleased())
+                {
+                    if (bestReleased == nullptr || v.voice.getAge() > bestReleased->voice.getAge())
+                        bestReleased = &v;
+                }
+                else if (bestActive == nullptr || v.voice.getAge() > bestActive->voice.getAge())
+                {
+                    bestActive = &v;
+                }
+            }
+            slot = bestChoking != nullptr ? bestChoking : (bestReleased != nullptr ? bestReleased : bestActive);
+            if (slot != nullptr && slot->sound != nullptr)
+                --std::exchange (slot->sound, nullptr)->voices;
+        }
+
+        if (slot != nullptr)
+        {
+            slot->voice.start (*sound->instrument, event.pitch, event.velocity);
+
+            if (slot->voice.isActive())
+            {
+                slot->sound = sound;
+                slot->strip = strip;
                 ++sound->voices;
             }
-
-            break;
         }
     });
 

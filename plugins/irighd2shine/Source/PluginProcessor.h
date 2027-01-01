@@ -37,7 +37,12 @@ public:
     const PreampDSP& getDSP() const noexcept { return preampDSP; }
 
     void applyPreset (int index);
+    void startAutoSet() noexcept;
+    bool checkAndApplyAutoSet (juce::String& statusOut);
+
     static juce::StringArray getPresetNames();
+    static juce::StringArray getMicTypeNames();
+    static juce::StringArray getPreampModelNames();
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
@@ -48,20 +53,25 @@ private:
     PreampDSP preampDSP;
     int currentProgramIndex = 0;
 
-    std::atomic<float>* inputGainParam  = nullptr;
-    std::atomic<float>* hpfFreqParam    = nullptr;
-    std::atomic<float>* gateThreshParam = nullptr;
-    std::atomic<float>* bodyParam       = nullptr;
-    std::atomic<float>* boxCutParam     = nullptr;
-    std::atomic<float>* compParam       = nullptr;
-    std::atomic<float>* deEssParam      = nullptr;
-    std::atomic<float>* warmthParam     = nullptr;
-    std::atomic<float>* shineParam      = nullptr;
-    std::atomic<float>* outputGainParam = nullptr;
-    std::atomic<float>* phaseParam      = nullptr;
-    std::atomic<float>* monoParam       = nullptr;
-    std::atomic<float>* limiterParam    = nullptr;
-    std::atomic<float>* bypassParam     = nullptr;
+    std::atomic<float>* micTypeParam     = nullptr;
+    std::atomic<float>* preampModelParam = nullptr;
+    std::atomic<float>* inputGainParam   = nullptr;
+    std::atomic<float>* hpfFreqParam     = nullptr;
+    std::atomic<float>* deNoiseParam     = nullptr;
+    std::atomic<float>* gateThreshParam  = nullptr;
+    std::atomic<float>* plosiveParam     = nullptr;
+    std::atomic<float>* bodyParam        = nullptr;
+    std::atomic<float>* boxCutParam      = nullptr;
+    std::atomic<float>* presenceParam    = nullptr;
+    std::atomic<float>* compParam        = nullptr;
+    std::atomic<float>* deEssParam       = nullptr;
+    std::atomic<float>* warmthParam      = nullptr;
+    std::atomic<float>* shineParam       = nullptr;
+    std::atomic<float>* outputGainParam  = nullptr;
+    std::atomic<float>* phaseParam       = nullptr;
+    std::atomic<float>* monoParam        = nullptr;
+    std::atomic<float>* limiterParam     = nullptr;
+    std::atomic<float>* bypassParam      = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (UsbMicPreampAudioProcessor)
 };

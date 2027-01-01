@@ -1228,6 +1228,10 @@ void writeInstrument (juce::XmlElement& parent, const Instrument& instrument, co
             xml->setAttribute ("loopStart", exact (s.loopStart));
         if (s.loopEnd > 0.0)
             xml->setAttribute ("loopEnd", exact (s.loopEnd));
+        if (s.polyphony != 16)
+            xml->setAttribute ("polyphony", s.polyphony);
+        if (s.studioInstrument.isNotEmpty())
+            xml->setAttribute ("studioInstrument", s.studioInstrument);
     }
     else if (instrument.type == Type::plugin)
     {
@@ -1342,6 +1346,8 @@ Instrument readInstrument (const juce::XmlElement& parent, const juce::File& fol
         s.loop = sampler->getBoolAttribute ("loop");
         s.loopStart = number (*sampler, "loopStart", 0.0, 0.0, longest);
         s.loopEnd = number (*sampler, "loopEnd", 0.0, 0.0, longest);
+        s.polyphony = juce::jlimit (1, 48, sampler->getIntAttribute ("polyphony", 16));
+        s.studioInstrument = sampler->getStringAttribute ("studioInstrument");
     }
     else if (const auto* synth = parent.getChildByName ("SYNTH"))
     {
@@ -1881,6 +1887,8 @@ std::unique_ptr<juce::XmlElement> Song::toXml (const juce::File& projectFolder) 
                 el->setAttribute ("preset", inst.presetName);
             if (inst.pluginKey.isNotEmpty())
                 el->setAttribute ("plugin", inst.pluginKey);
+            if (inst.instrumentId.isNotEmpty())
+                el->setAttribute ("instrumentId", inst.instrumentId);
             if (inst.audioOutput != 0)
                 el->setAttribute ("audioOutput", trackIndexOf (inst.audioOutput));
             if (inst.midiInputChannel > 0)
@@ -2092,6 +2100,7 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
                                               : InstrumentInstance::Type::synth;
             inst.presetName = el->getStringAttribute ("preset");
             inst.pluginKey = el->getStringAttribute ("plugin");
+            inst.instrumentId = el->getStringAttribute ("instrumentId");
             inst.midiInputChannel = juce::jlimit (0, 16, el->getIntAttribute ("midiChannel"));
             if (const int outIdx = el->getIntAttribute ("audioOutput", -1);
                 juce::isPositiveAndBelow (outIdx, (int) song.tracks.size()) && song.tracks[(size_t) outIdx].role == Track::Role::group)

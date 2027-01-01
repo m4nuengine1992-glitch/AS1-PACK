@@ -1,5 +1,6 @@
 #include "InstrumentRackPanel.h"
 #include "engine/RecordedInstruments.h"
+#include "engine/StudioLibrary.h"
 
 #include <algorithm>
 
@@ -297,6 +298,23 @@ void InstrumentRackPanel::showPresetMenu (const InstrumentInstance& inst, juce::
     }
 
     juce::PopupMenu menu;
+
+    // Show curated presets for this specific StudioLibrary instrument first
+    if (inst.instrumentId.isNotEmpty())
+    {
+        if (const auto* entry = StudioLibrary::get().find (inst.instrumentId); entry != nullptr && ! entry->presets.empty())
+        {
+            menu.addSectionHeader (entry->name + " Presets");
+            for (const auto& preset : entry->presets)
+            {
+                menu.addItem (preset.name, true, inst.presetName == preset.name, [this, id = inst.id, preset]
+                {
+                    session.edit ([&] (Song& song) { song.applyPresetToInstance (id, preset.instrument, preset.name); });
+                });
+            }
+            menu.addSeparator();
+        }
+    }
 
     if (inst.type == InstrumentInstance::Type::synth)
     {

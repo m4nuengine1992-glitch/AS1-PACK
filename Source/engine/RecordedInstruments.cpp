@@ -15,8 +15,30 @@ const std::vector<RecordedInstrument>& RecordedInstrument::getAll()
         { "Cello Short",      "Strings", 0.3f,  false, 48 },
         { "Viola Section",    "Strings", 0.35f, true,  60 },
         { "Violin Tremolo",   "Strings", 0.35f, true,  67 },
-        { "Double Bass Pizz", "Bass",    0.2f,  false, 36 },
-        { "Pipe Organ",       "Keys",    0.25f, true,  60 }
+        { "Double Bass Pizz",     "Bass",       0.20f, false, 36 },
+        { "Pipe Organ",           "Keys",       0.25f, true,  60 },
+        // Studio Instrument Library expansion (indices 10..30, CC0 1.0 from VSCO-2-CE / VCSL)
+        { "Grand Piano",          "Keyboards",  0.35f, false, 60 },
+        { "Violin Solo",          "Strings",    0.30f, true,  69 },
+        { "Double Bass",          "Bass",       0.30f, true,  40 },
+        { "String Ensemble",      "Strings",    0.45f, true,  67 },
+        { "Strings Legato",       "Strings",    0.50f, true,  45 },
+        { "Trumpet",              "Brass",      0.25f, true,  69 },
+        { "Trombone",             "Brass",      0.30f, true,  48 },
+        { "French Horn",          "Brass",      0.40f, true,  50 },
+        { "Tuba",                 "Brass",      0.35f, false, 41 },
+        { "Flute",                "Woodwinds",  0.25f, true,  72 },
+        { "Clarinet",             "Woodwinds",  0.25f, true,  65 },
+        { "Oboe",                 "Woodwinds",  0.22f, true,  69 },
+        { "Bassoon",              "Woodwinds",  0.25f, true,  48 },
+        { "Saxophone",            "Woodwinds",  0.25f, true,  60 },
+        { "Marimba",              "Mallets",    0.60f, false, 60 },
+        { "Vibraphone",           "Mallets",    1.40f, false, 65 },
+        { "Xylophone",            "Mallets",    0.40f, false, 72 },
+        { "Glockenspiel",         "Mallets",    1.60f, false, 84 },
+        { "Timpani",              "Orchestral", 1.20f, false, 45 },
+        { "Orchestral Percussion","Orchestral", 1.00f, false, 45 },
+        { "Kalimba",              "World",      0.90f, false, 64 }
     };
     return all;
 }

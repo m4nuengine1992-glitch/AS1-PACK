@@ -75,6 +75,7 @@ struct PlayableInstrument
     SynthPatch patch;
     float glide = 0.0f;             // seconds
     double lfoStep = 0.0;           // turns per frame
+    int maxVoices = 16;             // configurable polyphony (1..48)
 };
 
 /** One sounding note. No locks, no allocation, and the result never depends on block sizes. */
@@ -107,6 +108,8 @@ public:
 
     bool isActive() const noexcept                              { return active; }
     bool isReleased() const noexcept                            { return released; }
+    bool isChoking() const noexcept                             { return choking; }
+    int getAge() const noexcept                                 { return age; }
     int getGroup() const noexcept                               { return group; }
     const PlayableInstrument* getInstrument() const noexcept    { return instrument; }
 

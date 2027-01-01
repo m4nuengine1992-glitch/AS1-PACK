@@ -10,7 +10,7 @@
 #include <vector>
 
 #ifndef JucePlugin_Name
- #define JucePlugin_Name "iRig HD2 Shine"
+ #define JucePlugin_Name "FINSTA PREAMP"
 #endif
 
 namespace irighd2shine

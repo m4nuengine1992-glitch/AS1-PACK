@@ -4,8 +4,8 @@
 
 namespace
 {
-    const juce::Colour kBgDark    { 0xff11141a };
-    const juce::Colour kBgPanel   { 0xff181c24 };
+    const juce::Colour kBgDark    { 0xff101319 };
+    const juce::Colour kBgPanel   { 0xff171b23 };
     const juce::Colour kBorder    { 0xff2b3342 };
     const juce::Colour kTextMain  { 0xfff3f4f6 };
     const juce::Colour kTextMuted { 0xff9ca3af };
@@ -19,7 +19,7 @@ namespace
 PreampLookAndFeel::PreampLookAndFeel()
 {
     setColour (juce::Slider::textBoxTextColourId, kTextMain);
-    setColour (juce::Slider::textBoxBackgroundColourId, juce::Colour (0xff0d1015));
+    setColour (juce::Slider::textBoxBackgroundColourId, juce::Colour (0xff0c0f15));
     setColour (juce::Slider::textBoxOutlineColourId, kBorder);
     setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xff0f131a));
     setColour (juce::ComboBox::textColourId, kTextMain);
@@ -28,13 +28,15 @@ PreampLookAndFeel::PreampLookAndFeel()
     setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff181c24));
     setColour (juce::PopupMenu::textColourId, kTextMain);
     setColour (juce::PopupMenu::highlightedBackgroundColourId, kAmber.withAlpha (0.25f));
+    setColour (juce::TextButton::buttonColourId, juce::Colour (0xff1b212d));
+    setColour (juce::TextButton::textColourOffId, kTextMain);
 }
 
 void PreampLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
                                           float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
                                           juce::Slider& slider)
 {
-    const auto bounds = juce::Rectangle<int> (x, y, width, height).toFloat().reduced (5.0f);
+    const auto bounds = juce::Rectangle<int> (x, y, width, height).toFloat().reduced (4.0f);
     const auto radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
     const auto centre = bounds.getCentre();
     const auto angle  = rotaryStartAngle + sliderPos * (rotaryEndAngle - rotaryStartAngle);
@@ -44,26 +46,26 @@ void PreampLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w
     bgArc.addCentredArc (centre.x, centre.y, radius - 2.0f, radius - 2.0f, 0.0f,
                          rotaryStartAngle, rotaryEndAngle, true);
     g.setColour (juce::Colour (0xff252b37));
-    g.strokePath (bgArc, juce::PathStrokeType (3.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.strokePath (bgArc, juce::PathStrokeType (3.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
     juce::Path valArc;
     valArc.addCentredArc (centre.x, centre.y, radius - 2.0f, radius - 2.0f, 0.0f,
                           rotaryStartAngle, angle, true);
     g.setColour (accent);
-    g.strokePath (valArc, juce::PathStrokeType (3.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.strokePath (valArc, juce::PathStrokeType (3.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-    const float knobRadius = radius - 8.5f;
-    juce::ColourGradient grad (juce::Colour (0xff2f3747), centre.x, centre.y - knobRadius,
-                               juce::Colour (0xff171b22), centre.x, centre.y + knobRadius, false);
+    const float knobRadius = std::max (8.0f, radius - 8.0f);
+    juce::ColourGradient grad (juce::Colour (0xff31394a), centre.x, centre.y - knobRadius,
+                               juce::Colour (0xff151921), centre.x, centre.y + knobRadius, false);
     g.setGradientFill (grad);
     g.fillEllipse (centre.x - knobRadius, centre.y - knobRadius, knobRadius * 2.0f, knobRadius * 2.0f);
 
-    g.setColour (juce::Colour (0xff3f495c));
+    g.setColour (juce::Colour (0xff404a5e));
     g.drawEllipse (centre.x - knobRadius, centre.y - knobRadius, knobRadius * 2.0f, knobRadius * 2.0f, 1.1f);
 
     juce::Path pointer;
     const float pointerLen = knobRadius * 0.6f;
-    pointer.addRoundedRectangle (-1.4f, -knobRadius + 2.5f, 2.8f, pointerLen * 0.55f, 1.4f);
+    pointer.addRoundedRectangle (-1.3f, -knobRadius + 2.4f, 2.6f, pointerLen * 0.55f, 1.3f);
     pointer.applyTransform (juce::AffineTransform::rotation (angle).translated (centre.x, centre.y));
     g.setColour (kTextMain);
     g.fillPath (pointer);
@@ -94,6 +96,24 @@ void PreampLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton&
     g.drawText (button.getButtonText(), bounds, juce::Justification::centred);
 }
 
+void PreampLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& button,
+                                              const juce::Colour&,
+                                              bool shouldDrawButtonAsHighlighted,
+                                              bool shouldDrawButtonAsDown)
+{
+    const auto bounds = button.getLocalBounds().toFloat().reduced (1.0f);
+    const bool active = button.getButtonText().contains ("%");
+    const auto accent = active ? kEmerald : kAmber;
+
+    g.setColour (shouldDrawButtonAsDown ? accent.withAlpha (0.35f)
+               : shouldDrawButtonAsHighlighted ? accent.withAlpha (0.24f)
+               : accent.withAlpha (0.14f));
+    g.fillRoundedRectangle (bounds, 5.0f);
+
+    g.setColour (accent.withAlpha (shouldDrawButtonAsHighlighted ? 1.0f : 0.8f));
+    g.drawRoundedRectangle (bounds, 5.0f, 1.2f);
+}
+
 // ==============================================================================
 LevelMeter::LevelMeter (juce::String title, bool isGainReduction)
     : label (std::move (title)), grMode (isGainReduction)
@@ -106,7 +126,6 @@ void LevelMeter::setLevel (float value)
 {
     if (grMode)
     {
-        // value is positive dB of gain reduction (0 to 18 dB)
         currentDb = (value > currentDb) ? value : (currentDb * 0.8f + value * 0.2f);
         repaint();
         return;
@@ -137,24 +156,24 @@ void LevelMeter::paint (juce::Graphics& g)
 {
     auto bounds = getLocalBounds().toFloat();
 
-    auto labelArea = bounds.removeFromBottom (18.0f);
+    auto labelArea = bounds.removeFromBottom (16.0f);
     g.setColour (kTextMuted);
-    g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+    g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
     g.drawText (label, labelArea, juce::Justification::centred);
 
     if (! grMode)
     {
-        auto clipArea = bounds.removeFromTop (9.0f).reduced (3.0f, 2.0f);
+        auto clipArea = bounds.removeFromTop (8.0f).reduced (3.0f, 1.5f);
         g.setColour (clipped ? kRed : juce::Colour (0xff2a1619));
         g.fillRoundedRectangle (clipArea, 2.0f);
         bounds.removeFromTop (3.0f);
     }
     else
     {
-        bounds.removeFromTop (12.0f);
+        bounds.removeFromTop (11.0f);
     }
 
-    auto barArea = bounds.reduced (4.0f, 2.0f);
+    auto barArea = bounds.reduced (3.5f, 2.0f);
     g.setColour (juce::Colour (0xff0b0d12));
     g.fillRoundedRectangle (barArea, 3.0f);
     g.setColour (kBorder);
@@ -208,32 +227,83 @@ UsbMicPreampAudioProcessorEditor::UsbMicPreampAudioProcessorEditor (UsbMicPreamp
     };
     addAndMakeVisible (presetBox);
 
-    // Row 1 Knobs
-    setupKnob (inputGainSlider, inputGainLabel, "INPUT GAIN",   kAmber);
-    setupKnob (hpfSlider,       hpfLabel,       "LOW CUT",      kAmber);
-    setupKnob (gateSlider,      gateLabel,      "NOISE GATE",   kEmerald);
-    setupKnob (bodySlider,      bodyLabel,      "BODY 140Hz",   kCyan);
-    setupKnob (boxCutSlider,    boxCutLabel,    "DE-BOX 320Hz", kCyan);
+    // Character selectors
+    auto micNames = UsbMicPreampAudioProcessor::getMicTypeNames();
+    for (int i = 0; i < micNames.size(); ++i)
+        micTypeBox.addItem (micNames[i], i + 1);
+    addAndMakeVisible (micTypeBox);
 
-    // Row 2 Knobs
-    setupKnob (compSlider,       compLabel,       "VOCAL COMP",  kEmerald);
-    setupKnob (deEssSlider,      deEssLabel,      "DE-ESSER",    kViolet);
-    setupKnob (warmthSlider,     warmthLabel,     "WARMTH",      kAmber);
-    setupKnob (shineSlider,      shineLabel,      "SILKY SHINE", kCyan);
+    auto modelNames = UsbMicPreampAudioProcessor::getPreampModelNames();
+    for (int i = 0; i < modelNames.size(); ++i)
+        preampModelBox.addItem (modelNames[i], i + 1);
+    addAndMakeVisible (preampModelBox);
+
+    for (auto* lbl : { &micTypeLabel, &preampModelLabel })
+    {
+        lbl->setFont (juce::FontOptions (10.0f, juce::Font::bold));
+        lbl->setColour (juce::Label::textColourId, kTextMuted);
+        lbl->setJustificationType (juce::Justification::centredRight);
+        addAndMakeVisible (lbl);
+    }
+    micTypeLabel.setText ("MIC TYPE", juce::dontSendNotification);
+    preampModelLabel.setText ("PREAMP", juce::dontSendNotification);
+
+    statusLabel.setText ("USB Mic Studio Channel bereit — AUTO SET misst 2,5 s", juce::dontSendNotification);
+    statusLabel.setFont (juce::FontOptions (10.5f));
+    statusLabel.setColour (juce::Label::textColourId, kTextMuted);
+    statusLabel.setJustificationType (juce::Justification::centredRight);
+    addAndMakeVisible (statusLabel);
+
+    autoSetButton.setTooltip (juce::String::fromUTF8 ("2,5 Sekunden normal sprechen/rappen: misst Rauschpegel, Gain, Gate, De-Box, De-Esser & Comp automatisch."));
+    autoSetButton.onClick = [this]()
+    {
+        if (! audioProcessor.getDSP().isCalibrating())
+        {
+            audioProcessor.startAutoSet();
+            statusLabel.setText (juce::String::fromUTF8 ("Bitte normal ins Mikrofon sprechen / rappen..."), juce::dontSendNotification);
+            statusLabel.setColour (juce::Label::textColourId, kAmber);
+        }
+    };
+    addAndMakeVisible (autoSetButton);
+
+    // Row 1 Knobs: Input & Cleanup
+    setupKnob (inputGainSlider, inputGainLabel, "INPUT GAIN", kAmber);
+    setupKnob (hpfSlider,       hpfLabel,       "LOW CUT",    kAmber);
+    setupKnob (deNoiseSlider,   deNoiseLabel,   "DE-NOISE",   kEmerald);
+    setupKnob (gateSlider,      gateLabel,      "NOISE GATE", kEmerald);
+    setupKnob (plosiveSlider,   plosiveLabel,   "DE-POP",     kCyan);
+    setupKnob (boxCutSlider,    boxCutLabel,    "DE-BOX",     kCyan);
+
+    // Row 2 Knobs: Tone, Dynamics & Air
+    setupKnob (bodySlider,     bodyLabel,     "BODY 140Hz",  kCyan);
+    setupKnob (presenceSlider, presenceLabel, "PRESENCE",    kCyan);
+    setupKnob (compSlider,     compLabel,     "VOCAL COMP",  kEmerald);
+    setupKnob (deEssSlider,    deEssLabel,    "DE-ESSER",    kViolet);
+    setupKnob (warmthSlider,   warmthLabel,   "WARMTH",      kAmber);
+    setupKnob (shineSlider,    shineLabel,    "SILKY SHINE", kCyan);
+
+    // Master Output Trim
     setupKnob (outputGainSlider, outputGainLabel, "OUTPUT TRIM", kEmerald);
 
     auto& apvts = audioProcessor.getAPVTS();
-    inputGainAtt  = std::make_unique<SliderAttachment> (apvts, "inputGain",  inputGainSlider);
-    hpfAtt        = std::make_unique<SliderAttachment> (apvts, "hpfFreq",    hpfSlider);
-    gateAtt       = std::make_unique<SliderAttachment> (apvts, "gateThresh", gateSlider);
-    bodyAtt       = std::make_unique<SliderAttachment> (apvts, "body",       bodySlider);
-    boxCutAtt     = std::make_unique<SliderAttachment> (apvts, "boxCut",     boxCutSlider);
+    micTypeAtt     = std::make_unique<ComboBoxAttachment> (apvts, "micType",     micTypeBox);
+    preampModelAtt = std::make_unique<ComboBoxAttachment> (apvts, "preampModel", preampModelBox);
 
-    compAtt       = std::make_unique<SliderAttachment> (apvts, "comp",       compSlider);
-    deEssAtt      = std::make_unique<SliderAttachment> (apvts, "deEss",      deEssSlider);
-    warmthAtt     = std::make_unique<SliderAttachment> (apvts, "warmth",     warmthSlider);
-    shineAtt      = std::make_unique<SliderAttachment> (apvts, "shine",      shineSlider);
-    outputGainAtt = std::make_unique<SliderAttachment> (apvts, "outputGain", outputGainSlider);
+    inputGainAtt   = std::make_unique<SliderAttachment> (apvts, "inputGain",  inputGainSlider);
+    hpfAtt         = std::make_unique<SliderAttachment> (apvts, "hpfFreq",    hpfSlider);
+    deNoiseAtt     = std::make_unique<SliderAttachment> (apvts, "deNoise",    deNoiseSlider);
+    gateAtt        = std::make_unique<SliderAttachment> (apvts, "gateThresh", gateSlider);
+    plosiveAtt     = std::make_unique<SliderAttachment> (apvts, "plosive",    plosiveSlider);
+    boxCutAtt      = std::make_unique<SliderAttachment> (apvts, "boxCut",     boxCutSlider);
+
+    bodyAtt        = std::make_unique<SliderAttachment> (apvts, "body",       bodySlider);
+    presenceAtt    = std::make_unique<SliderAttachment> (apvts, "presence",   presenceSlider);
+    compAtt        = std::make_unique<SliderAttachment> (apvts, "comp",       compSlider);
+    deEssAtt       = std::make_unique<SliderAttachment> (apvts, "deEss",      deEssSlider);
+    warmthAtt      = std::make_unique<SliderAttachment> (apvts, "warmth",     warmthSlider);
+    shineAtt       = std::make_unique<SliderAttachment> (apvts, "shine",      shineSlider);
+
+    outputGainAtt  = std::make_unique<SliderAttachment> (apvts, "outputGain", outputGainSlider);
 
     for (auto* btn : { &phaseButton, &monoButton, &limiterButton, &bypassButton })
         addAndMakeVisible (btn);
@@ -250,7 +320,7 @@ UsbMicPreampAudioProcessorEditor::UsbMicPreampAudioProcessorEditor (UsbMicPreamp
     brandLogo = juce::ImageCache::getFromMemory (BinaryData::finstaaudioworkslogo_png,
                                                  BinaryData::finstaaudioworkslogo_pngSize);
 
-    setSize (840, 440);
+    setSize (900, 490);
     startTimerHz (30);
 }
 
@@ -264,13 +334,13 @@ void UsbMicPreampAudioProcessorEditor::setupKnob (juce::Slider& slider, juce::La
                                                   const juce::String& text, juce::Colour accent)
 {
     slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 64, 18);
+    slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 62, 17);
     slider.setColour (juce::Slider::rotarySliderFillColourId, accent);
     addAndMakeVisible (slider);
 
     label.setText (text, juce::dontSendNotification);
     label.setJustificationType (juce::Justification::centred);
-    label.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+    label.setFont (juce::FontOptions (10.0f, juce::Font::bold));
     label.setColour (juce::Label::textColourId, kTextMuted);
     addAndMakeVisible (label);
 }
@@ -283,10 +353,30 @@ void UsbMicPreampAudioProcessorEditor::timerCallback()
     outputMeter.setLevel (dsp.getOutputPeakLinear());
 
     gateClosed  = dsp.isGateActive();
+    plosiveGrDb = dsp.getPlosiveReductionDb();
     compGrDb    = dsp.getCompReductionDb();
     deEssGrDb   = dsp.getDeEssReductionDb();
     limiterGrDb = dsp.getLimiterReductionDb();
-    repaint (juce::Rectangle<int> (520, 14, 300, 36));
+
+    if (dsp.isCalibrating())
+    {
+        const int pct = juce::roundToInt (dsp.getCalibrationProgress() * 100.0f);
+        autoSetButton.setButtonText (juce::String (pct) + "% ...");
+    }
+    else
+    {
+        if (autoSetButton.getButtonText() != "AUTO SET")
+            autoSetButton.setButtonText ("AUTO SET");
+
+        juce::String resultMsg;
+        if (audioProcessor.checkAndApplyAutoSet (resultMsg))
+        {
+            statusLabel.setText (resultMsg, juce::dontSendNotification);
+            statusLabel.setColour (juce::Label::textColourId, kEmerald);
+        }
+    }
+
+    repaint (juce::Rectangle<int> (580, 14, 305, 42));
 }
 
 void UsbMicPreampAudioProcessorEditor::paint (juce::Graphics& g)
@@ -299,73 +389,96 @@ void UsbMicPreampAudioProcessorEditor::paint (juce::Graphics& g)
     g.setColour (kBorder);
     g.drawRoundedRectangle (panel, 10.0f, 1.5f);
 
-    // Header
+    // Header brand
     if (brandLogo.isValid())
     {
-        g.drawImageWithin (brandLogo, 24, 15, 130, 40, juce::RectanglePlacement::xLeft | juce::RectanglePlacement::yMid);
+        g.drawImageWithin (brandLogo, 22, 16, 118, 36, juce::RectanglePlacement::xLeft | juce::RectanglePlacement::yMid);
         g.setColour (kTextMain);
-        g.setFont (juce::FontOptions (16.5f, juce::Font::bold));
-        g.drawText ("FINSTA PREAMP", 162, 18, 180, 22, juce::Justification::centredLeft);
+        g.setFont (juce::FontOptions (15.5f, juce::Font::bold));
+        g.drawText ("FINSTA PREAMP", 146, 17, 165, 21, juce::Justification::centredLeft);
 
         g.setColour (kAmber);
-        g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
-        g.drawText ("STUDIO VOCAL CHANNEL", 162, 40, 160, 14, juce::Justification::centredLeft);
+        g.setFont (juce::FontOptions (9.0f, juce::Font::bold));
+        g.drawText ("USB MIC STUDIO CHANNEL", 146, 38, 165, 13, juce::Justification::centredLeft);
     }
     else
     {
         g.setColour (kTextMain);
-        g.setFont (juce::FontOptions (19.0f, juce::Font::bold));
-        g.drawText ("FINSTA PREAMP", 26, 18, 220, 24, juce::Justification::centredLeft);
+        g.setFont (juce::FontOptions (18.0f, juce::Font::bold));
+        g.drawText ("FINSTA PREAMP", 24, 17, 220, 22, juce::Justification::centredLeft);
 
         g.setColour (kAmber);
-        g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
-        g.drawText ("STUDIO VOCAL CHANNEL", 26, 42, 220, 14, juce::Justification::centredLeft);
+        g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+        g.drawText ("USB MIC STUDIO CHANNEL", 24, 39, 220, 14, juce::Justification::centredLeft);
     }
 
-    // Status LEDs
+    // Status LEDs (top right)
     auto drawLed = [&] (int x, const juce::String& name, bool active, juce::Colour col)
     {
         g.setColour (active ? col : juce::Colour (0xff262b36));
-        g.fillEllipse (static_cast<float> (x), 27.0f, 8.0f, 8.0f);
+        g.fillEllipse (static_cast<float> (x), 29.0f, 8.0f, 8.0f);
         g.setColour (kTextMuted);
-        g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
-        g.drawText (name, x + 12, 23, 46, 16, juce::Justification::centredLeft);
+        g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+        g.drawText (name, x + 11, 25, 45, 16, juce::Justification::centredLeft);
     };
 
-    drawLed (530, "GATE",  gateClosed,          kAmber);
-    drawLed (590, "COMP",  compGrDb > 0.3f,     kEmerald);
-    drawLed (654, "DE-ESS", deEssGrDb > 0.3f,   kViolet);
-    drawLed (724, "LIMIT", limiterGrDb > 0.2f,  kRed);
+    drawLed (590, "GATE",   gateClosed,         kAmber);
+    drawLed (646, "DE-POP", plosiveGrDb > 0.4f, kCyan);
+    drawLed (710, "COMP",   compGrDb > 0.3f,    kEmerald);
+    drawLed (768, "DE-ESS", deEssGrDb > 0.3f,   kViolet);
+    drawLed (830, "LIMIT",  limiterGrDb > 0.2f, kRed);
 
     g.setColour (kBorder);
-    g.drawLine (24.0f, 64.0f, static_cast<float> (getWidth()) - 24.0f, 64.0f, 1.0f);
+    g.drawLine (22.0f, 62.0f, static_cast<float> (getWidth()) - 22.0f, 62.0f, 1.0f);
+
+    // Character Bar background
+    juce::Rectangle<float> charBar (22.0f, 70.0f, 856.0f, 36.0f);
+    g.setColour (juce::Colour (0xff13171f));
+    g.fillRoundedRectangle (charBar, 6.0f);
+    g.setColour (kBorder.withAlpha (0.7f));
+    g.drawRoundedRectangle (charBar, 6.0f, 1.0f);
 
     // Row section backgrounds
     auto drawRowBox = [&] (int y, const juce::String& title)
     {
-        juce::Rectangle<float> r (24.0f, static_cast<float> (y), 686.0f, 144.0f);
-        g.setColour (juce::Colour (0xff141820));
+        juce::Rectangle<float> r (22.0f, static_cast<float> (y), 716.0f, 150.0f);
+        g.setColour (juce::Colour (0xff13171f));
         g.fillRoundedRectangle (r, 8.0f);
         g.setColour (kBorder.withAlpha (0.7f));
         g.drawRoundedRectangle (r, 8.0f, 1.0f);
 
-        g.setColour (kTextMuted.withAlpha (0.55f));
+        g.setColour (kTextMuted.withAlpha (0.6f));
         g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
-        g.drawText (title, 34, y + 5, 300, 14, juce::Justification::centredLeft);
+        g.drawText (title, 34, y + 6, 400, 14, juce::Justification::centredLeft);
     };
 
-    drawRowBox (76,  "INPUT CONDITIONING & TONE SCULPT");
-    drawRowBox (230, "DYNAMICS, HARMONICS & AIR");
+    drawRowBox (116, "STAGE 1–4  |  INPUT CONDITIONING, DE-NOISE, DE-POP & DE-BOX");
+    drawRowBox (276, "STAGE 5–9  |  TONE SCULPT, DUAL COMP, DE-ESS, 2x WARMTH & AIR");
+
+    // Master section frame
+    juce::Rectangle<float> masterBox (750.0f, 116.0f, 128.0f, 310.0f);
+    g.setColour (juce::Colour (0xff13171f));
+    g.fillRoundedRectangle (masterBox, 8.0f);
+    g.setColour (kBorder.withAlpha (0.7f));
+    g.drawRoundedRectangle (masterBox, 8.0f, 1.0f);
 }
 
 void UsbMicPreampAudioProcessorEditor::resized()
 {
-    presetBox.setBounds (334, 22, 180, 26);
+    presetBox.setBounds     (308, 20, 180, 26);
+    autoSetButton.setBounds (496, 20, 86,  26);
 
-    const int knobW = 90;
-    const int knobH = 100;
-    const int colStart = 42;
-    const int colStep  = 134;
+    // Character bar
+    micTypeLabel.setBounds     (30,  77, 62,  22);
+    micTypeBox.setBounds       (98,  76, 158, 24);
+    preampModelLabel.setBounds (270, 77, 56,  22);
+    preampModelBox.setBounds   (332, 76, 142, 24);
+    statusLabel.setBounds      (486, 77, 380, 22);
+
+    const int knobW    = 88;
+    const int knobH    = 96;
+    const int colStart = 38;
+    const int colStep  = 118;
 
     auto placeRow = [&] (int yKnob, int yLabel, std::initializer_list<std::pair<juce::Slider*, juce::Label*>> items)
     {
@@ -374,37 +487,42 @@ void UsbMicPreampAudioProcessorEditor::resized()
         {
             const int x = colStart + i * colStep;
             item.first->setBounds  (x, yKnob, knobW, knobH);
-            item.second->setBounds (x - 6, yLabel, knobW + 12, 16);
+            item.second->setBounds (x - 8, yLabel, knobW + 16, 16);
             ++i;
         }
     };
 
-    placeRow (96, 198, {
+    placeRow (140, 240, {
         { &inputGainSlider, &inputGainLabel },
         { &hpfSlider,       &hpfLabel },
+        { &deNoiseSlider,   &deNoiseLabel },
         { &gateSlider,      &gateLabel },
-        { &bodySlider,      &bodyLabel },
+        { &plosiveSlider,   &plosiveLabel },
         { &boxCutSlider,    &boxCutLabel }
     });
 
-    placeRow (250, 352, {
-        { &compSlider,       &compLabel },
-        { &deEssSlider,      &deEssLabel },
-        { &warmthSlider,     &warmthLabel },
-        { &shineSlider,      &shineLabel },
-        { &outputGainSlider, &outputGainLabel }
+    placeRow (300, 400, {
+        { &bodySlider,     &bodyLabel },
+        { &presenceSlider, &presenceLabel },
+        { &compSlider,     &compLabel },
+        { &deEssSlider,    &deEssLabel },
+        { &warmthSlider,   &warmthLabel },
+        { &shineSlider,    &shineLabel }
     });
 
-    // Meters on the right
-    inputMeter.setBounds  (724, 76, 28, 298);
-    compGrMeter.setBounds (756, 76, 24, 298);
-    outputMeter.setBounds (784, 76, 28, 298);
+    // Master section on the right
+    inputMeter.setBounds  (764, 126, 30, 184);
+    compGrMeter.setBounds (800, 126, 26, 184);
+    outputMeter.setBounds (832, 126, 30, 184);
 
-    // Bottom utility buttons
-    const int btnY = 390;
+    outputGainSlider.setBounds (772, 316, 84, 86);
+    outputGainLabel.setBounds  (760, 404, 108, 16);
+
+    // Bottom utility bar
+    const int btnY = 442;
     const int btnH = 28;
-    phaseButton.setBounds   (24,  btnY, 100, btnH);
-    monoButton.setBounds    (134, btnY, 100, btnH);
-    limiterButton.setBounds (244, btnY, 110, btnH);
-    bypassButton.setBounds  (600, btnY, 110, btnH);
+    phaseButton.setBounds   (22,  btnY, 102, btnH);
+    monoButton.setBounds    (134, btnY, 102, btnH);
+    limiterButton.setBounds (246, btnY, 112, btnH);
+    bypassButton.setBounds  (766, btnY, 112, btnH);
 }

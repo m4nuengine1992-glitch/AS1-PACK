@@ -32,6 +32,7 @@ juce::String describe (const juce::String& key, double v)
     if (key == "lfoFilter")                                             return v < 0.05 ? juce::String ("aus") : format (v, 1, "Okt.");
     if (key == "lfoVolume")                                             return v < 0.005 ? juce::String ("aus") : toPercent (v);
     if (key == "unison")                                                return v < 1.5 ? juce::String ("aus") : format (v, 0, "Stimmen");
+    if (key == "polyphony")                                             return format (v, 0, v < 1.5 ? "Stimme" : "Stimmen");
     if (key == "glide")                                                 return toGlide (v);
     if (key == "mono")                                                  return v >= 0.5 ? "an" : "aus";
     if (key == "volume")                                                return toDecibels (v);
@@ -156,8 +157,11 @@ void InstrumentPanel::buildRows()
         addRow ("Release", 0.005, 5.0, 0.3, 0.0, 0.1, [] (const Instrument& i) { return i.sampler.release; }, [] (Instrument& i, double v) { i.sampler.release = (float) v; }, toSeconds);
         addRow ("Glide", 0.0, 1.0, 0.15, 0.0, 0.0, [] (const Instrument& i) { return i.sampler.glide; }, [] (Instrument& i, double v) { i.sampler.glide = (float) v; }, toGlide);
         rows.back()->slider.setTooltip (utf8 (glideTip));
+        addRow ("Polyphonie", 1.0, 48.0, 16.0, 1.0, 16.0, [] (const Instrument& i) { return i.sampler.polyphony; }, [] (Instrument& i, double v) { i.sampler.polyphony = juce::roundToInt (v); },
+                [] (double v) { return format (v, 0, v < 1.5 ? "Stimme" : "Stimmen"); });
+        rows.back()->slider.setTooltip (utf8 ("Maximale gleichzeitige Stimmen (Voice Stealing bei Überschreitung)"));
 
-        for (size_t i = 0; const auto* key : { "volume", "tune", "attack", "decay", "sustain", "release", "glide" })
+        for (size_t i = 0; const auto* key : { "volume", "tune", "attack", "decay", "sustain", "release", "glide", "polyphony" })
             setControlTarget (rows[++i]->slider, "instrument/sampler-" + juce::String (key));
     }
     else if (shownType == Type::synth)

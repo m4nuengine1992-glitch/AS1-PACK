@@ -1,6 +1,7 @@
 #include "Sounds.h"
 #include "OneShots.h"
 #include "RecordedInstruments.h"
+#include "StudioLibrary.h"
 #include "FactoryDrums.h"
 #include "Resampler.h"
 
@@ -52,6 +53,7 @@ const std::vector<SynthPatch::Parameter>& SynthPatch::getParameters()
         { "filterVelocity", "Filter-Velocity", &P::filterVelocity, 0, 5, 2, 0 },
         { "mono",        "Einstimmig",     &P::mono,        0, 1, 0.5f, 1 },
         { "glide",       "Glide",          &P::glide,       0, 1, 0.15f, 0 },
+        { "polyphony",   "Polyphonie",     &P::polyphony,   1, 48, 16, 1 },
         { "lfoRate",     "LFO-Rate",      &P::lfoRate,     0.05f, 20, 3, 0 },
         { "lfoSync",     "LFO im Takt",    &P::lfoSync,     0, (float) lfoBeats.size() - 1, 4, 1 },
         { "lfoPitch",    "LFO Tonhöhe",    &P::lfoPitch,    0, 12, 1, 0 },
@@ -194,7 +196,8 @@ juce::String Instrument::getSoundName() const
         return getKit() >= 0 ? juce::String ("Kit ") + getKitName (getKit()) : juce::String ("Eigenes Kit");
 
     if (type == Type::sampler)
-        return RecordedInstrument::find (sampler.builtIn) != nullptr ? juce::String (RecordedInstrument::find (sampler.builtIn)->name)
+        return sampler.studioInstrument.isNotEmpty() ? sampler.studioInstrument
+             : RecordedInstrument::find (sampler.builtIn) != nullptr ? juce::String (RecordedInstrument::find (sampler.builtIn)->name)
              : OneShot::find (sampler.builtIn) != nullptr ? juce::String (OneShot::find (sampler.builtIn)->name)
              : sampler.builtIn >= 0 ? makeDrums (0).pads[(size_t) (sampler.builtIn % numPads)].name
              : sampler.file != juce::File() ? sampler.file.getFileNameWithoutExtension() : juce::String ("Sampler");
@@ -608,11 +611,13 @@ PlayableInstrument::PlayableInstrument (const Instrument& instrument, double out
     if (type == Instrument::Type::synth)
     {
         glide = patch.glide >= 0.001f ? patch.glide : 0.0f;
+        maxVoices = juce::jlimit (1, 48, juce::roundToInt (patch.polyphony));
         const double beats = SynthPatch::lfoBeats[(size_t) juce::jlimit (0, (int) SynthPatch::lfoBeats.size() - 1, juce::roundToInt (patch.lfoSync))];
         lfoStep = (beats > 0.0 ? bpm / 60.0 / beats : (double) patch.lfoRate) / rate;
     }
     else if (type == Instrument::Type::drums)
     {
+        maxVoices = 24;
         for (int i = 0; i < (int) instrument.pads.size(); ++i)
         {
             const auto& pad = instrument.pads[(size_t) i];
@@ -636,6 +641,7 @@ PlayableInstrument::PlayableInstrument (const Instrument& instrument, double out
     {
         const auto& s = instrument.sampler;
         glide = s.glide >= 0.001f ? s.glide : 0.0f;
+        maxVoices = juce::jlimit (1, 48, s.polyphony);
         const auto addZone = [&] (Sample sample, int root) -> Zone&
         {
             auto& zone = zones.emplace_back();
@@ -680,6 +686,13 @@ PlayableInstrument::PlayableInstrument (const Instrument& instrument, double out
                 if (recorded->isLooped && ! zone.oneShot && zone.sample != nullptr && zone.end == zone.sample->getNumSamples() && zone.start < from && from < zone.end)
                     zone.loop = from;
             }
+        }
+        else if (s.studioInstrument.isNotEmpty() && s.builtIn < 0 && s.file == juce::File())
+        {
+            auto diskZones = StudioLibrary::get().loadDiskZones (s.studioInstrument, s, rate);
+            zones.insert (zones.end(),
+                          std::make_move_iterator (diskZones.begin()),
+                          std::make_move_iterator (diskZones.end()));
         }
         else
         {

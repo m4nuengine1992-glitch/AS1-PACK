@@ -1047,7 +1047,7 @@ SOFTWARE.
 
 ==== VSCO 2 Community Edition und Versilian Community Sample Library (Instrumente) ====
 
-Die Aufnahmen der eingebauten Instrumente (Upright Piano, Harp, Harpsichord, Tubular Bells, Cello Section, Cello Short, Viola Section, Violin Tremolo, Double Bass Pizz, Pipe Organ) stammen aus diesen beiden Sammlungen, geschnitten und gestimmt für AS1 PAC.
+Die Aufnahmen der eingebauten Instrumente (Upright Piano, Harp, Harpsichord, Tubular Bells, Cello Section, Cello Short, Viola Section, Violin Tremolo, Double Bass Pizz, Pipe Organ, Grand Piano, Violin Solo, Double Bass, String Ensemble, Strings Legato, Trumpet, Trombone, French Horn, Tuba, Flute, Clarinet, Oboe, Bassoon, Saxophone, Marimba, Vibraphone, Xylophone, Glockenspiel, Timpani, Orchestral Percussion, Kalimba) stammen aus diesen beiden Sammlungen, geschnitten und gestimmt für AS1 PAC.
 
 Versilian Studios LLC / Sam Gossner, Ivy Audio / Simon Dalzell
 https://github.com/sgossner/VSCO-2-CE

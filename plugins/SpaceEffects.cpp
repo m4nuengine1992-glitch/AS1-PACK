@@ -41,7 +41,7 @@ const std::vector<BuiltInPlugin>& getBuiltInPlugins()
             { "fet", "Bummble-G", utf8 ("FET-Kompressor"), false, createFetCompressor, true },
             { "compressor", "Kompressor", {}, false, createCompressor, false },
             { "limiter", "Limiter", utf8 ("True Peak, für den Master"), false, createLimiter, false },
-            { "irig", "Preamp", utf8 ("9-stufiger USB-Mic- & Vocal-Preamp"), false, createIrigHd2Shine, false },
+            { "irig", "Preamp", utf8 ("USB-Mic Studio Preamp & Vocal Channel (Auto-Set, De-Noise, De-Pop, Comp, De-Ess)"), false, createIrigHd2Shine, true },
             { "hall", "REVERB", utf8 ("6 Raum-Modi, Shimmer, Freeze & Ducking"), false, [] { return std::make_unique<finsta_reverb::ReverbAudioProcessor>(); }, true },
             { "delay", "DELAY", utf8 ("5 Echo-Engines, Ping-Pong, Tape & Ducking"), false, [] { return std::make_unique<finsta_delay::DelayAudioProcessor>(); }, true },
             { "abyss", "ABYSS", utf8 ("Flaggschiff Dark-Synth Instrument"), true, createAbyss, true },

@@ -65,11 +65,14 @@ private:
         const FactoryMidi* midi = nullptr;
         LoopInfo info;
         juce::String folder;                    // category/subfolder path
+        juce::String studioId;                  // StudioLibrary entry ID if applicable
+        juce::String license;                   // verified license string for tooltip
+        bool installed = true;                  // false for missing offline disk sample packs
         bool isPreset = false;
         bool isSample = false;
 
         bool isMidi() const     { return midi != nullptr || (kind == Kind::file && SampleIndex::isMidi (file)); }
-        bool isUsable() const   { return kind == Kind::file || kind == Kind::sound || kind == Kind::midi || kind == Kind::plugin; }
+        bool isUsable() const   { return installed && (kind == Kind::file || kind == Kind::sound || kind == Kind::midi || kind == Kind::plugin); }
     };
 
     enum class Page { samples = 0, midi = 1, instruments = 2, presets = 3 };

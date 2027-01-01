@@ -6,6 +6,7 @@
 #include "PluginMeasurement.h"
 #include "engine/TruePeak.h"
 #include "space/Reverb.h"
+#include "irighd2shine/Source/PreampDSP.h"
 #include "ui/Shortcuts.h"
 
 #include <map>
@@ -110,7 +111,7 @@ int main (int numArguments, char** arguments)
             if (entry.isListed)
                 listed.add (entry.key);
 
-        check (listed.joinIntoString (" ") == "vok4lz master as1eq fet hall delay abyss drumpad", "Plugin-Auswahl: " + listed.joinIntoString (", "));
+        check (listed.joinIntoString (" ") == "vok4lz master as1eq fet irig hall delay abyss drumpad", "Plugin-Auswahl: " + listed.joinIntoString (", "));
     }
 
     // The ones that left the menu are checked too: older projects still need them.
@@ -829,6 +830,340 @@ int main (int numArguments, char** arguments)
         check (actionOf (Key ('s', ctrl, 0)) == "save" && actionOf (Key ('h')) == "punch" && ! keys.isChanged (Action::save), "Tasten: eine zuruecksetzen");
         keys.resetAll();
         check (actionOf (Key ('h')) == "-" && keys.toXml()->getNumChildElements() == 0, "Tasten: alle zuruecksetzen");
+    }
+
+    // FINSTA PREAMP ("irig") – USB-Mic Studio Channel DSP, AUTO SET & Plugin Wrapper
+    {
+        constexpr double sr = 48000.0;
+        const auto makeDsp = [] (double rate)
+        {
+            auto dsp = std::make_unique<PreampDSP>();
+            dsp->prepare ({ rate, 512, 2 });
+            return dsp;
+        };
+        const auto neutralParams = [] ()
+        {
+            PreampParams p;
+            p.micType = 3; // Flat
+            p.preampModel = 0; // Clean
+            p.inputGainDb = 0.0f;
+            p.hpfFreqHz = 20.0f;
+            p.plosivePct = 0.0f;
+            p.deNoisePct = 0.0f;
+            p.gateThreshDb = -80.0f;
+            p.bodyDb = 0.0f;
+            p.boxCutDb = 0.0f;
+            p.presenceDb = 0.0f;
+            p.compPct = 0.0f;
+            p.deEssPct = 0.0f;
+            p.warmthPct = 0.0f;
+            p.shineDb = 0.0f;
+            p.outputGainDb = 0.0f;
+            p.limiterOn = true;
+            p.monoSum = true;
+            p.phaseInvert = false;
+            p.bypass = false;
+            return p;
+        };
+        const auto runBuf = [] (PreampDSP& dsp, juce::AudioBuffer<float>& buf, const PreampParams& p)
+        {
+            for (int pos = 0; pos < buf.getNumSamples(); pos += 256)
+            {
+                const int n = juce::jmin (256, buf.getNumSamples() - pos);
+                juce::AudioBuffer<float> view (buf.getArrayOfWritePointers(), buf.getNumChannels(), pos, n);
+                dsp.process (view, p);
+            }
+        };
+
+        // 1) Smart Mono Sum: L-only USB mic stays full level (no -6 dB drop) on both L & R
+        {
+            auto dsp = makeDsp (sr);
+            auto p = neutralParams();
+            juce::AudioBuffer<float> buf (2, 4800);
+            buf.clear();
+            for (int i = 0; i < buf.getNumSamples(); ++i)
+                buf.setSample (0, i, 0.3f * std::sin (juce::MathConstants<float>::twoPi * 440.0f * (float) i / (float) sr));
+            runBuf (*dsp, buf, p);
+            const float rmsL = buf.getRMSLevel (0, 2400, 2000);
+            const float rmsR = buf.getRMSLevel (1, 2400, 2000);
+            const float expected = 0.3f / std::sqrt (2.0f);
+            check (std::abs (rmsL - expected) < 0.02f && std::abs (rmsR - expected) < 0.02f,
+                   "Preamp: Smart Mono Sum haelt L-only USB-Signal ohne -6 dB Verlust");
+        }
+
+        // 2) DC Blocker removes +0.3f DC offset
+        {
+            auto dsp = makeDsp (sr);
+            auto p = neutralParams();
+            juce::AudioBuffer<float> buf (2, 48000);
+            for (int i = 0; i < buf.getNumSamples(); ++i)
+                for (int c = 0; c < 2; ++c)
+                    buf.setSample (c, i, 0.3f);
+            runBuf (*dsp, buf, p);
+            double sum = 0.0;
+            for (int i = 36000; i < 48000; ++i)
+                sum += buf.getSample (0, i);
+            const float mean = std::abs ((float) (sum / 12000.0));
+            check (mean < 0.005f, "Preamp: DC-Blocker entfernt Gleichspannungs-Offset");
+        }
+
+        // 3) 24 dB/oct HPF attenuates 30 Hz rumble > 20 dB while passing 500 Hz
+        {
+            auto dspLow = makeDsp (sr), dspMid = makeDsp (sr);
+            auto p = neutralParams();
+            p.hpfFreqHz = 100.0f;
+            juce::AudioBuffer<float> bLow (2, 16000), bMid (2, 16000);
+            for (int i = 0; i < 16000; ++i)
+            {
+                const float lo = 0.4f * std::sin (juce::MathConstants<float>::twoPi * 30.0f * (float) i / (float) sr);
+                const float mi = 0.4f * std::sin (juce::MathConstants<float>::twoPi * 500.0f * (float) i / (float) sr);
+                bLow.setSample (0, i, lo); bLow.setSample (1, i, lo);
+                bMid.setSample (0, i, mi); bMid.setSample (1, i, mi);
+            }
+            runBuf (*dspLow, bLow, p);
+            runBuf (*dspMid, bMid, p);
+            const float rLow = bLow.getRMSLevel (0, 8000, 7000);
+            const float rMid = bMid.getRMSLevel (0, 8000, 7000);
+            const float attDb = juce::Decibels::gainToDecibels (rMid / juce::jmax (1.0e-6f, rLow));
+            check (attDb > 20.0f && rMid > 0.25f, "Preamp: 24 dB/Okt HPF senkt 30 Hz Rumpeln > 20 dB");
+        }
+
+        // 4) Dynamic Plosive Tamer (De-Pop) reduces 60 Hz burst energy
+        {
+            auto dspOff = makeDsp (sr), dspOn = makeDsp (sr);
+            auto pOff = neutralParams(), pOn = neutralParams();
+            pOff.plosivePct = 0.0f;
+            pOn.plosivePct  = 100.0f;
+            juce::AudioBuffer<float> bOff (2, 12000), bOn (2, 12000);
+            for (int i = 0; i < 12000; ++i)
+            {
+                const float v = 0.5f * std::sin (juce::MathConstants<float>::twoPi * 60.0f * (float) i / (float) sr);
+                bOff.setSample (0, i, v); bOff.setSample (1, i, v);
+                bOn.setSample  (0, i, v); bOn.setSample  (1, i, v);
+            }
+            runBuf (*dspOff, bOff, pOff);
+            runBuf (*dspOn,  bOn,  pOn);
+            const float rOff = bOff.getRMSLevel (0, 4000, 6000);
+            const float rOn  = bOn.getRMSLevel  (0, 4000, 6000);
+            check (rOn < rOff * 0.7f, "Preamp: De-Pop (Plosive Tamer) daempft 60 Hz Pop-Laute");
+        }
+
+        // 5) Adaptive De-Noise + Gate reduces -55 dBFS noise without crushing -12 dBFS speech
+        {
+            auto dsp = makeDsp (sr);
+            auto p = neutralParams();
+            p.deNoisePct = 80.0f;
+            p.gateThreshDb = -40.0f;
+            juce::Random rng (42);
+            const float noiseAmp = juce::Decibels::decibelsToGain (-55.0f);
+            juce::AudioBuffer<float> buf (2, 48000);
+            for (int i = 0; i < 48000; ++i)
+            {
+                const float n = (rng.nextFloat() * 2.0f - 1.0f) * noiseAmp;
+                const float v = (i >= 28000 && i < 38000)
+                                    ? 0.25f * std::sin (juce::MathConstants<float>::twoPi * 440.0f * (float) i / (float) sr)
+                                    : 0.0f;
+                buf.setSample (0, i, n + v);
+                buf.setSample (1, i, n + v);
+            }
+            runBuf (*dsp, buf, p);
+            const float postNoise = buf.getRMSLevel (0, 14000, 10000);
+            const float speech    = buf.getRMSLevel (0, 31000, 5000);
+            check (postNoise < noiseAmp * 0.35f && speech > 0.12f,
+                   "Preamp: De-Noise + Expander senkt Grundrauschen ohne Sprache zu kappen");
+        }
+
+        // 6) Dual-stage Vocal Comp generates > 2.0 dB GR on loud vocals
+        {
+            auto dsp = makeDsp (sr);
+            auto p = neutralParams();
+            p.compPct = 70.0f;
+            juce::AudioBuffer<float> buf (2, 16000);
+            float maxGr = 0.0f;
+            for (int pos = 0; pos < 16000; pos += 256)
+            {
+                const int n = juce::jmin (256, 16000 - pos);
+                for (int i = 0; i < n; ++i)
+                {
+                    const float v = 0.55f * std::sin (juce::MathConstants<float>::twoPi * 300.0f * (float) (pos + i) / (float) sr);
+                    buf.setSample (0, pos + i, v);
+                    buf.setSample (1, pos + i, v);
+                }
+                juce::AudioBuffer<float> view (buf.getArrayOfWritePointers(), 2, pos, n);
+                dsp->process (view, p);
+                maxGr = juce::jmax (maxGr, dsp->getCompReductionDb());
+            }
+            check (maxGr > 2.0f, "Preamp: Dual-Stage Vocal Comp liefert > 2 dB GR");
+        }
+
+        // 7) Split-Band De-Esser cuts 7 kHz sibilance without cutting 400 Hz vowel
+        {
+            auto dspSib = makeDsp (sr), dspVow = makeDsp (sr);
+            auto p = neutralParams();
+            p.deEssPct = 85.0f;
+            juce::AudioBuffer<float> bSib (2, 12000), bVow (2, 12000);
+            float sibGr = 0.0f, vowGr = 0.0f;
+            for (int pos = 0; pos < 12000; pos += 256)
+            {
+                const int n = juce::jmin (256, 12000 - pos);
+                for (int i = 0; i < n; ++i)
+                {
+                    const float t = (float) (pos + i) / (float) sr;
+                    const float s = 0.35f * std::sin (juce::MathConstants<float>::twoPi * 6600.0f * t);
+                    const float v = 0.35f * std::sin (juce::MathConstants<float>::twoPi * 400.0f * t);
+                    bSib.setSample (0, pos + i, s); bSib.setSample (1, pos + i, s);
+                    bVow.setSample (0, pos + i, v); bVow.setSample (1, pos + i, v);
+                }
+                juce::AudioBuffer<float> vs (bSib.getArrayOfWritePointers(), 2, pos, n);
+                juce::AudioBuffer<float> vv (bVow.getArrayOfWritePointers(), 2, pos, n);
+                dspSib->process (vs, p);
+                dspVow->process (vv, p);
+                sibGr = juce::jmax (sibGr, dspSib->getDeEssReductionDb());
+                vowGr = juce::jmax (vowGr, dspVow->getDeEssReductionDb());
+            }
+            check (sibGr > 2.0f && vowGr < 0.5f,
+                   "Preamp: Split-Band De-Esser reduziert Zischlaute ohne Vokale zu daempfen");
+        }
+
+        // 8) 2x-Oversampled Warmth across all 4 preamp models: finite & DC-free
+        {
+            bool modelsOk = true;
+            for (int m = 0; m < 4; ++m)
+            {
+                auto dsp = makeDsp (sr);
+                auto p = neutralParams();
+                p.preampModel = m;
+                p.warmthPct = 70.0f;
+                juce::AudioBuffer<float> buf (2, 16000);
+                for (int i = 0; i < 16000; ++i)
+                {
+                    const float v = 0.45f * std::sin (juce::MathConstants<float>::twoPi * 440.0f * (float) i / (float) sr);
+                    buf.setSample (0, i, v);
+                    buf.setSample (1, i, v);
+                }
+                runBuf (*dsp, buf, p);
+                double sum = 0.0;
+                for (int i = 4000; i < 16000; ++i)
+                {
+                    const float s = buf.getSample (0, i);
+                    if (! std::isfinite (s))
+                        modelsOk = false;
+                    sum += s;
+                }
+                if (std::abs (sum / 12000.0) > 0.01)
+                    modelsOk = false;
+            }
+            check (modelsOk, "Preamp: alle 4 2x-Oversampled Preamp-Modelle stabil und DC-frei");
+        }
+
+        // 9) True-Peak Lookahead Limiter caps +6 dBFS transients <= 0.99f
+        {
+            auto dsp = makeDsp (sr);
+            auto p = neutralParams();
+            p.limiterOn = true;
+            juce::AudioBuffer<float> buf (2, 8000);
+            for (int i = 0; i < 8000; ++i)
+            {
+                const float v = 2.0f * std::sin (juce::MathConstants<float>::twoPi * 1000.0f * (float) i / (float) sr);
+                buf.setSample (0, i, v);
+                buf.setSample (1, i, v);
+            }
+            runBuf (*dsp, buf, p);
+            const float peak = juce::jmax (buf.getMagnitude (0, 0, 8000), buf.getMagnitude (1, 0, 8000));
+            check (dsp->getLatencySamples() > 0 && peak <= 0.99f && peak > 0.5f,
+                   "Preamp: True-Peak Lookahead Limiter begrenzt +6 dBFS Transienten");
+        }
+
+        // 10) AUTO SET calibration completes after 2.5 s and recommends valid settings
+        {
+            auto dsp = makeDsp (sr);
+            auto p = neutralParams();
+            dsp->startCalibration();
+            juce::Random rng (7);
+            const int total = (int) (2.6 * sr);
+            juce::AudioBuffer<float> buf (2, 512);
+            for (int pos = 0; pos < total; pos += 512)
+            {
+                for (int i = 0; i < 512; ++i)
+                {
+                    const int idx = pos + i;
+                    const float n = (rng.nextFloat() * 2.0f - 1.0f) * 0.0005f;
+                    const float v = ((idx / 24000) % 2 == 1)
+                                        ? 0.08f * std::sin (juce::MathConstants<float>::twoPi * 350.0f * (float) idx / (float) sr)
+                                        : 0.0f;
+                    buf.setSample (0, i, n + v);
+                    buf.setSample (1, i, n + v);
+                }
+                dsp->process (buf, p);
+            }
+            PreampCalibrationResult res;
+            const bool got = dsp->consumeCalibrationResult (res);
+            check (got && res.valid && ! dsp->isCalibrating()
+                   && res.inputGainDb >= -6.0f && res.inputGainDb <= 30.0f
+                   && res.gateThreshDb >= -72.0f && res.gateThreshDb <= -32.0f,
+                   "Preamp: AUTO SET Kalibrierung liefert gueltige Werte nach 2,5 s");
+        }
+
+        // 11) Plugin wrapper ("irig"): state roundtrip, 44.1/48/96 kHz, latency & editor lifecycle
+        {
+            auto plugin = createBuiltInPlugin ("irig");
+            check (plugin != nullptr && plugin->getParameters().size() == 19,
+                   "Preamp: Plugin-Wrapper registriert alle 19 Parameter");
+            if (plugin != nullptr)
+            {
+                bool ratesOk = true;
+                for (const double rate : { 44100.0, 48000.0, 96000.0 })
+                {
+                    plugin->prepareToPlay (rate, blockSize);
+                    const auto res = run (*plugin, rate, 0.5);
+                    if (! res.valid || res.peak > 1.0f || res.load >= 0.4 || plugin->getLatencySamples() <= 0)
+                        ratesOk = false;
+                }
+                check (ratesOk, "Preamp: stabil und sparsam bei 44,1 / 48 / 96 kHz inkl. Latenzmeldung");
+
+                // Save/load roundtrip across all 19 parameters (discrete choices/bools use valid values)
+                plugin->prepareToPlay (48000.0, blockSize);
+                const auto& ps = plugin->getParameters();
+                for (int i = 0; i < ps.size(); ++i)
+                {
+                    const float target = (i == 0) ? (2.0f / 3.0f)
+                                       : (i == 1) ? (1.0f / 3.0f)
+                                       : (i >= 15) ? ((i % 2 == 0) ? 1.0f : 0.0f)
+                                                   : (0.15f + 0.03f * (float) (i % 15));
+                    ps[i]->setValueNotifyingHost (target);
+                }
+                juce::MemoryBlock state;
+                plugin->getStateInformation (state);
+
+                auto other = createBuiltInPlugin ("irig");
+                other->prepareToPlay (48000.0, blockSize);
+                other->setStateInformation (state.getData(), (int) state.getSize());
+                bool stateSame = true;
+                for (int i = 0; i < ps.size(); ++i)
+                {
+                    const float a = ps[i]->getValue();
+                    const float b = other->getParameters()[i]->getValue();
+                    if (std::abs (a - b) > 0.015f)
+                    {
+                        std::cout << "  state diff param " << i << " (" << ps[i]->getName (32) << "): " << a << " vs " << b << std::endl;
+                        stateSame = false;
+                    }
+                }
+                check (stateSame, "Preamp: State-Speichern und Laden bewahrt alle 19 Parameter");
+
+                // Editor open / paint / close without crash
+                auto* ed = plugin->createEditorAndMakeActive();
+                if (ed != nullptr)
+                {
+                    juce::Image img (juce::Image::ARGB, ed->getWidth(), ed->getHeight(), true);
+                    juce::Graphics g (img);
+                    ed->paintEntireComponent (g, true);
+                    plugin->editorBeingDeleted (ed);
+                    delete ed;
+                }
+                check (ed != nullptr, "Preamp: Editor oeffnet, zeichnet und schliesst fehlerfrei");
+            }
+        }
     }
 
     std::cout << (failures == 0 ? "ALLES OK" : juce::String (failures) + " FEHLER") << std::endl;

@@ -170,6 +170,34 @@ void NotePlayer::render (juce::int64 songFrame, float* left, float* right, int n
             if (event.elsewhere)
                 continue;
 
+            // Voice stealing: respect instrument.maxVoices (prefer oldest released, else oldest active)
+            if (instrument.maxVoices > 0)
+            {
+                int liveCount = 0;
+                ActiveVoice* bestReleased = nullptr;
+                ActiveVoice* bestActive = nullptr;
+                for (auto& v : voices)
+                {
+                    if (! v.voice.isActive() || v.voice.isChoking())
+                        continue;
+                    ++liveCount;
+                    if (v.voice.isReleased())
+                    {
+                        if (bestReleased == nullptr || v.voice.getAge() > bestReleased->voice.getAge())
+                            bestReleased = &v;
+                    }
+                    else if (bestActive == nullptr || v.voice.getAge() > bestActive->voice.getAge())
+                    {
+                        bestActive = &v;
+                    }
+                }
+                if (liveCount >= instrument.maxVoices)
+                {
+                    if (auto* victim = bestReleased != nullptr ? bestReleased : bestActive)
+                        victim->voice.choke();
+                }
+            }
+
             auto& active = voices.emplace_back();
             active.voice.start (instrument, event.pitch, event.velocity);
 

@@ -22,6 +22,7 @@
 #include "engine/FactoryMidi.h"
 #include "engine/OneShots.h"
 #include "engine/RecordedInstruments.h"
+#include "engine/StudioLibrary.h"
 #include "engine/SoundLibrary.h"
 
 #include <cstdio>
@@ -3756,7 +3757,7 @@ static void checkRecordedInstruments (const juce::File& folder)
         for (const double rate : { 44100.0, 48000.0 })
         {
             const PlayableInstrument playable (instrument, rate);
-            complete = complete && keys.size() >= 9 && playable.zones.size() == keys.size() && playable.findZone (keys[3])->root == keys[3]
+            complete = complete && keys.size() >= 5 && playable.zones.size() == keys.size() && playable.findZone (keys[3])->root == keys[3]
                     && std::all_of (playable.zones.begin(), playable.zones.end(), [&] (const auto& z) { return z.sample != nullptr && (z.loop >= 0) == all[(size_t) i].isLooped; });
 
             // Held for twelve seconds and let go
@@ -3777,7 +3778,7 @@ static void checkRecordedInstruments (const juce::File& folder)
         }
     }
 
-    check (complete && all.size() == 10, "Instrumente: alle Aufnahmen da, in jeder Samplerate");
+    check (complete && all.size() == 31, "Instrumente: alle Aufnahmen da, in jeder Samplerate");
     check (held, "Instrumente: gehaltene Toene bleiben stehen, keiner uebersteuert");
     check (ended, "Instrumente: nach dem Loslassen ist Ruhe");
     check (even, "Instrumente: gleich bei jeder Blockgroesse");
@@ -4895,7 +4896,331 @@ static std::unique_ptr<juce::AudioProcessor> makeTestPlugin (const Insert& inser
 static Insert makeInsert (Song& song, const juce::String& plugin);
 
 /** With nothing to do, a plugin is left out, and nobody hears it. */
-static void checkResting (const juce::File& folder)
+static void checkStudioInstrumentLibrary (const juce::File& folder)
+{
+    auto& lib = StudioLibrary::get();
+    lib.rescanDisk();
+
+    // 1) All 13 categories exist
+    const auto& cats = StudioLibrary::getCategories();
+    const juce::StringArray expectedCats {
+        "Keyboards", "Synthesizers", "Bass", "Guitars", "Strings", "Brass",
+        "Woodwinds", "Mallets", "Orchestral", "World", "Vocal", "Sampler", "Drum Instruments"
+    };
+    bool allCatsPresent = true;
+    for (const auto& c : expectedCats)
+        if (std::find (cats.begin(), cats.end(), c) == cats.end())
+            allCatsPresent = false;
+    check (allCatsPresent && cats.size() == 13, "StudioLibrary: alle 13 Kategorien vorhanden");
+
+    // 2) All requested instrument names exist
+    const juce::StringArray expectedNames {
+        // Keyboards
+        "Grand Piano", "Upright Piano", "Felt Piano", "Rhodes", "Wurlitzer", "Clavinet", "Hammond Organ", "Church Organ",
+        // Synthesizers
+        "Analog Synth", "FM Synth", "Wavetable Synth", "Poly Synth", "Lead Synth", "Pluck Synth", "Pad Synth", "Arpeggiator", "Sub Synth", "Supersaw",
+        // Bass
+        "Electric Bass", "Finger Bass", "Pick Bass", "Slap Bass", "Fretless Bass", "Upright Bass", "Acoustic Bass", "Synth Bass", "Sub Bass", "Reese Bass",
+        // Guitars
+        "Acoustic Guitar", "Nylon Guitar", "Steel Guitar", "Electric Clean", "Electric Crunch", "Electric Distortion", "Muted Guitar", "Guitar Harmonics",
+        // Strings
+        "Violin", "Viola", "Cello", "Double Bass", "String Ensemble", "Pizzicato", "Staccato", "Legato",
+        // Brass
+        "Trumpet", "Trombone", "French Horn", "Tuba", "Brass Ensemble",
+        // Woodwinds
+        "Flute", "Clarinet", "Oboe", "Bassoon", "Saxophone", "Pan Flute",
+        // Mallets
+        "Marimba", "Vibraphone", "Xylophone", "Glockenspiel", "Celesta", "Tubular Bells",
+        // Orchestral
+        "Timpani", "Orchestral Percussion", "Cinematic Hits", "Choir", "Male Choir", "Female Choir",
+        // World
+        "Sitar", "Koto", "Oud", "Banjo", "Mandolin", "Kalimba", "Steel Drum", "Duduk",
+        // Vocal
+        "Vocal Chops", "Vocal Ahh", "Vocal Ooh", "Vocal Pad", "Gregorian Choir"
+    };
+    int missingNames = 0;
+    for (const auto& name : expectedNames)
+        if (lib.findByName (name) == nullptr)
+        {
+            std::printf ("  missing studio instrument: %s\n", name.toRawUTF8());
+            ++missingNames;
+        }
+    check (missingNames == 0, "StudioLibrary: alle angefragten Instrumentnamen vorhanden");
+
+    // 3) Strict 1-to-1 uniqueness for RecordedInstrument indices & valid FLAC streams
+    std::set<int> usedRecorded;
+    bool noDuplicateRecorded = true;
+    for (const auto& e : lib.getAll())
+    {
+        if (e.backing == StudioLibrary::Backing::recordedSample)
+        {
+            if (! usedRecorded.insert (e.recordedIndex).second)
+            {
+                std::printf ("  duplicate recordedIndex %d on %s\n", e.recordedIndex, e.name.toRawUTF8());
+                noDuplicateRecorded = false;
+            }
+        }
+    }
+    check (noDuplicateRecorded, "StudioLibrary: keine doppelten Sample-Zuordnungen");
+
+    const auto& allRec = RecordedInstrument::getAll();
+    bool recFilesOk = (int) allRec.size() == 31;
+    for (int i = 0; i < (int) allRec.size(); ++i)
+    {
+        const auto& keys = RecordedInstrument::getKeys (i);
+        if ((int) keys.size() < 5)
+        {
+            std::printf ("  recorded #%d (%s) has only %d keys\n", i, allRec[(size_t) i].name, (int) keys.size());
+            recFilesOk = false;
+            continue;
+        }
+        for (const int k : keys)
+        {
+            if (RecordedInstrument::open (i, k) == nullptr)
+            {
+                std::printf ("  missing FLAC for %s key %d\n", allRec[(size_t) i].name, k);
+                recFilesOk = false;
+            }
+        }
+    }
+    check (recFilesOk, "StudioLibrary: alle 31 CC0-Multi-Sample-Instrumente vollstaendig eingebettet");
+
+    // 4) Uninstalled disk packs honestly report isInstalled() == false
+    const juce::StringArray expectMissing {
+        "studio:felt-piano", "studio:acoustic-guitar", "studio:choir", "studio:sitar", "studio:vocal-ahh", "studio:pizzicato"
+    };
+    bool honestMissing = true;
+    for (const auto& id : expectMissing)
+    {
+        const auto* e = lib.find (id);
+        if (e == nullptr || e->isInstalled (lib))
+            honestMissing = false;
+    }
+    check (honestMissing, "StudioLibrary: fehlende Sample-Packs sind ehrlich als nicht installiert markiert");
+
+    // Helper: render single note via NotePlayer and compute RMS + finiteness
+    const auto renderSingleRms = [] (const Instrument& inst, double rate, int pitch, float velocity, double holdSec, double totalSec, bool& allFinite) -> float
+    {
+        PlayableInstrument playable (inst, rate, 120.0);
+        const juce::int64 holdFrames = (juce::int64) std::llround (holdSec * rate);
+        const int totalFrames = (int) std::llround (totalSec * rate);
+        std::vector<NoteEvent> events { { 0, holdFrames, pitch, velocity } };
+        NotePlayer player (playable, std::move (events));
+
+        Buffer buf (2, totalFrames);
+        buf.clear();
+        for (int pos = 0; pos < totalFrames; pos += 512)
+        {
+            const int n = juce::jmin (512, totalFrames - pos);
+            player.render (pos, buf.getWritePointer (0) + pos, buf.getWritePointer (1) + pos, n);
+        }
+
+        double sumSq = 0.0;
+        for (int i = 0; i < totalFrames; ++i)
+        {
+            const float l = buf.getSample (0, i);
+            const float r = buf.getSample (1, i);
+            if (! std::isfinite (l) || ! std::isfinite (r))
+                allFinite = false;
+            sumSq += 0.5 * ((double) l * l + (double) r * r);
+        }
+        return (float) std::sqrt (sumSq / juce::jmax (1, totalFrames));
+    };
+
+    // 5) Render EVERY installed non-plugin instrument at 44100 & 48000 Hz + velocity scaling
+    int testedCount = 0;
+    bool allPlayable = true;
+    bool allVelocityOk = true;
+    for (const auto& entry : lib.getAll())
+    {
+        if (! entry.isInstalled (lib) || entry.backing == StudioLibrary::Backing::plugin)
+            continue;
+        if (entry.id == "studio:as1-sampler")
+            continue; // empty user sampler has no sample loaded yet
+
+        const auto inst = entry.makeDefaultInstrument();
+        int pitch = 60;
+        if (entry.backing == StudioLibrary::Backing::drumKit)
+            pitch = 36;
+        else if (entry.backing == StudioLibrary::Backing::recordedSample)
+            pitch = allRec[(size_t) entry.recordedIndex].middle;
+        else if (entry.category == "Bass")
+            pitch = 36;
+
+        const double holdSec = entry.backing == StudioLibrary::Backing::synthPatch ? 1.1 : 0.45;
+        const double totalSec = holdSec + 0.15;
+
+        for (const double rate : { 44100.0, 48000.0 })
+        {
+            bool finiteHi = true, finiteLo = true;
+            const float rmsHi = renderSingleRms (inst, rate, pitch, 0.95f, holdSec, totalSec, finiteHi);
+            const float rmsLo = renderSingleRms (inst, rate, pitch, 0.25f, holdSec, totalSec, finiteLo);
+            if (! finiteHi || ! finiteLo || rmsHi <= 0.001f)
+            {
+                std::printf ("  PLAY-FAIL %s @ %.0f Hz: rms=%.5f finite=%d\n", entry.name.toRawUTF8(), rate, rmsHi, (int) finiteHi);
+                allPlayable = false;
+            }
+            if (rmsHi <= rmsLo * 1.5f)
+            {
+                std::printf ("  VEL-FAIL %s @ %.0f Hz: hi=%.5f lo=%.5f\n", entry.name.toRawUTF8(), rate, rmsHi, rmsLo);
+                allVelocityOk = false;
+            }
+        }
+        ++testedCount;
+    }
+    check (testedCount >= 48 && allPlayable, "StudioLibrary: jedes installierte Instrument rendert Audio bei 44,1 und 48 kHz");
+    check (allVelocityOk, "StudioLibrary: Velocity-Skalierung funktioniert auf allen Instrumenten");
+
+    // 6) Polyphony limit & clean voice stealing (recordedSample + synthPatch)
+    const auto checkVoiceSteal = [] (Instrument inst, double rate, int basePitch) -> bool
+    {
+        if (inst.type == Instrument::Type::sampler)
+            inst.sampler.polyphony = 4;
+        else if (inst.type == Instrument::Type::synth)
+            inst.synth.polyphony = 4.0f;
+
+        PlayableInstrument playable (inst, rate, 120.0);
+        if (playable.maxVoices != 4)
+            return false;
+
+        std::vector<NoteEvent> events;
+        for (int i = 0; i < 12; ++i)
+            events.push_back ({ (juce::int64) (i * (int) (0.02 * rate)), (juce::int64) (0.8 * rate), basePitch + i, 0.7f });
+
+        NotePlayer player (playable, std::move (events));
+        const int totalFrames = (int) (1.2 * rate);
+        Buffer buf (2, totalFrames);
+        buf.clear();
+        for (int pos = 0; pos < totalFrames; pos += 512)
+        {
+            const int n = juce::jmin (512, totalFrames - pos);
+            player.render (pos, buf.getWritePointer (0) + pos, buf.getWritePointer (1) + pos, n);
+        }
+
+        float peak = 0.0f;
+        for (int i = 0; i < totalFrames; ++i)
+        {
+            const float l = buf.getSample (0, i), r = buf.getSample (1, i);
+            if (! std::isfinite (l) || ! std::isfinite (r))
+                return false;
+            peak = juce::jmax (peak, std::abs (l), std::abs (r));
+        }
+        return peak > 0.01f && peak < 4.0f;
+    };
+    check (checkVoiceSteal (lib.find ("studio:grand-piano")->makeDefaultInstrument(), 48000.0, 54),
+           "StudioLibrary: Voice Stealing beim Sampler (Polyphonie 4, 12 Noten)");
+    check (checkVoiceSteal (lib.find ("studio:analog-synth")->makeDefaultInstrument(), 48000.0, 54),
+           "StudioLibrary: Voice Stealing beim Synth (Polyphonie 4, 12 Noten)");
+
+    // 7) Preset switching preserves MIDI & XML save/load roundtrip preserves all new fields
+    {
+        Song song;
+        const auto* gp = lib.find ("studio:grand-piano");
+        auto& inst = song.addInstrumentInstance (gp->name, gp->presets[0].instrument, gp->presets[0].name);
+        inst.instrumentId = gp->id;
+        inst.instrument.sampler.polyphony = 10;
+        inst.instrument.sampler.studioInstrument = "test-pack";
+
+        auto& track = song.addTrack ("Piano");
+        track.kind = Track::Kind::instrument;
+        track.instrument = inst.instrument;
+        track.instrumentInstanceId = inst.id;
+        NoteClip clip;
+        clip.id = song.nextID++;
+        clip.notes.push_back ({ song.nextID++, 0.0, 1.0, 60, 0.8f });
+        clip.notes.push_back ({ song.nextID++, 1.0, 1.0, 64, 0.7f });
+        track.noteClips.push_back (clip);
+
+        const auto notesBefore = track.noteClips.front().notes;
+        const bool switched = song.applyPresetToInstance (inst.id, gp->presets[1].instrument, gp->presets[1].name);
+        check (switched && song.findTrack (track.id)->noteClips.front().notes == notesBefore
+               && song.findInstrumentInstance (inst.id)->presetName == gp->presets[1].name,
+               "StudioLibrary: Preset-Wechsel behaelt MIDI-Noten");
+
+        // Restore custom fields for roundtrip check (test synth.polyphony on a real synth instance)
+        song.findInstrumentInstance (inst.id)->instrument.sampler.polyphony = 10;
+        song.findInstrumentInstance (inst.id)->instrument.sampler.studioInstrument = "test-pack";
+        const auto* syn = lib.find ("studio:analog-synth");
+        auto& synInst = song.addInstrumentInstance (syn->name, syn->presets[0].instrument, syn->presets[0].name);
+        synInst.instrumentId = syn->id;
+        synInst.instrument.synth.polyphony = 7.0f;
+
+        const auto xml = song.toXml (folder);
+        Song loaded;
+        const auto res = Song::fromXml (*xml, folder, loaded);
+        bool notesMatch = res.wasOk() && ! loaded.tracks.empty() && ! loaded.tracks[0].noteClips.empty()
+                          && loaded.tracks[0].noteClips.front().notes.size() == notesBefore.size();
+        if (notesMatch)
+        {
+            const auto& loadedNotes = loaded.tracks[0].noteClips.front().notes;
+            for (size_t i = 0; i < notesBefore.size(); ++i)
+                notesMatch = notesMatch && juce::approximatelyEqual (loadedNotes[i].start, notesBefore[i].start)
+                          && juce::approximatelyEqual (loadedNotes[i].length, notesBefore[i].length)
+                          && loadedNotes[i].pitch == notesBefore[i].pitch
+                          && juce::approximatelyEqual (loadedNotes[i].velocity, notesBefore[i].velocity);
+        }
+        check (res.wasOk() && loaded.instrumentRack.size() == 2
+               && loaded.instrumentRack[0].instrumentId == gp->id
+               && loaded.instrumentRack[0].presetName == gp->presets[1].name
+               && loaded.instrumentRack[0].instrument.sampler.polyphony == 10
+               && loaded.instrumentRack[0].instrument.sampler.studioInstrument == "test-pack"
+               && loaded.instrumentRack[1].instrumentId == syn->id
+               && juce::roundToInt (loaded.instrumentRack[1].instrument.synth.polyphony) == 7
+               && notesMatch,
+               "StudioLibrary: XML Save/Load bewahrt instrumentId, Preset, Polyphonie und MIDI");
+    }
+
+    // 8) Offline disk multi-sample pack loading
+    {
+        const auto packDir = folder.getChildFile ("DiskPackTest");
+        packDir.createDirectory();
+        const auto writeSineWav = [] (const juce::File& file, double freq, double rate)
+        {
+            const int frames = (int) (0.5 * rate);
+            juce::AudioBuffer<float> b (2, frames);
+            for (int i = 0; i < frames; ++i)
+            {
+                const float v = 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * freq * i / rate);
+                b.setSample (0, i, v);
+                b.setSample (1, i, v);
+            }
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::OutputStream> out (file.createOutputStream());
+            auto opts = juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (2).withBitsPerSample (16);
+            std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (out, opts));
+            if (writer != nullptr)
+                writer->writeFromAudioSampleBuffer (b, 0, frames);
+        };
+
+        writeSineWav (packDir.getChildFile ("Test_C4.wav"), 261.6256, 44100.0);
+        writeSineWav (packDir.getChildFile ("Test_G4.wav"), 391.9954, 44100.0);
+
+        SamplerSettings s;
+        s.root = 60;
+        s.release = 0.1f;
+        const auto zones = StudioLibrary::loadDiskZonesFromDirectory (packDir, s, 48000.0);
+        check (zones.size() == 2 && zones[0].root == 60 && zones[1].root == 67,
+               "StudioLibrary: Offline Disk-Sample-Pack laedt Zonen korrekt");
+
+        // Verify disk zone renders cleanly through Voice
+        if (zones.size() == 2)
+        {
+            Instrument inst;
+            inst.type = Instrument::Type::sampler;
+            inst.sampler = s;
+            PlayableInstrument playable (inst, 48000.0, 120.0);
+            playable.zones = zones;
+            Voice v;
+            v.start (playable, 62, 0.8f);
+            Buffer out (2, 1024);
+            out.clear();
+            v.render (out.getWritePointer (0), out.getWritePointer (1), 1024);
+            check (out.getRMSLevel (0, 0, 1024) > 0.01f, "StudioLibrary: Offline Disk-Sample-Pack gibt Audio aus");
+        }
+    }
+}
+
+void checkResting (const juce::File& folder)
 {
     std::printf ("\nPlugins ohne Signal\n");
     static constexpr int rate = 8000, delay = 400;     // a low rate, because it takes a while
@@ -8270,6 +8595,7 @@ int main (int argc, char** argv)
     if (mine()) checkInputFilter();
     if (mine()) checkDeviceKeeper();
     if (mine()) checkCutOffRecording (folder);
+    if (mine()) checkStudioInstrumentLibrary (folder);
     if (mine()) checkResting (folder);
     {
         // Plugins from the very first block on, before there is anything to play

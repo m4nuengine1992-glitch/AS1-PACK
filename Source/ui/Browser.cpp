@@ -1,9 +1,11 @@
 #include "Browser.h"
 #include "engine/OneShots.h"
 #include "engine/RecordedInstruments.h"
+#include "engine/StudioLibrary.h"
 
 #include <algorithm>
 #include <array>
+#include <set>
 
 namespace
 {
@@ -22,7 +24,8 @@ constexpr const char* midiCategories[]
 
 constexpr const char* instrumentCategories[]
 {
-    "Piano", "Electric Piano", "Synthesizer", "Bass", "Strings", "Pads", "Leads", "Keys", "Sampler", "Drum Instruments"
+    "Keyboards", "Synthesizers", "Bass", "Guitars", "Strings", "Brass",
+    "Woodwinds", "Mallets", "Orchestral", "World", "Vocal", "Sampler", "Drum Instruments"
 };
 
 constexpr const char* presetCategories[]
@@ -73,28 +76,6 @@ juce::String classifyMidiCategory (const juce::String& name, const LoopInfo& inf
         return "Melodies";
 
     return isUserFile ? "User MIDI" : "Melodies";
-}
-
-juce::String classifySynthInstrumentCategory (const juce::String& name)
-{
-    const auto lower = name.toLowerCase();
-    if (lower.contains ("808") || lower.contains ("bass") || lower.contains ("reese"))  return "Bass";
-    if (lower.contains ("pad") || lower.contains ("drone"))                             return "Pads";
-    if (lower.contains ("lead") || lower.contains ("brass"))                            return "Leads";
-    if (lower.contains ("string"))                                                      return "Strings";
-    if (lower.contains ("tape keys") || lower.contains ("dark keys"))                   return "Electric Piano";
-    if (lower.contains ("organ") || lower.contains ("bell") || lower.contains ("music box") || lower.contains ("keys"))
-        return "Keys";
-    return "Synthesizer";
-}
-
-juce::String classifyRecordedInstrumentCategory (const RecordedInstrument& rec)
-{
-    const juce::String n (rec.name), g (rec.group);
-    if (n.containsIgnoreCase ("Piano"))                                                 return "Piano";
-    if (g == "Strings")                                                                 return "Strings";
-    if (g == "Bass")                                                                    return "Bass";
-    return "Keys";
 }
 
 juce::Path getStar (juce::Rectangle<float> area)
@@ -911,7 +892,9 @@ void Browser::addInstruments()
 
     const auto pushInstrument = [&] (const juce::String& name, const juce::String& category, const juce::String& detail,
                                      const juce::String& key, std::optional<NamedSound> sound,
-                                     std::optional<PluginLibrary::Entry> plugin)
+                                     std::optional<PluginLibrary::Entry> plugin,
+                                     const juce::String& studioId = {}, const juce::String& license = {},
+                                     const juce::String& extraTags = {}, bool installed = true)
     {
         if (wantedCat.isNotEmpty() && category != wantedCat)
             return;
@@ -919,7 +902,7 @@ void Browser::addInstruments()
         if (onlyFavs && ! favourites.contains (key))
             return;
 
-        const auto hay = name + " " + category + " " + detail;
+        const auto hay = name + " " + category + " " + detail + " " + extraTags;
         if (std::any_of (words.begin(), words.end(), [&] (const auto& w) { return ! hay.containsIgnoreCase (w); }))
             return;
 
@@ -929,70 +912,96 @@ void Browser::addInstruments()
         Item item;
         item.kind = plugin.has_value() ? Item::Kind::plugin : Item::Kind::sound;
         item.name = name;
-        item.detail = flat ? category : detail;
+        item.detail = ! installed ? juce::String ("Nicht installiert") : (flat ? category : detail);
         item.key = key;
         item.folder = category;
+        item.studioId = studioId;
+        item.license = license;
+        item.installed = installed;
         item.sound = std::move (sound);
         item.plugin = std::move (plugin);
         items.push_back (std::move (item));
     };
 
-    // 1) Core AS1 Instruments: Sampler, Synthesizer, Drum Machine
-    {
-        Instrument blankSampler;
-        blankSampler.type = Instrument::Type::sampler;
-        pushInstrument ("AS1 Sampler", "Sampler", "Sampler", "Instrument:AS1 Sampler",
-                        NamedSound { "AS1 Sampler", blankSampler, {} }, std::nullopt);
-
-        Instrument initSynth;
-        initSynth.type = Instrument::Type::synth;
-        pushInstrument ("AS1 Synthesizer", "Synthesizer", "Synth", "Instrument:AS1 Synthesizer",
-                        NamedSound { "AS1 Synthesizer", initSynth, {} }, std::nullopt);
-
-        pushInstrument ("AS1 Drum Machine", "Drum Instruments", "Drum Machine", "Instrument:AS1 Drum Machine",
-                        NamedSound { "AS1 Drum Machine", Instrument::makeDrums (0), {} }, std::nullopt);
-    }
-
-    // 2) Built-in & VST3 Plugin Instruments (FINSTA ABYSS, FINSTA DRUMPAD, VST3 synths/instruments)
+    // Map available plugin entries by plugin key so StudioLibrary entries can link to them without duplicates.
+    std::map<juce::String, PluginLibrary::Entry> availablePlugins;
     if (getPluginInstruments)
-    {
         for (const auto& entry : getPluginInstruments())
+            availablePlugins[entry.plugin] = entry;
+
+    std::set<juce::String> shownPluginKeys;
+    auto& studio = StudioLibrary::get();
+
+    // 1) Central Studio Instrument Library (all 13 categories, honest installed status)
+    for (const auto& entry : studio.getAll())
+    {
+        const bool isInstalled = entry.isInstalled (studio);
+        std::optional<NamedSound> soundOpt;
+        std::optional<PluginLibrary::Entry> pluginOpt;
+        juce::String detail;
+
+        if (entry.backing == StudioLibrary::Backing::plugin)
         {
-            const bool isDrum = entry.plugin == "m4nu:drumpad" || entry.name.containsIgnoreCase ("drum");
-            const auto cat = isDrum ? juce::String ("Drum Instruments") : juce::String ("Synthesizer");
-            const auto detail = entry.plugin.startsWith ("m4nu:") ? juce::String ("FINSTA") : juce::String ("VST3");
-            pushInstrument (entry.name, cat, detail, "plugin:" + entry.plugin, std::nullopt, entry);
+            const auto it = availablePlugins.find (entry.pluginKey);
+            if (it != availablePlugins.end())
+            {
+                pluginOpt = it->second;
+                shownPluginKeys.insert (entry.pluginKey);
+                detail = entry.pluginKey.startsWith ("m4nu:mda-") ? juce::String ("MIT")
+                       : entry.pluginKey.startsWith ("m4nu:")     ? juce::String ("FINSTA")
+                                                                  : juce::String ("VST3");
+            }
+            else
+            {
+                detail = "Nicht installiert";
+            }
         }
+        else if (entry.backing == StudioLibrary::Backing::recordedSample)
+        {
+            soundOpt = NamedSound { entry.name, entry.makeDefaultInstrument(), {} };
+            detail = "CC0 Studio";
+        }
+        else if (entry.backing == StudioLibrary::Backing::synthPatch)
+        {
+            soundOpt = NamedSound { entry.name, entry.makeDefaultInstrument(), {} };
+            detail = "AS1 Synth";
+        }
+        else if (entry.backing == StudioLibrary::Backing::drumKit)
+        {
+            soundOpt = NamedSound { entry.name, entry.makeDefaultInstrument(), {} };
+            detail = entry.drumKitIndex < 0 ? juce::String ("Sampler") : juce::String ("Drum Kit");
+        }
+        else if (entry.backing == StudioLibrary::Backing::diskSamplePack)
+        {
+            if (isInstalled)
+                soundOpt = NamedSound { entry.name, entry.makeDefaultInstrument(), {} };
+            detail = isInstalled ? juce::String ("Disk Pack") : juce::String ("Nicht installiert");
+        }
+
+        const bool finalInstalled = (entry.backing == StudioLibrary::Backing::plugin)
+                                        ? pluginOpt.has_value()
+                                        : isInstalled;
+        pushInstrument (entry.name, entry.category, detail,
+                        entry.id, std::move (soundOpt), std::move (pluginOpt),
+                        entry.id, entry.license, entry.tags, finalInstalled);
     }
 
-    // 3) Recorded Real Studio Instruments (Piano, Strings, Bass, Keys)
-    const auto& recorded = RecordedInstrument::getAll();
-    for (int i = 0; i < (int) recorded.size(); ++i)
-    {
-        const auto& rec = recorded[(size_t) i];
-        NamedSound ns { rec.name, RecordedInstrument::make (i), {} };
-        const auto cat = classifyRecordedInstrumentCategory (rec);
-        pushInstrument (ns.name, cat, "Instrument", ns.getKey(), ns, std::nullopt);
-    }
+    // 2) Core AS1 Drum Machine launcher (preserved)
+    pushInstrument ("AS1 Drum Machine", "Drum Instruments", "Drum Machine", "Instrument:AS1 Drum Machine",
+                    NamedSound { "AS1 Drum Machine", Instrument::makeDrums (0), {} }, std::nullopt,
+                    {}, "AS1 PAC Built-in", "drum machine step sequencer", true);
 
-    // 4) Categorized Synth Instruments (Electric Piano, Bass, Pads, Leads, Keys, Strings, Synthesizer)
-    for (const auto& [rawName, patch] : SynthPatch::getPresets())
+    // 3) Extra user VST3 / built-in instrument plugins not already listed in StudioLibrary
+    for (const auto& [plugKey, entry] : availablePlugins)
     {
-        const auto name = utf8 (rawName);
-        Instrument inst;
-        inst.type = Instrument::Type::synth;
-        inst.synth = patch;
-        NamedSound ns { name, inst, {} };
-        const auto cat = classifySynthInstrumentCategory (name);
-        pushInstrument (name, cat, "Synth", ns.getKey(), ns, std::nullopt);
-    }
+        if (shownPluginKeys.count (plugKey) > 0)
+            continue;
 
-    // 5) Factory Drum Kits under Drum Instruments
-    for (int kit = 0; kit < Instrument::numKits; ++kit)
-    {
-        const auto name = juce::String ("Kit ") + Instrument::getKitName (kit);
-        NamedSound ns { name, Instrument::makeDrums (kit), {} };
-        pushInstrument (name, "Drum Instruments", "Drum Kit", ns.getKey(), ns, std::nullopt);
+        const bool isDrum = entry.plugin == "m4nu:drumpad" || entry.name.containsIgnoreCase ("drum");
+        const auto cat = isDrum ? juce::String ("Drum Instruments") : juce::String ("Synthesizers");
+        const auto detail = entry.plugin.startsWith ("m4nu:") ? juce::String ("FINSTA") : juce::String ("VST3");
+        pushInstrument (entry.name, cat, detail, "plugin:" + entry.plugin, std::nullopt, entry,
+                        {}, entry.plugin.startsWith ("m4nu:") ? "FINSTA AUDIOWORKS" : "VST3 Plugin", {}, true);
     }
 
     if (! flat)
@@ -1059,9 +1068,19 @@ void Browser::addPresets()
     for (int kit = 0; kit < Instrument::numKits; ++kit)
         pushPreset ({ juce::String ("Kit ") + Instrument::getKitName (kit), Instrument::makeDrums (kit), {} }, "Drum Presets", "AS1 Drums");
 
-    // 4) Instrument Presets (Recorded Instruments)
-    for (int i = 0; i < (int) RecordedInstrument::getAll().size(); ++i)
-        pushPreset ({ RecordedInstrument::getAll()[(size_t) i].name, RecordedInstrument::make (i), {} }, "Instrument Presets", "AS1 Sampler");
+    // 4) Curated Studio Library presets for installed instruments
+    auto& studio = StudioLibrary::get();
+    for (const auto& entry : studio.getAll())
+    {
+        if (! entry.isInstalled (studio) || entry.backing == StudioLibrary::Backing::plugin || entry.backing == StudioLibrary::Backing::drumKit)
+            continue;
+
+        const auto presetCat = entry.backing == StudioLibrary::Backing::synthPatch
+                                   ? juce::String ("Synth Presets")
+                                   : juce::String ("Instrument Presets");
+        for (const auto& preset : entry.presets)
+            pushPreset ({ entry.name + " - " + preset.name, preset.instrument, {} }, presetCat, entry.name);
+    }
 
     if (! flat)
         addGroups();
@@ -1133,12 +1152,12 @@ void Browser::paintListBoxItem (int row, juce::Graphics& g, int width, int heigh
 
     if (item.detail.isNotEmpty())
     {
-        g.setColour (Colours::dim);
-        const int needed = juce::jmin (96, juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), item.detail) + 6);
+        g.setColour (! item.installed ? Colours::warning.withAlpha (0.85f) : Colours::dim);
+        const int needed = juce::jmin (116, juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), item.detail) + 6);
         g.drawText (item.detail, area.removeFromRight (needed), juce::Justification::centredRight);
     }
 
-    g.setColour (Colours::text);
+    g.setColour (! item.installed ? Colours::dim : Colours::text);
     g.setFont (juce::FontOptions (13.5f, isFolder || item.kind == Item::Kind::up ? juce::Font::bold : juce::Font::plain));
     g.drawText (item.name, area, juce::Justification::centredLeft, true);
 }
@@ -1149,10 +1168,16 @@ juce::String Browser::getTooltipForRow (int row)
         return {};
 
     const auto& item = items[(size_t) row];
+    if (! item.installed)
+        return StudioLibrary::get().getInstallHint();
+
     if (item.file != juce::File())
         return item.file.getFullPathName();
 
-    return item.folder.isNotEmpty() ? item.folder + " / " + item.name : item.name;
+    auto tip = item.folder.isNotEmpty() ? item.folder + " / " + item.name : item.name;
+    if (item.license.isNotEmpty())
+        tip += "\nLizenz: " + item.license;
+    return tip;
 }
 
 void Browser::listBoxItemClicked (int row, const juce::MouseEvent& e)
@@ -1174,8 +1199,18 @@ void Browser::listBoxItemClicked (int row, const juce::MouseEvent& e)
 
 void Browser::listBoxItemDoubleClicked (int row, const juce::MouseEvent& e)
 {
-    if (juce::isPositiveAndBelow (row, (int) items.size()) && e.x < list->getVisibleRowWidth() - starWidth
-         && items[(size_t) row].isUsable())
+    if (! juce::isPositiveAndBelow (row, (int) items.size()) || e.x >= list->getVisibleRowWidth() - starWidth)
+        return;
+
+    const auto& item = items[(size_t) row];
+    if (! item.installed)
+    {
+        if (onProblem)
+            onProblem (StudioLibrary::get().getInstallHint());
+        return;
+    }
+
+    if (item.isUsable())
         open (row);
 }
 
@@ -1259,6 +1294,13 @@ void Browser::open (int row)
         return;
     }
 
+    if (! item.installed)
+    {
+        if (onProblem)
+            onProblem (StudioLibrary::get().getInstallHint());
+        return;
+    }
+
     stopPreview();
 
     if (item.kind == Item::Kind::plugin && item.plugin.has_value() && onUsePlugin)
@@ -1295,11 +1337,20 @@ void Browser::showMenu (int row)
         return;
 
     if (item.kind != Item::Kind::folder)
-        menu.addItem (item.isPreset ? utf8 ("Preset auf aktives Instrument laden")
-                    : getPage() == Page::instruments ? utf8 ("Instrument laden & zuweisen")
-                    : item.kind == Item::Kind::plugin ? utf8 ("Ins Instrument Rack laden")
-                                                      : utf8 ("In Song einfügen"),
-                      [this, row] { open (row); });
+    {
+        if (! item.installed)
+            menu.addItem (utf8 ("Offline-Pack nicht installiert (Info)"), [this]
+            {
+                if (onProblem)
+                    onProblem (StudioLibrary::get().getInstallHint());
+            });
+        else
+            menu.addItem (item.isPreset ? utf8 ("Preset auf aktives Instrument laden")
+                        : getPage() == Page::instruments ? utf8 ("Instrument laden & zuweisen")
+                        : item.kind == Item::Kind::plugin ? utf8 ("Ins Instrument Rack laden")
+                                                          : utf8 ("In Song einfügen"),
+                          [this, row] { open (row); });
+    }
 
     if (item.isMidi() && item.info.root >= 0)
         menu.addItem (utf8 ("In Song-Tonart einfügen"), getSongKey().has_value(), false, [this, item] { useInSongKey (item); });
@@ -1356,6 +1407,13 @@ void Browser::useInSongKey (const Item& item)
     auto info = item.info;
     info.root = songKey->first;
     info.minor = songKey->second;
+    if (! item.installed)
+    {
+        if (onProblem)
+            onProblem (StudioLibrary::get().getInstallHint());
+        return;
+    }
+
     stopPreview();
     onUseMidi (content, info, item.file);
 }
