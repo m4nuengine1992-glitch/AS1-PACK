@@ -60,6 +60,7 @@ private:
     void showSoundMenu();   // a whole kit or a synth preset
     void showPadMenu();     // one sound for the selected pad
     void chooseSample();
+    void detectRootNow();
     int getSlot (int pad) const;
     juce::Rectangle<int> getPadBounds (int pad) const;
     int getPadAt (juce::Point<int>) const;
@@ -73,8 +74,8 @@ private:
     int pad = 0, soundingPad = -1, waveDrag = 0;
 
     juce::Label title;
-    juce::TextButton soundButton, padButton { "Sound wechseln" }, loadButton { "Sample laden" };
-    juce::ToggleButton oneShot { utf8 ("One-Shot") }, mono { "Einstimmig" };
+    juce::TextButton soundButton, padButton { "Sound wechseln" }, loadButton { "Sample laden" }, autoRootButton { "Auto-Root" };
+    juce::ToggleButton oneShot { utf8 ("One-Shot") }, mono { "Mono" }, reverse { "Reverse" }, loop { "Loop" };
     std::vector<std::unique_ptr<Row>> rows;
     juce::Rectangle<int> padArea, padBox, waveArea;
 

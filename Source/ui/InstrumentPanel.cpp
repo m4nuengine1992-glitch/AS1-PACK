@@ -55,12 +55,18 @@ InstrumentPanel::InstrumentPanel (Session& s, PlaybackEngine& e, juce::File init
     padButton.onClick = [this] { showPadMenu(); };
     loadButton.onClick = [this] { chooseSample(); };
     loadButton.setTooltip (utf8 ("Sample laden, auch per Drag-and-drop"));
+    autoRootButton.onClick = [this] { detectRootNow(); };
+    autoRootButton.setTooltip (utf8 ("Grundton (Root Note) des geladenen Samples automatisch erkennen"));
     oneShot.setTooltip (utf8 ("One-Shot: Sample unabhängig von der Notenlänge vollständig abspielen"));
     mono.setTooltip (utf8 ("Mono: eine neue Note beendet die vorherige"));
+    reverse.setTooltip (utf8 ("Sample rückwärts abspielen"));
+    loop.setTooltip (utf8 ("Sample während gehaltener Note schleifen (Loop)"));
     oneShot.onClick = [this] { edit ([this] (Instrument& i) { i.sampler.oneShot = oneShot.getToggleState(); }); };
     mono.onClick = [this] { edit ([this] (Instrument& i) { i.sampler.mono = mono.getToggleState(); }); };
+    reverse.onClick = [this] { edit ([this] (Instrument& i) { i.sampler.reverse = reverse.getToggleState(); }); };
+    loop.onClick = [this] { edit ([this] (Instrument& i) { i.sampler.loop = loop.getToggleState(); }); };
 
-    for (auto* component : std::initializer_list<juce::Component*> { &title, &soundButton, &padButton, &loadButton, &oneShot, &mono })
+    for (auto* component : std::initializer_list<juce::Component*> { &title, &soundButton, &padButton, &loadButton, &autoRootButton, &oneShot, &mono, &reverse, &loop })
     {
         component->setWantsKeyboardFocus (false);
         addAndMakeVisible (component);
@@ -78,7 +84,10 @@ void InstrumentPanel::edit (const std::function<void (Instrument&)>& change, con
     session.edit ([&] (Song& song)
                   {
                       if (auto* track = song.findTrack (trackID))
+                      {
                           change (track->instrument);
+                          song.syncInstanceFromTrack (trackID);
+                      }
                   },
                   mergeKey.isEmpty() ? juce::String() : "sound" + mergeKey + juce::String (trackID));
 }
@@ -141,12 +150,14 @@ void InstrumentPanel::buildRows()
                 [] (double v) { return getNoteName (juce::roundToInt (v)); });
         addRow (utf8 ("Lautstärke"), -60.0, 12.0, -6.0, 0.1, 0.0, [] (const Instrument& i) { return i.sampler.volume; }, [] (Instrument& i, double v) { i.sampler.volume = (float) v; }, toDecibels);
         addRow (utf8 ("Tonhöhe"), -24.0, 24.0, 0.0, 0.1, 0.0, [] (const Instrument& i) { return i.sampler.tune; }, [] (Instrument& i, double v) { i.sampler.tune = (float) v; }, toSemitones);
-        addRow ("Einblenden", 0.001, 5.0, 0.2, 0.0, 0.001, [] (const Instrument& i) { return i.sampler.attack; }, [] (Instrument& i, double v) { i.sampler.attack = (float) v; }, toSeconds);
-        addRow ("Ausklang", 0.005, 5.0, 0.3, 0.0, 0.1, [] (const Instrument& i) { return i.sampler.release; }, [] (Instrument& i, double v) { i.sampler.release = (float) v; }, toSeconds);
+        addRow ("Attack", 0.001, 5.0, 0.2, 0.0, 0.001, [] (const Instrument& i) { return i.sampler.attack; }, [] (Instrument& i, double v) { i.sampler.attack = (float) v; }, toSeconds);
+        addRow ("Decay", 0.01, 5.0, 0.4, 0.0, 0.4, [] (const Instrument& i) { return i.sampler.decay; }, [] (Instrument& i, double v) { i.sampler.decay = (float) v; }, toSeconds);
+        addRow ("Sustain", 0.0, 1.0, 0.5, 0.01, 1.0, [] (const Instrument& i) { return i.sampler.sustain; }, [] (Instrument& i, double v) { i.sampler.sustain = (float) v; }, toPercent);
+        addRow ("Release", 0.005, 5.0, 0.3, 0.0, 0.1, [] (const Instrument& i) { return i.sampler.release; }, [] (Instrument& i, double v) { i.sampler.release = (float) v; }, toSeconds);
         addRow ("Glide", 0.0, 1.0, 0.15, 0.0, 0.0, [] (const Instrument& i) { return i.sampler.glide; }, [] (Instrument& i, double v) { i.sampler.glide = (float) v; }, toGlide);
         rows.back()->slider.setTooltip (utf8 (glideTip));
 
-        for (size_t i = 0; const auto* key : { "volume", "tune", "attack", "release", "glide" })
+        for (size_t i = 0; const auto* key : { "volume", "tune", "attack", "decay", "sustain", "release", "glide" })
             setControlTarget (rows[++i]->slider, "instrument/sampler-" + juce::String (key));
     }
     else if (shownType == Type::synth)
@@ -177,10 +188,13 @@ void InstrumentPanel::buildRows()
 
     const bool isSampler = shownType == Type::sampler;
     loadButton.setVisible (shownType == Type::drums || isSampler);
+    autoRootButton.setVisible (isSampler);
     soundButton.setVisible (! isSampler);
     padButton.setVisible (shownType == Type::drums);
     oneShot.setVisible (isSampler);
     mono.setVisible (isSampler);
+    reverse.setVisible (isSampler);
+    loop.setVisible (isSampler);
     resized();
 }
 
@@ -214,9 +228,12 @@ void InstrumentPanel::refresh()
         soundButton.setButtonText (utf8 ("Instrument / Sound wählen"));
         soundButton.setVisible (true);
         loadButton.setVisible (false);
+        autoRootButton.setVisible (false);
         padButton.setVisible (false);
         oneShot.setVisible (false);
         mono.setVisible (false);
+        reverse.setVisible (false);
+        loop.setVisible (false);
         repaint();
         return;
     }
@@ -240,6 +257,8 @@ void InstrumentPanel::refresh()
         title.setText (instrument->sampler.file == juce::File() && instrument->sampler.builtIn < 0 ? juce::String ("Kein Sample geladen") : instrument->getSoundName(), juce::dontSendNotification);
         oneShot.setToggleState (instrument->sampler.oneShot, juce::dontSendNotification);
         mono.setToggleState (instrument->sampler.mono, juce::dontSendNotification);
+        reverse.setToggleState (instrument->sampler.reverse, juce::dontSendNotification);
+        loop.setToggleState (instrument->sampler.loop, juce::dontSendNotification);
         updateWave();
     }
     else if (shownType == Type::plugin)
@@ -289,6 +308,14 @@ void InstrumentPanel::showSoundMenu()
     {
         for (const auto& preset : SynthPatch::getPresets())
             menu.addItem (utf8 (preset.first), [this, patch = preset.second] { edit ([&] (Instrument& i) { i.synth = patch; }); });
+    }
+    else if (shownType == Type::sampler)
+    {
+        for (int idx = 0; idx < (int) RecordedInstrument::getAll().size(); ++idx)
+        {
+            const auto label = juce::String (RecordedInstrument::getAll()[(size_t) idx].name);
+            menu.addItem (label, [this, idx] { edit ([idx] (Instrument& i) { i = RecordedInstrument::make (idx); }); });
+        }
     }
     else
     {
@@ -384,12 +411,41 @@ bool InstrumentPanel::canLoad (const juce::File& file) const
     return true;
 }
 
+void InstrumentPanel::detectRootNow()
+{
+    const auto* instrument = getInstrument();
+    if (instrument == nullptr || instrument->type != Type::sampler)
+        return;
+
+    const double rate = engine.getSampleRate() > 0.0 ? engine.getSampleRate() : 48000.0;
+    Sample sample;
+    if (instrument->sampler.builtIn >= 0)
+        sample = SampleStore::get().getBuiltIn (instrument->sampler.builtIn, rate);
+    else if (instrument->sampler.file != juce::File())
+        sample = SampleStore::get().load (instrument->sampler.file, rate);
+
+    if (sample == nullptr)
+        return;
+
+    const int detected = SamplerSettings::detectRootNote (*sample, rate);
+    edit ([detected] (Instrument& i) { i.sampler.root = detected; });
+}
+
 void InstrumentPanel::loadSample (const juce::File& file, int targetPad)
 {
     if (! canLoad (file))
         return;
 
     folder = file.getParentDirectory();
+    int detectedRoot = 60;
+
+    if (shownType == Type::sampler)
+    {
+        const double rate = engine.getSampleRate() > 0.0 ? engine.getSampleRate() : 48000.0;
+        if (const auto loaded = SampleStore::get().load (file, rate))
+            detectedRoot = SamplerSettings::detectRootNote (*loaded, rate);
+    }
+
     edit ([&] (Instrument& i)
     {
         if (i.type == Type::drums)
@@ -403,9 +459,8 @@ void InstrumentPanel::loadSample (const juce::File& file, int targetPad)
         }
         else if (i.type == Type::sampler)
         {
-            if (std::exchange (i.sampler.builtIn, -1) >= 0)
-                i.sampler.root = 60;
-
+            i.sampler.builtIn = -1;
+            i.sampler.root = detectedRoot;
             i.sampler.file = file;
             i.sampler.start = i.sampler.end = 0.0;
         }
@@ -425,6 +480,25 @@ bool InstrumentPanel::isInterestedInDragSource (const SourceDetails& details)
 void InstrumentPanel::itemDropped (const SourceDetails& details)
 {
     const auto* dragged = Browser::getDragged (details);
+    if (dragged == nullptr)
+        return;
+
+    if (dragged->sound.has_value() && dragged->isSample && shownType == Type::drums && dragged->sound->instrument.type == Type::sampler)
+    {
+        const int target = juce::jmax (0, getPadAt (details.localPosition));
+        const int builtIn = dragged->sound->instrument.sampler.builtIn;
+        if (builtIn >= 0)
+        {
+            const auto freshPad = SoundLibrary::makePad (builtIn);
+            edit ([&] (Instrument& i)
+            {
+                if (target < (int) i.pads.size())
+                    i.pads[(size_t) target] = freshPad;
+            });
+            play (Instrument::firstPadNote + target);
+            return;
+        }
+    }
 
     if (! dragged->sound.has_value())
         filesDropped ({ dragged->file.getFullPathName() }, details.localPosition.x, details.localPosition.y);
@@ -689,7 +763,13 @@ void InstrumentPanel::resized()
 
         if (loadButton.isVisible())
         {
-            loadButton.setBounds (top.removeFromRight (100));
+            loadButton.setBounds (top.removeFromRight (96));
+            top.removeFromRight (4);
+        }
+
+        if (autoRootButton.isVisible())
+        {
+            autoRootButton.setBounds (top.removeFromRight (74));
             top.removeFromRight (4);
         }
 
@@ -703,9 +783,12 @@ void InstrumentPanel::resized()
     if (shownType == Type::sampler)
     {
         auto toggles = area.removeFromBottom (24);
-        oneShot.setBounds (toggles.removeFromLeft (180));
-        mono.setBounds (toggles);
-        waveArea = area.removeFromTop (juce::jmax (30, area.getHeight() - 6 * 22 - 10));
+        const int w = toggles.getWidth() / 4;
+        oneShot.setBounds (toggles.removeFromLeft (w));
+        mono.setBounds (toggles.removeFromLeft (w));
+        reverse.setBounds (toggles.removeFromLeft (w));
+        loop.setBounds (toggles);
+        waveArea = area.removeFromTop (juce::jmax (34, area.getHeight() - 8 * 22 - 10));
         area.removeFromTop (6);
     }
 

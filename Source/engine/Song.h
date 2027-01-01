@@ -2,6 +2,7 @@
 
 #include "BeatMap.h"
 #include "Controllers.h"
+#include "InstrumentRack.h"
 #include "Notes.h"
 
 #include <functional>
@@ -233,8 +234,14 @@ struct Track
         Pads: a channel for some of the pads of a drum track, which it feeds. */
     enum class Role { track, group, effect, master, pads };
 
+    /** Explicit functional context of a track in the DAW workflow. */
+    enum class Kind { audio, instrument, midi, drum };
+
     juce::int64 id = 0;
     Role role = Role::track;
+    Kind kind = Kind::audio;
+    juce::int64 instrumentInstanceId = 0;   // Assigned instance in Song::instrumentRack (0: none/legacy)
+    int midiChannel = 0;                    // 0: All/Omni, 1..16: MIDI channel
     juce::String name;
     float volume = 0.0f;    // dB, -60 and below is silent
     float pan = 0.0f;       // -1 left, 0 centre, 1 right
@@ -296,6 +303,31 @@ struct Track
 
     bool isInstrument() const noexcept      { return instrument.type != Instrument::Type::none; }
     bool isEmptyInstrument() const noexcept { return instrument.type == Instrument::Type::empty; }
+
+    /** Effective track context (compatible with legacy projects that did not store Kind). */
+    Kind getKind() const noexcept
+    {
+        if (role != Role::track)
+            return Kind::audio;
+
+        if (kind == Kind::midi)
+            return Kind::midi;
+
+        if (kind == Kind::drum || instrument.type == Instrument::Type::drums
+            || (instrument.type == Instrument::Type::plugin && ! inserts.empty() && inserts.front().plugin == "m4nu:drumpad"))
+            return Kind::drum;
+
+        if (kind == Kind::instrument || instrument.type != Instrument::Type::none)
+            return Kind::instrument;
+
+        return Kind::audio;
+    }
+
+    bool isAudioTrack() const noexcept      { return role == Role::track && getKind() == Kind::audio; }
+    bool isMidiTrack() const noexcept       { return role == Role::track && getKind() == Kind::midi; }
+    bool isDrumTrack() const noexcept       { return role == Role::track && getKind() == Kind::drum; }
+    bool acceptsMidi() const noexcept       { return role == Role::track && getKind() != Kind::audio; }
+    bool acceptsAudioClips() const noexcept { return isAudioTrack(); }
 
     /** Removes everything in a time range, cutting clips that reach into it. */
     void eraseRange (double from, double to, juce::int64& nextID);
@@ -375,6 +407,7 @@ struct Song : BeatMap // the tempo and its changes
     Song();
 
     std::vector<Track> tracks;              // groups and effect tracks too
+    std::vector<InstrumentInstance> instrumentRack; // central sound-generator instances
     Track master;                           // only its mixer side is used
     int scaleRoot = 0, scale = 0;           // what the piano roll holds notes to, see NoteTools::getScales()
     std::vector<Section> sections;          // in order, without overlaps
@@ -552,6 +585,49 @@ struct Song : BeatMap // the tempo and its changes
     /** Other sound, same notes. A plugin that played them goes, and the one given comes first in the chain.
         The track is renamed if its name was that of the old sound. */
     void replaceInstrument (juce::int64 trackID, Instrument, const juce::String& name, const Insert* plugin = nullptr);
+
+    //==============================================================================
+    // Central Instrument Rack management
+
+    /** Registers a new sound-generator instance in the Instrument Rack and returns it. */
+    InstrumentInstance& addInstrumentInstance (const juce::String& name, Instrument,
+                                               const juce::String& presetName = {},
+                                               const juce::String& pluginKey = {});
+
+    InstrumentInstance* findInstrumentInstance (juce::int64 instanceId) noexcept;
+    const InstrumentInstance* findInstrumentInstance (juce::int64 instanceId) const noexcept;
+
+    /** Duplicates an existing Instrument Rack instance (new ID, independent state). Returns new ID or 0. */
+    juce::int64 duplicateInstrumentInstance (juce::int64 instanceId);
+
+    /** Removes an instance from the Instrument Rack. Assigned tracks become empty while keeping all MIDI clips. */
+    void removeInstrumentInstance (juce::int64 instanceId);
+
+    /** Assigns an Instrument Rack instance to a track (Instrument, MIDI, or Drum track).
+        Preserves all MIDI clips, variants, and automation on the track. Multiple tracks may share one instance. */
+    bool assignInstrumentToTrack (juce::int64 trackID, juce::int64 instanceId);
+
+    /** Unassigns any Instrument Rack instance from a track without touching its MIDI clips. */
+    void unassignInstrumentFromTrack (juce::int64 trackID);
+
+    /** Propagates edits made on a track's instrument back into its linked InstrumentInstance and sibling tracks. */
+    void syncInstanceFromTrack (juce::int64 trackID);
+
+    /** Ensures every non-empty instrument/drum track has a linked InstrumentInstance in instrumentRack.
+        Safe to call on legacy songs; avoids creating duplicates. */
+    void syncInstrumentRack();
+
+    /** Returns IDs of all tracks currently assigned to the given Instrument Rack instance. */
+    std::vector<juce::int64> getTracksForInstance (juce::int64 instanceId) const;
+
+    /** Applies a compatible preset to an existing Instrument Rack instance and all tracks using it.
+        Leaves MIDI clips, variants, wheels, track names, and plugin inserts untouched. */
+    bool applyPresetToInstance (juce::int64 instanceId, const Instrument& preset, const juce::String& presetName);
+
+    /** Replaces the sound generator on a track while reusing its exclusively-owned Instrument Rack slot
+        (zero orphans). If the old slot is shared with other tracks, creates a new slot for this track. */
+    juce::int64 replaceTrackInstrumentInRack (juce::int64 trackID, const juce::String& name, Instrument instrument,
+                                              const juce::String& presetName = {}, const Insert* plugin = nullptr);
 
     /** An audio track without anything on it: an instrument can go there. */
     bool canTakeInstrument (juce::int64 trackID) const;

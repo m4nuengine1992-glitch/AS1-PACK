@@ -18,6 +18,7 @@ public:
     std::function<juce::StringArray()> getInputNames;
     std::function<void (const juce::StringArray& files, juce::int64 trackID, double seconds)> onFilesDropped;
     std::function<void (const NamedSound&, juce::int64 trackID)> onSoundDropped;
+    std::function<void (const PluginLibrary::Entry&, juce::int64 trackID)> onPluginDropped;
     std::function<void (const FactoryMidi&, juce::int64 trackID, double seconds)> onMidiDropped;
 
     std::function<void (const juce::String&)> onProblem;

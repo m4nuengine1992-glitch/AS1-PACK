@@ -47,10 +47,12 @@ struct PlayableInstrument
     {
         Sample sample;
         int start = 0, end = 0;     // frames
-        int loop = -1;              // while held it goes on from here at the end. -1: it does not
+        int loop = -1;              // while held it goes on from here at loopEnd (or end). -1: it does not
+        int loopEnd = -1;           // -1: end of zone
         int root = 60;
-        float left = 1.0f, right = 1.0f, tune = 0.0f, attack = 0.0f, release = 0.0f;
+        float left = 1.0f, right = 1.0f, tune = 0.0f, attack = 0.0f, decay = 0.4f, sustain = 1.0f, release = 0.0f;
         bool oneShot = true;
+        bool reverse = false;
         int group = 0;
     };
 

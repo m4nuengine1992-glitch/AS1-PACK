@@ -7942,6 +7942,255 @@ static void checkDeviceKeeper()
     }
 }
 
+static void checkInstrumentRackAndSampler (const juce::File& folder)
+{
+    std::printf ("Instrument Rack & Sampler\n");
+    constexpr double rate = 48000.0;
+
+    // 1) Root Note Detection (440 Hz = A4 = 69, 261.63 Hz = C4 = 60)
+    {
+        const auto a4 = makeSine (440.0, rate, (int) (0.5 * rate));
+        const auto c4 = makeSine (261.6256, rate, (int) (0.5 * rate));
+        check (SamplerSettings::detectRootNote (a4, rate) == 69, "Root Note Detection erkennt 440 Hz als A4 (69)");
+        check (SamplerSettings::detectRootNote (c4, rate) == 60, "Root Note Detection erkennt 261.6 Hz als C4 (60)");
+    }
+
+    // 2) Sampler extended DSP: Decay/Sustain, Reverse, Loop
+    {
+        // Ramp signal: quiet at start, loud at end — reverse makes start loud and end quiet
+        Buffer ramp (2, (int) (0.2 * rate));
+        for (int i = 0; i < ramp.getNumSamples(); ++i)
+        {
+            const float v = 0.8f * (float) i / (float) ramp.getNumSamples() * std::sin (juce::MathConstants<float>::twoPi * 440.0f * (float) i / (float) rate);
+            ramp.setSample (0, i, v);
+            ramp.setSample (1, i, v);
+        }
+        const auto rampFile = writeWav (folder, "sampler-ramp.wav", ramp, rate);
+
+        Instrument rev;
+        rev.type = Instrument::Type::sampler;
+        rev.sampler.file = rampFile;
+        rev.sampler.root = 60;
+        rev.sampler.reverse = true;
+        rev.sampler.oneShot = true;
+        PlayableInstrument playableRev (rev, rate);
+        Voice voice;
+        voice.start (playableRev, 60, 1.0f);
+        Buffer outRev (2, ramp.getNumSamples());
+        outRev.clear();
+        voice.render (outRev.getWritePointer (0), outRev.getWritePointer (1), outRev.getNumSamples());
+        check (outRev.getRMSLevel (0, 200, 1500) > outRev.getRMSLevel (0, outRev.getNumSamples() - 1800, 1500) * 3.0f,
+               "Sampler Reverse spielt das Sample rueckwaerts");
+
+        // Decay + Sustain envelope on steady sine
+        const auto steadyFile = writeWav (folder, "sampler-steady.wav", makeSine (440.0, rate, (int) (0.5 * rate)), rate);
+        Instrument adsr;
+        adsr.type = Instrument::Type::sampler;
+        adsr.sampler.file = steadyFile;
+        adsr.sampler.root = 69;
+        adsr.sampler.attack = 0.001f;
+        adsr.sampler.decay = 0.25f;
+        adsr.sampler.sustain = 0.25f;
+        adsr.sampler.release = 0.05f;
+        adsr.sampler.oneShot = false;
+        PlayableInstrument playableAdsr (adsr, rate);
+        Voice vAdsr;
+        vAdsr.start (playableAdsr, 69, 1.0f);
+        Buffer outAdsr (2, (int) (0.4 * rate));
+        outAdsr.clear();
+        vAdsr.render (outAdsr.getWritePointer (0), outAdsr.getWritePointer (1), outAdsr.getNumSamples());
+        const float startRms = outAdsr.getRMSLevel (0, 60, 220);
+        const float lateRms = outAdsr.getRMSLevel (0, (int) (0.3 * rate), 1500);
+        check (startRms > 0.28f && lateRms < startRms * 0.45f && lateRms > startRms * 0.15f,
+               "Sampler ADSR Decay und Sustain formen den Pegel");
+
+        // Loop mode plays beyond original sample duration while held
+        Instrument looped;
+        looped.type = Instrument::Type::sampler;
+        looped.sampler.file = steadyFile; // 0.5s
+        looped.sampler.root = 69;
+        looped.sampler.loop = true;
+        looped.sampler.loopStart = 0.05;
+        looped.sampler.loopEnd = 0.15;
+        looped.sampler.oneShot = false;
+        PlayableInstrument playableLoop (looped, rate);
+        Voice vLoop;
+        vLoop.start (playableLoop, 69, 1.0f);
+        Buffer outLoop (2, (int) (0.8 * rate));
+        outLoop.clear();
+        vLoop.render (outLoop.getWritePointer (0), outLoop.getWritePointer (1), outLoop.getNumSamples());
+        check (vLoop.isActive() && outLoop.getRMSLevel (0, (int) (0.65 * rate), 2000) > 0.2f,
+               "Sampler Loop haelt den Ton ueber das Sample-Ende hinaus");
+    }
+
+    // 3) Instrument Rack management, multi-track sharing, MIDI preservation, track kinds & XML persistence
+    {
+        Song song;
+        const auto audioTrackId = song.addTrack ("Audio 1").id;
+        {
+            Clip audioClip;
+            audioClip.id = song.nextID++;
+            audioClip.file = writeWav (folder, "rack-audio.wav", makeSine (220.0, rate, 4800), rate);
+            audioClip.fileLength = audioClip.end = 0.1;
+            song.findTrack (audioTrackId)->clips.push_back (audioClip);
+        }
+
+        const auto instTrackId = song.addTrack ("Lead").id;
+        {
+            auto* t = song.findTrack (instTrackId);
+            t->kind = Track::Kind::instrument;
+            t->instrument.type = Instrument::Type::empty;
+            auto& pat = song.addPattern (*t, 0.0, 4.0, 0.0);
+            pat.notes = { makeNote (song, 0.0, 1.0, 60), makeNote (song, 1.0, 1.0, 64), makeNote (song, 2.0, 1.0, 67) };
+        }
+
+        const auto midiTrackId = song.addTrack ("MIDI 1").id;
+        {
+            auto* t = song.findTrack (midiTrackId);
+            t->kind = Track::Kind::midi;
+            t->instrument.type = Instrument::Type::empty;
+            auto& midiPat = song.addPattern (*t, 0.0, 4.0, 0.0);
+            midiPat.notes = { makeNote (song, 0.0, 0.5, 48) };
+        }
+
+        const auto drumTrackId = song.addTrack ("Drums").id;
+        {
+            auto* t = song.findTrack (drumTrackId);
+            t->kind = Track::Kind::drum;
+            t->instrument = Instrument::makeDrums (0);
+        }
+
+        Instrument synthA;
+        synthA.type = Instrument::Type::synth;
+        synthA.synth = SynthPatch::getPresets()[0].second;
+        const auto synthId = song.addInstrumentInstance ("Main Synth", synthA, "808 Clean").id;
+
+        Instrument samplerB;
+        samplerB.type = Instrument::Type::sampler;
+        samplerB.sampler.root = 64;
+        samplerB.sampler.decay = 0.25f;
+        samplerB.sampler.sustain = 0.5f;
+        samplerB.sampler.reverse = true;
+        samplerB.sampler.loop = true;
+        samplerB.sampler.loopStart = 0.1;
+        samplerB.sampler.loopEnd = 0.4;
+        const auto samplerId = song.addInstrumentInstance ("My Sampler", samplerB, "Custom").id;
+
+        // Audio track with clips cannot be assigned an instrument
+        check (! song.assignInstrumentToTrack (audioTrackId, synthId), "Audio-Spur mit Clips lehnt Instrumentenzuweisung ab");
+        check (song.findTrack (audioTrackId)->isAudioTrack() && song.findTrack (midiTrackId)->isMidiTrack() && song.findTrack (drumTrackId)->isDrumTrack(),
+               "Spurtypen Audio, MIDI und Drum sind klar getrennt");
+
+        // Multi-track assignment: one InstrumentInstance shared by Instrument Track and MIDI Track
+        check (song.assignInstrumentToTrack (instTrackId, synthId), "Instrument kann einer Instrument-Spur zugewiesen werden");
+        check (song.assignInstrumentToTrack (midiTrackId, synthId), "Dasselbe Instrument kann mehrfach auf einer MIDI-Spur verwendet werden");
+        check (song.getTracksForInstance (synthId).size() == 2, "Instrument Rack kennt alle zugewiesenen Spuren");
+
+        // Switching instrument preserves MIDI clips 100%
+        const auto notesBefore = song.findTrack (instTrackId)->noteClips[0].notes;
+        check (song.assignInstrumentToTrack (instTrackId, samplerId), "Instrumentwechsel auf Spur funktioniert");
+        check (song.findTrack (instTrackId)->noteClips.size() == 1 && song.findTrack (instTrackId)->noteClips[0].notes == notesBefore,
+               "MIDI-Daten bleiben beim Instrumentwechsel vollstaendig erhalten");
+
+        // XML Save & Load roundtrip
+        const auto xml = song.toXml (folder);
+        Song loaded;
+        check (Song::fromXml (*xml, folder, loaded).wasOk(), "Song mit Instrument Rack laesst sich laden");
+        check (loaded.instrumentRack.size() == 2, "Alle Instrument Rack Instanzen bleiben nach Laden erhalten");
+        check (loaded.tracks[1].instrumentInstanceId == loaded.instrumentRack[1].id, "Track-Zuweisung auf Sampler-Instanz bleibt erhalten");
+        check (loaded.tracks[2].isMidiTrack() && loaded.tracks[2].instrumentInstanceId == loaded.instrumentRack[0].id, "MIDI-Spur und Zuweisung bleiben erhalten");
+        const auto& ls = loaded.tracks[1].instrument.sampler;
+        check (ls.reverse && ls.loop && std::abs (ls.decay - 0.25f) < 1.0e-5f && std::abs (ls.sustain - 0.5f) < 1.0e-5f
+               && std::abs (ls.loopStart - 0.1) < 1.0e-5 && std::abs (ls.loopEnd - 0.4) < 1.0e-5,
+               "Erweiterte Sampler-Parameter (ADSR, Reverse, Loop) bleiben im Projekt erhalten");
+
+        // Removing instance preserves MIDI clips
+        loaded.removeInstrumentInstance (loaded.instrumentRack[1].id);
+        check (loaded.tracks[1].isEmptyInstrument() && loaded.tracks[1].noteClips.size() == 1 && loaded.tracks[1].noteClips[0].notes.size() == 3,
+               "Entfernen einer Rack-Instanz erhaelt MIDI-Clips auf der Spur");
+    }
+
+    // 4) Preset compatibility & zero-orphan Rack replacement
+    {
+        Song song;
+        const auto synthTrackId = song.addTrack ("Lead").id;
+        {
+            auto* t = song.findTrack (synthTrackId);
+            t->kind = Track::Kind::instrument;
+            t->instrument.type = Instrument::Type::empty;
+            auto& pat = song.addPattern (*t, 0.0, 4.0, 0.0);
+            pat.notes = { makeNote (song, 0.0, 1.0, 60), makeNote (song, 1.0, 1.0, 67) };
+        }
+
+        Instrument initSynth;
+        initSynth.type = Instrument::Type::synth;
+        initSynth.synth = SynthPatch::getPresets()[0].second;
+        const auto synthInstId = song.replaceTrackInstrumentInRack (synthTrackId, "AS1 Synthesizer", initSynth, "808 Clean");
+        check (song.instrumentRack.size() == 1 && synthInstId != 0, "replaceTrackInstrumentInRack legt genau eine Instanz an");
+
+        // Compatible Synth preset succeeds, preserves MIDI, updates instance + track
+        Instrument synthPreset;
+        synthPreset.type = Instrument::Type::synth;
+        synthPreset.synth = SynthPatch::getPresets()[2].second;
+        const auto notesBefore = song.findTrack (synthTrackId)->noteClips[0].notes;
+        check (song.applyPresetToInstance (synthInstId, synthPreset, "Analog Bass"), "Kompatibles Synth-Preset laedt auf Synth-Instanz");
+        check (song.findInstrumentInstance (synthInstId)->presetName == "Analog Bass"
+               && song.findTrack (synthTrackId)->instrument.synth == synthPreset.synth
+               && song.findTrack (synthTrackId)->noteClips[0].notes == notesBefore,
+               "Preset-Wechsel aktualisiert Instanz und Spur ohne MIDI-Daten zu loeschen");
+
+        // Incompatible Drum or Sampler preset is rejected without mutating the Synth instance
+        const auto drumPreset = Instrument::makeDrums (0);
+        Instrument samplerPreset;
+        samplerPreset.type = Instrument::Type::sampler;
+        check (! song.applyPresetToInstance (synthInstId, drumPreset, "Kit Punch"), "Drum-Preset auf Synth-Instanz wird abgelehnt");
+        check (! song.applyPresetToInstance (synthInstId, samplerPreset, "Harp"), "Sampler-Preset auf Synth-Instanz wird abgelehnt");
+        check (song.findInstrumentInstance (synthInstId)->type == InstrumentInstance::Type::synth
+               && song.findInstrumentInstance (synthInstId)->presetName == "Analog Bass",
+               "Abgelehnte Presets veraendern die Rack-Instanz nicht");
+
+        // Incompatible Synth preset onto Plugin instance is rejected
+        Instrument pluginInst;
+        pluginInst.type = Instrument::Type::plugin;
+        const auto pluginInstId = song.addInstrumentInstance ("ABYSS", pluginInst, "ABYSS", "m4nu:abyss").id;
+        check (! song.applyPresetToInstance (pluginInstId, synthPreset, "Analog Bass"), "Internes Synth-Preset auf Plugin-Instanz wird abgelehnt");
+
+        // Zero-orphan rule: replacing exclusively-owned track's instrument reuses its Rack slot
+        const auto rackCountBefore = song.instrumentRack.size();
+        const auto reusedId = song.replaceTrackInstrumentInRack (synthTrackId, "AS1 Drum Machine", drumPreset, "Kit Punch");
+        check (reusedId == synthInstId && song.instrumentRack.size() == rackCountBefore
+               && song.findInstrumentInstance (reusedId)->type == InstrumentInstance::Type::drumMachine
+               && song.findTrack (synthTrackId)->noteClips[0].notes == notesBefore,
+               "Instrumentwechsel auf allein genutzter Spur vermeidet verwaiste Rack-Instanzen");
+
+        // Shared slot rule: replacing one track of a shared instance creates a new slot & leaves sibling intact
+        const auto siblingTrackId = song.addTrack ("Drums 2").id;
+        song.findTrack (siblingTrackId)->kind = Track::Kind::drum;
+        song.findTrack (siblingTrackId)->instrument.type = Instrument::Type::empty;
+        check (song.assignInstrumentToTrack (siblingTrackId, reusedId), "Zweite Spur teilt sich die Rack-Instanz");
+        const auto splitId = song.replaceTrackInstrumentInRack (synthTrackId, "AS1 Synthesizer", synthPreset, "Analog Bass");
+        check (splitId != reusedId && song.instrumentRack.size() == rackCountBefore + 1
+               && song.findTrack (siblingTrackId)->instrumentInstanceId == reusedId
+               && song.findInstrumentInstance (reusedId)->type == InstrumentInstance::Type::drumMachine
+               && song.findTrack (synthTrackId)->noteClips[0].notes == notesBefore,
+               "Instrumentwechsel auf geteilter Instanz schuetzt die Geschwisterspur");
+
+        // Save/Load preserves presetName, audioOutput, midiInputChannel, parameterState
+        {
+            auto* inst = song.findInstrumentInstance (pluginInstId);
+            inst->midiInputChannel = 3;
+            inst->parameterState.append ("ABYSSSTATE", 10);
+        }
+        const auto xml = song.toXml (folder);
+        Song loaded;
+        check (Song::fromXml (*xml, folder, loaded).wasOk(), "Erweitertes Rack-Projekt laesst sich laden");
+        const auto* loadedPlugin = loaded.findInstrumentInstance (loaded.instrumentRack[1].id);
+        check (loadedPlugin != nullptr && loadedPlugin->midiInputChannel == 3 && loadedPlugin->presetName == "ABYSS"
+               && loadedPlugin->parameterState.getSize() == 10,
+               "MIDI-Kanal, Preset-Name und Parameter-State bleiben nach Laden erhalten");
+    }
+}
+
 int main (int argc, char** argv)
 {
     const juce::ScopedJuceInitialiser_GUI messageManager; // change messages need one
@@ -7977,6 +8226,7 @@ int main (int argc, char** argv)
     if (mine()) checkTakes (folder);
     if (mine()) checkSongParts (folder);
     if (mine()) checkClipboard();
+    if (mine()) checkInstrumentRackAndSampler (folder);
     if (mine()) checkCrossfades (folder);
     if (mine()) checkClipTools (folder);
     if (mine()) checkTiming (folder);

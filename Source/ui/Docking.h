@@ -7,8 +7,8 @@
 #include <memory>
 #include <vector>
 
-/** The five main areas that move on their own. Transport stays fixed. */
-enum class DockId { Browser, Arrange, Mixer, Inspector, Editor, Count };
+/** The main areas that move on their own. Transport stays fixed. */
+enum class DockId { Browser, Arrange, Mixer, Inspector, Editor, Rack, Count };
 
 inline constexpr int dockPanelCount = (int) DockId::Count;
 

@@ -439,7 +439,7 @@ void PluginRack::replaceInstrumentNow (juce::int64 trackID, const PluginLibrary:
         instrument.type = Instrument::Type::plugin;
         const auto insert = makeInsert (entry, song);
         made = insert.id;
-        song.replaceInstrument (trackID, instrument, entry.name, &insert);
+        song.replaceTrackInstrumentInRack (trackID, entry.name, instrument, entry.name, &insert);
     });
     juce::MouseCursor::hideWaitCursor();
 
@@ -481,12 +481,14 @@ juce::int64 PluginRack::addInstrumentTrackNow (const PluginLibrary::Entry& entry
             track.armed = false;
 
         auto& track = song.addTrack (entry.name);
+        track.kind = entry.plugin == "m4nu:drumpad" ? Track::Kind::drum : Track::Kind::instrument;
         track.instrument.type = Instrument::Type::plugin;
         track.armed = true;
         track.volume = -6.0f;
         track.inserts.push_back (makeInsert (entry, song));
         insert = track.inserts.back().id;
         made = track.id;
+        song.syncInstrumentRack();
     });
     juce::MouseCursor::hideWaitCursor();
 

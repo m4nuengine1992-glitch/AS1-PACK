@@ -303,7 +303,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     setUp (undoButton, "Undo", "", [this] { session.undo(); });
     setUp (redoButton, "Redo", "", [this] { session.redo(); });
     undoButton.onMenu = redoButton.onMenu = [this] { showHistory(); };
-    setUp (addTrackButton, "+ Spur", "Neue Spur: Audio oder Instrument. Sounds, DRUMPAD, ABYSS und MIDI lassen sich direkt auf die Instrumentenspur laden", [this] { showTrackMenu(); });
+    setUp (addTrackButton, "+ Spur", "Neue Spur: Audio-, Instrument-, MIDI- oder Drum-Spur anlegen", [this] { showTrackMenu(); });
 
     setUp (updateButton, "", "Neue Version von AS1 PAC verfügbar", [this] { showUpdate(); });
     updateButton.setColour (juce::TextButton::buttonColourId, Colours::accent);
@@ -358,6 +358,12 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     inspectorButton.setVisible (false);
 
     setUp (openButton, "Öffnen", "Entfernte Bedienelemente wieder öffnen", [this] { showOpenMenu(); });
+    setUp (rackButton, "Rack", "Instrument Rack öffnen oder schließen (Klangerzeuger & Spurzuweisung)", [this]
+    {
+        setPanelOpen (DockId::Rack, ! dockHost.isPanelWanted (DockId::Rack));
+    });
+    rackButton.setClickingTogglesState (true);
+    rackButton.setToggleState (settings.getBoolValue ("rackOpen", false), juce::dontSendNotification);
 
     const char* workspaceNames[] { "Produktion", "Aufnahme", "Mix" };
 
@@ -497,18 +503,24 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     dockHost.setPanel (DockId::Mixer, mixerPane);
     dockHost.setPanel (DockId::Inspector, inspector);
     dockHost.setPanel (DockId::Editor, editorPane);
+    dockHost.setPanel (DockId::Rack, instrumentRackPanel);
     dockHost.onKey = [this] (const juce::KeyPress& key) { return handleAppKey (key); };
     dockHost.onPanelClosed = [this] (DockId id)
     {
         auto* button = id == DockId::Browser ? &browserButton
                      : id == DockId::Mixer ? &mixerButton
                      : id == DockId::Inspector ? &inspectorButton
+                     : id == DockId::Rack ? &rackButton
                      : id == DockId::Editor ? &dockButton : nullptr;
 
         if (button != nullptr)
         {
             button->setToggleState (false, juce::dontSendNotification);
-            settings.setValue (id == DockId::Browser ? "browserOpen" : id == DockId::Mixer ? "mixer" : id == DockId::Inspector ? "inspectorOpen" : "dock", false);
+            settings.setValue (id == DockId::Browser ? "browserOpen"
+                             : id == DockId::Mixer ? "mixer"
+                             : id == DockId::Inspector ? "inspectorOpen"
+                             : id == DockId::Rack ? "rackOpen"
+                                                  : "dock", false);
         }
 
         if (id == DockId::Mixer)
@@ -523,6 +535,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
         browserButton.setToggleState (dockHost.isPanelWanted (DockId::Browser), juce::dontSendNotification);
         mixerButton.setToggleState (dockHost.isPanelWanted (DockId::Mixer), juce::dontSendNotification);
         inspectorButton.setToggleState (dockHost.isPanelWanted (DockId::Inspector), juce::dontSendNotification);
+        rackButton.setToggleState (dockHost.isPanelWanted (DockId::Rack), juce::dontSendNotification);
         dockButton.setToggleState (dockHost.isPanelWanted (DockId::Editor), juce::dontSendNotification);
     };
     dockHost.load (settings.getValue ("dockLayout"));
@@ -532,6 +545,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     dockHost.setPanelWanted (DockId::Browser, browserButton.getToggleState());
     dockHost.setPanelWanted (DockId::Mixer, mixerButton.getToggleState());
     dockHost.setPanelWanted (DockId::Inspector, inspectorButton.getToggleState());
+    dockHost.setPanelWanted (DockId::Rack, rackButton.getToggleState());
     dockButton.setToggleState (false, juce::dontSendNotification);
     dockHost.setPanelWanted (DockId::Editor, false);
     dockHost.setPanelWanted (DockId::Arrange, true);
@@ -575,11 +589,23 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     arrange.onQuestion = [this] (const auto& options, auto answered) { ask (options, std::move (answered)); };
     arrange.onProblem = [this] (const juce::String& message) { showProblem (message); };
     arrange.onSoundDropped = [this] (const NamedSound& sound, juce::int64 trackID) { useSound (sound, trackID); };
+    arrange.onPluginDropped = [this] (const PluginLibrary::Entry& entry, juce::int64 trackID) { usePluginInstrument (entry, trackID); };
     instrumentPanel.onSoundDropped = [this] (const NamedSound& sound) { useSound (sound, instrumentPanel.getTrackID()); };
     instrumentPanel.onSound = patternEditor.onSound = [this] (juce::int64 trackID) { playOn (trackID); };
     browser.onUseFile = [this] (const juce::File& file) { useFile (file, arrange.getSelectedTrack(), engine.getPositionSeconds()); };
     browser.onUseSound = [this] (const NamedSound& sound) { useSound (sound, arrange.getSelectedTrack()); };
+    browser.onUsePreset = [this] (const NamedSound& preset) { usePreset (preset, arrange.getSelectedTrack()); };
+    browser.onUsePlugin = [this] (const PluginLibrary::Entry& entry) { usePluginInstrument (entry, arrange.getSelectedTrack()); };
     browser.onUseMidi = [this] (const auto& content, const auto& info, const auto&) { insertMidi (content, info, arrange.getSelectedTrack(), engine.getPositionSeconds()); };
+    browser.getPluginInstruments = [this]
+    {
+        std::vector<PluginLibrary::Entry> result;
+        const bool showInstalled = settings.getBoolValue ("showInstalledPlugins");
+        for (const auto& entry : library.getEntries())
+            if (entry.isInstrument && (entry.maker.isEmpty() || entry.isOwn || showInstalled))
+                result.push_back (entry);
+        return result;
+    };
     arrange.onMidiDropped = [this] (const FactoryMidi& midi, juce::int64 trackID, double seconds) { insertMidi (midi.content, midi.info, trackID, seconds); };
     browser.onProblem = [this] (const juce::String& message) { showProblem (message); };
     browser.getCurrentSound = [this]() -> const Instrument*
@@ -590,11 +616,106 @@ MainComponent::MainComponent (juce::PropertiesFile& s)
     patternEditor.onClipCreated = [this] (juce::int64 clipID) { arrange.select (patternEditor.getTrackID(), clipID); };
     patternEditor.onLoadMidi = [this] { chooseImport (true); };
     patternEditor.onSaveMidi = [this] (bool wholeSong) { chooseMidiTarget (wholeSong ? 0 : patternEditor.getClipID()); };
-    patternEditor.onInstrument = [this] (juce::Component& btn) { showSoundMenu (getRollTrack(), btn); };
+    patternEditor.onInstrumentButton = [this] (juce::int64 trackID, juce::Component& btn)
+    {
+        auto target = trackID != 0 ? trackID : getRollTrack();
+        showTrackInstrumentMenu (target, btn);
+    };
     patternEditor.onFileDropped = [this] (const juce::File& file) { loadIntoRoll (getRollTrack(), file); };
-    patternEditor.onSoundDropped = [this] (const NamedSound& sound) { loadIntoRoll (getRollTrack(), sound); };
     patternEditor.onMidiDropped = [this] (const FactoryMidi& midi) { loadIntoRoll (getRollTrack(), midi.content, midi.info); };
     patternEditor.onPitchTouched = [this] (int pitch) { instrumentPanel.selectPad (pitch); };
+
+    instrumentRackPanel.getSelectedTrack = [this] { return arrange.getSelectedTrack(); };
+    instrumentRackPanel.getUserPresets = [this] { return browser.getSoundLibrary().getSounds(); };
+    instrumentRackPanel.onAddInstrument = [this] (juce::Component& btn) { showAddRackInstrumentMenu (btn); };
+    instrumentRackPanel.onOpenEditor = [this] (juce::int64 instanceId) { openRackEditor (instanceId); };
+    instrumentRackPanel.onCreateTrackForInstance = [this] (juce::int64 instanceId) { createTrackForInstance (instanceId); };
+    instrumentRackPanel.onPluginDropped = [this] (const PluginLibrary::Entry& entry) { usePluginInstrument (entry, 0); };
+    instrumentRackPanel.onSampleDropped = [this] (const juce::File& file, juce::int64 targetId)
+    {
+        if (session.isRecording() || ! instrumentPanel.canLoad (file))
+            return;
+
+        const double rate = engine.getSampleRate() > 0.0 ? engine.getSampleRate() : 48000.0;
+        int detectedRoot = 60;
+        if (const auto loaded = SampleStore::get().load (file, rate))
+            detectedRoot = SamplerSettings::detectRootNote (*loaded, rate);
+
+        session.finishGesture();
+        if (targetId != 0)
+        {
+            if (const auto* existing = session.getSong().findInstrumentInstance (targetId); existing != nullptr && existing->type == InstrumentInstance::Type::sampler)
+            {
+                session.edit ([&] (Song& song)
+                {
+                    if (auto* inst = song.findInstrumentInstance (targetId))
+                    {
+                        inst->instrument.type = Instrument::Type::sampler;
+                        inst->instrument.sampler.builtIn = -1;
+                        inst->instrument.sampler.file = file;
+                        inst->instrument.sampler.root = detectedRoot;
+                        inst->instrument.sampler.start = inst->instrument.sampler.end = 0.0;
+                        inst->presetName = file.getFileNameWithoutExtension();
+                        for (const auto trackId : song.getTracksForInstance (targetId))
+                            if (auto* t = song.findTrack (trackId))
+                                t->instrument = inst->instrument;
+                    }
+                });
+                return;
+            }
+        }
+
+        Pad pad;
+        pad.file = file;
+        auto sampler = Instrument::makeSampler (pad);
+        sampler.sampler.root = detectedRoot;
+        juce::int64 madeId = 0;
+        session.edit ([&] (Song& song)
+        {
+            madeId = song.addInstrumentInstance (file.getFileNameWithoutExtension(), sampler, file.getFileNameWithoutExtension()).id;
+        });
+        instrumentRackPanel.selectInstance (madeId);
+    };
+    instrumentRackPanel.onSoundDropped = [this] (const NamedSound& sound, bool asPreset, juce::int64 targetId)
+    {
+        if (session.isRecording())
+            return;
+
+        session.finishGesture();
+        if (asPreset)
+        {
+            const auto resolvedId = targetId != 0 ? targetId : instrumentRackPanel.getSelectedInstance();
+            const auto* target = session.getSong().findInstrumentInstance (resolvedId);
+
+            if (target == nullptr)
+            {
+                tell (utf8 ("Bitte zuerst ") + InstrumentInstance::getParentInstrumentName (sound.instrument)
+                      + utf8 (" im Instrument Rack laden oder auswählen, um das Preset \"") + sound.name + "\" zu laden.");
+                return;
+            }
+
+            if (! target->isPresetCompatible (sound.instrument))
+            {
+                tell (utf8 ("Preset \"") + sound.name + utf8 ("\" passt zu ")
+                      + InstrumentInstance::getParentInstrumentName (sound.instrument)
+                      + utf8 (" (nicht zu ") + target->name + ").");
+                return;
+            }
+
+            session.edit ([&] (Song& song) { song.applyPresetToInstance (resolvedId, sound.instrument, sound.name); });
+            return;
+        }
+
+        juce::int64 madeId = 0;
+        const auto selectedTrack = arrange.getSelectedTrack();
+        session.edit ([&] (Song& song)
+        {
+            madeId = song.addInstrumentInstance (sound.name, sound.instrument, sound.name).id;
+            if (const auto* t = song.findTrack (selectedTrack); t != nullptr && (t->isEmptyInstrument() || t->isMidiTrack()))
+                song.assignInstrumentToTrack (selectedTrack, madeId);
+        });
+        instrumentRackPanel.selectInstance (madeId);
+    };
     instrumentPanel.onPadSelected = [this] (int pad) { patternEditor.selectPad (pad); };
     instrumentPanel.onProblem = rack.onProblem = [this] (const juce::String& message) { showProblem (message); };
     instrumentPanel.onOpenPlugin = [this] (juce::int64 insertID) { rack.open (insertID); };
@@ -789,6 +910,7 @@ void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
         component->setEnabled (! recording);
 
     updateDock();
+    instrumentRackPanel.refresh();
 
     if (auto* window = findParentComponentOfClass<juce::DocumentWindow>())
         window->setName ((session.getFile() == juce::File() ? juce::String ("Unbenannt") : session.getFile().getFileNameWithoutExtension())
@@ -889,6 +1011,7 @@ void MainComponent::showFileMenu()
     menu.addSubMenu (utf8 ("Ansichtsgröße"), sizes);
     juce::PopupMenu view;
     view.addItem (keys.label ("Editor", Action::editor), true, dockHost.isPanelWanted (DockId::Editor), [this] { setPanelOpen (DockId::Editor, ! dockHost.isPanelWanted (DockId::Editor)); });
+    view.addItem ("Instrument Rack", true, dockHost.isPanelWanted (DockId::Rack), [this] { setPanelOpen (DockId::Rack, ! dockHost.isPanelWanted (DockId::Rack)); });
     view.addItem (keys.label ("Mixer", Action::mixer), true, dockHost.isPanelWanted (DockId::Mixer), [this] { setPanelOpen (DockId::Mixer, ! dockHost.isPanelWanted (DockId::Mixer)); });
     view.addItem (keys.label ("Browser", Action::browser), true, dockHost.isPanelWanted (DockId::Browser), [this] { setPanelOpen (DockId::Browser, ! dockHost.isPanelWanted (DockId::Browser)); });
     view.addSeparator();
@@ -1660,6 +1783,13 @@ void MainComponent::setPanelOpen (DockId id, bool open)
         inspectorButton.setToggleState (open, juce::dontSendNotification);
         settings.setValue ("inspectorOpen", open);
     }
+    else if (id == DockId::Rack)
+    {
+        rackButton.setToggleState (open, juce::dontSendNotification);
+        settings.setValue ("rackOpen", open);
+        if (open)
+            instrumentRackPanel.refresh();
+    }
     else if (id == DockId::Editor)
     {
         dockButton.setToggleState (open, juce::dontSendNotification);
@@ -2148,6 +2278,8 @@ void MainComponent::resized()
     fileButton.setBounds (title.removeFromLeft (58).withSizeKeepingCentre (58, 28));
     title.removeFromLeft (6);
     openButton.setBounds (title.removeFromLeft (72).withSizeKeepingCentre (72, 28));
+    title.removeFromLeft (6);
+    rackButton.setBounds (title.removeFromLeft (58).withSizeKeepingCentre (58, 28));
     title.removeFromLeft (10);
     const int projectW = juce::jlimit (40, 220, title.getWidth() - 140);
     projectLabel.setBounds (title.removeFromLeft (juce::jmax (0, projectW)));
@@ -2246,11 +2378,57 @@ void MainComponent::resized()
 //==============================================================================
 void MainComponent::addInstrumentItems (juce::PopupMenu& menu, juce::int64 trackID)
 {
-    // Only the kinds of tracks. Built-in instruments like ABYSS & DRUMPAD live right under Instrument.
-    menu.addItem ("Instrument", [this, trackID]
+    const auto& rackList = session.getSong().instrumentRack;
+    if (! rackList.empty())
     {
-        addEmptyInstrumentTrack (trackID);
+        menu.addSectionHeader ("Aus Instrument Rack zuweisen");
+        for (const auto& inst : rackList)
+        {
+            menu.addItem (inst.name + " [" + inst.getTypeName() + "]", [this, trackID, instId = inst.id]
+            {
+                if (trackID != 0)
+                {
+                    session.finishGesture();
+                    session.edit ([trackID, instId] (Song& s) { s.assignInstrumentToTrack (trackID, instId); });
+                    playOn (trackID);
+                }
+                else
+                {
+                    createTrackForInstance (instId);
+                }
+            });
+        }
+        menu.addSeparator();
+    }
+
+    menu.addSectionHeader ("Interne Instrumente");
+    menu.addItem ("AS1 Sampler", [this, trackID]
+    {
+        Instrument s;
+        s.type = Instrument::Type::sampler;
+        addInstrumentTrack ("AS1 Sampler", std::move (s), trackID);
     });
+    menu.addItem ("AS1 Synthesizer", [this, trackID]
+    {
+        Instrument s;
+        s.type = Instrument::Type::synth;
+        addInstrumentTrack ("AS1 Synthesizer", std::move (s), trackID);
+    });
+    menu.addItem ("AS1 Drum Machine", [this, trackID]
+    {
+        addInstrumentTrack ("AS1 Drum Machine", Instrument::makeDrums (0), trackID);
+    });
+
+    juce::PopupMenu studioMenu;
+    for (int i = 0; i < (int) RecordedInstrument::getAll().size(); ++i)
+    {
+        const auto name = juce::String (RecordedInstrument::getAll()[(size_t) i].name);
+        studioMenu.addItem (name, [this, trackID, i, name]
+        {
+            addInstrumentTrack ("AS1 Sampler", RecordedInstrument::make (i), trackID);
+        });
+    }
+    menu.addSubMenu ("Studio-Instrumente", studioMenu);
 
     menu.addSeparator();
     rack.addToMenu (menu, true, [this, trackID] (const auto& entry)
@@ -2269,12 +2447,238 @@ void MainComponent::showInstrumentMenu (juce::Component& target)
     if (targetTrack == 0)
     {
         const auto sel = arrange.getSelectedTrack();
-        if (const auto* t = session.getSong().findTrack (sel); t != nullptr && t->instrument.type == Instrument::Type::empty)
+        if (const auto* t = session.getSong().findTrack (sel); t != nullptr && (t->isEmptyInstrument() || t->isInstrument()))
             targetTrack = sel;
     }
 
+    showTrackInstrumentMenu (targetTrack, target);
+}
+
+void MainComponent::showTrackInstrumentMenu (juce::int64 trackID, juce::Component& target)
+{
+    if (session.isRecording())
+        return;
+
+    const auto& song = session.getSong();
+    const auto* track = song.findTrack (trackID);
+    const bool hasLoaded = track != nullptr && track->isInstrument() && ! track->isEmptyInstrument();
+
+    const auto assignExisting = [this, trackID] (juce::int64 instId)
+    {
+        if (trackID != 0)
+        {
+            session.finishGesture();
+            session.edit ([trackID, instId] (Song& s) { s.assignInstrumentToTrack (trackID, instId); });
+            playOn (trackID);
+        }
+        else
+        {
+            createTrackForInstance (instId);
+        }
+    };
+
+    const auto loadFromLibrary = [this, trackID] (const juce::String& name, Instrument inst, const juce::String& preset)
+    {
+        const int root = inst.type == Instrument::Type::sampler ? inst.sampler.root : 60;
+        const bool isDrums = inst.type == Instrument::Type::drums;
+
+        if (trackID != 0)
+        {
+            session.finishGesture();
+            session.edit ([&] (Song& s)
+            {
+                if (auto* t = s.findTrack (trackID); t != nullptr && s.canTakeInstrument (trackID))
+                {
+                    s.giveInstrument (trackID, inst, name);
+                    s.replaceTrackInstrumentInRack (trackID, name, inst, preset);
+                }
+                else
+                {
+                    s.replaceTrackInstrumentInRack (trackID, name, inst, preset);
+                }
+            });
+            playOn (trackID);
+            if (! engine.isPlaying() && ! isDrums && arrange.getSelectedTrack() == trackID)
+            {
+                engine.handleMidi (juce::MidiMessage::noteOn (1, root, 0.8f));
+                juce::Timer::callAfterDelay (350, [safe = juce::Component::SafePointer<MainComponent> (this), root]
+                {
+                    if (safe != nullptr)
+                        safe->engine.handleMidi (juce::MidiMessage::noteOff (1, root));
+                });
+            }
+        }
+        else
+        {
+            addInstrumentTrack (name, std::move (inst));
+        }
+    };
+
+    const auto fillLibraryMenu = [this, trackID, loadFromLibrary] (juce::PopupMenu& menu)
+    {
+        menu.addItem ("AS1 Sampler", [loadFromLibrary]
+        {
+            Instrument s;
+            s.type = Instrument::Type::sampler;
+            loadFromLibrary ("AS1 Sampler", std::move (s), "Init");
+        });
+        menu.addItem ("AS1 Synthesizer", [loadFromLibrary]
+        {
+            Instrument s;
+            s.type = Instrument::Type::synth;
+            loadFromLibrary ("AS1 Synthesizer", std::move (s), "Init");
+        });
+        menu.addItem ("AS1 Drum Machine", [loadFromLibrary]
+        {
+            loadFromLibrary ("AS1 Drum Machine", Instrument::makeDrums (0), "Kit Punch");
+        });
+
+        juce::PopupMenu studioMenu;
+        for (int i = 0; i < (int) RecordedInstrument::getAll().size(); ++i)
+        {
+            const auto name = juce::String (RecordedInstrument::getAll()[(size_t) i].name);
+            studioMenu.addItem (name, [loadFromLibrary, i, name]
+            {
+                loadFromLibrary ("AS1 Sampler", RecordedInstrument::make (i), name);
+            });
+        }
+        menu.addSubMenu ("Studio-Instrumente", studioMenu);
+
+        menu.addSeparator();
+        rack.addToMenu (menu, true, [this, trackID] (const PluginLibrary::Entry& entry)
+        {
+            usePluginInstrument (entry, trackID);
+        });
+    };
+
     juce::PopupMenu menu;
-    addInstrumentItems (menu, targetTrack);
+
+    if (! hasLoaded)
+    {
+        if (! song.instrumentRack.empty())
+        {
+            menu.addSectionHeader ("Aus Instrument Rack zuweisen");
+            for (const auto& inst : song.instrumentRack)
+            {
+                menu.addItem (inst.name + " [" + inst.getTypeName() + "]",
+                              [assignExisting, id = inst.id] { assignExisting (id); });
+            }
+            menu.addSeparator();
+        }
+
+        menu.addSectionHeader (utf8 ("Instrument laden (Bibliothek → Rack)"));
+        fillLibraryMenu (menu);
+    }
+    else
+    {
+        const auto applyPreset = [this, trackID] (const Instrument& presetInst, const juce::String& label)
+        {
+            session.finishGesture();
+            session.edit ([&] (Song& s)
+            {
+                auto* t = s.findTrack (trackID);
+                if (t == nullptr)
+                    return;
+
+                if (t->instrumentInstanceId == 0)
+                    s.syncInstrumentRack();
+
+                if (t->instrumentInstanceId != 0)
+                    s.applyPresetToInstance (t->instrumentInstanceId, presetInst, label);
+                else
+                    s.replaceTrackInstrumentInRack (trackID, t->name, presetInst, label);
+            });
+            playOn (trackID);
+        };
+
+        menu.addSectionHeader ("Preset wechseln (MIDI bleibt erhalten)");
+
+        if (track->playsPlugin())
+        {
+            const auto insertID = track->inserts.empty() ? 0 : track->inserts.front().id;
+            menu.addItem (utf8 ("Plugin-Fenster öffnen"), insertID != 0, false, [this, insertID] { rack.open (insertID); });
+        }
+        else if (track->instrument.type == Instrument::Type::synth)
+        {
+            juce::PopupMenu presetsMenu;
+            for (const auto& [rawName, patch] : SynthPatch::getPresets())
+            {
+                const auto label = utf8 (rawName);
+                Instrument presetInst;
+                presetInst.type = Instrument::Type::synth;
+                presetInst.synth = patch;
+                presetsMenu.addItem (label, true, track->instrument.synth == patch, [applyPreset, presetInst, label] { applyPreset (presetInst, label); });
+            }
+            menu.addSubMenu ("Synth Presets", presetsMenu);
+        }
+        else if (track->instrument.type == Instrument::Type::sampler)
+        {
+            juce::PopupMenu studioPresets;
+            for (int i = 0; i < (int) RecordedInstrument::getAll().size(); ++i)
+            {
+                const auto label = juce::String (RecordedInstrument::getAll()[(size_t) i].name);
+                const auto presetInst = RecordedInstrument::make (i);
+                studioPresets.addItem (label, true, track->instrument.sampler.builtIn == Instrument::firstRecorded + i,
+                                       [applyPreset, presetInst, label] { applyPreset (presetInst, label); });
+            }
+            menu.addSubMenu ("Instrument Presets", studioPresets);
+            menu.addItem ("Sample laden...", [this, trackID]
+            {
+                juce::AudioFormatManager formats;
+                formats.registerBasicFormats();
+                chooser = std::make_unique<juce::FileChooser> ("Sample laden", getFolder ("sampleFolder"), formats.getWildcardForAllFormats());
+                launchChooser (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this, trackID] (const juce::FileChooser& c)
+                {
+                    if (c.getResult() == juce::File())
+                        return;
+
+                    settings.setValue ("sampleFolder", c.getResult().getParentDirectory().getFullPathName());
+                    instrumentPanel.setTrack (trackID);
+                    instrumentPanel.loadSample (c.getResult());
+                });
+            });
+        }
+        else if (track->instrument.type == Instrument::Type::drums)
+        {
+            for (int kit = 0; kit < Instrument::numKits; ++kit)
+            {
+                const auto label = juce::String ("Kit ") + Instrument::getKitName (kit);
+                const auto presetInst = Instrument::makeDrums (kit);
+                menu.addItem (label, true, track->instrument.getKit() == kit, [applyPreset, presetInst, label] { applyPreset (presetInst, label); });
+            }
+        }
+
+        // Compatible User Presets (.m4nusound)
+        if (! track->playsPlugin())
+        {
+            const auto trackType = InstrumentInstance::typeFromInstrument (track->instrument);
+            juce::PopupMenu userMenu;
+            for (const auto& sound : browser.getSoundLibrary().getSounds())
+                if (sound.file != juce::File() && InstrumentInstance::typeFromInstrument (sound.instrument) == trackType)
+                    userMenu.addItem (sound.name, [applyPreset, sound] { applyPreset (sound.instrument, sound.name); });
+
+            if (userMenu.getNumItems() > 0)
+                menu.addSubMenu ("User Presets", userMenu);
+        }
+
+        if (! song.instrumentRack.empty())
+        {
+            juce::PopupMenu rackMenu;
+            for (const auto& inst : song.instrumentRack)
+                rackMenu.addItem (inst.name + " [" + inst.getTypeName() + "]", true,
+                                  track->instrumentInstanceId == inst.id,
+                                  [assignExisting, id = inst.id] { assignExisting (id); });
+            menu.addSeparator();
+            menu.addSubMenu ("Instrument Rack zuweisen", rackMenu);
+        }
+
+        juce::PopupMenu switchMenu;
+        fillLibraryMenu (switchMenu);
+        menu.addSubMenu ("Anderes Instrument laden", switchMenu);
+    }
+
+    menu.addSeparator();
+    menu.addItem (utf8 ("Instrument Rack öffnen"), [this, trackID] { openRackForTrack (trackID); });
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withDeletionCheck (*this));
 }
 
@@ -2286,7 +2690,10 @@ void MainComponent::replaceInstrument (juce::int64 trackID, const juce::String& 
     const int root = instrument.type == Instrument::Type::sampler ? instrument.sampler.root : 60;
     const bool isDrums = instrument.type == Instrument::Type::drums;
     session.finishGesture();
-    session.edit ([&] (Song& song) { song.replaceInstrument (trackID, std::move (instrument), name); });
+    session.edit ([&] (Song& song)
+    {
+        song.replaceTrackInstrumentInRack (trackID, name, std::move (instrument), name);
+    });
 
     // One note to hear what it is
     if (! engine.isPlaying() && ! isDrums && arrange.getSelectedTrack() == trackID)
@@ -2468,9 +2875,262 @@ void MainComponent::addAudioTrack()
 void MainComponent::showTrackMenu()
 {
     juce::PopupMenu menu;
-    menu.addItem ("Audio", [this] { addAudioTrack(); });
-    menu.addItem ("Instrument", [this] { addEmptyInstrumentTrack(); });
+    menu.addSectionHeader (utf8 ("Neue Spur erstellen"));
+    menu.addItem ("Audio-Spur",      [this] { addAudioTrack(); });
+    menu.addItem ("Instrument-Spur", [this] { addEmptyInstrumentTrack(); });
+    menu.addItem ("MIDI-Spur",       [this] { addMidiTrack(); });
+    menu.addItem ("Drum-Spur",       [this] { addDrumTrack(); });
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (addTrackButton).withDeletionCheck (*this));
+}
+
+void MainComponent::addMidiTrack()
+{
+    if (session.isRecording())
+        return;
+
+    juce::int64 made = 0;
+    session.finishGesture();
+    session.edit ([&] (Song& song)
+    {
+        for (auto& track : song.tracks)
+            track.armed = false;
+
+        auto& track = song.addTrack ("MIDI " + juce::String ((int) song.tracks.size() + 1));
+        track.kind = Track::Kind::midi;
+        track.instrument.type = Instrument::Type::empty;
+        track.armed = true;
+        track.volume = -6.0f;
+        made = track.id;
+    });
+    openNotes (made);
+}
+
+void MainComponent::addDrumTrack()
+{
+    if (session.isRecording())
+        return;
+
+    juce::int64 made = 0;
+    session.finishGesture();
+    session.edit ([&] (Song& song)
+    {
+        for (auto& track : song.tracks)
+            track.armed = false;
+
+        auto drums = Instrument::makeDrums (0);
+        auto& inst = song.addInstrumentInstance ("Drum Machine", drums, "Kit Punch");
+        auto& track = song.addTrack ("Drums");
+        track.kind = Track::Kind::drum;
+        track.instrument = std::move (drums);
+        track.instrumentInstanceId = inst.id;
+        track.armed = true;
+        track.volume = -6.0f;
+        made = track.id;
+    });
+    openNotes (made);
+}
+
+void MainComponent::openRackForTrack (juce::int64 trackID)
+{
+    setPanelOpen (DockId::Rack, true);
+    dockHost.raisePanel (DockId::Rack);
+
+    if (const auto* track = session.getSong().findTrack (trackID); track != nullptr && track->instrumentInstanceId != 0)
+        instrumentRackPanel.selectInstance (track->instrumentInstanceId);
+}
+
+void MainComponent::showAddRackInstrumentMenu (juce::Component& target)
+{
+    if (session.isRecording())
+        return;
+
+    const auto addInternal = [this] (const juce::String& name, Instrument inst, const juce::String& preset)
+    {
+        juce::int64 madeId = 0;
+        const auto selected = arrange.getSelectedTrack();
+        session.finishGesture();
+        session.edit ([&] (Song& song)
+        {
+            madeId = song.addInstrumentInstance (name, std::move (inst), preset).id;
+            if (const auto* t = song.findTrack (selected); t != nullptr && (t->isEmptyInstrument() || t->isMidiTrack()))
+                song.assignInstrumentToTrack (selected, madeId);
+        });
+        instrumentRackPanel.selectInstance (madeId);
+    };
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Interne Klangerzeuger");
+    menu.addItem ("AS1 Sampler", [addInternal]
+    {
+        Instrument s;
+        s.type = Instrument::Type::sampler;
+        addInternal ("AS1 Sampler", std::move (s), "Init");
+    });
+    menu.addItem ("AS1 Synthesizer", [addInternal]
+    {
+        Instrument s;
+        s.type = Instrument::Type::synth;
+        addInternal ("AS1 Synthesizer", std::move (s), "Init");
+    });
+    menu.addItem ("AS1 Drum Machine", [addInternal]
+    {
+        addInternal ("AS1 Drum Machine", Instrument::makeDrums (0), "Kit Punch");
+    });
+
+    juce::PopupMenu realInst;
+    for (int i = 0; i < (int) RecordedInstrument::getAll().size(); ++i)
+    {
+        const auto name = juce::String (RecordedInstrument::getAll()[(size_t) i].name);
+        realInst.addItem (name, [addInternal, i, name]
+        {
+            addInternal (name, RecordedInstrument::make (i), name);
+        });
+    }
+    menu.addSubMenu ("Studio-Instrumente", realInst);
+
+    menu.addSeparator();
+    rack.addToMenu (menu, true, [this] (const PluginLibrary::Entry& entry)
+    {
+        usePluginInstrument (entry, 0);
+    });
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withDeletionCheck (*this));
+}
+
+void MainComponent::openRackEditor (juce::int64 instanceId)
+{
+    const auto& song = session.getSong();
+    const auto* inst = song.findInstrumentInstance (instanceId);
+    if (inst == nullptr)
+        return;
+
+    auto tracks = song.getTracksForInstance (instanceId);
+
+    if (tracks.empty())
+    {
+        createTrackForInstance (instanceId);
+        tracks = session.getSong().getTracksForInstance (instanceId);
+    }
+
+    if (tracks.empty())
+        return;
+
+    const auto trackID = tracks.front();
+    const auto* track = session.getSong().findTrack (trackID);
+    if (track == nullptr)
+        return;
+
+    if (track->playsPlugin() && ! track->inserts.empty())
+    {
+        rack.open (track->inserts.front().id);
+        return;
+    }
+
+    arrange.select (trackID, 0);
+    openInstruments.insert (trackID);
+    setPanelOpen (DockId::Editor, true);
+    updateDock();
+}
+
+void MainComponent::createTrackForInstance (juce::int64 instanceId)
+{
+    if (session.isRecording())
+        return;
+
+    const auto* inst = session.getSong().findInstrumentInstance (instanceId);
+    if (inst == nullptr)
+        return;
+
+    juce::int64 madeTrack = 0;
+    session.finishGesture();
+    session.edit ([&] (Song& song)
+    {
+        for (auto& t : song.tracks)
+            t.armed = false;
+
+        const auto* current = song.findInstrumentInstance (instanceId);
+        if (current == nullptr)
+            return;
+
+        auto& track = song.addTrack (current->name);
+        track.kind = current->isDrumInstrument() ? Track::Kind::drum : Track::Kind::instrument;
+        track.instrument.type = Instrument::Type::empty;
+        track.armed = true;
+        track.volume = -6.0f;
+        madeTrack = track.id;
+        song.assignInstrumentToTrack (madeTrack, instanceId);
+    });
+
+    if (madeTrack != 0)
+        openNotes (madeTrack);
+}
+
+void MainComponent::usePreset (const NamedSound& preset, juce::int64 trackID)
+{
+    if (session.isRecording())
+        return;
+
+    const auto& currentSong = session.getSong();
+    const auto* track = currentSong.findTrack (trackID);
+
+    juce::int64 targetInstId = 0;
+    if (track != nullptr && track->instrumentInstanceId != 0)
+        targetInstId = track->instrumentInstanceId;
+    else if (track != nullptr && track->isInstrument() && ! track->isEmptyInstrument() && ! track->playsPlugin())
+    {
+        session.edit ([] (Song& song) { song.syncInstrumentRack(); });
+        if (const auto* refreshed = session.getSong().findTrack (trackID))
+            targetInstId = refreshed->instrumentInstanceId;
+    }
+    else if (instrumentRackPanel.getSelectedInstance() != 0)
+    {
+        targetInstId = instrumentRackPanel.getSelectedInstance();
+    }
+
+    if (const auto* target = session.getSong().findInstrumentInstance (targetInstId))
+    {
+        if (! target->isPresetCompatible (preset.instrument))
+        {
+            tell (utf8 ("Preset \"") + preset.name + utf8 ("\" passt zu ")
+                  + InstrumentInstance::getParentInstrumentName (preset.instrument)
+                  + utf8 (" (nicht zu ") + target->name + ").");
+            return;
+        }
+
+        session.finishGesture();
+        session.edit ([&] (Song& song) { song.applyPresetToInstance (targetInstId, preset.instrument, preset.name); });
+        if (trackID != 0 && track != nullptr && track->instrumentInstanceId == targetInstId)
+            arrange.select (trackID, 0);
+        return;
+    }
+
+    // Empty Instrument or MIDI track: load the matching parent instrument with this preset into the Rack.
+    if (track != nullptr && (track->isEmptyInstrument() || track->isMidiTrack()))
+    {
+        const auto parentName = juce::String (InstrumentInstance::getParentInstrumentName (preset.instrument));
+        session.finishGesture();
+        session.edit ([&] (Song& song)
+        {
+            song.replaceTrackInstrumentInRack (trackID, parentName, preset.instrument, preset.name);
+        });
+        arrange.select (trackID, 0);
+        return;
+    }
+
+    tell (utf8 ("Bitte zuerst ") + InstrumentInstance::getParentInstrumentName (preset.instrument)
+          + utf8 (" im Instrument Rack laden oder auswählen, um das Preset \"") + preset.name + "\" zu laden.");
+}
+
+void MainComponent::usePluginInstrument (const PluginLibrary::Entry& entry, juce::int64 trackID)
+{
+    if (session.isRecording())
+        return;
+
+    const auto* track = session.getSong().findTrack (trackID);
+    if (track != nullptr && track->isInstrument())
+        rack.replaceInstrument (trackID, entry);
+    else
+        rack.addInstrumentTrack (entry, [this] (juce::int64 made) { arrange.select (made, 0); });
 }
 
 void MainComponent::addEmptyInstrumentTrack (juce::int64 emptyTrack)
@@ -2500,14 +3160,20 @@ void MainComponent::addInstrumentTrack (const juce::String& name, Instrument ins
                 other.armed = other.id == emptyTrack;
 
             song.replaceInstrument (emptyTrack, instrument, name);
+            if (waiting->kind != Track::Kind::midi)
+                waiting->kind = instrument.type == Instrument::Type::drums ? Track::Kind::drum : Track::Kind::instrument;
             waiting->armed = true;
             made = emptyTrack;
+            song.syncInstrumentRack();
             return;
         }
 
         if (song.giveInstrument (emptyTrack, instrument, name))
         {
+            if (auto* t = song.findTrack (emptyTrack))
+                t->kind = instrument.type == Instrument::Type::drums ? Track::Kind::drum : Track::Kind::instrument;
             made = emptyTrack;
+            song.syncInstrumentRack();
             return;
         }
 
@@ -2515,10 +3181,12 @@ void MainComponent::addInstrumentTrack (const juce::String& name, Instrument ins
             track.armed = false;
 
         auto& track = song.addTrack (name);
+        track.kind = instrument.type == Instrument::Type::drums ? Track::Kind::drum : Track::Kind::instrument;
         track.instrument = std::move (instrument);
         track.armed = true; // ready to play and record right away
         track.volume = -6.0f; // room for the other tracks, so the master does not clip
         made = track.id;
+        song.syncInstrumentRack();
     });
     openNotes (made);
 }
@@ -2772,7 +3440,14 @@ void MainComponent::updateDock()
 void MainComponent::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& message)
 {
     if (! controls.take (message))
+    {
+        const auto liveTrackId = arrange.getSelectedTrack();
+        if (const auto* track = session.getSong().findTrack (liveTrackId))
+            if (track->midiChannel > 0 && message.getChannel() > 0 && message.getChannel() != track->midiChannel)
+                return;
+
         engine.handleMidi (message);
+    }
 }
 
 void MainComponent::openMidiInputs()

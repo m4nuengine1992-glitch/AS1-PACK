@@ -85,6 +85,8 @@ set(M4NU_ENGINE_SOURCES
     Source/engine/Resampler.cpp
     Source/engine/Resampler.h
     Source/engine/Song.cpp
+    Source/engine/InstrumentRack.cpp
+    Source/engine/InstrumentRack.h
     Source/engine/AudioAnalysis.cpp
     Source/engine/BeatMap.cpp
     Source/engine/BeatMap.h
@@ -256,6 +258,8 @@ if(M4NU_BUILD_APP)
         Source/ui/ControlPanel.h
         Source/ui/InstrumentPanel.cpp
         Source/ui/InstrumentPanel.h
+        Source/ui/InstrumentRackPanel.cpp
+        Source/ui/InstrumentRackPanel.h
         Source/ui/PatternEditor.cpp
         Source/ui/MixerView.cpp
         Source/ui/MixerView.h

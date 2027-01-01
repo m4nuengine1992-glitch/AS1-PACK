@@ -60,6 +60,14 @@ Song Session::getSongWithPlugins() const
     auto copy = song;
     engine.getPlugins().storeStates (copy);
 
+    for (const auto& track : copy.tracks)
+        if (track.playsPlugin() && ! track.inserts.empty() && track.instrumentInstanceId != 0)
+            if (auto* inst = copy.findInstrumentInstance (track.instrumentInstanceId))
+            {
+                inst->pluginKey = track.inserts.front().plugin;
+                inst->parameterState = track.inserts.front().state;
+            }
+
     for (auto& mix : copy.mixes)
         if (const auto states = mixStates.find (mix.id); states != mixStates.end())
             for (auto& channel : mix.channels)

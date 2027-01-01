@@ -1953,18 +1953,31 @@ void ArrangeView::repeatSelection (int times)
 void ArrangeView::itemDropped (const SourceDetails& details)
 {
     const auto* dragged = Browser::getDragged (details);
+    if (dragged == nullptr)
+        return;
+
     const auto& tracks = session.getSong().tracks;
     const int index = trackAt (details.localPosition.y);
+    const juce::int64 targetTrack = juce::isPositiveAndBelow (index, (int) tracks.size()) ? tracks[(size_t) index].id : 0;
 
     if (dragged->midi != nullptr)
     {
         if (onMidiDropped)
-            onMidiDropped (*dragged->midi, juce::isPositiveAndBelow (index, (int) tracks.size()) ? tracks[(size_t) index].id : 0, getDropTime (details.localPosition.x));
+            onMidiDropped (*dragged->midi, targetTrack, getDropTime (details.localPosition.x));
+    }
+    else if (dragged->plugin.has_value())
+    {
+        if (onPluginDropped)
+            onPluginDropped (*dragged->plugin, targetTrack);
     }
     else if (! dragged->sound.has_value())
+    {
         filesDropped ({ dragged->file.getFullPathName() }, details.localPosition.x, details.localPosition.y);
+    }
     else if (onSoundDropped)
-        onSoundDropped (*dragged->sound, juce::isPositiveAndBelow (index, (int) tracks.size()) ? tracks[(size_t) index].id : 0);
+    {
+        onSoundDropped (*dragged->sound, targetTrack);
+    }
 }
 
 void ArrangeView::filesDropped (const juce::StringArray& files, int x, int y)

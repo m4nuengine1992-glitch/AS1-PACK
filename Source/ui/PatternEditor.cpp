@@ -1351,11 +1351,13 @@ PatternEditor::PatternEditor (Session& s, PlaybackEngine& e)  : session (s), eng
         addChildComponent (target);
     }
 
-    instrumentButton.setTooltip (utf8 ("Instrument wählen: ABYSS, DRUMPAD, echte Instrumente oder Sample laden"));
-    instrumentButton.onClick = [this] { if (onInstrument) onInstrument (instrumentButton); };
+    instrumentButton.setTooltip (utf8 ("Instrument aus Bibliothek oder Instrument Rack für diese Spur wählen"));
+    instrumentButton.onClick = [this] { if (onInstrumentButton) onInstrumentButton (trackID, instrumentButton); };
     instrumentButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
     stepsButton.onClick = [this] { showGrid (true); };
     rollButton.onClick = [this] { showGrid (false); };
+    transposeButton.setTooltip (utf8 ("Ausgewählte oder alle Noten transponieren (±1 HT / ±1 Oktave)"));
+    transposeButton.onClick = [this] { showTransposeMenu(); };
 
     for (int i = 0; i < 5; ++i)
         length.addItem (juce::String (1 << i) + (i == 0 ? " Takt" : " Takte"), 1 << i);
@@ -1483,7 +1485,7 @@ PatternEditor::PatternEditor (Session& s, PlaybackEngine& e)  : session (s), eng
     stepHint.setColour (juce::Label::textColourId, Colours::dim);
 
     for (auto* component : std::initializer_list<juce::Component*> { &scaleRoot, &scale, &fitButton, &chord, &rolls, &chance, &arpeggioButton, &humaniseButton, &midiButton,
-                                                                    &quantiseButton, &recordGridButton, &swingLabel, &swing })
+                                                                    &quantiseButton, &transposeButton, &recordGridButton, &swingLabel, &swing })
     {
         component->setWantsKeyboardFocus (false);
         addChildComponent (component);
@@ -1567,6 +1569,34 @@ void PatternEditor::showMidiMenu()
     menu.addItem ("Pattern exportieren...", clipID != 0, false, [this] { if (onSaveMidi) onSaveMidi (false); });
     menu.addItem ("Alle Spuren exportieren...", [this] { if (onSaveMidi) onSaveMidi (true); });
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (moreButton).withDeletionCheck (*this));
+}
+
+void PatternEditor::showTransposeMenu()
+{
+    if (clipID == 0 || session.isRecording())
+        return;
+
+    const auto apply = [this] (int semitones)
+    {
+        if (roll.isVisible() && ! roll.getSelection().empty())
+        {
+            roll.transposeSelection (semitones);
+            return;
+        }
+
+        editClip ([semitones] (Song&, NoteClip& clip)
+        {
+            for (auto& n : clip.notes)
+                n.pitch = juce::jlimit (0, 127, n.pitch + semitones);
+        });
+    };
+
+    juce::PopupMenu menu;
+    menu.addItem ("+12 Halbtöne (1 Oktave hoch)",  [apply] { apply (12); });
+    menu.addItem ("+1 Halbton hoch",               [apply] { apply (1); });
+    menu.addItem ("-1 Halbton tief",               [apply] { apply (-1); });
+    menu.addItem ("-12 Halbtöne (1 Oktave tief)",  [apply] { apply (-12); });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (transposeButton).withDeletionCheck (*this));
 }
 
 void PatternEditor::showNoteMenu()
@@ -1780,16 +1810,34 @@ void PatternEditor::refresh()
     stepsButton.setVisible (drums);
     rollButton.setVisible (drums);
     instrumentButton.setEnabled (! session.isRecording());
-    instrumentButton.setButtonText (track == nullptr ? utf8 ("Kein Sound")
-                                  : track->isEmptyInstrument() ? utf8 ("Kein Sound")
-                                  : track->playsPlugin() ? (track->inserts.empty() ? juce::String ("Plugin") : track->inserts.front().name)
-                                  : track->instrument.getSoundName());
+
+    juce::String activeInstrumentText = utf8 ("Instrument / Sound wählen");
+    bool hasLoadedInstrument = false;
+    if (track != nullptr && ! track->isEmptyInstrument())
+    {
+        hasLoadedInstrument = true;
+        if (const auto* inst = session.getSong().findInstrumentInstance (track->instrumentInstanceId))
+        {
+            activeInstrumentText = inst->name;
+            if (inst->presetName.isNotEmpty() && inst->presetName != inst->name && inst->presetName != "Init")
+                activeInstrumentText << utf8 (" · ") << inst->presetName;
+        }
+        else if (track->playsPlugin())
+            activeInstrumentText = track->inserts.empty() ? juce::String ("Plugin") : track->inserts.front().name;
+        else
+            activeInstrumentText = track->instrument.getSoundName();
+    }
+    instrumentButton.setButtonText (activeInstrumentText);
+    instrumentButton.setTooltip (utf8 (hasLoadedInstrument
+        ? "Aktives Instrument & Preset wechseln oder im Instrument Rack öffnen (MIDI-Noten bleiben erhalten)"
+        : "Instrument aus Bibliothek oder Instrument Rack für diese Spur wählen"));
 
     stepsButton.setToggleState (showSteps, juce::dontSendNotification);
     rollButton.setToggleState (! showSteps, juce::dontSendNotification);
     steps.setVisible (showSteps);
     roll.setVisible (! showSteps);
     quantiseButton.setEnabled (clip != nullptr);
+    transposeButton.setEnabled (clip != nullptr && ! drums);
 
     for (size_t i = 0; i < variants.size(); ++i)
     {
@@ -1806,8 +1854,17 @@ void PatternEditor::refresh()
     arpeggioButton.setEnabled (clip != nullptr && ! clip->notes.empty());
     humaniseButton.setEnabled (clip != nullptr && ! clip->notes.empty());
 
-    for (auto* component : std::initializer_list<juce::Component*> { &scaleRoot, &scale, &fitButton, &chord, &arpeggioButton, &rolls, &chance,
-                                                                    &quantiseButton, &recordGridButton, &swingLabel, &swing, &humaniseButton, &midiButton })
+    const bool showMidiAssist = ! showSteps && ! drums;
+    quantiseButton.setVisible (true);
+    swingLabel.setVisible (true);
+    swing.setVisible (true);
+    transposeButton.setVisible (showMidiAssist);
+    scaleRoot.setVisible (showMidiAssist);
+    scale.setVisible (showMidiAssist);
+    fitButton.setVisible (showMidiAssist);
+    chord.setVisible (showMidiAssist);
+
+    for (auto* component : std::initializer_list<juce::Component*> { &arpeggioButton, &rolls, &chance, &recordGridButton, &humaniseButton, &midiButton })
         component->setVisible (false);
 
     stepHint.setVisible (showSteps);
@@ -1879,7 +1936,7 @@ void PatternEditor::paintOverChildren (juce::Graphics& g)
     {
         g.setColour (Colours::dim);
         g.setFont (juce::FontOptions (14.0f));
-        g.drawText (utf8 ("Leere Spur. Sound, Sample oder MIDI aus dem Browser hierher ziehen."), roll.juce::Component::getBounds(), juce::Justification::centred);
+        g.drawText (utf8 ("Instrumenten- oder MIDI-Spur wählen, um MIDI-Noten zu bearbeiten."), roll.juce::Component::getBounds(), juce::Justification::centred);
     }
 
     if (dropping)
@@ -1891,21 +1948,22 @@ void PatternEditor::paintOverChildren (juce::Graphics& g)
 
 bool PatternEditor::isInterestedInFileDrag (const juce::StringArray& files)
 {
-    return ! session.isRecording() && files.size() == 1 && (SampleIndex::isSample (juce::File (files[0])) || SampleIndex::isMidi (juce::File (files[0])));
+    // Piano Roll is strictly for MIDI editing, never audio sample or instrument browsing.
+    return ! session.isRecording() && files.size() == 1 && SampleIndex::isMidi (juce::File (files[0]));
 }
 
 void PatternEditor::filesDropped (const juce::StringArray& files, int, int)
 {
     showDrop (false);
 
-    if (onFileDropped)
+    if (onFileDropped && ! files.isEmpty() && SampleIndex::isMidi (juce::File (files[0])))
         onFileDropped (juce::File (files[0]));
 }
 
 bool PatternEditor::isInterestedInDragSource (const SourceDetails& details)
 {
     const auto* dragged = Browser::getDragged (details);
-    return dragged != nullptr && ! session.isRecording();
+    return dragged != nullptr && ! session.isRecording() && (dragged->midi != nullptr || SampleIndex::isMidi (dragged->file));
 }
 
 void PatternEditor::itemDropped (const SourceDetails& details)
@@ -1913,15 +1971,16 @@ void PatternEditor::itemDropped (const SourceDetails& details)
     showDrop (false);
     const auto* dragged = Browser::getDragged (details);
 
+    if (dragged == nullptr)
+        return;
+
     if (dragged->midi != nullptr)
     {
         if (onMidiDropped)
             onMidiDropped (*dragged->midi);
     }
-    else if (! dragged->sound.has_value())
+    else if (SampleIndex::isMidi (dragged->file))
         filesDropped ({ dragged->file.getFullPathName() }, 0, 0);
-    else if (onSoundDropped)
-        onSoundDropped (*dragged->sound);
 }
 
 void PatternEditor::resized()
@@ -1929,44 +1988,65 @@ void PatternEditor::resized()
     auto area = getLocalBounds();
     juce::Rectangle<int> row;
 
-    // In a narrow window the controls go on in the next line.
+    // In a narrow window the controls wrap cleanly to the next line.
     const auto place = [&] (juce::Component& component, int width, int gap = 5)
     {
         if (row.getWidth() < width && row.getWidth() < getWidth())
         {
-            row = area.removeFromTop (26);
+            row = area.removeFromTop (24);
             area.removeFromTop (4);
         }
 
         component.setBounds (row.removeFromLeft (width));
         row.removeFromLeft (gap);
     };
-    const bool narrow = getWidth() < 1010;
 
-    place (instrumentButton, juce::jlimit (110, 170, getWidth() / 7), 10);
+    place (instrumentButton, juce::jlimit (100, 155, getWidth() / 7), 8);
 
     if (stepsButton.isVisible())
-        place (stepsButton, 56, 2);
+        place (stepsButton, 52, 2);
 
     if (rollButton.isVisible())
-        place (rollButton, 80, 10);
+        place (rollButton, 76, 8);
 
-    place (length, 88);
+    place (length, 82);
 
     for (size_t i = 0; i < variants.size(); ++i)
-        place (variants[i], 26, i + 1 < variants.size() ? 2 : 8);
+        place (variants[i], 24, i + 1 < variants.size() ? 2 : 6);
 
-    place (grid, 100);
-    place (moreButton, 62, 8);
+    place (grid, 88);
+    place (quantiseButton, 56);
+    place (swingLabel, 40, 2);
+    place (swing, 92, 6);
 
-    if (! narrow)
+    if (transposeButton.isVisible())
+        place (transposeButton, 58, 6);
+
+    place (moreButton, 56, 6);
+
+    // Second row: Scale Highlighting & Chord Assistance when editing MIDI notes
+    if (scale.isVisible())
+    {
+        row = area.removeFromTop (24);
+        area.removeFromTop (4);
+        scaleRoot.setBounds (row.removeFromLeft (52));
+        row.removeFromLeft (4);
+        scale.setBounds (row.removeFromLeft (124));
+        row.removeFromLeft (4);
+        fitButton.setBounds (row.removeFromLeft (74));
+        row.removeFromLeft (8);
+        chord.setBounds (row.removeFromLeft (120));
+        row.removeFromLeft (8);
         title.setBounds (row);
+    }
     else
-        title.setBounds ({});
+    {
+        title.setBounds (row);
+    }
 
     if (stepHint.isVisible())
     {
-        row = area.removeFromTop (22);
+        row = area.removeFromTop (20);
         stepHint.setBounds (row);
     }
 

@@ -184,9 +184,8 @@ public:
     std::function<void (juce::int64 trackID)> onSound;
     std::function<void()> onLoadMidi;
     std::function<void (bool wholeSong)> onSaveMidi;
-    std::function<void (juce::Component& button)> onInstrument;     // a menu with the sounds for this track
+    std::function<void (juce::int64 trackID, juce::Component& button)> onInstrumentButton; // unified Library/Rack/Preset selector
     std::function<void (const juce::File&)> onFileDropped;
-    std::function<void (const NamedSound&)> onSoundDropped;
     std::function<void (const FactoryMidi&)> onMidiDropped;
 
     /** clipID 0: nothing selected yet, the first click makes a pattern. */
@@ -234,6 +233,7 @@ private:
     void showHumaniseMenu();
     void showMidiMenu();
     void showNoteMenu();
+    void showTransposeMenu();
     void showVariantMenu (int number);
 
     Session& session;
@@ -241,7 +241,7 @@ private:
     juce::int64 trackID = 0, clipID = 0;
     bool stepsForDrums = true, dropping = false;
 
-    juce::TextButton instrumentButton, stepsButton { "Steps" }, rollButton { "Piano Roll" }, quantiseButton { "Quantisieren" }, recordGridButton, moreButton { "Noten" };
+    juce::TextButton instrumentButton, stepsButton { "Steps" }, rollButton { "Piano Roll" }, quantiseButton { "Quant." }, transposeButton { "Transp." }, recordGridButton, moreButton { "Noten" };
     juce::ComboBox length, grid;
     std::array<Stage::MenuButton, Track::numVariants> variants;     // A to D
     juce::TextButton fitButton { "Anpassen" }, arpeggioButton { "Arpeggio" }, humaniseButton { "Humanize" }, midiButton { "MIDI" };

@@ -73,9 +73,13 @@ struct SamplerSettings
     int builtIn = -1;           // a factory sound instead of the file, numbered like those of the pads. -1: none
     double start = 0.0, end = 0.0;
     int root = 60;
-    float volume = 0.0f, tune = 0.0f, attack = 0.001f, release = 0.1f;
+    float volume = 0.0f, tune = 0.0f, attack = 0.001f, decay = 0.4f, sustain = 1.0f, release = 0.1f;
     float glide = 0.0f;         // seconds from one pitch to the next while keys overlap. 0: off
-    bool oneShot = false, mono = false;
+    bool oneShot = false, mono = false, reverse = false, loop = false;
+    double loopStart = 0.0, loopEnd = 0.0;
+
+    /** Estimates the fundamental MIDI note (24..96) of a tonal sample; falls back to 60 (C4). */
+    static int detectRootNote (const juce::AudioBuffer<float>& buffer, double sampleRate) noexcept;
 
     bool operator== (const SamplerSettings&) const = default;
 };

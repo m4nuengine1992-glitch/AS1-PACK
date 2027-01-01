@@ -248,9 +248,11 @@ void TrackHeader::refresh (bool isSelected)
                        : track->role == Track::Role::pads ? juce::String ("Pads")
                        : track->role == Track::Role::effect ? juce::String ("Effekt")
                        : track->role == Track::Role::master ? juce::String ("Master")
-                       : track->isInstrument() ? getKindName (track->instrument.type)
-                       : track->inputRight >= 0 ? "Ein " + juce::String (track->inputLeft + 1) + "/" + juce::String (track->inputRight + 1)
-                                                : "Ein " + juce::String (track->inputLeft + 1));
+                       : track->isMidiTrack() ? (track->isEmptyInstrument() ? juce::String ("MIDI") : "MIDI: " + getKindName (track->instrument.type))
+                       : track->isDrumTrack() ? (track->playsPlugin() && ! track->inserts.empty() ? track->inserts.front().name : juce::String ("Drums"))
+                       : track->isInstrument() ? (track->playsPlugin() && ! track->inserts.empty() ? track->inserts.front().name : getKindName (track->instrument.type))
+                       : track->inputRight >= 0 ? "Audio " + juce::String (track->inputLeft + 1) + "/" + juce::String (track->inputRight + 1)
+                                                : "Audio " + juce::String (track->inputLeft + 1));
     repaint();
 }
 

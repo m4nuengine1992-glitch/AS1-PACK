@@ -8,6 +8,7 @@
 #include "Browser.h"
 #include "InspectorPanel.h"
 #include "InstrumentPanel.h"
+#include "InstrumentRackPanel.h"
 #include "MixerView.h"
 #include "AudioEditor.h"
 #include "ExportPanel.h"
@@ -63,6 +64,14 @@ private:
     void showTrackMenu();
     void addInstrumentTrack (const juce::String& name, Instrument, juce::int64 emptyTrack = 0);
     void addEmptyInstrumentTrack (juce::int64 emptyTrack = 0);
+    void addMidiTrack();
+    void addDrumTrack();
+    void openRackForTrack (juce::int64 trackID);
+    void showAddRackInstrumentMenu (juce::Component& target);
+    void openRackEditor (juce::int64 instanceId);
+    void createTrackForInstance (juce::int64 instanceId);
+    void usePreset (const NamedSound&, juce::int64 trackID);
+    void usePluginInstrument (const PluginLibrary::Entry&, juce::int64 trackID);
     void showBusTrack (juce::int64 trackID);
     void useFile (const juce::File&, juce::int64 trackID, double seconds);
     void useSound (const NamedSound&, juce::int64 trackID);
@@ -77,6 +86,7 @@ private:
     void showRecordMenu();
     void playOn (juce::int64 trackID);          // the next notes sound on this track
     void showInstrumentMenu (juce::Component& target);
+    void showTrackInstrumentMenu (juce::int64 trackID, juce::Component& target); // unified Library + Rack + Preset selector
     void showSoundMenu (juce::int64 trackID, juce::Component& target);      // another instrument for the notes of a track
     void replaceInstrument (juce::int64 trackID, const juce::String& name, Instrument);
     void loadIntoRoll (juce::int64 trackID, const juce::File&);
@@ -175,7 +185,7 @@ private:
 
     Stage::MenuButton recordButton, undoButton, redoButton;
     juce::TextButton fileButton, startButton, playButton, stopButton,
-                     metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, mixerButton, pocketButton, lyricsButton, mixerChannelsButton, mixerWidthButton, browserButton, inspectorButton, snapButton, monitorButton, addTrackButton, openButton;
+                     metronomeButton, countInButton, loopButton, punchButton, typingButton, dockButton, mixerButton, pocketButton, lyricsButton, mixerChannelsButton, mixerWidthButton, browserButton, inspectorButton, rackButton, snapButton, monitorButton, addTrackButton, openButton;
     std::array<juce::TextButton, 3> workspaceButtons;
     juce::Label brandName, brandSub, projectLabel, cpuLabel, latencyLabel, rasterLabel, songLabel, saveLabel;
     Stage::ArrowButton recordMenuButton;            // everything about recording, beside the button that starts it
@@ -201,6 +211,7 @@ private:
     InspectorPanel inspector { session, arrange };
     MixStage mixStage { session, engine };
     Browser browser;
+    InstrumentRackPanel instrumentRackPanel { session, engine, rack };
 
     struct ArrangePane final : public juce::Component
     {

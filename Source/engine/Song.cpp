@@ -1028,6 +1028,16 @@ void Song::forEachFile (const std::function<void (juce::File&)>& visit)
             visit (track.frozen);
     }
 
+    for (auto& inst : instrumentRack)
+    {
+        for (auto& pad : inst.instrument.pads)
+            if (pad.file != juce::File())
+                visit (pad.file);
+
+        if (inst.instrument.sampler.file != juce::File())
+            visit (inst.instrument.sampler.file);
+    }
+
     for (auto& marker : markers)
         if (const auto place = moved.find (marker.file.getFullPathName()); place != moved.end())
             marker.file = place->second;
@@ -1202,10 +1212,22 @@ void writeInstrument (juce::XmlElement& parent, const Instrument& instrument, co
         xml->setAttribute ("volume", exact (s.volume));
         xml->setAttribute ("tune", exact (s.tune));
         xml->setAttribute ("attack", exact (s.attack));
+        if (! juce::exactlyEqual (s.decay, 0.4f))
+            xml->setAttribute ("decay", exact (s.decay));
+        if (! juce::exactlyEqual (s.sustain, 1.0f))
+            xml->setAttribute ("sustain", exact (s.sustain));
         xml->setAttribute ("release", exact (s.release));
         xml->setAttribute ("glide", exact (s.glide));
         xml->setAttribute ("oneShot", s.oneShot ? 1 : 0);
         xml->setAttribute ("mono", s.mono ? 1 : 0);
+        if (s.reverse)
+            xml->setAttribute ("reverse", 1);
+        if (s.loop)
+            xml->setAttribute ("loop", 1);
+        if (s.loopStart > 0.0)
+            xml->setAttribute ("loopStart", exact (s.loopStart));
+        if (s.loopEnd > 0.0)
+            xml->setAttribute ("loopEnd", exact (s.loopEnd));
     }
     else if (instrument.type == Type::plugin)
     {
@@ -1310,10 +1332,16 @@ Instrument readInstrument (const juce::XmlElement& parent, const juce::File& fol
         s.volume = (float) number (*sampler, "volume", 0.0, Song::silentDb, 12.0);
         s.tune = (float) number (*sampler, "tune", 0.0, -24.0, 24.0);
         s.attack = (float) number (*sampler, "attack", 0.001, 0.001, 5.0);
+        s.decay = (float) number (*sampler, "decay", 0.4, 0.01, 5.0);
+        s.sustain = (float) number (*sampler, "sustain", 1.0, 0.0, 1.0);
         s.release = (float) number (*sampler, "release", 0.1, 0.005, 5.0);
         s.glide = (float) number (*sampler, "glide", 0.0, 0.0, 1.0);
         s.oneShot = sampler->getBoolAttribute ("oneShot");
         s.mono = sampler->getBoolAttribute ("mono");
+        s.reverse = sampler->getBoolAttribute ("reverse");
+        s.loop = sampler->getBoolAttribute ("loop");
+        s.loopStart = number (*sampler, "loopStart", 0.0, 0.0, longest);
+        s.loopEnd = number (*sampler, "loopEnd", 0.0, 0.0, longest);
     }
     else if (const auto* synth = parent.getChildByName ("SYNTH"))
     {
@@ -1757,6 +1785,24 @@ std::unique_ptr<juce::XmlElement> Song::toXml (const juce::File& projectFolder) 
     {
         auto* t = xml->createNewChildElement ("TRACK");
         t->setAttribute ("name", track.name);
+
+        if (track.kind != Track::Kind::audio)
+        {
+            static constexpr const char* kindNames[] { "audio", "instrument", "midi", "drum" };
+            t->setAttribute ("kind", kindNames[(int) track.kind]);
+        }
+
+        if (track.midiChannel > 0)
+            t->setAttribute ("midiChannel", track.midiChannel);
+
+        if (track.instrumentInstanceId != 0)
+        {
+            const auto it = std::find_if (instrumentRack.begin(), instrumentRack.end(),
+                                          [id = track.instrumentInstanceId] (const auto& inst) { return inst.id == id; });
+            if (it != instrumentRack.end())
+                t->setAttribute ("instrumentInstance", (int) (it - instrumentRack.begin()));
+        }
+
         writeChannel (*t, track, tracks);
         t->setAttribute ("solo", track.solo ? 1 : 0);
         t->setAttribute ("armed", track.armed ? 1 : 0);
@@ -1814,6 +1860,34 @@ std::unique_ptr<juce::XmlElement> Song::toXml (const juce::File& projectFolder) 
             v->setAttribute ("patternLength", exact (variant.patternLength));
             v->setAttribute ("swing", exact (variant.swing));
             writeNotes (*v, variant.notes);
+        }
+    }
+
+    if (! instrumentRack.empty())
+    {
+        auto* rackEl = xml->createNewChildElement ("INSTRUMENT_RACK");
+        static constexpr const char* instTypeNames[] { "sampler", "synth", "drumMachine", "plugin" };
+        const auto trackIndexOf = [this] (juce::int64 id)
+        {
+            return (int) (std::find_if (tracks.begin(), tracks.end(), [=] (const auto& tr) { return tr.id == id; }) - tracks.begin());
+        };
+
+        for (const auto& inst : instrumentRack)
+        {
+            auto* el = rackEl->createNewChildElement ("INSTANCE");
+            el->setAttribute ("name", inst.name);
+            el->setAttribute ("type", instTypeNames[(int) inst.type]);
+            if (inst.presetName.isNotEmpty())
+                el->setAttribute ("preset", inst.presetName);
+            if (inst.pluginKey.isNotEmpty())
+                el->setAttribute ("plugin", inst.pluginKey);
+            if (inst.audioOutput != 0)
+                el->setAttribute ("audioOutput", trackIndexOf (inst.audioOutput));
+            if (inst.midiInputChannel > 0)
+                el->setAttribute ("midiChannel", inst.midiInputChannel);
+            writeInstrument (*el, inst.instrument, projectFolder);
+            if (! inst.parameterState.isEmpty())
+                el->createNewChildElement ("STATE")->addTextElement (inst.parameterState.toBase64Encoding());
         }
     }
 
@@ -1888,6 +1962,12 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
         track.role = t->getStringAttribute ("role") == "group" ? Track::Role::group
                    : t->getStringAttribute ("role") == "effect" ? Track::Role::effect
                    : t->getStringAttribute ("role") == "pads" ? Track::Role::pads : Track::Role::track;
+        const auto kindStr = t->getStringAttribute ("kind");
+        track.kind = kindStr == "instrument" ? Track::Kind::instrument
+                   : kindStr == "midi"       ? Track::Kind::midi
+                   : kindStr == "drum"       ? Track::Kind::drum
+                                             : Track::Kind::audio;
+        track.midiChannel = juce::jlimit (0, 16, t->getIntAttribute ("midiChannel"));
         track.pads = track.role == Track::Role::pads ? t->getIntAttribute ("pads") & ((1 << Instrument::numPads) - 1) : 0;
         readChannel (*t, track, song.nextID);
         track.solo = t->getBoolAttribute ("solo");
@@ -1997,6 +2077,43 @@ juce::Result Song::fromXml (const juce::XmlElement& xml, const juce::File& proje
     for (const auto* m : xml.getChildWithTagNameIterator ("MIX"))
         if (const int place = m->getIntAttribute ("index", -1); juce::isPositiveAndBelow (place, numMixes))
             readMix (*m, song, song.mixes[(size_t) place]);
+
+    if (const auto* rackEl = xml.getChildByName ("INSTRUMENT_RACK"))
+    {
+        for (const auto* el : rackEl->getChildWithTagNameIterator ("INSTANCE"))
+        {
+            auto& inst = song.instrumentRack.emplace_back();
+            inst.id = song.nextID++;
+            inst.name = el->getStringAttribute ("name");
+            const auto tStr = el->getStringAttribute ("type");
+            inst.type = tStr == "sampler"     ? InstrumentInstance::Type::sampler
+                      : tStr == "drumMachine" ? InstrumentInstance::Type::drumMachine
+                      : tStr == "plugin"      ? InstrumentInstance::Type::plugin
+                                              : InstrumentInstance::Type::synth;
+            inst.presetName = el->getStringAttribute ("preset");
+            inst.pluginKey = el->getStringAttribute ("plugin");
+            inst.midiInputChannel = juce::jlimit (0, 16, el->getIntAttribute ("midiChannel"));
+            if (const int outIdx = el->getIntAttribute ("audioOutput", -1);
+                juce::isPositiveAndBelow (outIdx, (int) song.tracks.size()) && song.tracks[(size_t) outIdx].role == Track::Role::group)
+                inst.audioOutput = song.tracks[(size_t) outIdx].id;
+            inst.instrument = readInstrument (*el, projectFolder);
+            if (const auto* stateEl = el->getChildByName ("STATE"))
+                inst.parameterState.fromBase64Encoding (stateEl->getAllSubText().trim());
+        }
+
+        size_t trIdx = 0;
+        for (const auto* t : xml.getChildWithTagNameIterator ("TRACK"))
+        {
+            if (trIdx >= song.tracks.size())
+                break;
+
+            if (const int instIdx = t->getIntAttribute ("instrumentInstance", -1);
+                juce::isPositiveAndBelow (instIdx, (int) song.instrumentRack.size()))
+                song.tracks[trIdx].instrumentInstanceId = song.instrumentRack[(size_t) instIdx].id;
+
+            ++trIdx;
+        }
+    }
 
     song.removeLostChannels();
     result = std::move (song);

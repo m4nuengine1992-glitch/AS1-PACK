@@ -1,4 +1,6 @@
 #include "Browser.h"
+#include "engine/OneShots.h"
+#include "engine/RecordedInstruments.h"
 
 #include <algorithm>
 #include <array>
@@ -7,6 +9,93 @@ namespace
 {
 constexpr std::array<int, 5> tempoLimits { 90, 110, 130, 150, 170 };
 constexpr int starWidth = 26, rowHeight = 28, maxResults = 1000;
+
+constexpr const char* sampleCategories[]
+{
+    "Kicks", "Snares", "Claps", "HiHats", "Percussion", "808s", "Bass", "FX", "Vocals", "One Shots", "Loops"
+};
+
+constexpr const char* midiCategories[]
+{
+    "Melodies", "Chords", "Basslines", "Drum Patterns", "Arpeggios", "User MIDI"
+};
+
+constexpr const char* instrumentCategories[]
+{
+    "Piano", "Electric Piano", "Synthesizer", "Bass", "Strings", "Pads", "Leads", "Keys", "Sampler", "Drum Instruments"
+};
+
+constexpr const char* presetCategories[]
+{
+    "Instrument Presets", "Synth Presets", "Drum Presets", "User Presets"
+};
+
+const char* const userFoldersGroup = "Eigene Ordner";
+
+juce::String classifySampleCategory (const juce::String& name, const LoopInfo& info, bool isBuiltInOneShot)
+{
+    const auto lower = name.toLowerCase();
+
+    if (lower.contains ("kick") || info.pad == 0)                                                           return "Kicks";
+    if (lower.contains ("snare") || lower.contains ("rim") || info.pad == 1 || info.pad == 2 || info.pad == 4) return "Snares";
+    if (lower.contains ("clap") || info.pad == 3)                                                           return "Claps";
+    if (lower.contains ("hat") || lower.contains ("hh") || info.pad == 6 || info.pad == 8 || info.pad == 10) return "HiHats";
+    if (lower.contains ("808") || info.category == LoopInfo::Category::bass808 || info.pad == 12)           return "808s";
+    if (lower.contains ("perc") || lower.contains ("tom") || lower.contains ("shaker") || lower.contains ("crash")
+        || lower.contains ("cymbal") || lower.contains ("bell") || info.pad == 5 || info.pad == 7 || info.pad == 9 || info.pad == 11 || info.pad == 13)
+        return "Percussion";
+    if (lower.contains ("vocal") || lower.contains ("vox") || info.category == LoopInfo::Category::vocals)  return "Vocals";
+    if (lower.contains ("fx") || lower.contains ("riser") || lower.contains ("impact") || lower.contains ("noise")
+        || info.category == LoopInfo::Category::effects || info.pad == 14 || info.pad == 15)                return "FX";
+    if (lower.contains ("bass") || info.category == LoopInfo::Category::bass)                               return "Bass";
+    if (lower.contains ("loop") || info.bpm > 0.0)                                                          return "Loops";
+
+    return isBuiltInOneShot ? "One Shots" : "Loops";
+}
+
+juce::String classifyMidiCategory (const juce::String& name, const LoopInfo& info, bool isUserFile)
+{
+    const auto lower = name.toLowerCase();
+
+    if (lower.contains ("arp") || lower.contains ("arpegg"))                                                return "Arpeggios";
+    if (info.pad >= 0 || info.category == LoopInfo::Category::drums || lower.contains ("drum")
+        || lower.contains ("hat") || lower.contains ("kick") || lower.contains ("snare") || lower.contains ("beat"))
+        return "Drum Patterns";
+    if (info.category == LoopInfo::Category::bass || info.category == LoopInfo::Category::bass808
+        || lower.contains ("bass") || lower.contains ("808"))
+        return "Basslines";
+    if (info.category == LoopInfo::Category::chords || lower.contains ("chord") || lower.contains ("akkord")
+        || lower.contains ("prog"))
+        return "Chords";
+    if (info.category == LoopInfo::Category::melody || info.category == LoopInfo::Category::keys
+        || info.category == LoopInfo::Category::synth || info.category == LoopInfo::Category::guitar
+        || lower.contains ("melod") || lower.contains ("lead"))
+        return "Melodies";
+
+    return isUserFile ? "User MIDI" : "Melodies";
+}
+
+juce::String classifySynthInstrumentCategory (const juce::String& name)
+{
+    const auto lower = name.toLowerCase();
+    if (lower.contains ("808") || lower.contains ("bass") || lower.contains ("reese"))  return "Bass";
+    if (lower.contains ("pad") || lower.contains ("drone"))                             return "Pads";
+    if (lower.contains ("lead") || lower.contains ("brass"))                            return "Leads";
+    if (lower.contains ("string"))                                                      return "Strings";
+    if (lower.contains ("tape keys") || lower.contains ("dark keys"))                   return "Electric Piano";
+    if (lower.contains ("organ") || lower.contains ("bell") || lower.contains ("music box") || lower.contains ("keys"))
+        return "Keys";
+    return "Synthesizer";
+}
+
+juce::String classifyRecordedInstrumentCategory (const RecordedInstrument& rec)
+{
+    const juce::String n (rec.name), g (rec.group);
+    if (n.containsIgnoreCase ("Piano"))                                                 return "Piano";
+    if (g == "Strings")                                                                 return "Strings";
+    if (g == "Bass")                                                                    return "Bass";
+    return "Keys";
+}
 
 juce::Path getStar (juce::Rectangle<float> area)
 {
@@ -60,7 +149,7 @@ void addSoundsTo (juce::PopupMenu& menu, const std::vector<NamedSound>& sounds, 
 class Browser::List final : public juce::ListBox
 {
 public:
-    explicit List (juce::ListBoxModel* m) : ListBox ({}, m)     {}
+    explicit List (juce::ListBoxModel* m) : ListBox ({}, m) {}
 
     bool keyPressed (const juce::KeyPress& key) override
     {
@@ -75,7 +164,8 @@ class Browser::PreviewJob final : public juce::ThreadPoolJob
 {
 public:
     PreviewJob (Browser& b, const Item& item, double r, int n)
-        : ThreadPoolJob ("preview"), browser (&b), file (item.file), sound (item.sound), midi (item.midi), info (item.info), usualBpm (b.session.getSong().bpm), rate (r), latest (b.latestPreview), number (n) {}
+        : ThreadPoolJob ("preview"), browser (&b), file (item.file), sound (item.sound), midi (item.midi), info (item.info),
+          usualBpm (b.session.getSong().bpm), rate (r), latest (b.latestPreview), number (n) {}
 
     JobStatus runJob() override
     {
@@ -84,7 +174,8 @@ public:
 
         auto sample = sound.has_value()                              ? SoundLibrary::makePreview (sound->instrument, rate)
                     : midi != nullptr || SampleIndex::isMidi (file) ? playMidi()
-                                                                    : SampleStore::read (file, rate, 30.0);
+                    : file != juce::File()                          ? SampleStore::read (file, rate, 30.0)
+                                                                    : Sample();
         juce::MessageManager::callAsync ([target = browser, l = latest, n = number, sample, name = file.getFileName()]
         {
             if (target == nullptr || l->load() != n)
@@ -92,7 +183,7 @@ public:
 
             if (sample != nullptr)
                 target->engine.playPreview (sample, (float) target->volume.getValue());
-            else if (target->onProblem)
+            else if (name.isNotEmpty() && target->onProblem)
                 target->onProblem ("Datei konnte nicht gelesen werden: " + name);
         });
         return jobHasFinished;
@@ -112,7 +203,7 @@ private:
         MidiFiles::chooseSounds (content, info);
 
         if (info.bpm > 0.0)
-            content.bpm = info.bpm; // many files just say 120
+            content.bpm = info.bpm;
 
         return SoundLibrary::makePreview (content, rate, usualBpm);
     }
@@ -135,9 +226,11 @@ const Browser::Dragged* Browser::getDragged (const juce::DragAndDropTarget::Sour
 }
 
 Browser::Browser (Session& s, PlaybackEngine& e, juce::PropertiesFile& p, juce::File soundFolder)
-    : session (s), engine (e), settings (p), library (std::move (soundFolder)), list (std::make_unique<List> (static_cast<juce::ListBoxModel*> (this)))
+    : session (s), engine (e), settings (p), library (std::move (soundFolder)),
+      list (std::make_unique<List> (static_cast<juce::ListBoxModel*> (this)))
 {
-    setWantsKeyboardFocus (true); // otherwise a click hands the keys to the search box
+    setWantsKeyboardFocus (true);
+
     if (const auto xml = settings.getXmlValue ("browser"))
     {
         for (const auto* child : xml->getChildIterator())
@@ -145,16 +238,16 @@ Browser::Browser (Session& s, PlaybackEngine& e, juce::PropertiesFile& p, juce::
             if (child->hasTagName ("FOLDER") && juce::File::isAbsolutePath (child->getStringAttribute ("path")))
                 folders.push_back (juce::File (child->getStringAttribute ("path")));
             else if (child->hasTagName ("STAR"))
-                {
-                // "Kit:Hart", but not files and own sounds
+            {
                 const auto key = child->getStringAttribute ("key");
                 const auto kind = key.upToFirstOccurrenceOf (":", true, false);
-                favourites.addIfNotAlreadyThere (kind == "file:" || kind == "own:" ? key : kind + Instrument::getCurrentName (key.substring (kind.length())));
+                favourites.addIfNotAlreadyThere (kind == "file:" || kind == "own:" || kind == "plugin:"
+                                                 ? key : kind + Instrument::getCurrentName (key.substring (kind.length())));
             }
         }
     }
 
-    for (auto* button : { &filesButton, &midiButton, &soundsButton })
+    for (auto* button : { &samplesButton, &midiButton, &instrumentsButton, &presetsButton })
     {
         button->setClickingTogglesState (true);
         button->setRadioGroupId (1);
@@ -163,22 +256,25 @@ Browser::Browser (Session& s, PlaybackEngine& e, juce::PropertiesFile& p, juce::
             if (button->getToggleState())
             {
                 settings.setValue ("browserPage", (int) getPage());
+                rebuildCategoryBox();
                 resized();
                 refresh();
             }
         };
     }
 
-    filesButton.setConnectedEdges (juce::Button::ConnectedOnRight);
-    midiButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
-    soundsButton.setVisible (false);
-    const auto page = (Page) settings.getIntValue ("browserPage", (int) Page::samples);
-    (page == Page::midi ? midiButton : filesButton).setToggleState (true, juce::dontSendNotification);
+    samplesButton.setConnectedEdges (juce::Button::ConnectedOnRight);
+    midiButton.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+    instrumentsButton.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+    presetsButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
 
-    categoryBox.addItem ("Art", 1);
+    const auto savedPage = (Page) juce::jlimit (0, 3, settings.getIntValue ("browserPage", (int) Page::samples));
+    (savedPage == Page::midi        ? midiButton
+   : savedPage == Page::instruments ? instrumentsButton
+   : savedPage == Page::presets     ? presetsButton
+                                    : samplesButton).setToggleState (true, juce::dontSendNotification);
 
-    for (int i = 1; i < LoopInfo::numCategories; ++i)
-        categoryBox.addItem (LoopInfo::getCategoryName ((LoopInfo::Category) i), i + 1);
+    rebuildCategoryBox();
 
     keyBox.addItem ("Tonart", 1);
     keyBox.addItem ("Passend zum Song", 2);
@@ -200,8 +296,8 @@ Browser::Browser (Session& s, PlaybackEngine& e, juce::PropertiesFile& p, juce::
                               : juce::String (tempoLimits[(size_t) i - 1]) + " bis " + juce::String (tempoLimits[(size_t) i] - 1) + " BPM", 3 + i);
 
     tempoBox.addItem ("ab " + juce::String (tempoLimits.back()) + " BPM", 3 + (int) tempoLimits.size());
-    categoryBox.setTooltip ("Nach Art filtern");
-    keyBox.setTooltip (utf8 ("Nach Tonart filtern. Passend zum Song: Tonart des Songs und ihre Paralleltonart, Drums passen immer"));
+    categoryBox.setTooltip ("Nach Kategorie filtern");
+    keyBox.setTooltip (utf8 ("Nach Tonart filtern. Passend zum Song: Tonart des Songs und ihre Paralleltonart"));
     tempoBox.setTooltip (utf8 ("Nach Tempo filtern. Passend zum Song: bis 5 % Abweichung, auch halbes und doppeltes Tempo"));
 
     for (auto* box : { &categoryBox, &keyBox, &tempoBox })
@@ -214,13 +310,14 @@ Browser::Browser (Session& s, PlaybackEngine& e, juce::PropertiesFile& p, juce::
         };
     }
 
-    starButton.setButtonText ("Favoriten");
+    starButton.setButtonText (utf8 ("★"));
     starButton.setTooltip ("Nur Favoriten anzeigen");
     starButton.setClickingTogglesState (true);
     starButton.onClick = [this] { refresh(); };
+
     folderButton.setTooltip (utf8 ("Ordner mit Samples oder MIDI-Dateien hinzufügen. Dateien werden nicht verschoben"));
     folderButton.onClick = [this] { addFolder(); };
-    saveButton.setTooltip (utf8 ("Kit oder Sound der ausgewählten Spur in der Bibliothek speichern"));
+    saveButton.setTooltip (utf8 ("Instrument- oder Drum-Preset der ausgewählten Spur in der Bibliothek speichern"));
     saveButton.onClick = [this] { saveSound(); };
     listenButton.setTooltip (utf8 ("Automatisch vorhören"));
     listenButton.setClickingTogglesState (true);
@@ -241,8 +338,8 @@ Browser::Browser (Session& s, PlaybackEngine& e, juce::PropertiesFile& p, juce::
     volume.onDragEnd = [this] { settings.setValue ("browserVolume", volume.getValue()); };
     volume.setScrollWheelEnabled (false);
 
-    search.setTextToShowWhenEmpty ("Suchen", Colours::dim);
-    search.setFont (juce::FontOptions (15.0f));
+    search.setTextToShowWhenEmpty ("Suchen (Name, Kategorie, Tags)", Colours::dim);
+    search.setFont (juce::FontOptions (14.0f));
     search.setIndents (8, 5);
     search.setSelectAllWhenFocused (true);
     search.onTextChange = [this] { refresh(); };
@@ -263,10 +360,14 @@ Browser::Browser (Session& s, PlaybackEngine& e, juce::PropertiesFile& p, juce::
     list->setRowHeight (rowHeight);
     list->setOutlineThickness (0);
 
-    for (auto* component : std::initializer_list<juce::Component*> { &filesButton, &midiButton, &soundsButton, &categoryBox, &keyBox, &tempoBox, &starButton, &folderButton, &saveButton, &listenButton, &volume })
+    for (auto* component : std::initializer_list<juce::Component*> {
+             &samplesButton, &midiButton, &instrumentsButton, &presetsButton,
+             &categoryBox, &keyBox, &tempoBox, &starButton, &folderButton, &saveButton, &listenButton, &volume })
         component->setWantsKeyboardFocus (false);
 
-    for (auto* component : std::initializer_list<juce::Component*> { &filesButton, &midiButton, &soundsButton, &categoryBox, &keyBox, &tempoBox, &starButton, &folderButton, &saveButton, &listenButton, &volume, &search, list.get() })
+    for (auto* component : std::initializer_list<juce::Component*> {
+             &samplesButton, &midiButton, &instrumentsButton, &presetsButton,
+             &categoryBox, &keyBox, &tempoBox, &starButton, &folderButton, &saveButton, &listenButton, &volume, &search, list.get() })
         addAndMakeVisible (component);
 }
 
@@ -277,12 +378,46 @@ Browser::~Browser()
     list->setModel (nullptr);
 }
 
+void Browser::rebuildCategoryBox()
+{
+    categoryBox.clear (juce::dontSendNotification);
+    categoryBox.addItem ("Alle Kategorien", 1);
+
+    int id = 2;
+    switch (getPage())
+    {
+        case Page::samples:
+            for (const auto* c : sampleCategories)
+                categoryBox.addItem (c, id++);
+            break;
+        case Page::midi:
+            for (const auto* c : midiCategories)
+                categoryBox.addItem (c, id++);
+            break;
+        case Page::instruments:
+            for (const auto* c : instrumentCategories)
+                categoryBox.addItem (c, id++);
+            break;
+        case Page::presets:
+            for (const auto* c : presetCategories)
+                categoryBox.addItem (c, id++);
+            break;
+    }
+
+    categoryBox.setSelectedId (1, juce::dontSendNotification);
+}
+
 void Browser::visibilityChanged()
 {
     if (isVisible())
+    {
+        startScan();
         refresh();
+    }
     else
+    {
         stopPreview();
+    }
 }
 
 void Browser::saveSettings()
@@ -315,9 +450,10 @@ void Browser::refresh()
 
     switch (getPage())
     {
-        case Page::samples: addFiles(); break;
-        case Page::midi:    addMidi(); break;
-        case Page::sounds:  addSounds(); break;
+        case Page::samples:     addSamples(); break;
+        case Page::midi:        addMidi(); break;
+        case Page::instruments: addInstruments(); break;
+        case Page::presets:     addPresets(); break;
     }
 
     const juce::ScopedValueSetter<bool> quiet (muted, true);
@@ -335,14 +471,37 @@ void Browser::refresh()
 void Browser::songChanged()
 {
     const auto& song = session.getSong();
+    const bool usesKeyOrTempo = getPage() == Page::samples || getPage() == Page::midi;
 
-    if ((keyBox.getSelectedId() == 2 || tempoBox.getSelectedId() == 2) && getPage() != Page::sounds && shownSong != std::tuple (song.scaleRoot, song.scale, song.bpm))
+    if (usesKeyOrTempo && (keyBox.getSelectedId() == 2 || tempoBox.getSelectedId() == 2)
+        && shownSong != std::tuple (song.scaleRoot, song.scale, song.bpm))
         refresh();
 }
 
 Browser::Page Browser::getPage() const
 {
-    return soundsButton.getToggleState() ? Page::sounds : midiButton.getToggleState() ? Page::midi : Page::samples;
+    if (midiButton.getToggleState())        return Page::midi;
+    if (instrumentsButton.getToggleState()) return Page::instruments;
+    if (presetsButton.getToggleState())     return Page::presets;
+    return Page::samples;
+}
+
+juce::String& Browser::currentOpenFolder()
+{
+    switch (getPage())
+    {
+        case Page::samples:     return openSamples;
+        case Page::midi:        return openMidi;
+        case Page::instruments: return openInstruments;
+        case Page::presets:     return openPresets;
+    }
+
+    return openSamples;
+}
+
+const juce::String& Browser::currentOpenFolder() const
+{
+    return const_cast<Browser*> (this)->currentOpenFolder();
 }
 
 std::optional<std::pair<int, bool>> Browser::getSongKey() const
@@ -352,16 +511,12 @@ std::optional<std::pair<int, bool>> Browser::getSongKey() const
     if (song.scale <= 0)
         return {};
 
-    // The third tells
     return std::pair (song.scaleRoot, ! NoteTools::isInScale (song.scaleRoot + 4, song.scaleRoot, song.scale));
 }
 
 LoopFilter Browser::getFilter() const
 {
     LoopFilter filter;
-
-    if (const int id = categoryBox.getSelectedId(); id > 1)
-        filter.category = (LoopInfo::Category) (id - 1);
 
     if (const int id = keyBox.getSelectedId(); id > 2)
     {
@@ -392,7 +547,7 @@ LoopFilter Browser::getFilter() const
 
 juce::String Browser::getPathInFolders (const juce::File& file) const
 {
-    const juce::File* root = nullptr; // the outermost one, like the index
+    const juce::File* root = nullptr;
 
     for (const auto& folder : folders)
         if (file.isAChildOf (folder) && (root == nullptr || root->isAChildOf (folder)))
@@ -403,7 +558,6 @@ juce::String Browser::getPathInFolders (const juce::File& file) const
 
 void Browser::startScan()
 {
-    // Folders are only read once somebody searches: that can take a while.
     if (! std::exchange (scanned, true))
         index.scan (folders);
 
@@ -413,12 +567,14 @@ void Browser::startScan()
 
 bool Browser::isFlat() const
 {
-    return starButton.getToggleState() || search.getText().trim().isNotEmpty() || (getPage() != Page::sounds && getFilter().isActive());
+    const bool catSelected = categoryBox.getSelectedId() > 1;
+    const bool keyTempoActive = (getPage() == Page::samples || getPage() == Page::midi) && getFilter().isActive();
+    return starButton.getToggleState() || search.getText().trim().isNotEmpty() || catSelected || keyTempoActive;
 }
 
 bool Browser::isInOpenFolder (const juce::String& folder)
 {
-    const auto& open = getPage() == Page::midi ? openMidi : openSounds;
+    const auto& open = currentOpenFolder();
 
     if (folder == open)
         return true;
@@ -429,10 +585,9 @@ bool Browser::isInOpenFolder (const juce::String& folder)
     return false;
 }
 
-/** The way back and the folders, in front of what is in the open one. */
 void Browser::addGroups()
 {
-    const auto& open = getPage() == Page::midi ? openMidi : openSounds;
+    const auto& open = currentOpenFolder();
     std::vector<Item> found;
 
     for (const auto& [name, number] : groups)
@@ -445,7 +600,36 @@ void Browser::addGroups()
         found.push_back (std::move (item));
     }
 
-    std::sort (found.begin(), found.end(), [] (const auto& a, const auto& b) { return SoundLibrary::compareFolders (a.name, b.name) < 0; });
+    // Preserve canonical category order where defined, with Eigene Ordner / User categories cleanly sorted
+    const auto rankOf = [this] (const juce::String& name) -> int
+    {
+        if (name == userFoldersGroup)
+            return 1000;
+
+        auto findIn = [&name] (const auto& arr) -> int
+        {
+            for (int i = 0; i < (int) std::size (arr); ++i)
+                if (name == arr[i])
+                    return i;
+            return 500;
+        };
+
+        switch (getPage())
+        {
+            case Page::samples:     return findIn (sampleCategories);
+            case Page::midi:        return findIn (midiCategories);
+            case Page::instruments: return findIn (instrumentCategories);
+            case Page::presets:     return findIn (presetCategories);
+        }
+
+        return 500;
+    };
+
+    std::sort (found.begin(), found.end(), [&] (const auto& a, const auto& b)
+    {
+        const int ra = rankOf (a.name), rb = rankOf (b.name);
+        return ra != rb ? ra < rb : a.name.compareNatural (b.name) < 0;
+    });
 
     if (open.isNotEmpty())
     {
@@ -460,38 +644,243 @@ void Browser::addGroups()
     items.insert (items.begin(), std::make_move_iterator (found.begin()), std::make_move_iterator (found.end()));
 }
 
+//==============================================================================
+void Browser::addSamples()
+{
+    startScan();
+    const auto filter = getFilter();
+    const bool onlyFavs = starButton.getToggleState();
+    const bool flat = isFlat();
+    const auto wantedCat = categoryBox.getSelectedId() > 1 ? categoryBox.getText() : juce::String();
+    auto words = juce::StringArray::fromTokens (search.getText(), " ", "");
+    words.removeEmptyStrings();
+
+    const auto matchesSearch = [&words] (const juce::String& haystack)
+    {
+        return std::all_of (words.begin(), words.end(), [&] (const auto& w) { return haystack.containsIgnoreCase (w); });
+    };
+
+    // Direct filesystem folder navigation when inside "Eigene Ordner"
+    if (! flat && openSamples == userFoldersGroup)
+    {
+        Item up;
+        up.kind = Item::Kind::up;
+        up.name = current != juce::File() ? current.getFileName() : juce::String (userFoldersGroup);
+        up.file = current;
+        up.folder = {};
+        items.push_back (std::move (up));
+
+        if (current == juce::File() || ! current.isDirectory())
+        {
+            current = juce::File();
+            auto roots = folders;
+            std::sort (roots.begin(), roots.end(), [] (const auto& a, const auto& b) { return a.getFileName().compareNatural (b.getFileName()) < 0; });
+
+            for (const auto& folder : roots)
+            {
+                Item item;
+                item.kind = Item::Kind::folder;
+                item.file = folder;
+                item.name = folder.getFileName().isEmpty() ? folder.getFullPathName() : folder.getFileName();
+                item.detail = folder.isDirectory() ? "" : "fehlt";
+                item.key = "file:" + folder.getFullPathName();
+                items.push_back (std::move (item));
+            }
+            return;
+        }
+
+        for (const bool wantsDirs : { true, false })
+        {
+            auto found = current.findChildFiles ((wantsDirs ? juce::File::findDirectories : juce::File::findFiles) | juce::File::ignoreHiddenFiles, false);
+            std::sort (found.begin(), found.end(), [] (const auto& a, const auto& b) { return a.getFileName().compareNatural (b.getFileName()) < 0; });
+
+            for (const auto& f : found)
+            {
+                if (! wantsDirs && ! SampleIndex::isSample (f))
+                    continue;
+
+                Item item;
+                item.kind = wantsDirs ? Item::Kind::folder : Item::Kind::file;
+                item.file = f;
+                item.name = f.getFileName();
+                item.key = "file:" + f.getFullPathName();
+                item.isSample = ! wantsDirs;
+
+                if (! wantsDirs)
+                {
+                    item.info = LoopInfo::fromPath (getPathInFolders (f));
+                    item.detail = item.info.getText();
+                }
+
+                items.push_back (std::move (item));
+            }
+        }
+        return;
+    }
+
+    // 1) Built-in One-Shots & single kit drums (no recorded melodic instruments, no synths, no whole kits)
+    if (! filter.isActive())
+    {
+        for (int i = 0; i < Instrument::numOneShots; ++i)
+        {
+            const auto pad = OneShot::makePad (i);
+            const NamedSound ns { pad.name, Instrument::makeSampler (pad), {} };
+            const auto cat = classifySampleCategory (ns.name, {}, true);
+
+            if (wantedCat.isNotEmpty() && cat != wantedCat && wantedCat != "One Shots")
+                continue;
+
+            const auto key = ns.getKey();
+            if (onlyFavs && ! favourites.contains (key))
+                continue;
+
+            if (! matchesSearch (ns.name + " " + cat + " One Shots"))
+                continue;
+
+            if (! flat && ! isInOpenFolder (cat))
+                continue;
+
+            Item item;
+            item.kind = Item::Kind::sound;
+            item.name = ns.name;
+            item.detail = flat ? cat : juce::String ("One-Shot");
+            item.key = key;
+            item.folder = cat;
+            item.sound = ns;
+            item.isSample = true;
+            items.push_back (std::move (item));
+        }
+
+        for (int kit = 0; kit < Instrument::numKits; ++kit)
+        {
+            const auto kitName = juce::String (Instrument::getKitName (kit));
+            const auto drums = Instrument::makeDrums (kit);
+
+            for (int p = 0; p < (int) drums.pads.size(); ++p)
+            {
+                const auto& pad = drums.pads[(size_t) p];
+                const NamedSound ns { pad.name + " " + kitName, Instrument::makeSampler (pad), {} };
+                LoopInfo padInfo;
+                padInfo.pad = p;
+                const auto cat = classifySampleCategory (ns.name, padInfo, true);
+
+                if (wantedCat.isNotEmpty() && cat != wantedCat && wantedCat != "One Shots")
+                    continue;
+
+                const auto key = ns.getKey();
+                if (onlyFavs && ! favourites.contains (key))
+                    continue;
+
+                if (! matchesSearch (ns.name + " " + cat + " One Shots"))
+                    continue;
+
+                if (! flat && ! isInOpenFolder (cat))
+                    continue;
+
+                Item item;
+                item.kind = Item::Kind::sound;
+                item.name = ns.name;
+                item.detail = flat ? cat : juce::String ("One-Shot");
+                item.key = key;
+                item.folder = cat;
+                item.sound = ns;
+                item.isSample = true;
+                items.push_back (std::move (item));
+            }
+        }
+    }
+
+    // 2) Scanned filesystem audio samples
+    for (const auto& match : index.search (search.getText(), filter, false, onlyFavs || ! flat ? SampleIndex::maxFiles : maxResults))
+    {
+        const auto name = match.file.getFileNameWithoutExtension();
+        const auto cat = classifySampleCategory (name + " " + match.file.getParentDirectory().getFileName(), match.info, false);
+
+        if (wantedCat.isNotEmpty() && cat != wantedCat)
+            continue;
+
+        const auto key = "file:" + match.file.getFullPathName();
+        if (onlyFavs && ! favourites.contains (key))
+            continue;
+
+        if (! flat && ! isInOpenFolder (cat))
+            continue;
+
+        Item item;
+        item.kind = Item::Kind::file;
+        item.file = match.file;
+        item.name = match.file.getFileName();
+        item.key = key;
+        item.info = match.info;
+        item.folder = cat;
+        item.detail = match.info.getText().isNotEmpty() ? match.info.getText() : (flat ? cat : match.file.getParentDirectory().getFileName());
+        item.isSample = true;
+        items.push_back (std::move (item));
+    }
+
+    // Always expose custom folders group at top level of SAMPLES
+    if (! flat && openSamples.isEmpty() && ! folders.empty())
+        groups[userFoldersGroup] = (int) folders.size();
+
+    if (! flat)
+        addGroups();
+    else
+        std::stable_sort (items.begin(), items.end(), [] (const auto& a, const auto& b) { return a.name.compareNatural (b.name) < 0; });
+}
+
+//==============================================================================
 void Browser::addMidi()
 {
     startScan();
     const auto filter = getFilter();
-    const bool onlyFavourites = starButton.getToggleState(), flat = isFlat();
+    const bool onlyFavs = starButton.getToggleState();
+    const bool flat = isFlat();
+    const auto wantedCat = categoryBox.getSelectedId() > 1 ? categoryBox.getText() : juce::String();
     auto words = juce::StringArray::fromTokens (search.getText(), " ", "");
     words.removeEmptyStrings();
 
-    for (const auto& match : index.search (search.getText(), filter, true, onlyFavourites || ! flat ? SampleIndex::maxFiles : maxResults))
+    for (const auto& match : index.search (search.getText(), filter, true, onlyFavs || ! flat ? SampleIndex::maxFiles : maxResults))
     {
-        if (! flat && ! isInOpenFolder (SoundLibrary::getMidiFolder (match.info)))
+        const auto name = match.file.getFileNameWithoutExtension();
+        const auto cat = classifyMidiCategory (name + " " + match.file.getParentDirectory().getFileName(), match.info, true);
+
+        if (wantedCat.isNotEmpty() && cat != wantedCat && wantedCat != "User MIDI")
+            continue;
+
+        const auto key = "file:" + match.file.getFullPathName();
+        if (onlyFavs && ! favourites.contains (key))
+            continue;
+
+        const auto groupName = wantedCat == "User MIDI" ? juce::String ("User MIDI") : cat;
+        if (! flat && ! isInOpenFolder (groupName))
             continue;
 
         Item item;
+        item.kind = Item::Kind::file;
         item.file = match.file;
-        item.key = "file:" + match.file.getFullPathName();
-
-        if (onlyFavourites && ! favourites.contains (item.key))
-            continue;
-
-        item.name = match.file.getFileNameWithoutExtension();
+        item.key = key;
+        item.name = name;
         item.info = match.info;
-        item.folder = SoundLibrary::getMidiFolder (match.info);
-        item.detail = match.info.getText();
+        item.folder = groupName;
+        item.detail = match.info.getText().isNotEmpty() ? match.info.getText() : juce::String ("User MIDI");
         items.push_back (std::move (item));
     }
 
     for (const auto& midi : FactoryMidi::getAll())
     {
-        if (! filter.matches (midi.info) || (onlyFavourites && ! favourites.contains (midi.getKey()))
-             || std::any_of (words.begin(), words.end(), [&] (const auto& word) { return ! midi.name.containsIgnoreCase (word); })
-             || (! flat && ! isInOpenFolder (SoundLibrary::getMidiFolder (midi.info))))
+        const auto cat = classifyMidiCategory (midi.name, midi.info, false);
+
+        if (wantedCat.isNotEmpty() && cat != wantedCat)
+            continue;
+
+        if (! filter.matches (midi.info) || (onlyFavs && ! favourites.contains (midi.getKey())))
+            continue;
+
+        const auto hay = midi.name + " " + cat + " " + midi.info.getText();
+        if (std::any_of (words.begin(), words.end(), [&] (const auto& w) { return ! hay.containsIgnoreCase (w); }))
+            continue;
+
+        if (! flat && ! isInOpenFolder (cat))
             continue;
 
         Item item;
@@ -500,146 +889,184 @@ void Browser::addMidi()
         item.key = midi.getKey();
         item.midi = &midi;
         item.info = midi.info;
-        item.folder = SoundLibrary::getMidiFolder (midi.info);
-        item.detail = midi.info.getText();
-        items.push_back (std::move (item));
-    }
-
-    if (! flat)
-        addGroups();
-    else if (search.getText().trim().isEmpty())
-        std::stable_sort (items.begin(), items.end(), [] (const auto& a, const auto& b)
-        {
-            const int folders = SoundLibrary::compareFolders (a.folder, b.folder);
-            return folders != 0 ? folders < 0 : a.name.compareNatural (b.name) < 0;
-        });
-}
-
-void Browser::addSounds()
-{
-    auto words = juce::StringArray::fromTokens (search.getText(), " ", "");
-    words.removeEmptyStrings();
-    const bool flat = isFlat();
-
-    for (auto& sound : library.getSounds())
-    {
-        const auto folder = sound.getFolder();
-
-        if (! flat && ! isInOpenFolder (folder))
-            continue;
-
-        Item item;
-        item.kind = Item::Kind::sound;
-        item.name = sound.name;
-        const juce::String kind (sound.getKind());
-        item.detail = flat ? folder.fromLastOccurrenceOf ("/", false, false) : kind == "Drum" ? juce::String ("One-Shot") : kind;
-        item.key = sound.getKey();
-        item.file = sound.file;
-        item.folder = folder;
-        const auto text = item.name + " " + folder + " " + kind;
-
-        if ((starButton.getToggleState() && ! favourites.contains (item.key))
-             || std::any_of (words.begin(), words.end(), [&] (const auto& word) { return ! text.containsIgnoreCase (word); }))
-            continue;
-
-        item.sound = std::move (sound);
+        item.folder = cat;
+        item.detail = midi.info.getText().isNotEmpty() ? midi.info.getText() : cat;
         items.push_back (std::move (item));
     }
 
     if (! flat)
         addGroups();
     else
-        std::stable_sort (items.begin(), items.end(), [] (const auto& a, const auto& b)
-        {
-            const int folders = SoundLibrary::compareFolders (a.folder, b.folder);
-            return folders != 0 ? folders < 0 : a.name.compareNatural (b.name) < 0;
-        });
+        std::stable_sort (items.begin(), items.end(), [] (const auto& a, const auto& b) { return a.name.compareNatural (b.name) < 0; });
 }
 
-void Browser::addFiles()
+//==============================================================================
+void Browser::addInstruments()
 {
-    const auto add = [this] (Item::Kind kind, const juce::File& file, const juce::String& name, const juce::String& detail = {})
+    const bool onlyFavs = starButton.getToggleState();
+    const bool flat = isFlat();
+    const auto wantedCat = categoryBox.getSelectedId() > 1 ? categoryBox.getText() : juce::String();
+    auto words = juce::StringArray::fromTokens (search.getText(), " ", "");
+    words.removeEmptyStrings();
+
+    const auto pushInstrument = [&] (const juce::String& name, const juce::String& category, const juce::String& detail,
+                                     const juce::String& key, std::optional<NamedSound> sound,
+                                     std::optional<PluginLibrary::Entry> plugin)
     {
+        if (wantedCat.isNotEmpty() && category != wantedCat)
+            return;
+
+        if (onlyFavs && ! favourites.contains (key))
+            return;
+
+        const auto hay = name + " " + category + " " + detail;
+        if (std::any_of (words.begin(), words.end(), [&] (const auto& w) { return ! hay.containsIgnoreCase (w); }))
+            return;
+
+        if (! flat && ! isInOpenFolder (category))
+            return;
+
         Item item;
-        item.kind = kind;
-        item.file = file;
+        item.kind = plugin.has_value() ? Item::Kind::plugin : Item::Kind::sound;
         item.name = name;
-        item.detail = detail;
-        item.key = kind == Item::Kind::up ? juce::String() : "file:" + file.getFullPathName();
-
-        if (kind == Item::Kind::file)
-        {
-            item.info = LoopInfo::fromPath (getPathInFolders (file));
-
-            if (const auto known = item.info.getText(); known.isNotEmpty())
-                item.detail = known;
-        }
-
+        item.detail = flat ? category : detail;
+        item.key = key;
+        item.folder = category;
+        item.sound = std::move (sound);
+        item.plugin = std::move (plugin);
         items.push_back (std::move (item));
     };
-    const auto text = search.getText().trim();
-    const auto filter = getFilter();
 
-    if (starButton.getToggleState())
+    // 1) Core AS1 Instruments: Sampler, Synthesizer, Drum Machine
     {
-        auto words = juce::StringArray::fromTokens (text, " ", "");
-        words.removeEmptyStrings();
+        Instrument blankSampler;
+        blankSampler.type = Instrument::Type::sampler;
+        pushInstrument ("AS1 Sampler", "Sampler", "Sampler", "Instrument:AS1 Sampler",
+                        NamedSound { "AS1 Sampler", blankSampler, {} }, std::nullopt);
 
-        for (const auto& key : favourites)
+        Instrument initSynth;
+        initSynth.type = Instrument::Type::synth;
+        pushInstrument ("AS1 Synthesizer", "Synthesizer", "Synth", "Instrument:AS1 Synthesizer",
+                        NamedSound { "AS1 Synthesizer", initSynth, {} }, std::nullopt);
+
+        pushInstrument ("AS1 Drum Machine", "Drum Instruments", "Drum Machine", "Instrument:AS1 Drum Machine",
+                        NamedSound { "AS1 Drum Machine", Instrument::makeDrums (0), {} }, std::nullopt);
+    }
+
+    // 2) Built-in & VST3 Plugin Instruments (FINSTA ABYSS, FINSTA DRUMPAD, VST3 synths/instruments)
+    if (getPluginInstruments)
+    {
+        for (const auto& entry : getPluginInstruments())
         {
-            if (! key.startsWith ("file:"))
-                continue;
+            const bool isDrum = entry.plugin == "m4nu:drumpad" || entry.name.containsIgnoreCase ("drum");
+            const auto cat = isDrum ? juce::String ("Drum Instruments") : juce::String ("Synthesizer");
+            const auto detail = entry.plugin.startsWith ("m4nu:") ? juce::String ("FINSTA") : juce::String ("VST3");
+            pushInstrument (entry.name, cat, detail, "plugin:" + entry.plugin, std::nullopt, entry);
+        }
+    }
 
-            const juce::File file (key.fromFirstOccurrenceOf (":", false, false));
+    // 3) Recorded Real Studio Instruments (Piano, Strings, Bass, Keys)
+    const auto& recorded = RecordedInstrument::getAll();
+    for (int i = 0; i < (int) recorded.size(); ++i)
+    {
+        const auto& rec = recorded[(size_t) i];
+        NamedSound ns { rec.name, RecordedInstrument::make (i), {} };
+        const auto cat = classifyRecordedInstrumentCategory (rec);
+        pushInstrument (ns.name, cat, "Instrument", ns.getKey(), ns, std::nullopt);
+    }
 
-            if (file.exists() && ! SampleIndex::isMidi (file) && (! filter.isActive() || (! file.isDirectory() && filter.matches (LoopInfo::fromPath (getPathInFolders (file)))))
-                 && std::all_of (words.begin(), words.end(), [&] (const auto& word) { return file.getFullPathName().containsIgnoreCase (word); }))
-                add (file.isDirectory() ? Item::Kind::folder : Item::Kind::file, file, file.getFileName(), file.getParentDirectory().getFileName());
+    // 4) Categorized Synth Instruments (Electric Piano, Bass, Pads, Leads, Keys, Strings, Synthesizer)
+    for (const auto& [rawName, patch] : SynthPatch::getPresets())
+    {
+        const auto name = utf8 (rawName);
+        Instrument inst;
+        inst.type = Instrument::Type::synth;
+        inst.synth = patch;
+        NamedSound ns { name, inst, {} };
+        const auto cat = classifySynthInstrumentCategory (name);
+        pushInstrument (name, cat, "Synth", ns.getKey(), ns, std::nullopt);
+    }
+
+    // 5) Factory Drum Kits under Drum Instruments
+    for (int kit = 0; kit < Instrument::numKits; ++kit)
+    {
+        const auto name = juce::String ("Kit ") + Instrument::getKitName (kit);
+        NamedSound ns { name, Instrument::makeDrums (kit), {} };
+        pushInstrument (name, "Drum Instruments", "Drum Kit", ns.getKey(), ns, std::nullopt);
+    }
+
+    if (! flat)
+        addGroups();
+    else
+        std::stable_sort (items.begin(), items.end(), [] (const auto& a, const auto& b) { return a.name.compareNatural (b.name) < 0; });
+}
+
+//==============================================================================
+void Browser::addPresets()
+{
+    const bool onlyFavs = starButton.getToggleState();
+    const bool flat = isFlat();
+    const auto wantedCat = categoryBox.getSelectedId() > 1 ? categoryBox.getText() : juce::String();
+    auto words = juce::StringArray::fromTokens (search.getText(), " ", "");
+    words.removeEmptyStrings();
+
+    const auto pushPreset = [&] (const NamedSound& ns, const juce::String& category, const juce::String& detail)
+    {
+        if (wantedCat.isNotEmpty() && category != wantedCat)
+            return;
+
+        const auto key = "preset:" + ns.getKey();
+        if (onlyFavs && ! favourites.contains (key))
+            return;
+
+        const auto hay = ns.name + " " + category + " " + detail;
+        if (std::any_of (words.begin(), words.end(), [&] (const auto& w) { return ! hay.containsIgnoreCase (w); }))
+            return;
+
+        if (! flat && ! isInOpenFolder (category))
+            return;
+
+        Item item;
+        item.kind = Item::Kind::sound;
+        item.name = ns.name;
+        item.detail = flat ? category : detail;
+        item.key = key;
+        item.file = ns.file;
+        item.folder = category;
+        item.sound = ns;
+        item.isPreset = true;
+        items.push_back (std::move (item));
+    };
+
+    // 1) User Presets (.m4nusound)
+    for (const auto& sound : library.getSounds())
+        if (sound.file != juce::File())
+        {
+            const auto target = juce::String (InstrumentInstance::getTypeName (InstrumentInstance::typeFromInstrument (sound.instrument)));
+            pushPreset (sound, "User Presets", "User (" + target + ")");
         }
 
+    // 2) Synth Presets
+    for (const auto& [rawName, patch] : SynthPatch::getPresets())
+    {
+        Instrument inst;
+        inst.type = Instrument::Type::synth;
+        inst.synth = patch;
+        pushPreset ({ utf8 (rawName), inst, {} }, "Synth Presets", "AS1 Synth");
+    }
+
+    // 3) Drum Presets
+    for (int kit = 0; kit < Instrument::numKits; ++kit)
+        pushPreset ({ juce::String ("Kit ") + Instrument::getKitName (kit), Instrument::makeDrums (kit), {} }, "Drum Presets", "AS1 Drums");
+
+    // 4) Instrument Presets (Recorded Instruments)
+    for (int i = 0; i < (int) RecordedInstrument::getAll().size(); ++i)
+        pushPreset ({ RecordedInstrument::getAll()[(size_t) i].name, RecordedInstrument::make (i), {} }, "Instrument Presets", "AS1 Sampler");
+
+    if (! flat)
+        addGroups();
+    else
         std::stable_sort (items.begin(), items.end(), [] (const auto& a, const auto& b) { return a.name.compareNatural (b.name) < 0; });
-        return;
-    }
-
-    if (text.isNotEmpty() || filter.isActive())
-    {
-        startScan();
-
-        for (const auto& match : index.search (text, filter, false, maxResults))
-            add (Item::Kind::file, match.file, match.file.getFileName(), match.file.getParentDirectory().getFileName());
-
-        return;
-    }
-
-    if (current == juce::File() || ! current.isDirectory())
-    {
-        current = juce::File();
-
-        auto roots = folders;
-        std::sort (roots.begin(), roots.end(), [] (const auto& a, const auto& b)
-        {
-            const auto left = a.getFileName().isEmpty() ? a.getFullPathName() : a.getFileName();
-            const auto right = b.getFileName().isEmpty() ? b.getFullPathName() : b.getFileName();
-            return left.compareNatural (right) < 0;
-        });
-
-        for (const auto& folder : roots)
-            add (Item::Kind::folder, folder, folder.getFileName().isEmpty() ? folder.getFullPathName() : folder.getFileName(), folder.isDirectory() ? "" : "fehlt");
-
-        return;
-    }
-
-    add (Item::Kind::up, current, current.getFileName());
-
-    for (const bool wantsFolders : { true, false })
-    {
-        auto found = current.findChildFiles ((wantsFolders ? juce::File::findDirectories : juce::File::findFiles) | juce::File::ignoreHiddenFiles, false);
-        std::sort (found.begin(), found.end(), [] (const auto& a, const auto& b) { return a.getFileName().compareNatural (b.getFileName()) < 0; });
-
-        for (const auto& file : found)
-            if (wantsFolders || SampleIndex::isSample (file))
-                add (wantsFolders ? Item::Kind::folder : Item::Kind::file, file, file.getFileName());
-    }
 }
 
 void Browser::timerCallback()
@@ -651,7 +1078,7 @@ void Browser::timerCallback()
 }
 
 //==============================================================================
-int Browser::getNumRows()   { return (int) items.size(); }
+int Browser::getNumRows() { return (int) items.size(); }
 
 void Browser::paintListBoxItem (int row, juce::Graphics& g, int width, int height, bool selected)
 {
@@ -664,7 +1091,7 @@ void Browser::paintListBoxItem (int row, juce::Graphics& g, int width, int heigh
     if (selected)
     {
         g.setColour (Colours::raised);
-        g.fillRoundedRectangle (area.toFloat().reduced (2.0f, 1.0f), 8.0f);
+        g.fillRoundedRectangle (area.toFloat().reduced (2.0f, 1.0f), 6.0f);
     }
 
     const auto starArea = area.removeFromRight (starWidth);
@@ -682,7 +1109,7 @@ void Browser::paintListBoxItem (int row, juce::Graphics& g, int width, int heigh
             g.strokePath (star, juce::PathStrokeType (1.0f));
     }
 
-    auto icon = area.removeFromLeft (22).toFloat().withSizeKeepingCentre (10.0f, 8.0f);
+    auto icon = area.removeFromLeft (20).toFloat().withSizeKeepingCentre (9.0f, 8.0f);
 
     if (isFolder || item.kind == Item::Kind::up)
     {
@@ -696,24 +1123,36 @@ void Browser::paintListBoxItem (int row, juce::Graphics& g, int width, int heigh
         g.setColour (Colours::dim);
         g.fillPath (arrow);
     }
+    else if (item.kind == Item::Kind::plugin)
+    {
+        g.setColour (Colours::accent.withAlpha (0.85f));
+        g.fillEllipse (icon.withSizeKeepingCentre (5.0f, 5.0f));
+    }
 
-    g.setFont (juce::FontOptions (12.0f));
+    g.setFont (juce::FontOptions (11.5f));
 
     if (item.detail.isNotEmpty())
     {
         g.setColour (Colours::dim);
-        const int needed = juce::jmin (90, juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), item.detail) + 6);
+        const int needed = juce::jmin (96, juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), item.detail) + 6);
         g.drawText (item.detail, area.removeFromRight (needed), juce::Justification::centredRight);
     }
 
     g.setColour (Colours::text);
-    g.setFont (juce::FontOptions (14.0f, isFolder || item.kind == Item::Kind::up ? juce::Font::bold : juce::Font::plain));
-    g.drawText (item.name, area, juce::Justification::centredLeft);
+    g.setFont (juce::FontOptions (13.5f, isFolder || item.kind == Item::Kind::up ? juce::Font::bold : juce::Font::plain));
+    g.drawText (item.name, area, juce::Justification::centredLeft, true);
 }
 
 juce::String Browser::getTooltipForRow (int row)
 {
-    return juce::isPositiveAndBelow (row, (int) items.size()) ? items[(size_t) row].file.getFullPathName() : juce::String();
+    if (! juce::isPositiveAndBelow (row, (int) items.size()))
+        return {};
+
+    const auto& item = items[(size_t) row];
+    if (item.file != juce::File())
+        return item.file.getFullPathName();
+
+    return item.folder.isNotEmpty() ? item.folder + " / " + item.name : item.name;
 }
 
 void Browser::listBoxItemClicked (int row, const juce::MouseEvent& e)
@@ -730,7 +1169,7 @@ void Browser::listBoxItemClicked (int row, const juce::MouseEvent& e)
     else if (kind == Item::Kind::folder || kind == Item::Kind::up)
         open (row);
     else if (e.getNumberOfClicks() == 1)
-        preview (row); // clicking the same one again plays it again
+        preview (row);
 }
 
 void Browser::listBoxItemDoubleClicked (int row, const juce::MouseEvent& e)
@@ -742,12 +1181,11 @@ void Browser::listBoxItemDoubleClicked (int row, const juce::MouseEvent& e)
 
 void Browser::selectedRowsChanged (int row)
 {
-    // With the mouse, the click plays it.
     if (! muted && ! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown())
         preview (row);
 }
 
-void Browser::returnKeyPressed (int row)    { open (row); }
+void Browser::returnKeyPressed (int row) { open (row); }
 
 juce::var Browser::getDragSourceDescription (const juce::SparseSet<int>& rows)
 {
@@ -761,7 +1199,10 @@ juce::var Browser::getDragSourceDescription (const juce::SparseSet<int>& rows)
 
     auto* dragged = new Dragged();
     dragged->sound = item.sound;
+    dragged->plugin = item.plugin;
     dragged->midi = item.midi;
+    dragged->isPreset = item.isPreset;
+    dragged->isSample = item.isSample;
 
     if (item.kind == Item::Kind::file)
     {
@@ -777,18 +1218,32 @@ void Browser::open (int row)
     if (! juce::isPositiveAndBelow (row, (int) items.size()))
         return;
 
-    const auto item = items[(size_t) row]; // the list may change underneath
+    const auto item = items[(size_t) row];
 
     if (item.kind == Item::Kind::folder || item.kind == Item::Kind::up)
     {
-        if (getPage() == Page::samples)
+        if (getPage() == Page::samples && openSamples == userFoldersGroup)
         {
-            const bool isRoot = std::find (folders.begin(), folders.end(), item.file) != folders.end();
-            current = item.kind == Item::Kind::folder ? item.file : isRoot ? juce::File() : item.file.getParentDirectory();
+            if (item.kind == Item::Kind::up)
+            {
+                if (current == juce::File())
+                    openSamples.clear();
+                else
+                {
+                    const bool isRoot = std::find (folders.begin(), folders.end(), current) != folders.end();
+                    current = isRoot ? juce::File() : current.getParentDirectory();
+                }
+            }
+            else if (item.file != juce::File())
+            {
+                current = item.file;
+            }
         }
         else
         {
-            (getPage() == Page::midi ? openMidi : openSounds) = item.folder;
+            currentOpenFolder() = item.folder;
+            if (getPage() == Page::samples && openSamples == userFoldersGroup)
+                current = juce::File();
         }
 
         search.setText ({}, false);
@@ -806,7 +1261,11 @@ void Browser::open (int row)
 
     stopPreview();
 
-    if (item.kind == Item::Kind::sound && onUseSound)
+    if (item.kind == Item::Kind::plugin && item.plugin.has_value() && onUsePlugin)
+        onUsePlugin (*item.plugin);
+    else if (item.kind == Item::Kind::sound && item.isPreset && onUsePreset)
+        onUsePreset (*item.sound);
+    else if (item.kind == Item::Kind::sound && onUseSound)
         onUseSound (*item.sound);
     else if (item.midi != nullptr && onUseMidi)
         onUseMidi (item.midi->content, item.info, {});
@@ -836,7 +1295,11 @@ void Browser::showMenu (int row)
         return;
 
     if (item.kind != Item::Kind::folder)
-        menu.addItem (utf8 ("In Song einfügen"), [this, row] { open (row); });
+        menu.addItem (item.isPreset ? utf8 ("Preset auf aktives Instrument laden")
+                    : getPage() == Page::instruments ? utf8 ("Instrument laden & zuweisen")
+                    : item.kind == Item::Kind::plugin ? utf8 ("Ins Instrument Rack laden")
+                                                      : utf8 ("In Song einfügen"),
+                      [this, row] { open (row); });
 
     if (item.isMidi() && item.info.root >= 0)
         menu.addItem (utf8 ("In Song-Tonart einfügen"), getSongKey().has_value(), false, [this, item] { useInSongKey (item); });
@@ -888,7 +1351,6 @@ void Browser::useInSongKey (const Item& item)
 
     MidiFiles::chooseSounds (content, item.info);
 
-    // The shorter way, a tritone goes down.
     const int up = (LoopInfo::getFamily (songKey->first, songKey->second) - LoopInfo::getFamily (item.info.root, item.info.minor) + 12) % 12;
     MidiFiles::transpose (content, up >= 6 ? up - 12 : up);
     auto info = item.info;
@@ -901,7 +1363,8 @@ void Browser::useInSongKey (const Item& item)
 //==============================================================================
 void Browser::addFolder()
 {
-    chooser = std::make_unique<juce::FileChooser> ("Ordner mit Samples oder MIDI-Dateien", current != juce::File() ? current : juce::File::getSpecialLocation (juce::File::userMusicDirectory));
+    chooser = std::make_unique<juce::FileChooser> ("Ordner mit Samples oder MIDI-Dateien",
+                                                   current != juce::File() ? current : juce::File::getSpecialLocation (juce::File::userMusicDirectory));
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this] (const juce::FileChooser& c)
     {
         const auto folder = c.getResult();
@@ -912,6 +1375,7 @@ void Browser::addFolder()
         auto changed = folders;
         changed.push_back (folder);
         current = folder;
+        openSamples = userFoldersGroup;
         setFolders (std::move (changed));
     });
 }
@@ -928,10 +1392,10 @@ void Browser::setFolders (std::vector<juce::File> changed)
 {
     folders = std::move (changed);
     saveSettings();
-
-    if (scanned)
-        index.scan (folders);
-
+    scanned = true;
+    index.scan (folders);
+    if (index.isScanning())
+        startTimer (400);
     refresh();
 }
 
@@ -947,8 +1411,8 @@ void Browser::saveSound()
         return;
     }
 
-    auto* window = new juce::AlertWindow ("Sound speichern", utf8 ("Name:"), juce::MessageBoxIconType::NoIcon, this);
-    window->addTextEditor ("name", "Mein Sound");
+    auto* window = new juce::AlertWindow ("Preset speichern", utf8 ("Name:"), juce::MessageBoxIconType::NoIcon, this);
+    window->addTextEditor ("name", "Mein Preset");
     window->addButton ("Speichern", 1, juce::KeyPress (juce::KeyPress::returnKey));
     window->addButton ("Abbrechen", 0, juce::KeyPress (juce::KeyPress::escapeKey));
     window->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::WeakReference<Browser> (this), window, instrument = *sound] (int result)
@@ -966,10 +1430,10 @@ void Browser::saveSound()
             return;
         }
 
-        safe->soundsButton.setToggleState (true, juce::sendNotificationSync);
+        safe->presetsButton.setToggleState (true, juce::sendNotificationSync);
         safe->starButton.setToggleState (false, juce::dontSendNotification);
         safe->search.setText ({}, false);
-        safe->openSounds = saved.getFolder();
+        safe->openPresets = "User Presets";
         safe->resized();
         safe->refresh();
     }), true);
@@ -985,7 +1449,7 @@ void Browser::preview (int row)
 
     const auto& item = items[(size_t) row];
 
-    if (! item.isUsable())
+    if (! item.isUsable() || item.kind == Item::Kind::plugin)
         return;
 
     pool.addJob (new PreviewJob (*this, item, engine.getSampleRate(), latestPreview->load()), true);
@@ -1005,54 +1469,62 @@ void Browser::paint (juce::Graphics& g)
     if (! items.empty())
         return;
 
-    const bool samples = getPage() == Page::samples;
-    const char* text = starButton.getToggleState() ? "Keine Favoriten vorhanden. Einträge über das Sternsymbol hinzufügen."
-                     : samples && folders.empty() ? "Keine Samples vorhanden. Über + Ordner einen Sample-Ordner hinzufügen."
-                     : getPage() == Page::midi && folders.empty() ? "Keine MIDI-Dateien vorhanden. Über + Ordner einen Ordner hinzufügen."
+    const char* text = starButton.getToggleState() ? "Keine Favoriten in dieser Kategorie. Einträge über das Sternsymbol markieren."
                      : index.isScanning()          ? "Ordner werden eingelesen ..."
                                                    : "Keine Treffer.";
     g.setColour (Colours::dim);
-    g.setFont (juce::FontOptions (13.0f));
+    g.setFont (juce::FontOptions (12.5f));
     g.drawFittedText (utf8 (text), list->getBounds().reduced (16).withHeight (60), juce::Justification::centredTop, 3);
 }
 
 void Browser::resized()
 {
     auto area = getLocalBounds().reduced (8, 6);
+
+    // 4 primary resource tabs: SAMPLES | MIDI | INSTRUMENTS | PRESETS
     auto top = area.removeFromTop (24);
-    starButton.setBounds (top.removeFromRight (82));
-    top.removeFromRight (6);
-    filesButton.setBounds (top.removeFromLeft (top.getWidth() / 2));
-    midiButton.setBounds (top);
-    soundsButton.setVisible (false);
+    const int tabW = top.getWidth() / 4;
+    samplesButton.setBounds (top.removeFromLeft (tabW));
+    midiButton.setBounds (top.removeFromLeft (tabW));
+    instrumentsButton.setBounds (top.removeFromLeft (tabW));
+    presetsButton.setBounds (top);
+
     area.removeFromTop (6);
-    search.setBounds (area.removeFromTop (32));
+    auto searchRow = area.removeFromTop (28);
+    starButton.setBounds (searchRow.removeFromRight (30));
+    searchRow.removeFromRight (4);
+    search.setBounds (searchRow);
 
-    for (auto* box : { &categoryBox, &keyBox, &tempoBox })
-        box->setVisible (getPage() != Page::sounds);
+    area.removeFromTop (6);
+    auto filterRow = area.removeFromTop (24);
+    const bool showKeyTempo = getPage() == Page::samples || getPage() == Page::midi;
+    keyBox.setVisible (showKeyTempo);
+    tempoBox.setVisible (showKeyTempo);
 
-    if (getPage() != Page::sounds)
+    if (showKeyTempo)
     {
-        area.removeFromTop (6);
-        auto row = area.removeFromTop (24);
-        const int width = (row.getWidth() - 8) / 3;
-        categoryBox.setBounds (row.removeFromLeft (width));
-        row.removeFromLeft (4);
-        keyBox.setBounds (row.removeFromLeft (width));
-        row.removeFromLeft (4);
-        tempoBox.setBounds (row);
+        const int w = (filterRow.getWidth() - 8) / 3;
+        categoryBox.setBounds (filterRow.removeFromLeft (w));
+        filterRow.removeFromLeft (4);
+        keyBox.setBounds (filterRow.removeFromLeft (w));
+        filterRow.removeFromLeft (4);
+        tempoBox.setBounds (filterRow);
+    }
+    else
+    {
+        categoryBox.setBounds (filterRow);
     }
 
     area.removeFromTop (6);
 
     auto bottom = area.removeFromBottom (24);
-    const bool sounds = soundsButton.getToggleState();
-    folderButton.setVisible (! sounds);
-    saveButton.setVisible (sounds);
-    (sounds ? saveButton : folderButton).setBounds (bottom.removeFromLeft (104));
+    const bool isPresets = getPage() == Page::presets;
+    folderButton.setVisible (! isPresets);
+    saveButton.setVisible (isPresets);
+    (isPresets ? saveButton : folderButton).setBounds (bottom.removeFromLeft (106));
     bottom.removeFromLeft (6);
-    listenButton.setBounds (bottom.removeFromLeft (78));
-    bottom.removeFromLeft (2);
+    listenButton.setBounds (bottom.removeFromLeft (74));
+    bottom.removeFromLeft (4);
     volume.setBounds (bottom);
     area.removeFromBottom (6);
     list->setBounds (area);

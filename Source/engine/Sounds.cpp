@@ -645,9 +645,25 @@ PlayableInstrument::PlayableInstrument (const Instrument& instrument, double out
             zone.root = root;
             zone.tune = s.tune;
             zone.attack = s.attack;
+            zone.decay = s.decay;
+            zone.sustain = s.sustain;
             zone.release = s.release;
             zone.oneShot = s.oneShot;
+            zone.reverse = s.reverse;
             zone.group = s.mono || glides() ? 1 : 0;
+
+            if (s.loop && ! zone.oneShot && zone.sample != nullptr && zone.end > zone.start)
+            {
+                const int lStart = s.loopStart > 0.0 ? juce::jlimit (zone.start, zone.end, juce::roundToInt (s.loopStart * rate)) : zone.start;
+                const int lEnd = s.loopEnd > 0.0 ? juce::jlimit (lStart, zone.end, juce::roundToInt (s.loopEnd * rate)) : zone.end;
+
+                if (lEnd - lStart >= 32)
+                {
+                    zone.loop = lStart;
+                    zone.loopEnd = lEnd;
+                }
+            }
+
             return zone;
         };
 
@@ -787,10 +803,11 @@ void Voice::start (const PlayableInstrument& newInstrument, int newPitch, float 
         return;
 
     ratio = std::pow (2.0, ((newInstrument.type == Instrument::Type::drums ? 0 : newPitch - zone->root) + (double) zone->tune) / 12.0);
-    position = zone->start;
+    position = zone->reverse ? (double) (zone->end - 1) : (double) zone->start;
     attacking = zone->attack > 0.0011f;
     level = attacking ? 0.0f : 1.0f;
     attackStep = (float) (1.0 / juce::jmax (1.0, zone->attack * rate));
+    decayFactor = factorFor (zone->decay, rate);
     releaseFactor = factorFor (zone->release, rate);
     active = true;
 }
@@ -907,6 +924,8 @@ void Voice::renderSample (float* left, float* right, int numFrames) noexcept
 {
     const float* in[] { zone->sample->getReadPointer (0), zone->sample->getReadPointer (1) };
     const bool wholeFile = zone->end == zone->sample->getNumSamples();
+    const int loopEnd = (zone->loop >= 0 && zone->loopEnd > zone->loop && zone->loopEnd <= zone->end) ? zone->loopEnd : zone->end;
+    const int loopLen = zone->loop >= 0 ? (loopEnd - zone->loop) : 0;
     float* out[] { left, right };
     const float sideGain[] { zone->left * gain, zone->right * gain };
 
@@ -920,14 +939,31 @@ void Voice::renderSample (float* left, float* right, int numFrames) noexcept
                 ratio = std::pow (2.0, ((pitch - zone->root) + bend + shift + (double) zone->tune) / 12.0);
         }
 
-        if (zone->loop >= 0 && position >= zone->end)
-            position -= zone->end - zone->loop;
-
-        if (position >= zone->end)
+        if (! zone->reverse)
         {
-            active = false;
-            return;
+            if (loopLen > 0 && position >= loopEnd)
+                position -= loopLen;
+
+            if (position >= zone->end)
+            {
+                active = false;
+                return;
+            }
         }
+        else
+        {
+            if (loopLen > 0 && position < zone->loop)
+                position += loopLen;
+
+            if (position < zone->start)
+            {
+                active = false;
+                return;
+            }
+        }
+
+        if (released && ! zone->oneShot)
+            attacking = false;
 
         if (attacking)
         {
@@ -947,14 +983,22 @@ void Voice::renderSample (float* left, float* right, int numFrames) noexcept
                 return;
             }
         }
+        else if (! zone->oneShot && zone->sustain < 0.9999f)
+        {
+            level = zone->sustain + (level - zone->sustain) * decayFactor;
 
-        if (released && ! zone->oneShot)
-            attacking = false;
+            if (level < silent && zone->sustain <= silent)
+            {
+                active = false;
+                return;
+            }
+        }
 
-        const int index = (int) position;
+        const int index = (int) std::floor (position);
         const auto t = (float) (position - index);
-        const double remaining = zone->end - position, fadeLength = 96.0 * ratio;
-        const float edge = wholeFile || remaining >= fadeLength ? 1.0f : (float) (remaining / fadeLength); // chops must not click
+        const double remaining = zone->reverse ? (position - zone->start) : (zone->end - position);
+        const double fadeLength = 96.0 * ratio;
+        const float edge = (wholeFile && ! zone->reverse) || remaining >= fadeLength ? 1.0f : (float) juce::jmax (0.0, remaining / fadeLength);
         const float amount = level * edge * nextChokeGain();
 
         for (int side = 0; side < 2; ++side)
@@ -962,8 +1006,13 @@ void Voice::renderSample (float* left, float* right, int numFrames) noexcept
             // Four-point Hermite. At whole positions it returns the sample itself.
             const auto at = [&] (int n)
             {
-                if (n >= zone->end && zone->loop >= 0)
-                    n -= zone->end - zone->loop;
+                if (loopLen > 0)
+                {
+                    if (! zone->reverse && n >= loopEnd)
+                        n -= loopLen;
+                    else if (zone->reverse && n < zone->loop)
+                        n += loopLen;
+                }
 
                 return n >= zone->start && n < zone->end ? in[side][n] : 0.0f;
             };
@@ -972,8 +1021,122 @@ void Voice::renderSample (float* left, float* right, int numFrames) noexcept
             out[side][i] += (((c3 * t + c2) * t + c1) * t + b) * amount * sideGain[side];
         }
 
-        position += ratio;
+        position += zone->reverse ? -ratio : ratio;
     }
+}
+
+int SamplerSettings::detectRootNote (const juce::AudioBuffer<float>& buffer, double sampleRate) noexcept
+{
+    if (sampleRate <= 0.0 || buffer.getNumSamples() < 512 || buffer.getNumChannels() <= 0)
+        return 60;
+
+    const int total = buffer.getNumSamples();
+    const int numCh = buffer.getNumChannels();
+
+    // Find peak to skip leading silence and analyze the steady tonal body
+    float maxAbs = 0.0f;
+    int peakPos = 0;
+    const int scanLimit = juce::jmin (total, (int) (sampleRate * 1.5));
+
+    for (int i = 0; i < scanLimit; ++i)
+    {
+        float v = 0.0f;
+        for (int c = 0; c < numCh; ++c)
+            v += std::abs (buffer.getSample (c, i));
+        v /= (float) numCh;
+
+        if (v > maxAbs)
+        {
+            maxAbs = v;
+            peakPos = i;
+        }
+    }
+
+    if (maxAbs < 1.0e-4f)
+        return 60;
+
+    const int minLag = juce::jmax (16, (int) std::floor (sampleRate / 2093.0));  // ~C7
+    const int maxLag = juce::jmin (total / 2, (int) std::ceil (sampleRate / 32.7)); // ~C1
+    const int window = juce::jmin (2048, total - maxLag - 1);
+
+    if (window < 256 || maxLag <= minLag)
+        return 60;
+
+    const int start = juce::jlimit (0, juce::jmax (0, total - window - maxLag - 1), peakPos + juce::jmin (256, total / 20));
+
+    std::vector<float> mono ((size_t) (window + maxLag), 0.0f);
+    for (int i = 0; i < window + maxLag; ++i)
+    {
+        float sum = 0.0f;
+        for (int c = 0; c < numCh; ++c)
+            sum += buffer.getSample (c, start + i);
+        mono[(size_t) i] = sum / (float) numCh;
+    }
+
+    // YIN difference & cumulative mean normalized difference function (CMND)
+    std::vector<double> diff ((size_t) maxLag + 1, 0.0);
+    std::vector<double> cmnd ((size_t) maxLag + 1, 1.0);
+    double runningSum = 0.0;
+
+    for (int tau = 1; tau <= maxLag; ++tau)
+    {
+        double sum = 0.0;
+        for (int j = 0; j < window; ++j)
+        {
+            const double d = (double) mono[(size_t) j] - (double) mono[(size_t) (j + tau)];
+            sum += d * d;
+        }
+        diff[(size_t) tau] = sum;
+        runningSum += sum;
+        cmnd[(size_t) tau] = runningSum > 1.0e-12 ? sum * (double) tau / runningSum : 1.0;
+    }
+
+    int bestTau = -1;
+    constexpr double threshold = 0.16;
+
+    for (int tau = minLag; tau < maxLag; ++tau)
+    {
+        if (cmnd[(size_t) tau] < threshold)
+        {
+            while (tau + 1 < maxLag && cmnd[(size_t) (tau + 1)] < cmnd[(size_t) tau])
+                ++tau;
+            bestTau = tau;
+            break;
+        }
+    }
+
+    if (bestTau < 0)
+    {
+        double bestVal = 0.45;
+        for (int tau = minLag; tau < maxLag; ++tau)
+            if (cmnd[(size_t) tau] < bestVal)
+            {
+                bestVal = cmnd[(size_t) tau];
+                bestTau = tau;
+            }
+    }
+
+    if (bestTau <= 0)
+        return 60;
+
+    // Parabolic interpolation around bestTau
+    double betterTau = (double) bestTau;
+    if (bestTau > minLag && bestTau + 1 <= maxLag)
+    {
+        const double s0 = cmnd[(size_t) (bestTau - 1)];
+        const double s1 = cmnd[(size_t) bestTau];
+        const double s2 = cmnd[(size_t) (bestTau + 1)];
+        const double denom = 2.0 * (2.0 * s1 - s2 - s0);
+        if (std::abs (denom) > 1.0e-12)
+            betterTau += (s2 - s0) / denom;
+    }
+
+    if (betterTau <= 0.0)
+        return 60;
+
+    const double freq = sampleRate / betterTau;
+    const int midiNote = juce::roundToInt (69.0 + 12.0 * std::log2 (freq / 440.0));
+    return juce::jlimit (24, 96, midiNote);
 }
 
 namespace

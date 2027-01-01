@@ -26,6 +26,7 @@ juce::String idName (DockId id)
         case DockId::Mixer:     return "mixer";
         case DockId::Inspector: return "inspector";
         case DockId::Editor:    return "editor";
+        case DockId::Rack:      return "rack";
         case DockId::Count:     break;
     }
 
@@ -38,6 +39,7 @@ DockId idFrom (const juce::String& name)
     if (name == "mixer")      return DockId::Mixer;
     if (name == "inspector")  return DockId::Inspector;
     if (name == "editor")     return DockId::Editor;
+    if (name == "rack")       return DockId::Rack;
     return DockId::Browser;
 }
 
@@ -56,6 +58,7 @@ juce::String dockTitle (DockId id)
         case DockId::Mixer:     return "Mixer";
         case DockId::Inspector: return "Inspector";
         case DockId::Editor:    return "Piano Roll";
+        case DockId::Rack:      return "Instrument Rack";
         case DockId::Count:     break;
     }
 
@@ -253,6 +256,7 @@ DockHost::DockHost()
 {
     setOpaque (true);
     slots[indexOf (DockId::Editor)].open = false;
+    slots[indexOf (DockId::Rack)].open = false;
     slots[indexOf (DockId::Browser)].open = true;
     slots[indexOf (DockId::Arrange)].open = true;
     slots[indexOf (DockId::Mixer)].open = true;
@@ -293,6 +297,7 @@ juce::Rectangle<int> DockHost::defaultBounds (DockId id) const
         case DockId::Inspector: return { juce::jmax (16, w - inspectorW - 16), 16, inspectorW, juce::jmax (minH, workH - 32) };
         case DockId::Mixer:     return { 0, h - mixerH, w, mixerH };
         case DockId::Editor:    return { juce::jmax (16, (w - floatW) / 2), juce::jmax (16, (workH - floatH) / 2), floatW, floatH };
+        case DockId::Rack:      return { juce::jlimit (16, juce::jmax (16, w - 360), browserW + 24), 16, juce::jlimit (290, 380, w / 4), juce::jmax (minH, workH - 32) };
         case DockId::Arrange:
         default:                return { 0, 0, w, workH };
     }
@@ -371,7 +376,7 @@ void DockHost::applyBounds()
         panel->toBack();
     }
 
-    for (const auto id : { DockId::Browser, DockId::Inspector, DockId::Editor })
+    for (const auto id : { DockId::Browser, DockId::Inspector, DockId::Editor, DockId::Rack })
     {
         auto* panel = frames[indexOf (id)].get();
         if (panel == nullptr)
